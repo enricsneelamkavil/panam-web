@@ -91,6 +91,11 @@ export function applyTransfer(
   amountMinor: Paise,
 ): { source: Account; destination: Account } {
   const deltas = transferDeltas(source.type, destination.type, amountMinor);
+  // A transfer to the SAME account must not create/destroy money (`09` §6.4):
+  // both legs net to zero; otherwise the second `put` would clobber the first.
+  if (source.id === destination.id) {
+    return { source, destination: source };
+  }
   return {
     source: { ...source, balanceMinor: source.balanceMinor + deltas.sourceDeltaMinor },
     destination: {
@@ -110,6 +115,10 @@ export function reverseTransfer(
   amountMinor: Paise,
 ): { source: Account; destination: Account | null } {
   const deltas = transferDeltas(source.type, destination?.type ?? "bank", amountMinor);
+  // Reversing a transfer to the SAME account restores nothing extra (`09` §6.4).
+  if (destination && source.id === destination.id) {
+    return { source, destination: source };
+  }
   return {
     source: { ...source, balanceMinor: source.balanceMinor - deltas.sourceDeltaMinor },
     destination: destination

@@ -24,6 +24,7 @@
 
 import type { Draft, Transaction, UUID } from "@/domain/models/entities";
 import { isTransferLike } from "@/domain/models/enums";
+import { assertPaise } from "@/domain/money";
 import {
   applyTransaction,
   applyTransfer,
@@ -110,6 +111,31 @@ export function transactionsRepository(ctx: RepoContext): TransactionsRepository
     if (tx.refundedTransactionId && !(await db.transactions.get(tx.refundedTransactionId))) {
       throw new Error("transaction references a missing original transaction");
     }
+    // A mismatched reference must not be persisted (`09` §6.4): a refund cannot
+    // reference itself, and a transfer cannot target its own source account.
+    if (tx.refundedTransactionId && tx.refundedTransactionId === tx.id) {
+      throw new Error("transaction cannot reference itself as the original");
+    }
+    if (
+      isTransferLike(tx.type) &&
+      tx.toAccountId &&
+      tx.accountId &&
+      tx.toAccountId === tx.accountId
+    ) {
+      throw new Error("transfer destination account must differ from the source account");
+    }
+  }
+
+  /**
+   * Money is integer paise (`09` §7); a non-finite, non-integer or
+   * out-of-range amount is invalid monetary value. Only `adjustment`
+   * carries a *signed* amount; every other type must be non-negative.
+   */
+  function assertValidTransactionAmount(tx: Transaction): void {
+    assertPaise(tx.amountMinor); // finite safe integer paise
+    if (tx.amountMinor < 0 && tx.type !== "adjustment") {
+      throw new Error("non-adjustment transaction amounts must be non-negative");
+    }
   }
 
   return {
@@ -132,6 +158,7 @@ export function transactionsRepository(ctx: RepoContext): TransactionsRepository
     async create(draft) {
       const transaction = withIdentity<Transaction>(ctx, draft);
       await write(ctx, async () => {
+        assertValidTransactionAmount(transaction);
         await assertValidTransactionRefs(transaction);
         await applyBalance(transaction, 1);
         await db.transactions.put(transaction);
@@ -149,6 +176,7 @@ export function transactionsRepository(ctx: RepoContext): TransactionsRepository
         const existing = await db.transactions.get(id);
         if (!existing) return null;
         const next = touched(ctx, { ...existing, ...patch, id });
+        assertValidTransactionAmount(next);
         await assertValidTransactionRefs(next);
         await applyBalance(existing, -1);
         await applyBalance(next, 1);

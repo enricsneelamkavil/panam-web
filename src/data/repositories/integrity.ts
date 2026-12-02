@@ -231,7 +231,11 @@ export async function scanAmounts(db: PanamDatabase): Promise<AmountProblem[]> {
       for (const field of MONEY_FIELDS) {
         const value = row[field];
         if (value === undefined) continue;
-        const invalidNumber = typeof value !== "number" || !Number.isFinite(value);
+        // Money is integer paise (`09` §7): non-finite, non-integer,
+        // non-safe-integer or (where sign is disallowed) negative is invalid.
+        // Legitimate signed `adjustment` amounts (only `amountMinor`) are NOT.
+        const invalidNumber =
+          typeof value !== "number" || !Number.isFinite(value) || !Number.isSafeInteger(value);
         const invalidNegative =
           !invalidNumber && (value as number) < 0 && !(isAdjustment && field === "amountMinor");
         if (invalidNumber || invalidNegative) {
@@ -295,7 +299,10 @@ export async function recalculateBalances(db: PanamDatabase): Promise<BalanceDif
   const accountType = (accountId: string): AccountType => byId.get(accountId)?.type ?? "bank";
 
   for (const transaction of await db.transactions.toArray()) {
-    if (!Number.isFinite(transaction.amountMinor)) continue;
+    // invalid monetary values are reported by `scanAmounts`; skip here so a
+    // corrupt stored row cannot crash the read-only recomputation
+    if (!Number.isSafeInteger(transaction.amountMinor)) continue;
+    if (transaction.type !== "adjustment" && transaction.amountMinor < 0) continue;
     if (transaction.accountId) {
       const type: TransactionType = transaction.type;
       const delta = isTransferLike(type)
@@ -312,7 +319,8 @@ export async function recalculateBalances(db: PanamDatabase): Promise<BalanceDif
   }
 
   for (const payment of await db.cardPayments.toArray()) {
-    if (!payment.cardId || !Number.isFinite(payment.amountMinor)) continue;
+    if (!payment.cardId || !Number.isSafeInteger(payment.amountMinor) || payment.amountMinor < 0)
+      continue;
     add(payment.cardId, cardPaymentCardDelta(payment.amountMinor));
   }
 

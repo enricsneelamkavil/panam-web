@@ -37,10 +37,7 @@ async function syncEmiEvent(ctx: RepoContext, installment: EMIInstallment): Prom
   await syncEvent(ctx, projectEmiInstallment(parent, installment));
 }
 
-async function syncLoanEvent(
-  ctx: RepoContext,
-  installment: LoanInstallment,
-): Promise<void> {
+async function syncLoanEvent(ctx: RepoContext, installment: LoanInstallment): Promise<void> {
   const { db } = ctx;
   if (!installment.isPaid || !installment.parentId) {
     await removeEventsFor(ctx, [installment.id]);
@@ -128,6 +125,16 @@ export type EmiInstallmentsRepository = {
 export function emiInstallmentsRepository(ctx: RepoContext): EmiInstallmentsRepository {
   const { db } = ctx;
 
+  // reject a new write that would introduce an invalid payment relationship
+  async function assertValidPaymentRefs(row: EMIInstallment): Promise<void> {
+    if (row.parentId && !(await db.creditCardEMIs.get(row.parentId))) {
+      throw new Error("EMI installment references a missing parent EMI");
+    }
+    if (row.linkedTransactionId && !(await db.transactions.get(row.linkedTransactionId))) {
+      throw new Error("EMI installment references a missing linked transaction");
+    }
+  }
+
   return {
     async get(id) {
       return (await db.emiInstallments.get(id)) ?? null;
@@ -140,6 +147,7 @@ export function emiInstallmentsRepository(ctx: RepoContext): EmiInstallmentsRepo
     async create(draft) {
       const installment = withIdentity<EMIInstallment>(ctx, draft);
       await write(ctx, async () => {
+        await assertValidPaymentRefs(installment);
         await db.emiInstallments.put(installment);
         await syncEmiEvent(ctx, installment);
       });
@@ -147,7 +155,7 @@ export function emiInstallmentsRepository(ctx: RepoContext): EmiInstallmentsRepo
     },
 
     async put(entity) {
-      await write(ctx, () => db.emiInstallments.put(entity));
+      await write(ctx, () => db.emiInstallments.put(entity)); // restore/legacy path; not validated
     },
 
     async update(id, patch) {
@@ -155,6 +163,7 @@ export function emiInstallmentsRepository(ctx: RepoContext): EmiInstallmentsRepo
         const existing = await db.emiInstallments.get(id);
         if (!existing) return null;
         const next = touched(ctx, { ...existing, ...patch, id });
+        await assertValidPaymentRefs(next);
         await db.emiInstallments.put(next);
         await syncEmiEvent(ctx, next);
         return next;
@@ -247,6 +256,16 @@ export type LoanInstallmentsRepository = {
 export function loanInstallmentsRepository(ctx: RepoContext): LoanInstallmentsRepository {
   const { db } = ctx;
 
+  // reject a new write that would introduce an invalid payment relationship
+  async function assertValidPaymentRefs(row: LoanInstallment): Promise<void> {
+    if (row.parentId && !(await db.loans.get(row.parentId))) {
+      throw new Error("loan installment references a missing parent loan");
+    }
+    if (row.linkedTransactionId && !(await db.transactions.get(row.linkedTransactionId))) {
+      throw new Error("loan installment references a missing linked transaction");
+    }
+  }
+
   return {
     async get(id) {
       return (await db.loanInstallments.get(id)) ?? null;
@@ -259,6 +278,7 @@ export function loanInstallmentsRepository(ctx: RepoContext): LoanInstallmentsRe
     async create(draft) {
       const installment = withIdentity<LoanInstallment>(ctx, draft);
       await write(ctx, async () => {
+        await assertValidPaymentRefs(installment);
         await db.loanInstallments.put(installment);
         await syncLoanEvent(ctx, installment);
       });
@@ -266,7 +286,7 @@ export function loanInstallmentsRepository(ctx: RepoContext): LoanInstallmentsRe
     },
 
     async put(entity) {
-      await write(ctx, () => db.loanInstallments.put(entity));
+      await write(ctx, () => db.loanInstallments.put(entity)); // restore/legacy path; not validated
     },
 
     async update(id, patch) {
@@ -274,6 +294,7 @@ export function loanInstallmentsRepository(ctx: RepoContext): LoanInstallmentsRe
         const existing = await db.loanInstallments.get(id);
         if (!existing) return null;
         const next = touched(ctx, { ...existing, ...patch, id });
+        await assertValidPaymentRefs(next);
         await db.loanInstallments.put(next);
         await syncLoanEvent(ctx, next);
         return next;

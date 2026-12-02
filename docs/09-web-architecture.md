@@ -751,16 +751,33 @@ silently no-ops on a missing account only on already-created rows during reversa
 Imported/restored legacy rows go through `put`/`bulkPut` and may carry missing links (see §6.5); they are preserved,
 not fabricated.
 
+**(Checkpoint 2B additions.)** `recurringOccurrences`/`investmentOccurrences`/`emiInstallments`/`loanInstallments`
+`create`/`update` reject a dangling `parentId` and dangling `linkedTransactionId` (not `put`, the restore/legacy path;
+not `remove`); combined with `transactions` checks no _new_ write introduces an invalid payment relationship; legacy/
+restored rows remain + are reported (`scanOrphans`/`unresolvedLegacyLinks`), not fabricated. `create`/`update` also
+reject invalid monetary values and mismatched relationships:
+`amountMinor` must be a finite safe-integer paise and **non-negative unless `type:"adjustment"`** (adjustment carries a
+signed amount; `05` §2); `assertPaise`. A refund cannot reference itself (`refundedTransactionId !== id`); a
+transfer-like row cannot target its own source account (`toAccountId !== accountId`); same-account transfer is a no-op
+net-zero in `applyTransfer`/`reverseTransfer` (never creates/destroys money). Invalid monetary values are reported
+(`scanAmounts`, integer paise + non-finite + illegitimate-negative; adjustment `amountMinor` exempt) and are
+**never silently recalculated/repaired**; `recalculateBalances` is read-only preview and **skips** corrupt stored
+rows instead of crashing.
+
 **Linked-payment relationship contracts (Checkpoint 2B, `src/data/repositories/linked-payments.ts`):** bounded atomic
 commands for recurring occurrences, investment contributions, credit-card-EMI installments and loan installments.
 `record*` creates the payment `Transaction`, moves balance, syncs `events`, sets `linkedTransactionId` to the created
 transaction, all in ONE `write()`; **idempotent** (already paid/contributed → no duplicate transaction/balance/event);
 **reversal** `reverse*` uses the stored `linkedTransactionId` (not a caller-supplied id) to reverse the ORIGINAL
-transaction exactly once via `transactions.remove`, clears `isPaid`/`isContributed` + date + `linkedTransactionId`,
-removes the event, restores balance; **repeated reversal is a no-op**; **missing/mismatched references fail safely**
-(`not-found`, `validation`, `import.invalid-reference`), never silently unpaid, never reverse twice; **legacy paid rows
-without `linkedTransactionId` are preserved + reported** (`unresolvedLegacyLinks()`), reversal reverses nothing;
-**explicit no-transaction** payments (`createTransaction:false`) are distinguished (`status:"no-transaction"`);
+transaction exactly once via `transactions.remove`, clears `isPaid`/`isContributed` + date + `actualAmountMinor` +
+`linkedTransactionId`, removes the event, restores balance; **repeated reversal is a no-op**; **missing or mismatched
+references fail safely** (`not-found`; `validation`; linked transaction absent OR **shared by more than one row**;
+`parentId` unresolvable; caller-supplied `payment`/`investment`/`emi`/`loan` id must equal `parentId`; `accountId`/
+`categoryId` must resolve), never silently unpaid, never reverse twice; **legacy paid rows without
+`linkedTransactionId` are preserved + reported** (`unresolvedLegacyLinks()`; also reports dangling target and shared
+target), reversal reverses nothing; **explicit no-transaction** payments (`createTransaction:false`) are distinguished
+(`status:"no-transaction"`, no transaction/balance, `linkedTransactionId` unset; reversal `reversed-unlinked-legacy`
+reverses nothing); reversal status `reversed-unlinked-legacy`;
 amount/type/date/category rules unchanged (reuse `markOccurrencePaid`/`markOccurrenceContributed`/
 `markEmiInstallmentPaid`/`markLoanInstallmentPaid`); no financial-rule or architecture change; no Phase-3 UI; `Result`
 returned, never throws across layers. `transactions.remove` already nullifies `linkedTransactionId` + un-pays
@@ -771,7 +788,8 @@ occurrences/installments when a payment transaction is deleted (D-01).
 - `health` page runs (`src/data/repositories/integrity.ts` `runIntegrityCheck`): orphan scan (missing FK targets,
   including `linkedTransactionId`, `cardTransactionId`, `sourceTransactionId`, `feeTransactionId`,
   `refundedTransactionId`, `linkedTransactionId` source etc.), duplicate `id`, **invalid monetary values**
-  (non-finite/NaN; negative on fields that cannot be negative; **legitimate signed `adjustment` amounts NOT flagged**),
+  (non-finite/NaN; **non-integer / non-safe-integer paise**; negative on fields that cannot be negative;
+  **legitimate signed `adjustment` `amountMinor` NOT flagged**),
   `events` drift count, balance recalculation diff. **Classification:** structural corruption (orphans/duplicates) vs
   invalid monetary values (`amountProblems`) vs **legitimate signed adjustments** vs **legacy balance discrepancies**
   (`balanceDiffs`, from-zero recompute vs stored incl. manual/initial balance; NOT `ok`-blocking, NOT auto-repaired) vs
@@ -786,13 +804,23 @@ occurrences/installments when a payment transaction is deleted (D-01).
   any write); snapshot (consistent read tx); single all-store atomic apply; post-commit validation; **structural**
   problems (per-table counts, orphans, duplicate ids, `events` drift) FAIL → rollback to snapshot; **balance and amount
   findings remain INFORMATIONAL, never fail native v2 restore** (signed adjustments + legacy discrepancies legitimate;
-  `amountProblems`/`balanceDiffs` returned). No proposed change to restore acceptance. See `07-risks-and-issues.md`.
+  `amountProblems`/`balanceDiffs` returned). No proposed change to restore acceptance. **Task-2 review: balance and
+  amount findings should REMAIN informational**; tightening is **proposed for approval only** (see §6.5 proposed
+  changes + `07-risks-and-issues.md` §14). See `07-risks-and-issues.md`.
 - **Restore concurrency (Checkpoint 2B review, NOT implemented without approval):** no cross-tab write lock /
   `BroadcastChannel` / single-writer fence around snapshot→apply→verify→rollback. IndexedDB serializes transactions
   per database, but concurrent writes from another tab in separate `rw` transactions can interleave between
   snapshot/apply/verify/rollback; verification may then fail on the other tab's changes and **`rollbackTo` could
-  overwrite concurrently committed writes** (not restoring them). See `07-risks-and-issues.md`. No major locking
-  architecture or browser-compatibility change introduced.
+  overwrite concurrently committed writes** (not restoring them). **Evidence:** `snapshotDatabase` (own read tx) →
+  `applyParsedBackup` (separate all-store `rw`, clears `ENTITY_STORES`+`events`, writes; modifies `settings`) →
+  `verifyRestore` (post-commit reads outside any tx; counts + `runIntegrityCheck`; `verifyAfter`) → `rollbackTo`
+  (separate all-store `rw`, `clear`+`bulkPut` snapshot incl. `settings`); no `navigator.locks`, no `BroadcastChannel`,
+  no version check. **Severity: high for concurrent multi-tab use; not triggered by single-tab or tests.** Simulated
+  transaction-abort tests (fake-indexeddb) are not real-browser tab-termination. **Recommended mitigation (approval
+  required, not built):** cross-tab exclusive lock (Web Locks `navigator.locks`) around snapshot→apply→verify→
+  rollback; `BroadcastChannel` + reject/queue concurrent writes during restore; re-read + re-verify or version-CAS
+  before `rollbackTo`; do not rollback over foreign writes; surface `rollback-failed`. See `07-risks-and-issues.md`.
+  No major locking architecture or browser-compatibility change introduced.
 
 ---
 

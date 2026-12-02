@@ -561,6 +561,29 @@ unless invariants are tested.
   its event) as invalid monetary + `ok=false`. → exempt signed `adjustment` (only `amountMinor`); non-finite still
   invalid; `ok`/`structural` unaffected; **restore acceptance unchanged**. (A separate proposed-change question for
   negative `balanceMinor` and the proposed change to restore acceptance remain open for approval; none implemented.)
+- **Same-account transfer creates money (verified):** `applyTransfer`/`reverseTransfer` put `source` then `destination`
+  last-write-wins; a transfer-like row with `toAccountId === accountId` applied `-amount`+`+amount` to one row and the
+  second `put` won, **increasing balance**; `transactions.create/update` allowed it (destination merely had to exist).
+  → `assertValidTransactionRefs` **rejects `toAccountId === accountId`** for transfer-like rows; `applyTransfer`/
+  `reverseTransfer` net-zero when `source.id === destination.id`. Native write can't create it; legacy/restored such
+  rows are reported (`scanAmounts`/`balanceDiffs`); no silent repair. (Restore `put` not blocked; reported.)
+- **Invalid monetary values on `transactions.create/update` (hardened):** previously negative/non-finite amounts could
+  slip in when no account leg applied; non-integer paise possible. → explicit `assertValidTransactionAmount`:
+  `assertPaise` (finite safe-integer) + **non-negative unless `type:"adjustment"`**; reject `refundedTransactionId ===
+id`. `scanAmounts` now flags **non-integer/non-safe-integer** money; `recalculateBalances` **skips** corrupt stored
+  rows instead of crashing (read-only preview; not silently repaired).
+- **Invalid payment relationships via raw occurrence writes (hardened):** `recurringOccurrences`/
+  `investmentOccurrences`/`emiInstallments`/`loanInstallments` `create`/`update` now reject dangling `parentId` +
+  dangling `linkedTransactionId`; `put` (restore/legacy) + `remove` unaffected; reported by scans; no silent repair.
+- **Mismatched payment references (hardened):** `linked-payments` previously could use caller-supplied parent fallback;
+  a paid row could retain a stale `linkedTransactionId`; reversal could clear a transaction **shared** by another row.
+  → require `parentId` resolves; caller-supplied `payment`/`investment`/`emi`/`loan` id must equal `parentId` (stored
+  row authoritative); `accountId`/`categoryId` must resolve; sanitize paid row (drop stale link; set exactly created
+  id; never fabricate); reversal **fails safely if `linkedTransactionId` target is missing or shared**; `already-paid`
+  no-op; repeated reversal no-op; `unresolvedLegacyLinks` also reports **shared target**; `reversed-unlinked-legacy`.
+- **`repairOrphans()` documented but not implemented (pre-existing known defect, not silently fixed):** `09` §6.5 /
+  `11` W-27 list it; no such function exists in `src`. Orphans are **reported** read-only; no silent repair. Not in
+  Checkpoint 2B scope.
 
 **Payment transaction relationship guarantees (Checkpoint 2B):** see `09-web-architecture.md` §6.4 — atomic; correct
 `linkedTransactionId`; single transaction + balance + event; **repeated payment no duplicate effects**; **repeated
@@ -569,22 +592,45 @@ reported, never fabricated**; **`createTransaction:false` explicitly distinguish
 `transactions.remove` unlinks + un-pays once; `Result`, no throw. Recurring/investment/EMI/loan. No new feature/UI.
 
 **Financial integrity classification (Checkpoint 2B, `integrity.ts` + `restore.ts`):** structural corruption (orphans/
-duplicate ids) vs invalid monetary values (non-finite; illegitimate negatives) vs legitimate signed adjustments vs
-legacy balance discrepancies (`balanceDiffs`, not `ok`-blocking, not auto-repaired) vs invalid payment relationships
-(`linkedTransactionId` dangling + `unresolvedLegacyLinks`) vs derived event drift. Read-only; no silent recalc/repair/
-overwrite. **Restore acceptance UNCHANGED:** structural fails→rollback; amount + balance informational; no proposed
-change; **reported for approval separately.**
+duplicate ids; `parentId` dangling; `refundedTransactionId`/`card*` dangling) vs invalid monetary values (non-finite;
+non-integer/non-safe-integer paise; illegitimate negatives; self-refund; self-transfer) vs legitimate signed
+adjustments (`adjustment`, `amountMinor` exempt) vs legacy balance discrepancies (`balanceDiffs`, not `ok`-blocking,
+not auto-repaired; negative `balanceMinor` currently flagged by `scanAmounts`, see proposed change below) vs
+invalid payment relationships (`linkedTransactionId` dangling/shared; paid-without-link `unresolvedLegacyLinks`;
+`transactions` refund-self/transfer-self/dangling rejected on write) vs derived event drift. Read-only; no silent
+recalc/repair/overwrite. **Restore acceptance UNCHANGED (reviewed Task 2):** native V2 strict-parse + structural
+fails→rollback; **balance and amount findings REMAIN informational** (signed adjustments + legacy discrepancies
+legitimate); **no proposed change implemented; tightening requires approval.** Note: `scanAmounts` currently flags
+negative `accounts.balanceMinor` as invalid monetary **and** `balanceDiffs` reports from-zero drift; negative account
+balances (credit-card-overpaid / overdraft) are arguably legitimate; see proposed change below.
+
+**Proposed changes for approval (NOT implemented):**
+
+- `scanAmounts` currently flags negative `accounts.balanceMinor` (incl. credit-card-overpaid / overdraft) as invalid
+  monetary; `balanceDiffs` separately reports from-zero drift. Propose reclassifying **negative `balanceMinor` as a
+  legacy/manual balance discrepancy** (not invalid monetary).
+- Native V2 restore acceptance: currently amount + balance **informational**. Propose OPTIONAL stricter mode failing
+  restore on invalid monetary values (non-finite/non-integer/negative-non-adjustment) EXCEPT legacy-unresolved-links;
+  or none. `verifyRestore` unchanged.
+- `repairOrphans()` implement (documented; currently absent).
 
 **Restore concurrency review (Checkpoint 2B, `restore.ts`, NOT implemented without approval):** snapshot→apply→
 post-commit-verify→`rollbackTo`. IndexedDB serializes `rw` transactions per DB, **but** there is **no cross-tab lock**,
 no `BroadcastChannel`, no single-writer fence, no version check on rollback. **Concurrent writes from another tab
 (CLEAR + concurrent commit + verify interleave) can be overwritten; verify may falsely fail → `rollbackTo` may clobber
 concurrently committed writes.** Severity: **high for concurrent multi-tab use; not triggered by single-tab + tests.**
-Evidence: `applyParsedBackup` commits, `verifyRestore` reads outside a tx, `rollbackTo` separate `write` rewriting
-snapshot stores. Recommended mitigation (approval required, not built): cross-tab exclusive lock
-(`navigator.locks`/Web Locks) around restore; `BroadcastChannel` + reject/queue concurrent writes during restore;
+Evidence: `snapshotDatabase` consistent read-only tx but taken before apply; `applyParsedBackup` commits separate
+all-store `rw` (clears `ENTITY_STORES`+`events`, `settings` modified); `verifyRestore` reads outside a tx (counts +
+`runIntegrityCheck` + `verifyAfter`); `rollbackTo` separate `write` `clear`+`bulkPut` snapshot stores incl `settings`;
+`restoreParsed` snapshot→apply→verify→rollback; no `navigator.locks`. Concurrent other-tab `rw` is serialized per
+transaction but can commit in a window → **snapshot stale; verify counts/orphans/drift tripped by foreign writes;
+rollback erases concurrently committed writes not in snapshot; rollback itself can be interleaved.** Not atomic across
+snapshot+apply+verify+rollback. Recommended mitigation (approval required, not built): cross-tab exclusive lock
+(Web Locks `navigator.locks`) around restore; `BroadcastChannel` + reject/queue concurrent writes during restore;
 re-read + re-verify or version-CAS before `rollbackTo`; don't rollback over foreign writes; surface `rollback-failed`.
 **Simulated transaction-abort tests (fake-indexeddb) ≠ real-browser tab-termination; no real-browser recovery claimed.**
+**Task-3 conclusion: YES, concurrent writes from another tab could be overwritten during restoration or rollback;
+no major locking architecture introduced; reported for approval.**
 
 **Remaining persistence data-integrity risks:** see above + `docs/09-web-architecture.md` §6.4/§6.5 + §14 + `10` Phase 2 (Phase 2 NOT
 complete); no silent recalculation; original-app known defects preserved; `CardPayment.cardTransaction` original-app

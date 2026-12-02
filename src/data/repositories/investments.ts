@@ -9,12 +9,7 @@
  * projected date is `contributedDate ?? dueDate` per the domain projector.
  */
 
-import type {
-  Draft,
-  Investment,
-  InvestmentOccurrence,
-  UUID,
-} from "@/domain/models/entities";
+import type { Draft, Investment, InvestmentOccurrence, UUID } from "@/domain/models/entities";
 import { projectInvestmentOccurrence } from "@/domain/events/projector";
 
 import type { RepoContext } from "./run";
@@ -105,17 +100,22 @@ export type InvestmentOccurrencesRepository = {
   listByParent(parentId: UUID): Promise<InvestmentOccurrence[]>;
   create(draft: Draft<InvestmentOccurrence>): Promise<InvestmentOccurrence>;
   put(entity: InvestmentOccurrence): Promise<void>;
-  update(
-    id: UUID,
-    patch: Partial<InvestmentOccurrence>,
-  ): Promise<InvestmentOccurrence | null>;
+  update(id: UUID, patch: Partial<InvestmentOccurrence>): Promise<InvestmentOccurrence | null>;
   remove(id: UUID): Promise<boolean>;
 };
 
-export function investmentOccurrencesRepository(
-  ctx: RepoContext,
-): InvestmentOccurrencesRepository {
+export function investmentOccurrencesRepository(ctx: RepoContext): InvestmentOccurrencesRepository {
   const { db } = ctx;
+
+  // reject a new write that would introduce an invalid payment relationship
+  async function assertValidPaymentRefs(row: InvestmentOccurrence): Promise<void> {
+    if (row.parentId && !(await db.investments.get(row.parentId))) {
+      throw new Error("investment occurrence references a missing parent investment");
+    }
+    if (row.linkedTransactionId && !(await db.transactions.get(row.linkedTransactionId))) {
+      throw new Error("investment occurrence references a missing linked transaction");
+    }
+  }
 
   return {
     async get(id) {
@@ -129,6 +129,7 @@ export function investmentOccurrencesRepository(
     async create(draft) {
       const occurrence = withIdentity<InvestmentOccurrence>(ctx, draft);
       await write(ctx, async () => {
+        await assertValidPaymentRefs(occurrence);
         await db.investmentOccurrences.put(occurrence);
         await syncOccurrenceEvent(ctx, occurrence);
       });
@@ -136,7 +137,7 @@ export function investmentOccurrencesRepository(
     },
 
     async put(entity) {
-      await write(ctx, () => db.investmentOccurrences.put(entity));
+      await write(ctx, () => db.investmentOccurrences.put(entity)); // restore/legacy path; not validated
     },
 
     async update(id, patch) {
@@ -144,6 +145,7 @@ export function investmentOccurrencesRepository(
         const existing = await db.investmentOccurrences.get(id);
         if (!existing) return null;
         const next = touched(ctx, { ...existing, ...patch, id });
+        await assertValidPaymentRefs(next);
         await db.investmentOccurrences.put(next);
         await syncOccurrenceEvent(ctx, next);
         return next;

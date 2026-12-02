@@ -12,12 +12,7 @@
  * application logic; this repository only persists rows and projections.
  */
 
-import type {
-  Draft,
-  RecurringOccurrence,
-  RecurringPayment,
-  UUID,
-} from "@/domain/models/entities";
+import type { Draft, RecurringOccurrence, RecurringPayment, UUID } from "@/domain/models/entities";
 import { projectRecurringOccurrence } from "@/domain/events/projector";
 
 import type { RepoContext } from "./run";
@@ -120,6 +115,16 @@ export type RecurringOccurrencesRepository = {
 export function recurringOccurrencesRepository(ctx: RepoContext): RecurringOccurrencesRepository {
   const { db } = ctx;
 
+  // reject a new write that would introduce an invalid payment relationship
+  async function assertValidPaymentRefs(row: RecurringOccurrence): Promise<void> {
+    if (row.parentId && !(await db.recurringPayments.get(row.parentId))) {
+      throw new Error("recurring occurrence references a missing parent payment");
+    }
+    if (row.linkedTransactionId && !(await db.transactions.get(row.linkedTransactionId))) {
+      throw new Error("recurring occurrence references a missing linked transaction");
+    }
+  }
+
   return {
     async get(id) {
       return (await db.recurringOccurrences.get(id)) ?? null;
@@ -132,6 +137,7 @@ export function recurringOccurrencesRepository(ctx: RepoContext): RecurringOccur
     async create(draft) {
       const occurrence = withIdentity<RecurringOccurrence>(ctx, draft);
       await write(ctx, async () => {
+        await assertValidPaymentRefs(occurrence);
         await db.recurringOccurrences.put(occurrence);
         await syncOccurrenceEvent(ctx, occurrence);
       });
@@ -139,7 +145,7 @@ export function recurringOccurrencesRepository(ctx: RepoContext): RecurringOccur
     },
 
     async put(entity) {
-      await write(ctx, () => db.recurringOccurrences.put(entity));
+      await write(ctx, () => db.recurringOccurrences.put(entity)); // restore/legacy path; not validated
     },
 
     async update(id, patch) {
@@ -147,6 +153,7 @@ export function recurringOccurrencesRepository(ctx: RepoContext): RecurringOccur
         const existing = await db.recurringOccurrences.get(id);
         if (!existing) return null;
         const next = touched(ctx, { ...existing, ...patch, id });
+        await assertValidPaymentRefs(next);
         await db.recurringOccurrences.put(next);
         await syncOccurrenceEvent(ctx, next);
         return next;
