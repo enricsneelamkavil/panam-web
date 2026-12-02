@@ -30,3 +30,19 @@ test("placeholder route is directly addressable", async ({ page }) => {
   await page.goto("/settings/categories/");
   await expect(page.getByRole("heading", { level: 1, name: "Categories" })).toBeVisible();
 });
+
+test("static detail route handles a missing reference", async ({ page }) => {
+  await page.goto("/flow/detail/");
+  await expect(page.getByRole("heading", { level: 1, name: "Missing reference" })).toBeVisible();
+});
+
+test("static detail route handles an invalid reference", async ({ page }) => {
+  await page.goto("/flow/detail/?id=sample");
+  await expect(page.getByRole("heading", { level: 1, name: "Invalid reference" })).toBeVisible();
+});
+
+test("static detail route accepts a well-formed reference", async ({ page }) => {
+  await page.goto("/flow/detail/?id=3f2504e0-4f89-41d3-9a0c-0305e82c3301");
+  await expect(page.getByRole("heading", { level: 1, name: "Transaction detail" })).toBeVisible();
+  await expect(page.getByText(/Reference: id=3f2504e0/)).toBeVisible();
+});

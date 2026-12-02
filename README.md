@@ -101,17 +101,17 @@ Next, Dexie, Zustand, or UI code, and presentation cannot import `@/data/db/*` o
 `next.config.ts` sets `output: "export"`, `trailingSlash: true`, and unoptimized images. The build
 emits a fully static `out/`.
 
-**Known limitation (needs a decision before Phase 4):** entity detail routes use dynamic path
-segments (`/flow/[transactionId]`, `/accounts/[accountId]`, …). A static export must pre-render
-every path, but entity IDs exist only in the user's browser. The scaffolding therefore generates a
-single sentinel page per dynamic route (`/flow/sample/`). Direct visits to other IDs will 404.
-Before Phase 4 we must choose one of:
+**Entity references (D-29):** detail screens are static pages with query-parameter selectors, for
+example `/flow/detail/?id=<transactionId>` and `/lending/detail/entry/edit/?personId=<id>&entryId=<id>`.
+No route uses a dynamic path segment, so the static export never needs host rewrites or pre-rendered
+IDs. Each detail page validates the reference in the browser before any storage lookup:
 
-1. move entity selectors into query parameters (`/flow/detail?id=…`), which are static-export safe;
-2. host the export behind a static-server rewrite/SPA fallback for detail paths;
-3. reconsider the static-export requirement.
+- missing or malformed values render an in-app missing/invalid panel;
+- a well-formed but unknown ID renders the shared not-found state once a data layer supplies a
+  lookup;
+- extra query parameters are ignored and never echoed.
 
-See `../migration-docs/09-web-architecture.md` §4.1 and §18.
+See `../migration-docs/09-web-architecture.md` §4.1–§4.2.
 
 ## Browser support
 

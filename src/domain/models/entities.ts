@@ -1,0 +1,309 @@
+/**
+ * Entity types — `09` §5.1–§5.3, verified field-by-field against the Swift
+ * models in `Panam/Models/`.
+ *
+ * Money is integer paise in fields named `*Minor`. Dates carry an instant plus
+ * a `LocalDate` so period queries stay timezone-independent. Optional
+ * relationships are flat IDs resolved by repositories (Phase 2).
+ */
+
+export type UUID = string;
+export type Paise = number;
+export type Instant = number;
+export type LocalDate = string;
+
+export type AccountType = "bank" | "cash" | "wallet" | "creditCard";
+
+export type CardNetwork = "visa" | "mastercard" | "rupay" | "amex" | "diners";
+
+export type TransactionType =
+  | "income"
+  | "expense"
+  | "selfTransfer"
+  | "refund"
+  | "cashWithdrawal"
+  | "interest"
+  | "dividend"
+  | "taxAndFee"
+  | "adjustment";
+
+export type PaymentMethod = "cash" | "upi" | "card" | "netBanking" | "wallet" | "other";
+
+export type Cadence = "daily" | "monthly" | "quarterly" | "halfYearly" | "yearly";
+
+export type InstrumentType =
+  | "mutualFund"
+  | "stock"
+  | "epf"
+  | "gold"
+  | "silver"
+  | "chitFund"
+  | "recurringDeposit"
+  | "platinum"
+  | "other";
+
+export type LendingKind = "lent" | "repaymentReceived" | "borrowed" | "repaymentMade";
+
+export type CardPaymentType = "billPayment" | "cashAdvance";
+
+export type EventType =
+  | "expense"
+  | "income"
+  | "creditCardPurchase"
+  | "creditCardPayment"
+  | "emi"
+  | "subscription"
+  | "insurancePremium"
+  | "investment"
+  | "lending"
+  | "borrowing"
+  | "splitExpense"
+  | "transfer"
+  | "refund"
+  | "cashWithdrawal"
+  | "interest"
+  | "dividend"
+  | "loan"
+  | "adjustment"
+  | "taxAndFee";
+
+export interface BaseEntity {
+  /** Stable identity; equals the iOS `backupID`. */
+  id: UUID;
+  createdAt: Instant;
+  updatedAt: Instant;
+  deletedAt?: Instant;
+  deviceId: string;
+}
+
+/** An entity before the repository assigns identity/timestamps. */
+export type Draft<T extends BaseEntity> = Omit<T, keyof BaseEntity>;
+
+export interface Account extends BaseEntity {
+  name: string;
+  type: AccountType;
+  /** Cards: positive means owed. */
+  balanceMinor: Paise;
+  creditLimitMinor?: Paise;
+  statementDay?: number;
+  dueDay?: number;
+  network?: CardNetwork;
+  annualFeeMinor?: Paise;
+  feeWaiverSpendTargetMinor?: Paise;
+  feeYearStartDate?: LocalDate;
+  lastFourDigits?: string;
+  statementFetchDay?: number;
+}
+
+export interface Category extends BaseEntity {
+  name: string;
+  /** Lucide icon name. */
+  icon: string;
+  isPreset: boolean;
+  groupName?: string;
+  /** -1 until assigned. */
+  colorIndex: number;
+}
+
+export interface Transaction extends BaseEntity {
+  /** The full bill, even when split. */
+  amountMinor: Paise;
+  occurredAt: Instant;
+  localDate: LocalDate;
+  note: string;
+  type: TransactionType;
+  merchantName?: string;
+  accountId?: UUID;
+  /** Destination for transfer-like transactions. */
+  toAccountId?: UUID;
+  categoryId?: UUID;
+  paymentMethod?: PaymentMethod;
+  paymentMethodsRaw?: string;
+  additionalPaymentMethods?: AdditionalPaymentMethod[];
+  upiApp?: string;
+  /** Set when someone else paid: no account moves, but it is still your spend. */
+  paidByPersonId?: UUID;
+  isSplit: boolean;
+  myPortionMinor?: Paise;
+  isLendingRepayment: boolean;
+  isCardPaymentSettlement: boolean;
+  refundedTransactionId?: UUID;
+}
+
+export interface AdditionalPaymentMethod {
+  method: PaymentMethod;
+  detail: string;
+  amountMinor?: Paise;
+  upiApp: string;
+  accountId?: UUID;
+}
+
+export interface Person extends BaseEntity {
+  name: string;
+}
+
+export interface LendingEntry extends BaseEntity {
+  amountMinor: Paise;
+  occurredAt: Instant;
+  localDate: LocalDate;
+  note: string;
+  kind: LendingKind;
+  personId?: UUID;
+  /** The account movement created for this entry. */
+  linkedTransactionId?: UUID;
+  /** Set when auto-created from a split. */
+  sourceTransactionId?: UUID;
+}
+
+export interface SplitAllocation extends BaseEntity {
+  amountMinor: Paise;
+  personId?: UUID;
+  transactionId?: UUID;
+  lendingEntryId?: UUID;
+}
+
+export interface RecurringPayment extends BaseEntity {
+  name: string;
+  expectedAmountMinor: Paise;
+  cadence: Cadence;
+  startDate: LocalDate;
+  categoryId?: UUID;
+  accountId?: UUID;
+  isSubscription: boolean;
+  /** Only meaningful when `isSubscription`. */
+  isNecessary?: boolean;
+  isActive: boolean;
+  autopayEnabled: boolean;
+  isIncome: boolean;
+  cancelledDate?: LocalDate;
+  isPaused: boolean;
+  pausedDate?: LocalDate;
+  personId?: UUID;
+}
+
+export interface RecurringOccurrence extends BaseEntity {
+  parentId?: UUID;
+  dueDate: LocalDate;
+  expectedAmountMinor: Paise;
+  actualAmountMinor?: Paise;
+  isPaid: boolean;
+  paidDate?: LocalDate;
+  isBounced: boolean;
+  bouncedDate?: LocalDate;
+  linkedTransactionId?: UUID;
+}
+
+export interface Investment extends BaseEntity {
+  instrumentType: InstrumentType;
+  name: string;
+  amountMinor: Paise;
+  date: LocalDate;
+  note: string;
+  accountId?: UUID;
+  linkedTransactionId?: UUID;
+  isRecurring: boolean;
+  isActive: boolean;
+  isPaused: boolean;
+  pausedDate?: LocalDate;
+  cadence?: Cadence;
+  autopayEnabled: boolean;
+  /** Amount invested before tracking began (recurring only). */
+  priorAmountMinor: Paise;
+  currentValueMinor?: Paise;
+  lastValuationDate?: LocalDate;
+  upstoxHoldingName?: string;
+}
+
+export interface InvestmentOccurrence extends BaseEntity {
+  parentId?: UUID;
+  dueDate: LocalDate;
+  expectedAmountMinor: Paise;
+  actualAmountMinor?: Paise;
+  isContributed: boolean;
+  contributedDate?: LocalDate;
+  isBounced: boolean;
+  bouncedDate?: LocalDate;
+  isPaused: boolean;
+  pausedDate?: LocalDate;
+  linkedTransactionId?: UUID;
+}
+
+export interface CreditCardEMI extends BaseEntity {
+  name: string;
+  accountId?: UUID;
+  principalAmountMinor: Paise;
+  monthlyAmountMinor: Paise;
+  tenureMonths: number;
+  startDate: LocalDate;
+  isActive: boolean;
+}
+
+export interface EMIInstallment extends BaseEntity {
+  parentId?: UUID;
+  installmentNumber: number;
+  dueDate: LocalDate;
+  amountMinor: Paise;
+  isPaid: boolean;
+  paidDate?: LocalDate;
+  linkedTransactionId?: UUID;
+}
+
+export interface Loan extends BaseEntity {
+  name: string;
+  principalAmountMinor: Paise;
+  /** Informational only; the app does not amortize (`05` §9). */
+  interestRate?: number;
+  emiAmountMinor: Paise;
+  tenureMonths: number;
+  startDate: LocalDate;
+  accountId?: UUID;
+  isActive: boolean;
+}
+
+export interface LoanInstallment extends BaseEntity {
+  parentId?: UUID;
+  installmentNumber: number;
+  dueDate: LocalDate;
+  amountMinor: Paise;
+  isPaid: boolean;
+  paidDate?: LocalDate;
+  linkedTransactionId?: UUID;
+}
+
+export interface CardPayment extends BaseEntity {
+  type: CardPaymentType;
+  amountMinor: Paise;
+  feeAmountMinor?: Paise;
+  /** Bill Payment only: the part that is new cost, not debt settlement. */
+  extraUnloggedAmountMinor: Paise;
+  extraAmountCategoryId?: UUID;
+  date: LocalDate;
+  note: string;
+  cardId?: UUID;
+  sourceAccountId?: UUID;
+  cardTransactionId?: UUID;
+  sourceTransactionId?: UUID;
+  feeTransactionId?: UUID;
+}
+
+export interface MoneyEvent extends BaseEntity {
+  type: EventType;
+  amountMinor: Paise;
+  occurredAt: Instant;
+  localDate: LocalDate;
+  note: string;
+  accountId?: UUID;
+  toAccountId?: UUID;
+  categoryId?: UUID;
+  merchant?: string;
+  personId?: UUID;
+  paymentMethod?: PaymentMethod;
+  upiApp?: string;
+  isSplit: boolean;
+  myPortionMinor?: Paise;
+  sourceType:
+    "transaction" | "recurring" | "investment" | "emi" | "loan" | "cardPayment" | "lending";
+  sourceId: UUID;
+  /** Lowercase search tokens (multiEntry index). */
+  tokens: string[];
+}
