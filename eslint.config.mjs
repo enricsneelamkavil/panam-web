@@ -13,6 +13,7 @@ export default defineConfig([
     "out/**",
     "coverage/**",
     "playwright-report/**",
+    "e2e-pw/harness-dist/**",
     "test-results/**",
     "next-env.d.ts",
   ]),

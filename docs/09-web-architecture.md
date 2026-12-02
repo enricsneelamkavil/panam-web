@@ -985,17 +985,17 @@ User action
 
 ## 10. Offline-first and PWA
 
-| Concern            | Strategy                                                                                   |
-| ------------------ | ------------------------------------------------------------------------------------------ |
-| App shell          | Precache routes, JS, CSS, fonts via Serwist                                                |
-| Navigation         | Network-first for HTML with offline fallback to cached shell                               |
-| Data               | IndexedDB only; never required to render                                                   |
-| Icons/images       | Cache-first, versioned                                                                     |
-| Updates            | `skipWaiting` + toast "New version available"                                              |
-| Install            | `src/app/manifest.ts` (emitted `manifest.webmanifest`), icons 192/512/maskable, standalone |
-| Storage durability | `navigator.storage.persist()` on first data write; show quota status                       |
-| Background Sync    | Only for flushing a future outbox; never scheduling                                        |
-| Push               | Deferred (D-17)                                                                            |
+| Concern            | Strategy                                                                                                                                                                                                                                                                                                                                                         |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| App shell          | Precache routes, JS, CSS, fonts via Serwist                                                                                                                                                                                                                                                                                                                      |
+| Navigation         | Network-first for HTML with offline fallback to cached shell                                                                                                                                                                                                                                                                                                     |
+| Data               | IndexedDB only; never required to render                                                                                                                                                                                                                                                                                                                         |
+| Icons/images       | Cache-first, versioned                                                                                                                                                                                                                                                                                                                                           |
+| Updates            | `skipWaiting` + toast "New version available"                                                                                                                                                                                                                                                                                                                    |
+| Install            | `src/app/manifest.ts` (emitted `manifest.webmanifest`), icons 192/512/maskable, standalone                                                                                                                                                                                                                                                                       |
+| Storage durability | **Checkpoint 2D:** `src/data/storage.ts` minimal helper `navigator.storage.estimate()`/`persisted()`/**explicit `persist()`**; unsupported handled; **NOT auto-requested on startup/first-write**; **no claim persistent prevents all loss**; quota-error classified; **backups recommended; browser eviction; private-browsing**; `docs/07-risks-and-issues.md` |
+| Background Sync    | Only for flushing a future outbox; never scheduling                                                                                                                                                                                                                                                                                                              |
+| Push               | Deferred (D-17)                                                                                                                                                                                                                                                                                                                                                  |
 
 **Offline acceptance:** with the network disabled, the user can open the app, view all screens, add/edit/delete every entity, run reports, import a local PDF/file, and export a backup. Only Google and AI actions fail, with explicit messages.
 
@@ -1252,14 +1252,14 @@ Permissions-Policy: camera=(self), microphone=(self), geolocation=()
 - Commands return `Result<T, AppError>`; no thrown strings.
 - Every route has an `error.tsx` boundary and a `not-found.tsx`.
 - All writes are transactional; a failed multi-step write leaves no partial state.
-- Restore is all-or-nothing (snapshot + rollback).
+- Restore is all-or-nothing (**single all-store `rw` + abort; NO rollback**; Checkpoint 2B.1/2D; `snapshot + rollback` superseded).
 - Import is staged: validate everything, then commit.
 - A global `unhandledrejection` handler logs locally (no network) and shows a recovery dialog.
 
 ### 16.3 Recovery tools (`/health`)
 
 - Rebuild events.
-- Repair orphans.
+- Orphan scan (read-only report; **`repairOrphans()` NOT implemented; no automatic orphan repair**).
 - Recalculate balances from transactions (with diff preview).
 - Verify backup integrity.
 - Reset app (double confirmation, requires export).

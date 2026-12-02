@@ -8,6 +8,8 @@ next-env.d.ts
 
 # testing
 coverage/
+e2e-pw/harness-dist/
+test-results/
 playwright-report/
 test-results/
 blob-report/

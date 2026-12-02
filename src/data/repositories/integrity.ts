@@ -90,23 +90,38 @@ const EVENT_SOURCE_TABLE: Record<string, StoreName> = {
   lending: "lendingEntries",
 };
 
-async function idSet(db: PanamDatabase, table: StoreName): Promise<Set<string>> {
-  const rows = (await db.table(table).toCollection().primaryKeys()) as unknown as string[];
-  return new Set(rows);
-}
-
-/** Missing FK targets (`09` §6.5 "orphan scan"). */
+/**
+ * Missing FK targets (`09` §6.5 "orphan scan"). **Read-only; no silent repair.**
+ *
+ * Checkpoint 2D Task 1: every table is read **once** (cached); no table is
+ * re-read per foreign key. Detection is byte-for-byte identical (same FK plan,
+ * same targets, same ordering); only I/O reduced. `events` reused for its own
+ * source check. No schema change. 
+ */
 export async function scanOrphans(db: PanamDatabase): Promise<OrphanRef[]> {
+  // one read per table; reused for targets + row scan + events source check
+  const tableRows = new Map<StoreName, Array<Record<string, unknown>>>();
+  const rowsOf = async (table: StoreName): Promise<Array<Record<string, unknown>>> => {
+    const cached = tableRows.get(table);
+    if (cached) return cached;
+    const rows = (await db.table(table).toArray()) as Array<Record<string, unknown>>;
+    tableRows.set(table, rows);
+    return rows;
+  };
+
   const targets = new Map<StoreName, Set<string>>();
   for (const plan of FK_PLAN) {
-    if (!targets.has(plan.target)) targets.set(plan.target, await idSet(db, plan.target));
+    if (!targets.has(plan.target)) {
+      const rows = await rowsOf(plan.target);
+      targets.set(plan.target, new Set(rows.map((row) => String(row.id)).filter((id) => id.length > 0)));
+    }
   }
 
   const orphans: OrphanRef[] = [];
   for (const plan of FK_PLAN) {
     const targetIds = targets.get(plan.target);
     if (!targetIds) continue;
-    const rows = (await db.table(plan.table).toArray()) as Array<Record<string, unknown>>;
+    const rows = await rowsOf(plan.table); // cached; not re-read
     for (const row of rows) {
       const value = row[plan.field];
       if (typeof value !== "string" || value.length === 0) continue;
@@ -122,19 +137,22 @@ export async function scanOrphans(db: PanamDatabase): Promise<OrphanRef[]> {
     }
   }
 
-  // Events additionally reference their own source row.
-  const events = await db.events.toArray();
+  // Events additionally reference their own source row. (events table read once)
+  const events = await rowsOf("events");
   for (const event of events) {
-    const target = EVENT_SOURCE_TABLE[event.sourceType];
+    const sourceType = event["sourceType"];
+    const sourceId = event["sourceId"];
+    const target = typeof sourceType === "string" ? EVENT_SOURCE_TABLE[sourceType] : undefined;
     if (!target) continue;
-    const targetIds = targets.get(target) ?? (await idSet(db, target));
-    if (!targetIds.has(event.sourceId)) {
+    // target tables already cached where in FK_PLAN; otherwise read once
+    const targetIds = targets.get(target) ?? new Set((await rowsOf(target)).map((row) => String(row.id)));
+    if (typeof sourceId !== "string" || !targetIds.has(sourceId)) {
       orphans.push({
         table: "events",
-        rowId: event.id,
+        rowId: String(event.id),
         field: "sourceId",
         targetTable: target,
-        targetId: event.sourceId,
+        targetId: typeof sourceId === "string" ? sourceId : String(sourceId),
       });
     }
   }

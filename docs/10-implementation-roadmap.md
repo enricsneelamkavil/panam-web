@@ -220,6 +220,10 @@ results in this repository; acceptance criteria below remain authoritative for c
 
 **Goal:** a durable, versioned store that enforces relationships and can round-trip existing data.
 
+**Persistence sign-off (Checkpoint 2D, NOT Phase-2 complete):** `docs/11-web-product-acceptance-checklist.md`
+(persistence classification) + `docs/12-performance-report.md` + `docs/07-risks-and-issues.md`. **`scanOrphans`
+optimized; single-tx restore; storage-durability helper; mandatory feature gates deferred; no schema redesign.**
+
 **Depends on:** Phase 1.
 
 **Deliverables**
@@ -233,8 +237,8 @@ results in this repository; acceptance criteria below remain authoritative for c
 - **v1 backup importer** with schema validation and the documented default map.
 - **v2 exporter** and **v1-compatible exporter**.
 - Import report (counts + lossy fields).
-- Integrity checks: orphan scan, duplicate IDs, balance recalculation diff.
-- Restore with snapshot + rollback.
+- Integrity checks: orphan scan (**`scanOrphans` reads each table once; Checkpoint 2D**), duplicate IDs, balance recalculation diff. (**`repairOrphans()` documented-not-implemented; no auto repair.**)
+- Restore **single-transaction atomic + no rollback (Checkpoint 2B.1/2D); snapshot+rollback superseded**.
 - Dexie migration test harness.
 
 **Acceptance criteria**
@@ -242,7 +246,7 @@ results in this repository; acceptance criteria below remain authoritative for c
 - Import `backup-v1-full.json` → every entity count matches; every supported field matches.
 - Export v1 → re-import → structural diff empty except documented defaults, and the diff report lists them.
 - Deleting a parent cascades exactly as `03-data-models.md` §4 specifies.
-- Killing the tab mid-import leaves no partial data (transaction rollback).
+- Killing the tab mid-import leaves no partial data (transaction rollback). (Checkpoint 2D actual-browser: single `rw`; **page-termination-before-commit test INCONCLUSIVE**; no OS-crash/power-loss claim.)
 - A corrupt backup is rejected with a field-level error, without touching existing data.
 - Rebuild events is idempotent.
 - Repository tests run against `fake-indexeddb`.

@@ -235,3 +235,43 @@ production dependency; no UI; no `src/` app-code change.**
 - `package.json` scripts `bench`, `bench:browser`
 - `docs/12-performance-report.md` (this report)
 - generated `docs/_perf-node-fake-indexeddb.md`, `docs/_perf-node-fake-indexeddb.json`, `docs/_perf-browser.md`, `docs/_perf-browser.json` (raw results; reproducible)
+
+---
+
+## Checkpoint 2D — targeted `scanOrphans` optimization + sign-off
+
+**Only `scanOrphans` optimized** (no other op; no schema/design; no financial-rule change; no auto-repair; no weakened
+verification). Read-only; **equivalent findings** (regression test). **Single-transaction restoration preserved.**
+
+**Implementation.** `src/data/repositories/integrity.ts` `scanOrphans`: **each table read once** (cached `rowsOf`);
+`transactions` not re-read ~6×; `events` reused; `idSet` removed; same FK plan/targets/order; no silent repair. Restore
+uses `scanOrphans` in `verifyRestore`.
+
+**Before → after (Node v24.15.0 + fake-indexeddb SIMULATED; same env/methodology; warmup=1/reps=1; median=ms; NOT
+actual-browser; NOT re-running full suite for 1k):**
+
+| op                  | size    | before     | after         |
+| ------------------- | ------- | ---------- | ------------- |
+| `scanOrphans`       | 10,000  | 852.57     | **91.99**     |
+| `scanOrphans`       | 50,000  | 18,930.34  | **1,190.63**  |
+| `scanOrphans`       | 100,000 | 82,044.92  | **4,370.13**  |
+| `runIntegrityCheck` | 10,000  | 1,088.14   | **309.92**    |
+| `runIntegrityCheck` | 50,000  | 20,425.86  | **2,412.10**  |
+| `runIntegrityCheck` | 100,000 | 87,317.35  | **6,808.87**  |
+| `v2-atomic-restore` | 10,000  | 2,069.24   | **1,296.28**  |
+| `v2-atomic-restore` | 50,000  | 26,220.83  | **8,996.68**  |
+| `v2-atomic-restore` | 100,000 | 105,294.08 | **23,523.10** |
+
+`scanAmounts`, `scanEventsDrift`, `recalculateBalances`, `rebuildEvents`, `applyParsedBackup`, `v2-export`,
+`v2-parse`, paginated/date/account/category **unchanged**. Restore improvement secondary (uses `scanOrphans`).
+
+**Actual-browser production persistence (2D Task 2).** Playwright Chromium 159 + WebKit 27.2; isolated test-only
+harness `e2e-pw/`; real `restoreBackup`/`applyParsedBackup`/`openDatabase`/`transactionsRepository`/`exportV2Backup`/
+`parseV2Backup`/integrity; native IDB; `e2e/persistence.spec.ts`; not production bundle; **not `npm run verify`.**
+Atomic restore + reopen; corrupt reject; failed restore intact; concurrent second-page; concurrent-during-failed;
+**page-termination INCONCLUSIVE.**
+
+**Storage durability (2D Task 3).** `src/data/storage.ts`.
+
+**Verification.** `npm run verify` 333 + `npm run test:e2e` 22 + `check-docs-references`. **`scanOrphans` not re-benched
+in `npm run verify`.**

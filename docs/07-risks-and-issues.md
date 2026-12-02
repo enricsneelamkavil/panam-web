@@ -510,17 +510,17 @@ Not blocking scaffolding; required to call areas complete. Sign-off sheet: `11-w
 
 ## 12. Explicit unknowns (outstanding)
 
-| Unknown                                            | Why it matters                                                     |
-| -------------------------------------------------- | ------------------------------------------------------------------ |
-| Google Cloud project ownership and quota           | Required for OAuth/Drive/Gmail (D-11/Q-2)                          |
-| Gmail restricted-scope verification status         | May block production import (D-11)                                 |
-| Drive `appDataFolder` cross-client access          | Q-2 spike gates Drive restore of legacy backups                    |
-| Original-app runtime accuracy on real inputs       | Only relevant to legacy backup data quality; no runtime dependency |
-| Settle-up overpayment policy                       | Not defined; no invented cap (`05-business-logic.md` §21)          |
-| `MoneyEvent` vs source-entity analytics edge cases | G-10 drift; events rebuildable; keep tests                         |
-| Real-world data volume and performance             | Affects indexing; target ~50k transactions (Q-6)                   |
-| Legal/regulatory requirements for financial data   | Affects storage, audit, retention (Q-7)                            |
-| Browser eviction / persistence granted             | IndexedDB `persist()`, backup nudges (L-13)                        |
+| Unknown                                            | Why it matters                                                                                                                                                                                                                                                                                                                     |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Google Cloud project ownership and quota           | Required for OAuth/Drive/Gmail (D-11/Q-2)                                                                                                                                                                                                                                                                                          |
+| Gmail restricted-scope verification status         | May block production import (D-11)                                                                                                                                                                                                                                                                                                 |
+| Drive `appDataFolder` cross-client access          | Q-2 spike gates Drive restore of legacy backups                                                                                                                                                                                                                                                                                    |
+| Original-app runtime accuracy on real inputs       | Only relevant to legacy backup data quality; no runtime dependency                                                                                                                                                                                                                                                                 |
+| Settle-up overpayment policy                       | Not defined; no invented cap (`05-business-logic.md` §21)                                                                                                                                                                                                                                                                          |
+| `MoneyEvent` vs source-entity analytics edge cases | G-10 drift; events rebuildable; keep tests                                                                                                                                                                                                                                                                                         |
+| Real-world data volume and performance             | Affects indexing; target ~50k transactions (Q-6)                                                                                                                                                                                                                                                                                   |
+| Legal/regulatory requirements for financial data   | Affects storage, audit, retention (Q-7)                                                                                                                                                                                                                                                                                            |
+| Browser eviction / persistence granted             | IndexedDB `persist()`, backup nudges (L-13); **Checkpoint 2D `src/data/storage.ts` `navigator.storage.estimate/persisted/explicit persist`; no auto-request; no guarantee**; backups recommended; **private-browsing eviction**; **`navigator.storage.persisted=false`**; quota not reserved; **no OS-crash/power-loss guarantee** |
 
 ---
 
@@ -703,3 +703,39 @@ corrected; **no automatic orphan repair**; `scanOrphans` read-only; `rebuildEven
 
 **Verified + not claimed:** no product-rule change; no schema/migration; no restore-acceptance weakening; no
 silent recalc/repair; no Phase 2 completion; no Checkpoint 2C; no real-browser concurrency proof.
+
+---
+
+## 16. Checkpoint 2D — persistence hardening + sign-off
+
+**Task 1.** `scanOrphans` reads each table once (no repeated `transactions` ~6×); equivalent findings; read-only; no
+auto-repair; **before/after in `docs/12-performance-report.md`**; re-ran 10k/50k/100k same env/methodology; **no
+unrelated optimization.** Single-tx restore preserved.
+
+**Task 2.** Actual-browser Playwright + native IndexedDB; **isolated test-only harness `e2e-pw/`** importing real
+`restoreBackup`,`applyParsedBackup`,`openDatabase`,`transactionsRepository`,`exportV2Backup`,`parseV2Backup`,
+integrity,`rebuildEvents`; **not production route/bundle; no duplicated logic; no new dep; not `npm run verify`.**
+Chromium + WebKit. Verified atomic restore + reopen consistency; corrupt rejection; failed restore intact; concurrent
+write second page; concurrent-during-failed-restore no rollback-clobber. **Page-termination-during-active-restore:
+INCONCLUSIVE** (cannot prove termination occurred before commit; reopening + integrity checked; **no OS-crash/power-
+loss safety claimed; no real tab-kill guarantee beyond IndexedDB `rw` atomicity).** No testing APIs in prod.
+
+**Task 3.** `src/data/storage.ts`. `navigator.storage.estimate/persisted`; **explicit `persist()` only; never on
+startup; no auto-request; unsupported→`supported=false`; `persisted:null`; no throw; quota classification
+(`QuotaExceededError`,`code===22`,`QUOTA_EXCEEDED_ERR`,`/quota/i`).** No claim persistent prevents all loss; **backups
+recommended; browser eviction; private-browsing** eviction/no-persist; `persisted=false`; quota; no server; no
+backend; no claim power-loss/OS-crash safety. No UI.
+
+**Backup recommendations:** keep **V2 backups** (strict, complete; `exportV2Backup`); restore is all-or-nothing
+single `rw`; verify `runIntegrityCheck`; export periodically + before reset/destructive; **don't rely solely on
+IndexedDB**; **`navigator.storage.persisted` + request `persist()` explicitly**; offline local; no server recovery.
+**Browser eviction risks:** IndexedDB can be evicted under storage pressure / eviction policies; `persisted=false`;
+quota `QuotaExceededError`; `estimate` quota not guaranteed; no backend copy. **Private-browsing limitations:**
+IndexedDB may be **disabled/emptied on close**, `persist()` ineffective, `estimate`/`persisted` unsupported; restore
+from backup; no durability guarantee. (No real power-loss/OS-crash test.)
+
+**Task 4.** Mandatory feature-level acceptance gates recorded (`docs/11-web-product-acceptance-checklist.md`): payment-state atomic; no ordinary bypass;
+linked-edit preserve; delete-not-invalidate-unrelated; no-transaction vs unresolved-legacy before payment UI; raw
+restore/migration controlled. **Deferred; NOT completed; no new payment-link schema.**
+
+**Task 5.** `docs/11-web-product-acceptance-checklist.md` + `docs/10-implementation-roadmap.md` + `docs/12-performance-report.md` + this doc updated; classification. **Phase 2 NOT complete.**

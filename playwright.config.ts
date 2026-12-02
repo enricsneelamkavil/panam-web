@@ -5,6 +5,7 @@ import { defineConfig, devices } from "@playwright/test";
  * exercise the real deployment artifact (`out/`).
  */
 export default defineConfig({
+  globalSetup: "./e2e-pw/global-setup.ts",
   testDir: "./e2e",
   fullyParallel: true,
   forbidOnly: !!process.env.CI,

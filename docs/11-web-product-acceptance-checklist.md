@@ -71,7 +71,7 @@ A feature is not acceptable until all are true (see `10-implementation-roadmap.m
 | W-21 | Net worth                         | Canonical labelled D-08; known original variants not reintroduced                                                                                                                                  |        |
 | W-22 | Monthly replay                    | Month selector; sections; insights; approximate savings labelled                                                                                                                                   |        |
 | W-23 | Search                            | `events` token search + source filters; `events` derived not authoritative (D-01)                                                                                                                  |        |
-| W-24 | Backup/restore                    | See §3; restore all-or-nothing; snapshot+rollback; no partial                                                                                                                                      |        |
+| W-24 | Backup/restore                    | See §3; restore all-or-nothing; **single `rw` snapshot+replace+verify+abort; NO rollback**; no partial; single-tx restore                                                                          |        |
 | W-25 | Settings                          | One `settings` row; not `localStorage`; exported in v2; legacy v1 lists on import (D-22)                                                                                                           |        |
 | W-26 | Secrets                           | `secrets` table AES-GCM non-extractable key; not `localStorage`; no logging (D-05/D-23)                                                                                                            |        |
 | W-27 | Data integrity / health           | Orphan scan; duplicate id; invalid money; `events` drift; `rebuildEvents`; recalc diff (`/health`); **`repairOrphans` NOT implemented** (orphans reported read-only, no auto repair; known defect) |        |
@@ -80,6 +80,59 @@ A feature is not acceptable until all are true (see `10-implementation-roadmap.m
 | W-30 | PWA / offline                     | Manifest; icons; installable; service worker (Phase 3, D-34); offline CRUD + reports + backup; no background promise (D-18)                                                                        |        |
 | W-31 | Security                          | Strict CSP; no third-party scripts; sanitized; Zod on untrusted input; tokens memory-only; secrets encrypted; no telemetry (D-23)                                                                  |        |
 | W-32 | Sync readiness                    | `id`/`createdAt`/`updatedAt`/`deviceId`/`deletedAt`; `syncLog`; `UnitOfWork`; sync NOT implemented in v1 (D-24)                                                                                    |        |
+
+---
+
+## Persistence sign-off (Checkpoint 2D) — classification
+
+Each persistence acceptance criterion classified **Verified** / **Verified with limitations** / **Deferred to a named
+feature checkpoint** / **Unresolved blocker**. Full detail `docs/12-performance-report.md`. **Not marking Phase 2 complete.**
+
+**Classification matrix:**
+
+| Criterion                                                                                                                                                | Class                                                                                                                        |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Dexie schema + `ALL_STORES`/`ENTITY_STORES` + ordered `.upgrade()` + `meta.schemaVersion` (W-28)                                                         | Verified                                                                                                                     |
+| Transactional `UnitOfWork` + nested `write(rw ALL_STORES)` + atomic abort (all-or-nothing)                                                               | Verified                                                                                                                     |
+| Balance integrity (integer paise; `balanceDelta`; card inverted; apply→reverse no-op; transfer atomic; adjustment signed; `applyTransfer` self-net-zero) | Verified                                                                                                                     |
+| `events` derived + `rebuildEvents` + `scanEventsDrift`; no silent recalc (D-01)                                                                          | Verified                                                                                                                     |
+| Orphan scan + duplicate id + invalid money; read-only; `scanOrphans` reads tables once (2D)                                                              | Verified                                                                                                                     |
+| `scanAmounts` legitimate signed adjustment + overdraft/overpaid + signed net-lending vs invalid money                                                    | Verified                                                                                                                     |
+| `balanceDiffs` / `recalculateBalances` informational; not auto-repaired                                                                                  | Verified with limitations                                                                                                    |
+| V2 strict monetary + structural + atomic restore; V1 permissive + report; no silent repair                                                               | Verified                                                                                                                     |
+| Single-transaction atomic restore; no rollback; structural-inside verify; `verifyAfter` inside (`rw`, IDB-only/sync)                                     | Verified with limitations                                                                                                    |
+| Cross-tab concurrency (single `rw` + IndexedDB serialization; no silent erasure of concurrent-during; no rollback-clobber)                               | Verified with limitations                                                                                                    |
+| **Restore replaces DB; concurrent-before-lock replaced; external-async `verifyAfter` not abortable**                                                     | Verified with limitations                                                                                                    |
+| **Page-termination-during-active-restore**                                                                                                               | **Inconclusive / Verified-with-limitations** (not proven pre-commit; no OS-crash/power-loss claim; reopen+integrity checked) |
+| Storage durability `navigator.storage.estimate/persisted/explicit persist`; unsupported; quota classify                                                  | Verified with limitations                                                                                                    |
+| **Persistent storage prevents all loss / eviction / private-browsing safe / OS-crash / power-loss safe**                                                 | **Not claimed; backups required**                                                                                            |
+| **`repairOrphans()`**                                                                                                                                    | **Not implemented (documented-not-implemented; no auto repair); known defect W-27**                                          |
+| Performance budgets (ms targets for persistence ops; `scanOrphans` optimized; restore)                                                                   | Verified-with-limitations / **missing targets** (not blocker)                                                                |
+| Payment relationship guarantees (2B/2B.1; linkedTransactionId; no shared; atomic)                                                                        | Verified                                                                                                                     |
+| Restore actual-browser production harness (Playwright Chromium+WebKit; isolated test-only)                                                               | Verified with limitations                                                                                                    |
+| **`transactionsRepository.update` on linked payment; raw `put`/`bulkPut`; `transactions.remove` shared/`cardPayments`; payment-state ordinary write**    | **Deferred to feature checkpoint (mandatory gates below)**                                                                   |
+| **No-transaction vs unresolved legacy persisted distinction**                                                                                            | **Deferred; no schema; proposed migration needs approval**                                                                   |
+| **`repairOrphans` / `navigator.locks` / version-CAS / `BroadcastChannel` / streaming backup / payment-link schema**                                      | **Deferred / approval**                                                                                                      |
+
+**No unresolved core persistence blocker remains for product/UI development readiness** (deferred feature-level gates
+below are not core persistence blockers); **Phase 2 not marked complete; no Phase 3.**
+
+**Mandatory feature-level acceptance gates (Checkpoint 2D Task 4; NOT completed; no new payment-link schema):**
+
+- **Payment-state changes must use validated atomic APIs.** (`record*`/`reverse*`, `transactions.create/remove`, one
+  `rw`.) **Deferred to feature checkpoint; currently NOT enforced for `transactionsRepository.update`.**
+- **Ordinary application writes must not bypass payment relationship guarantees.** **Deferred; raw `put`/`bulkPut` +
+  `transactionsRepository.update` + `transactions.remove` + occurrence `create/update` not fully fenced.**
+- **Linked transaction edits must preserve related financial records.** **Deferred; `transactionsRepository.update` on
+  a linked payment can desync `actualAmountMinor`; `transactions.remove` un-pays + unlinks.**
+- **Transaction deletion must not silently invalidate unrelated payments.** **Deferred; `transactions.remove` clears
+  all matching occurrences + nullifies `cardPayments` + shared; shared rejected only on `reverse*`.**
+- **Intentional no-transaction payments must be distinguishable from unresolved legacy relationships before
+  payment-management UI is released.** **Deferred; operational `no-transaction` + `unresolvedLegacyLinks`, NOT
+  persisted; proposed `paymentLinkStatus` schema + migration requires approval.**
+- **Raw restore and migration writes must remain controlled internal operations.** **Deferred; `transactionsRepository
+.put` + `applyParsedBackup`/`applyParsedBackupCore` + `db.table` raw `put`/`bulkPut` not fully restricted from app
+  callers; `put` restore not validated; migration `db.transaction`.** (restore uses controlled `applyParsedBackupCore`.)
 
 ---
 
