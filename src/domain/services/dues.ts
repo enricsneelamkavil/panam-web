@@ -5,7 +5,7 @@
  *
  * D-09 (G-14) correction: unpaid loan installments are included in upcoming
  * dues, month-end commitments and the outlook. EMIs remain in commitments but
- * not the outlook, matching the verified iOS scope; this is recorded in `11`.
+ * not the outlook (original-app scope, not a parity requirement); recorded in `docs/11-web-product-acceptance-checklist.md`.
  */
 
 import { addDays, addMonths, addYears, startOfMonth, type LocalDate } from "../dates";

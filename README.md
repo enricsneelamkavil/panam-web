@@ -1,136 +1,197 @@
-# Panam — web application
+# Panam Web
 
-Local-first personal finance tracker, rebuilt from the SwiftUI iOS app at
-`/Users/286013/Downloads/Panam`.
+**Standalone, local-first personal finance tracker for the web.** React 19 + Next.js 16 (App Router,
+static export), TypeScript strict, Dexie/IndexedDB persistence, no backend in v1. Panam Web is an
+independent product: it does not require, read, or modify any original iOS application or any migration
+workspace, and it has no Git remote. Existing **legacy backup compatibility is retained as a JSON format
+contract** (see [Backup](#backup)); no new iOS dependency is introduced.
 
-> **Status: Phase 0/1 scaffolding only.** Routes and the responsive shell exist; there is no
-> financial logic, persistence, authentication, or Google/AI integration yet. The iOS source is
-> read-only and is never imported or modified by this project.
+This repository is the complete web app plus its product documentation. Active docs are web-first and
+self-contained in `docs/`; historical migration/audit material is preserved untouched in `docs/archive/`.
+
+## Current status
+
+- **Phase 0 — scaffolding:** done. Strict TS, lint, tests, static build, responsive shell, theme, PWA
+  manifest, boundary lint, `.env.example`, `AGENTS.md`.
+- **Phase 1 — domain core:** done. Pure, tested `src/domain/` (entities/enums, integer-paise money,
+  `Asia/Kolkata` dates/periods, balance, aggregation, split, lending, recurring, autopay, EMI/loan,
+  investment, card, dues, replay, refund matcher, statement reconciler, event projector) with the D-09
+  corrections applied (see `docs/08-decisions.md`).
+- **Phase 2 — persistence, migrations, backup codecs:** **recovery checkpoint, not complete.** A committed
+  checkpoint exists (`wip(data): Phase 2 persistence, migrations and backup codecs (recovery checkpoint)`)
+  providing Dexie schema v1, ordered migrations, transactional repositories with cascades, `UnitOfWork`,
+  derived `events` projection + `rebuildEvents`, integrity scans, encrypted `secrets`, and legacy **v1** +
+  native **v2** backup codecs. **No Phase 2 implementation is part of the repository-restructuring task.**
+- **Screens:** route shell with 57 static routes; many screens are intentional placeholders pending later
+  phases. **No new features are added by this task.**
+
+Authoritative status and acceptance: `docs/10-implementation-roadmap.md` (web product roadmap) and
+`docs/11-web-product-acceptance-checklist.md`. Known defects + outstanding data-integrity risks:
+`docs/07-risks-and-issues.md`. **Verification (current tree, pinned Node 24.15.0, `npm ci` from lockfile):** `npm run verify`
+**typecheck ✓ / lint ✓ / 281 tests passing (35 files, coverage ✓) / production build ✓ (62 static outputs)**;
+`npm run test:e2e` **12/12 (Chromium + mobile Safari)**; `node scripts/check-docs-references.mjs` **all active-doc
+references resolve**. Re-run locally to reproduce.
 
 ## Stack
 
-| Concern             | Choice                                                                             |
-| ------------------- | ---------------------------------------------------------------------------------- |
-| Framework           | Next.js 16 (App Router, static export)                                             |
-| UI                  | React 19, Tailwind CSS 4, shadcn/ui primitives, Lucide icons                       |
-| Language            | TypeScript 5.9, strict + `noUncheckedIndexedAccess` + `exactOptionalPropertyTypes` |
-| State (later)       | Zustand for UI/session only                                                        |
-| Persistence (later) | Dexie / IndexedDB                                                                  |
-| Charts (later)      | Recharts                                                                           |
-| Validation          | Zod                                                                                |
-| Unit tests          | Vitest + Testing Library + jsdom                                                   |
-| E2E                 | Playwright (Chromium + mobile Safari emulation)                                    |
-
-Approved decisions live in `../migration-docs/08-migration-decisions.md`.
+| Concern          | Choice                                                                                                  |
+| ---------------- | ------------------------------------------------------------------------------------------------------- |
+| Framework        | Next.js 16 (App Router, `output: "export"`, `trailingSlash`, unoptimized images)                        |
+| UI               | React 19, Tailwind CSS 4, shadcn/ui-compatible owned primitives (Radix), Lucide icons                   |
+| Language         | TypeScript 5.9, strict + `noUncheckedIndexedAccess` + `exactOptionalPropertyTypes`                      |
+| State            | Zustand for UI/session only; DB-derived data via live queries; no entity collections in stores (D-19)   |
+| Persistence      | Dexie 4 / IndexedDB; repositories + `UnitOfWork`; ordered `.upgrade()` migrations; derived `events`     |
+| Money            | integer paise (`Paise`); `Math.round(x*100)` at import boundary; display via `Intl` INR `en-IN` (D-02)  |
+| Validation       | Zod (env, untrusted input, backup codecs)                                                               |
+| Unit/integration | Vitest + Testing Library + jsdom + fake-indexeddb + fast-check                                          |
+| E2E              | Playwright (Chromium + mobile Safari emulation) on a production static build                            |
+| Backup           | Legacy **v1** import + v1-compatible export; native **v2** strict full-fidelity (D-07)                  |
+| Security         | Encrypted `secrets` (AES-GCM, non-extractable key); strict CSP; tokens memory-only; no telemetry (D-23) |
 
 ## Requirements
 
-- Node `^22.22.2 || ^24.15.0 || >=26.0.0`. The pinned version is in `.nvmrc` (24.15.0).
-- npm 11.
-
-Vitest 5 and jsdom 31 do not support odd-numbered Node releases, so Node 25 fails. Use Node 24 LTS:
-
-```bash
-nvm use
-```
-
-## Setup
+- **Node `24.15.0`** pinned in `.nvmrc` (`nvm use`); allowed range `^22.22.2 || ^24.15.0 || >=26.0.0`
+  (**Node 25 is rejected** by Vitest 5 + jsdom 31). Use the pinned version for any verification.
+- **npm 11** (`packageManager: npm@11.18.0`; `corepack` supported).
+- Install **from the existing lockfile**: `npm ci` (never `npm install` for CI verification).
 
 ```bash
-npm install
-cp .env.example .env.local
-npm run dev
+nvm use            # Node 24.15.0
+npm ci             # install from package-lock.json
+cp .env.example .env.local   # optional; no secrets required for local-first use
+npm run dev        # http://localhost:3000 → /today/
 ```
-
-Open <http://localhost:3000>. The root redirects to `/today/`.
 
 ## Scripts
 
-| Command              | Purpose                                                       |
-| -------------------- | ------------------------------------------------------------- |
-| `npm run dev`        | Development server                                            |
-| `npm run build`      | Production build → static export in `out/`                    |
-| `npm run typecheck`  | `tsc --noEmit`                                                |
-| `npm run lint`       | ESLint (Next core-web-vitals + TypeScript + layer boundaries) |
-| `npm run format`     | Prettier write                                                |
-| `npm run test`       | Vitest unit/component tests                                   |
-| `npm run test:watch` | Vitest watch mode                                             |
-| `npm run test:e2e`   | Build the static site, then run Playwright                    |
-| `npm run verify`     | typecheck → lint → unit tests → build                         |
+| Command                                   | Purpose                                                                 |
+| ----------------------------------------- | ----------------------------------------------------------------------- |
+| `npm run dev`                             | Development server                                                      |
+| `npm run build`                           | Production build → static export in `out/`                              |
+| `npm run start`                           | Serve production build                                                  |
+| `npm run typecheck`                       | `tsc --noEmit`                                                          |
+| `npm run lint`                            | ESLint (Next core-web-vitals + TS + layer boundaries)                   |
+| `npm run format` / `npm run format:check` | Prettier                                                                |
+| `npm run test`                            | Vitest unit/component/integration                                       |
+| `npm run test:coverage`                   | Vitest + v8 coverage                                                    |
+| `npm run test:e2e`                        | Build static site, then Playwright (`npm run build && playwright test`) |
+| `npm run verify`                          | typecheck → lint → test:coverage → build                                |
 
-Playwright browsers must be installed once:
-
-```bash
-npx playwright install chromium webkit
-```
-
-The E2E suite serves `out/` with `python3 -m http.server 3100` and does not require a backend.
+**Full gate:** `npm run verify` + `npm run test:e2e` on pinned Node 24.15.0.
+Playwright browsers once: `npx playwright install chromium webkit`. E2E serves `out/` locally; no backend.
+**E2E requirement:** every new page/screen added to `src/app/` must have Playwright coverage
+(`e2e/`, `playwright.config.ts`); placeholders are covered by route-crawl E2E.
 
 ## Layout
 
 ```
 src/
-├── app/                 # routes; (app) group owns the responsive shell
-├── components/
-│   ├── layout/          # shell, navigation, theme toggle
-│   ├── ui/              # shadcn primitives (owned source)
-│   └── placeholder-page.tsx
-├── domain/              # pure financial logic (Phase 1 of the roadmap; empty)
-├── data/                # Dexie schema + repositories (Phase 2; empty)
-├── state/               # Zustand stores (Phase 3; empty)
-├── integrations/        # Google / AI / PDF / OCR adapters (Phases 8–9; empty)
-├── workers/             # PDF and OCR workers (Phase 8; empty)
-└── lib/                 # env, result, ids, logger, assert, utils
+├── app/            # routes; (app) group owns responsive shell; static query-param detail routes (D-29); login
+├── components/     # layout shell + owned shadcn UI primitives + placeholder + reference components
+├── domain/         # pure financial logic (no React/Next/Dexie/Zustand/network) — see src/domain/README.md
+│   ├── models/     # entities + enums (canonical)
+│   ├── money.ts    # integer-paise arithmetic, parsing, largest-remainder
+│   ├── dates.ts    # LocalDate + Instant, Asia/Kolkata, periods
+│   ├── services/   # balance, aggregation, split, lending, recurring, autopay, emi, loan, investment, card, dues, replay, schedule
+│   ├── import/     # refundMatcher, statementReconciler
+│   ├── events/     # event projector
+│   └── testing/    # factories + golden dataset
+├── data/           # Dexie schema + migrations + repositories + UnitOfWork + integrity + backup codecs + encrypted secrets
+│   ├── db/         # schema, migrations
+│   ├── repositories/
+│   ├── backup/     # v1 legacy + v2 codecs, restore, fixtures
+│   ├── secrets/    # AES-GCM
+│   └── testing/    # fake-indexeddb harness
+├── state/          # Zustand stores (UI/session only) — see src/state/README.md
+├── integrations/   # external adapters (empty scaffold) — see src/integrations/README.md
+├── workers/        # web workers (empty scaffold) — see src/workers/README.md
+└── lib/            # env, result, ids, logger, assert, utils
 ```
 
-Layer boundaries are enforced with ESLint `no-restricted-imports`: `domain/` cannot import React,
-Next, Dexie, Zustand, or UI code, and presentation cannot import `@/data/db/*` or Dexie.
+**Layer boundaries (ESLint `no-restricted-imports`):** `domain/` cannot import React/Next/Dexie/Zustand/UI;
+presentation cannot import `@/data/db/*` or Dexie; UI cannot write Dexie directly (repositories only);
+no cross-layer `any`. See `docs/09-web-architecture.md` §2.
 
-### Conventions in place
+### Conventions
 
-- `src/lib/result.ts` — `Result<T, AppError>`. Commands return results, they do not throw across
-  layers. `AppError.message` is display-safe by contract.
-- `src/lib/ids.ts` — UUID v4 identifiers with a non-secure-context fallback.
-- `src/lib/logger.ts` — local-only, primitives-only context, no network, silent in production
-  except errors.
-- `src/lib/assert.ts` — programmer invariants and exhaustive-switch guards.
+- `src/lib/result.ts` — `Result<T, AppError>`; commands return results, do not throw across layers;
+  `AppError.message` display-safe.
+- `src/lib/ids.ts` — UUID v4 with non-secure-context fallback.
+- `src/lib/logger.ts` — local-only, primitives-only, no network; silent in production except errors.
+- `src/lib/assert.ts` — invariants + exhaustive-switch guards.
 - `.money` utility class — tabular figures for aligned amounts.
+- **Error handling:** `ValidationError`/`DomainError`/`NotFoundError`/`StorageError`/`IntegrationError`/
+  `ImportError`; per-route `error.tsx` + `not-found`; transactional writes; all-or-nothing restore.
 
 ## Routing and static export
 
-`next.config.ts` sets `output: "export"`, `trailingSlash: true`, and unoptimized images. The build
-emits a fully static `out/`.
+`next.config.ts`: `output: "export"`, `trailingSlash: true`, unoptimized images; fully static `out/`.
+Root redirects to `/today/`.
 
-**Entity references (D-29):** detail screens are static pages with query-parameter selectors, for
-example `/flow/detail/?id=<transactionId>` and `/lending/detail/entry/edit/?personId=<id>&entryId=<id>`.
-No route uses a dynamic path segment, so the static export never needs host rewrites or pre-rendered
-IDs. Each detail page validates the reference in the browser before any storage lookup:
+**Entity references (D-29):** detail screens are static pages with query-parameter selectors, e.g.
+`/flow/detail/?id=<transactionId>`, `/lending/detail/entry/edit/?personId=<id>&entryId=<id>`. No route uses a
+dynamic path segment; IDs are validated in the browser before any storage lookup; missing/malformed → in-app
+panel; unknown/deleted → shared not-found; extra params ignored, never echoed. See
+`docs/09-web-architecture.md` §4.
 
-- missing or malformed values render an in-app missing/invalid panel;
-- a well-formed but unknown ID renders the shared not-found state once a data layer supplies a
-  lookup;
-- extra query parameters are ignored and never echoed.
+## Backup
 
-See `../migration-docs/09-web-architecture.md` §4.1–§4.2.
+Retained **legacy backup compatibility, no new iOS dependency** (D-07):
 
-## Browser support
-
-Safari ≥ 16.4, Chrome/Edge ≥ 110, Firefox ≥ 115 ESR (decision Q-5). CI covers Chromium and
-mobile-Safari emulation only. Firefox and real iOS Safari still need manual testing each phase;
-voice capture (Phase 8) has no Firefox support and must degrade to text.
+- **v1 legacy import:** `panam_backup.json` `version:1`; permissive shape, strict values; rupees→paise;
+  `backupID`→`id`; ISO→instant; `Asia/Kolkata`; FK resolve; duplicate `backupID` rejected; unknown keys
+  reported; documented defaults for lossy fields (§ `docs/09-web-architecture.md` §14.1); full report;
+  nothing silently discarded. Fixtures: `src/data/backup/fixtures/backup-v1-full.json`,
+  `backup-v1-minimal.json`.
+- **v1-compatible export (legacy):** exactly the legacy v1 mirror shape; rupees; UTC ISO; sorted keys;
+  web-only extras omitted; `events` never exported. No original-app runtime required.
+- **v2 (default):** strict `z.strictObject`, full fidelity, `schemaVersion`, deterministic; `events` rebuilt;
+  round-trip golden test. Known v1 losses (`docs/07-risks-and-issues.md` G-07) are carried in v2.
+- **Restore:** all-or-nothing; snapshot + rollback; `/health` integrity + `rebuildEvents` + `repairOrphans`.
 
 ## Environment
 
-Only `NEXT_PUBLIC_*` values reach the browser. Zod validates them at import time
-(`src/lib/env.ts`). `NEXT_PUBLIC_GOOGLE_CLIENT_ID` is intentionally empty until the Google phase.
+Only `NEXT_PUBLIC_*` reaches the browser; Zod validates at import time (`src/lib/env.ts`).
+`NEXT_PUBLIC_GOOGLE_CLIENT_ID` empty until the Google phase (D-10). Never put secrets in env committed files;
+secrets at rest use encrypted `secrets`, not `localStorage` (D-05/D-23).
 
-## Phase status
+## Browser support
 
-| Area                                            | State                                      |
-| ----------------------------------------------- | ------------------------------------------ |
-| Tooling, strict TS, lint, tests, static build   | Done                                       |
-| `lib/` primitives (result, ids, logger, assert) | Done                                       |
-| Responsive shell and route placeholders         | Done                                       |
-| Theme tokens, light/dark                        | Done                                       |
-| PWA manifest and icons                          | Foundation only; service worker in Phase 3 |
-| Domain, persistence, screens, integrations      | Not started                                |
+Safari ≥ 16.4, Chrome/Edge ≥ 110, Firefox ≥ 115 ESR (Q-5). CI covers Chromium + mobile-Safari emulation;
+Firefox + real iOS Safari need manual testing; voice degrades to text. No new iOS **product** dependency is
+introduced; "Safari" means the web browser.
+
+## Security & data integrity
+
+Local-only; IndexedDB not encrypted at rest beyond OS profile (documented, G-27); secrets AES-GCM encrypted;
+app lock is a UI gate; strict CSP; Zod on untrusted input; no analytics; no server in v1 (D-30). **Known
+defects + outstanding data-integrity risks:** `docs/07-risks-and-issues.md`. Original-app known defects
+preserved; D-09 corrections applied and tested; no `parityMode`. See
+`docs/11-web-product-acceptance-checklist.md`.
+
+## Documentation
+
+Active (this repo, web-first, references resolve in-repo):
+
+- `docs/03-data-models.md` — data model, signs, cascades, backup, known gaps
+- `docs/05-business-logic.md` — financial rules, known defects + corrections (D-09)
+- `docs/07-risks-and-issues.md` — known defects, outstanding data-integrity risks, open questions
+- `docs/08-decisions.md` — architecture + product decisions D-01…D-35
+- `docs/09-web-architecture.md` — web architecture, routing, persistence, backup, security, testing, deployment
+- `docs/10-implementation-roadmap.md` — **web product roadmap**, phases, gates, milestones, current status
+- `docs/11-web-product-acceptance-checklist.md` — **web product acceptance checklist** (replaces active parity checklist)
+
+Historical (retained, not required, not active requirements): `docs/archive/` — original migration audit set
+`01-feature-inventory`, `02-screen-navigation`, `03-data-models`, `04-local-storage-audit`, `05-business-logic`,
+`06-native-dependencies`, `07-migration-gaps`, `08-migration-decisions`, `09-web-architecture`,
+`10-implementation-roadmap`, `11-feature-parity-checklist`, `migration-project-agents`.
+Active docs reference historical files under `docs/archive/…` where relevant. No active document requires any
+path outside this repository.
+
+**Instruction file:** `AGENTS.md` (project rules for coding agents; Next.js-version block maintained by `next dev`).
+
+## Non-goals for this task
+
+No remote repository (none configured; nothing pushed). No modification of any original iOS repository or
+migration workspace. No application-logic rewrite. **No Phase 2 resumption.** No new features. No restoration
+of mandatory iOS parity. No deletion of historical documentation.

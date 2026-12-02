@@ -1,0 +1,516 @@
+# 07 — Migration Gaps & Risks
+
+**Audit target:** `/Users/286013/Downloads/Panam` (read-only)
+**Purpose:** consolidate everything that will not transfer cleanly to a web application, distinguish verified gaps from assumptions, and identify decisions the product owner must make before implementation.
+
+> This document does **not** propose application code. It records gaps, risks, and open questions.
+
+---
+
+## 1. Executive summary
+
+The app is a **single-user, local-first iOS finance tracker** built on SwiftUI + SwiftData, with four unusually expensive dependencies for a web migration:
+
+1. **Apple FoundationModels** powers email, statement, demat, receipt, voice, and chat parsing. There is no server fallback.
+2. **Gmail read-only + Google Drive app-private storage** form the import and backup backbone, tied to one hardcoded OAuth client.
+3. **Device-native capabilities** (Face ID, camera, speech, Keychain, BG tasks, Siri) have no exact browser equivalents.
+4. **The data layer is a SwiftData object graph** with delete rules, orphan cleanups, and a derived `MoneyEvent` mirror; it is not a clean relational schema.
+
+The business logic is rich and mostly well-commented, but several rules live only in view code. A migration that copies screens without extracting those rules will produce different numbers.
+
+**Additional finding from the audit:** the Dashboard’s 7-day balance change and the Analyze net-worth trend both reconstruct history with rules that likely invert expense signs (`05-business-logic.md` §10.5, §15.3). This means a “faithful” port could reproduce a display bug. Confirm intended behavior before implementing any balance-history chart.
+
+**Top five migration blockers**
+
+| Rank | Blocker                             | Why                                                                       |
+| ---- | ----------------------------------- | ------------------------------------------------------------------------- |
+| 1    | FoundationModels parsing            | No web equivalent; must be replaced with a server model or dropped        |
+| 2    | Gmail/Drive OAuth                   | New client, new consent, restricted-scope review, different storage model |
+| 3    | Data model and derived `MoneyEvent` | Dual aggregation paths and lossy backup                                   |
+| 4    | Background scheduling               | Autopay/auto-fetch/auto-backup require a server scheduler                 |
+| 5    | Local-only identity and secrets     | Keychain, Face ID, and device-bound state do not migrate                  |
+
+---
+
+## 2. Capability gaps (verified)
+
+### G-01 — On-device AI has no web equivalent
+
+**Verified:** `FoundationModels` is imported in 8 files and used for:
+
+- email transaction parsing (`EmailTransactionParser`)
+- statement line extraction (`StatementReconciler`)
+- demat holding extraction (`DematHoldingExtractor`)
+- receipt parsing (`ReceiptTransactionParser`)
+- voice parsing (`VoiceTransactionParser`)
+- finance chat and tool calling (`FinanceChatSession`, `FinanceTools`)
+
+**Gap:** every parser checks `SystemLanguageModel.default.availability` and throws a user-facing error when unavailable. There is no server LLM fallback. (`EmailTransactionParser.swift:51-61`, and equivalents in the other parsers)
+
+**Impact:** a web port must either:
+
+- run a server-side model with equivalent structured output,
+- run a client-side WASM/WebGPU model,
+- replace parsing with deterministic parsers, or
+- drop the feature.
+
+**Assumption:** deterministic parsing alone will not match the current extraction quality for free-form statements and demat holdings. This is a product judgement, not a source-verified fact.
+
+### G-02 — Gmail and Drive are tied to one OAuth client
+
+**Verified:**
+
+- `GmailAuthManager.clientID` is hardcoded (`GmailAuthManager.swift:15`).
+- The matching reversed client ID is the only URL scheme in `Info.plist`.
+- Scopes are `gmail.readonly` and `drive.appdata`.
+- Gmail and Drive calls use `URLSession` directly against Google REST APIs.
+
+**Gaps:**
+
+- A web app needs its own OAuth client, redirect URIs, consent screen, and scope justification.
+- `gmail.readonly` is a restricted scope; production use typically requires Google verification and possibly a security assessment. **Status unknown.**
+- `drive.appdata` is private to the OAuth client. A new client cannot read the old app’s backup folder without sharing the same Google Cloud project.
+- There is no server-side token storage or refresh architecture.
+
+### G-03 — Background work is OS-scheduled
+
+**Verified:**
+
+- `BGTaskScheduler` registers `enric.Plush.autoBackup` and `enric.Plush.autoEmailFetch`.
+- Autopay and auto-backup also run on foreground activation as a backstop.
+- All “once per day” claims are check-then-set in UserDefaults, not locks.
+
+**Gap:** browsers cannot run reliable daily jobs. Parity requires a server scheduler/queue, plus a decision about what happens when the user is offline.
+
+**Verified inconsistency:** bundle ID is `enric.Panam`, but BG task IDs and the background URLSession ID use `enric.Plush`.
+
+### G-04 — Device-bound security and identity
+
+**Verified:**
+
+- Auth mode is stored in Keychain (`authMode`).
+- Face ID/passcode lock uses `LAContext.deviceOwnerAuthentication`.
+- Statement and demat PDF passwords are stored in Keychain.
+- There is no server account, no password, and no multi-device sync.
+
+**Gap:** a web app needs a real identity model (email/password, OAuth, or passkeys), server-side session management, and a replacement for Keychain. Face ID becomes WebAuthn or is dropped.
+
+### G-05 — Native media and document pipelines
+
+**Verified dependencies:**
+
+| Feature             | Native stack                                                                      | Web gap                                  |
+| ------------------- | --------------------------------------------------------------------------------- | ---------------------------------------- |
+| Receipt scan        | `UIImagePickerController`, `PHPickerViewController`, Vision OCR, FoundationModels | Camera/file upload + OCR service/model   |
+| Voice entry         | `AVAudioEngine`, `SFSpeechRecognizer`, FoundationModels                           | Web Speech API or server STT             |
+| Statement import    | Gmail attachment download, PDFKit, FoundationModels                               | Gmail API + PDF.js/server parser + model |
+| Demat import        | Same PDF pipeline                                                                 | Same                                     |
+| Local notifications | `UNUserNotificationCenter`                                                        | Web Push or email                        |
+| Siri                | `AppIntents`                                                                      | No equivalent                            |
+
+### G-06 — No tests, no CI, no formal spec
+
+**Verified:** no test target, no test files, no CI configuration, and no schema/versioning documents were found in the repository.
+
+**Gap:** there is no executable specification of the business rules. The rules must be extracted from view code and validated with the product owner before a rewrite.
+
+---
+
+## 3. Data and storage gaps
+
+### G-07 — Backup is lossy
+
+**Verified omissions from `DriveBackupManager` mirrors:**
+
+| Field                                                    | Model                 | Impact of loss                                         |
+| -------------------------------------------------------- | --------------------- | ------------------------------------------------------ |
+| `colorIndex`                                             | `Category`            | Category colors reset/reassign                         |
+| `statementFetchDay`                                      | `Account`             | Automatic statement checks stop                        |
+| `isPaused`, `pausedDate`                                 | `RecurringPayment`    | Paused subscriptions may resume behavior after restore |
+| `currentValue`, `lastValuationDate`, `upstoxHoldingName` | `Investment`          | Investment valuations and demat auto-matching lost     |
+| `paymentMethodsRaw`, `additionalPaymentMethodDetailsRaw` | `Transaction`         | Multi-method detail lost                               |
+| `isBounced`, `bouncedDate`                               | `RecurringOccurrence` | Bounced history lost                                   |
+| `MoneyEvent`                                             | derived               | Rebuilt intentionally                                  |
+
+**Impact:** the Drive JSON is **not** a complete export format. A migration must read the SwiftData store directly or accept data loss.
+
+### G-08 — Most settings are not backed up
+
+Only four UserDefaults lists are in `SettingsBackup`:
+
+- Gmail sender terms
+- Statement sender terms
+- Demat sender terms
+- Known UPI apps
+
+**Verified not backed up:** salary day/mode, lock and auto-lock, autopay hour, auto email fetch toggle, daily reminder, dashboard order/visibility, privacy mode, palette order, imported-email IDs, auto-fetch notices, and all migration flags.
+
+### G-09 — No schema versioning or migration plan
+
+**Verified:** no `VersionedSchema`, no `SchemaMigrationPlan`, no `.xcdatamodeld`, no SQL migrations.
+
+**Evidence of pain:** `BackupIDBackfill` exists because a SwiftData lightweight migration made all rows of a type share one `backupID`. The comments document on-device verification of the bug.
+
+**Impact:** the current schema evolved by lightweight migration and one-off repairs. A web schema should start with explicit versions and a migration plan.
+
+### G-10 — Dual aggregation paths
+
+**Verified:** some screens query `Transaction` directly (`DashboardView`, `DetailedDashboardView`, `FinanceTools`), while others query `MoneyEvent` (`MonthlyReplayView`, search, parts of `TransactionsView`).
+
+**Impact:**
+
+- The same period can be computed differently depending on the screen.
+- `MoneyEvent` is derived and can drift if sync is missed.
+- A web port must choose one source of truth or explicitly document both.
+
+### G-11 — In-memory import candidates
+
+**Verified:** email, statement, and demat candidates live in memory on `EmailFetchCoordinator` / sheet state. Killing the app loses them; progress and results do not survive termination. (`BackgroundDownloadManager.swift:28-38` for the download case; sheet state for review candidates)
+
+### G-12 — Unbounded UserDefaults cache
+
+**Verified:** `gmailImportedMessageIDs` is a plain `[String]` in UserDefaults with no pruning. It grows with every imported email.
+
+---
+
+## 4. Business-logic parity risks
+
+These are rules that a screen-by-screen port can easily miss.
+
+| Risk                                 | Verified behavior                                       | Consequence if missed       |
+| ------------------------------------ | ------------------------------------------------------- | --------------------------- |
+| Card balance sign                    | Positive card balance = debt                            | Net worth inverted          |
+| Split effective amount               | Account moves full amount; spend uses `myPortionAmount` | Spend overstated            |
+| Transfers                            | Excluded from flow                                      | Income/expense inflated     |
+| Lending repayments                   | Excluded from flow                                      | Income/expense inflated     |
+| Card payment settlements             | Excluded from flow                                      | Double-counted spend        |
+| Refund netting                       | Refunds reduce expense and category totals; not income  | Income/expense wrong        |
+| Salary cycle                         | Start may move to previous month                        | Period totals wrong         |
+| Autopay eligibility                  | Active, unpaused, autopay-enabled, non-bounced          | Wrong payments              |
+| Occurrence generation                | 12 months ahead; skips paused/cancelled                 | Missing/extra dues          |
+| EMI/loan generation                  | All installments upfront                                | Missing schedules           |
+| Investment valuation                 | `currentValue` only from confirmed demat match          | Fake returns                |
+| Demat invested amount                | Never read from statement                               | Inconsistent invested value |
+| Loan installments excluded from dues | Not in dashboard/outlook                                | Missed loan payments        |
+| Seven-day change                     | Only `.income` treated as positive                      | Inconsistent percentage     |
+
+### G-13 — Historical balance reconstruction uses inverted sign rules
+
+**Verified:** two charts reconstruct history with simplified rules that do not inverse `Account.balanceDelta`.
+
+`DashboardView.totalBalance7DaysAgo` (used by the pinned “% past 7 days” label):
+
+```swift
+value -= transaction.type == .income ? transaction.amount : -transaction.amount
+```
+
+Walking the arithmetic for a bank account: each recent income _adds_ its amount to the reconstructed past balance, and each recent expense _adds_ too (because subtracting a negative). To get the past balance, this should be `value -= balanceDelta` (i.e. `+= amount` for expenses). As written, the reconstructed past balance is higher than today's for any expense, so the 7-day change can point the wrong way.
+
+`DetailedDashboardView.netWorthPoints` uses:
+
+```swift
+case .bank, .cash, .wallet:
+    bankCash -= transaction.type == .income ? transaction.amount : -transaction.amount
+case .creditCard:
+    creditCard -= transaction.type == .expense ? transaction.amount : -transaction.amount
+```
+
+The non-card branch has the same inverted expense sign. The card branch also models expenses as _reducing_ debt in the trend.
+
+For contrast, `MonthlyReplayView.netWorthAtEnd` reconstructs history with a third rule that is closer to `balanceDelta`: it branches on `isIncomeLike` and applies opposite signs for card vs non-card accounts.
+
+**Impact:** the same historical balance is reconstructed three different ways across the app, and at least the Dashboard 7-day change appears to have an inverted expense sign. This must be reproduced or corrected deliberately, not ported blindly. Whether the charts are visually plausible in practice is **unknown** without running the app.
+
+### G-14 — Loan installments are not “upcoming dues”
+
+**Verified:** `FutureView` merges recurring and investment occurrences only. `DetailedDashboardView.unpaidCommitmentsThroughMonthEnd` includes recurring, SIPs, and EMIs — not loans. `Upcoming Dues` on the dashboard also excludes loans.
+
+**Impact:** a “parity” port may unintentionally keep this gap, or “fix” it and diverge from the iOS app. This is a product decision.
+
+### G-15 — `MoneyEvent` type mapping is lossy
+
+**Verified:** `MoneyEventSync` collapses several source distinctions:
+
+- `Transaction.expense` + `isSplit` → `splitExpense`
+- `RecurringOccurrence` with an “insurance” category name → `insurancePremium` (string matching, not a model)
+- `CardPayment` cash advance → `cashWithdrawal`
+- `LendingEntry` maps to `lending` or `borrowing` only, losing repayment direction
+
+**Impact:** event-type-based analytics on the web will not match transaction-type-based analytics unless the mapping is preserved exactly.
+
+### G-16 — Income-recurring templates are latent and inconsistent
+
+**Verified:** `RecurringPayment.isIncome` exists, is mirrored in the backup, and is read by `MoneyEventSync` (to emit an `.income` event) and `MonthlyReplayView` (to label “Salary: …”). However:
+
+- no UI writes `isIncome = true` (repository-wide search found no assignment in views),
+- `RecurringOccurrence.markPaid` always creates a `.expense` transaction, regardless of `isIncome`.
+
+**Impact:** if an income-recurring template is ever created (via restored data or a future UI), marking it paid would reduce the account balance and create an expense, while the derived `MoneyEvent` and Monthly Replay would treat it as income. This is a latent divergence that must be resolved before porting.
+
+### G-17 — Analyze metrics use full split amounts and exclude wallets
+
+**Verified:** in `DetailedDashboardView.computeMetrics`:
+
+- `monthlyBurn` and the trailing 3-month average reduce raw `transaction.amount` rather than `effectiveAmount`, so a split expense counts at the full bill.
+- `liquidCash` includes only `.bank` and `.cash` accounts; wallets are excluded.
+
+Meanwhile the Dashboard's pinned “total balance” includes all non-card accounts (bank + cash + wallet), and the dashboard category totals use `effectiveAmount`.
+
+**Impact:** “monthly burn”, “liquid cash”, and “total balance” can disagree across screens for the same period. A web port must decide whether to align them or preserve the differences.
+
+### G-18 — No formal definition of “net worth”
+
+**Verified:** different screens compute net worth differently:
+
+- Dashboard pinned card: non-card balances only, card due shown separately.
+- Detailed dashboard: non-card balances, card outstanding separately.
+- `NetWorthTool`: non-card balances, card outstanding separately.
+- App Intent: `(cash + investments) − credit`, which **includes investments** and **subtracts card debt**, unlike the dashboard.
+
+**Impact:** “net worth” is not one formula across the app. A web port needs one definition or clearly labeled variants.
+
+---
+
+## 5. Product and scope gaps
+
+### G-19 — Insurance is mentioned but not implemented
+
+README lists insurance. The code has:
+
+- an `insurancePremium` `MoneyEventType`,
+- an “Insurance” preset category,
+- a shield icon for `insurancePremium`.
+
+There is **no** insurance policy model, no premium schedule, no policy detail screen, and no insurer field. `RecurringPayment` can approximate a premium, but it is not insurance-specific.
+
+**Status:** product gap, not a migration bug.
+
+### G-20 — No backend, no multi-user, no sync
+
+**Verified:** all data is local; the only remote storage is a single-user Drive JSON. There is no server, no user table, no household sharing, no conflict resolution, and no multi-device merge.
+
+**Impact:** a web app must define accounts, ownership, sharing, and sync from scratch. This is the largest product-architecture gap.
+
+### G-21 — INR-only, India-specific assumptions
+
+**Verified:**
+
+- Currency is hardcoded to INR and `en_IN` locale throughout.
+- Preset categories and sender lists are India-specific.
+- UPI apps are India-specific.
+- Statement parsing targets Indian bank/card formats.
+- Demat parsing targets Indian brokers (e.g. Upstox).
+
+**Impact:** internationalization is not a port; it is a new feature.
+
+### G-22 — Unreachable finance chat
+
+**Verified:** `FinanceChatView` is fully built with a chat UI, `FinanceChatSession`, and seven read-only tools, but **no call site presents it**.
+
+**Impact:** decide whether to ship it, drop it, or expose it in the web app. Shipping it requires a model/tool-calling backend.
+
+### G-23 — No deep links or shareable routes
+
+**Verified:** the only URL handler is Google Sign-In’s callback. No universal links, no app-scheme routes, no per-screen URLs.
+
+**Impact:** a web app’s routing model is greenfield. The iOS cross-tab handoff (Analyze heat map → Flow day filter) must become an explicit route/query.
+
+### G-24 — Accessibility and localization were not audited
+
+**Verified:** no localization files were found; strings are inline English. Accessibility labels exist in places but were not systematically audited.
+
+**Status:** unknown scope; needs a separate audit.
+
+---
+
+## 6. Security and privacy gaps
+
+### G-25 — Hardcoded OAuth client ID
+
+The client ID is in source (`GmailAuthManager.swift:15`). This is normal for installed apps, but it means the web app cannot reuse it as-is and must register its own client.
+
+### G-26 — Restricted Gmail scope
+
+`gmail.readonly` is a restricted scope. Production use may require Google verification and a security assessment. **Status unknown from source.**
+
+### G-27 — No explicit at-rest encryption configuration
+
+**Verified:** no SQLCipher, no file-protection attributes, no encrypted backup. The SQLite store relies on iOS platform defaults.
+
+**Assumption:** iOS Data Protection protects the file when the device is locked. Not confirmed in source.
+
+### G-28 — Keychain accessibility not specified
+
+`KeychainStore` sets no `kSecAttrAccessible` and no `kSecAttrSynchronizable`. Behavior depends on platform defaults. PDF passwords are sensitive and should be treated as such in any migration.
+
+### G-29 — No audit trail
+
+**Verified:** no `updatedAt`, no change log, no actor field, no soft delete. Financial edits are not auditable.
+
+### G-30 — Local-only data has no recovery beyond Drive
+
+**Verified:** if the user never enables auto-backup and never taps “Backup Now,” there is no second copy. Restore is destructive.
+
+---
+
+## 7. Navigation and UX gaps
+
+| Gap                          | Verified detail                                                                                                      | Migration impact                       |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| Inconsistent stack ownership | Today/Flow/Investments own `NavigationStack`; Analyze’s is supplied by `ContentView`; pushed screens assume a parent | Need one router model                  |
+| Modal-heavy flows            | Profile → Email Management → Transaction Mails → Edit Transaction                                                    | Deep-link/back-stack design            |
+| Cross-tab handoff            | Analyze heat map sets a pending day filter and switches to Flow                                                      | Need explicit route + consumption rule |
+| Global restore takeover      | Restore unmounts the entire app and shows a spinner                                                                  | Need blocking global state             |
+| Add tab is a gesture         | Selecting Add opens a sheet and restores the previous tab                                                            | Need a clear “new transaction” route   |
+| No deep links                | No routes for screens or records                                                                                     | Greenfield routing                     |
+| Stale comment                | `DetailedDashboardView` says it is embedded in Dashboard, but it is the Analyze root                                 | Do not trust comments blindly          |
+
+---
+
+## 8. Technical-quality gaps
+
+| Gap                            | Evidence                                   | Risk                               |
+| ------------------------------ | ------------------------------------------ | ---------------------------------- |
+| No tests                       | No test target/files found                 | Regressions during rewrite         |
+| No CI                          | No config found                            | No automated checks                |
+| No schema versioning           | No `VersionedSchema`/`SchemaMigrationPlan` | Data migration ambiguity           |
+| Stale comments                 | `DetailedDashboardView.swift:10-11`        | Misleading port                    |
+| ID naming mismatch             | `enric.Panam` vs `enric.Plush`             | Operational confusion              |
+| Fragile SwiftData workarounds  | Orphan cleanups, object-by-object deletes  | Hints at data-integrity edge cases |
+| Main-thread startup migrations | All run in `PanamApp.init()`               | Launch-time cost                   |
+| Check-then-set daily claims    | UserDefaults, not locks                    | Duplicate runs under races         |
+| In-memory candidate state      | Sheets/coordinator                         | Lost work on termination           |
+| Unbounded imported-ID cache    | UserDefaults array                         | Growth over time                   |
+| Hardcoded INR/locale           | Everywhere                                 | No i18n                            |
+
+---
+
+## 9. Risk matrix
+
+**Severity:** Critical = blocks migration or causes financial incorrectness; High = major feature loss or rework; Medium = parity/UX gap; Low = cosmetic/maintenance.
+
+| ID   | Risk                                                       | Severity | Likelihood                                 | Verified?                                 |
+| ---- | ---------------------------------------------------------- | -------- | ------------------------------------------ | ----------------------------------------- |
+| G-01 | No web equivalent for FoundationModels                     | Critical | Certain                                    | Verified                                  |
+| G-07 | Backup is lossy                                            | Critical | Certain if backup used as migration source | Verified                                  |
+| G-10 | Dual aggregation paths                                     | Critical | High                                       | Verified                                  |
+| G-02 | Gmail/Drive OAuth re-registration and scope review         | Critical | High                                       | Verified + external unknown               |
+| G-20 | No backend/multi-user model                                | Critical | Certain                                    | Verified                                  |
+| G-03 | Background jobs need server scheduling                     | High     | Certain                                    | Verified                                  |
+| G-04 | Keychain/Face ID cannot port 1:1                           | High     | Certain                                    | Verified                                  |
+| G-14 | Loan installments not in dues                              | High     | Medium (parity decision)                   | Verified                                  |
+| G-18 | “Net worth” has multiple formulas                          | High     | High                                       | Verified                                  |
+| G-13 | Historical balance reconstruction inverts expense signs    | High     | High                                       | Verified code; runtime impact unconfirmed |
+| G-17 | Analyze metrics use full split amounts and exclude wallets | Medium   | High                                       | Verified                                  |
+| G-08 | Most settings not backed up                                | High     | Certain on restore                         | Verified                                  |
+| G-09 | No schema versioning                                       | High     | High                                       | Verified                                  |
+| G-11 | Import candidates lost on termination                      | Medium   | High                                       | Verified                                  |
+| G-12 | Unbounded imported-ID cache                                | Low      | Certain over time                          | Verified                                  |
+| G-21 | INR/India-only assumptions                                 | High     | Certain                                    | Verified                                  |
+| G-22 | Unreachable finance chat                                   | Medium   | Certain                                    | Verified                                  |
+| G-23 | No deep links                                              | Medium   | Certain                                    | Verified                                  |
+| G-25 | Hardcoded OAuth client                                     | Medium   | Certain                                    | Verified                                  |
+| G-26 | Restricted Gmail scope status                              | High     | Unknown                                    | Unknown                                   |
+| G-27 | No explicit at-rest encryption config                      | Medium   | Unknown                                    | Verified absence                          |
+| G-29 | No audit trail                                             | Medium   | Certain                                    | Verified                                  |
+| G-30 | No recovery beyond Drive                                   | High     | Certain                                    | Verified                                  |
+
+---
+
+## 10. Decisions required before implementation
+
+These are product/architecture decisions, not code tasks.
+
+### 10.1 Data source of truth
+
+- Migrate from SwiftData directly, or from Drive backup JSON?
+- If Drive JSON: accept the field losses in G-07, or extend the export first?
+- Keep `MoneyEvent` as a derived search/aggregation table, or collapse it into source entities?
+
+### 10.2 AI strategy
+
+- Server LLM, client-side model, deterministic parsers, or feature removal?
+- Which features are must-have: email import, statement reconciliation, demat valuation, receipt OCR, voice entry, chat?
+- What is the acceptable accuracy/latency/cost trade-off?
+
+### 10.3 Identity and sync
+
+- Single-user web app, or multi-user/household?
+- Email/password, Google OAuth, passkeys, or a mix?
+- Sync across devices? If so, conflict resolution and offline behavior?
+
+### 10.4 Google integration
+
+- Reuse the same Google Cloud project/OAuth client, or create a new one?
+- Is Gmail restricted-scope verification acceptable/feasible?
+- Does Drive `appDataFolder` remain the backup target, or move to app-owned storage?
+
+### 10.5 Background behavior
+
+- Server-side scheduler for autopay/auto-fetch/auto-backup, or “runs when the app is open”?
+- How are missed runs caught up?
+- Are notifications web push, email, or in-app only?
+
+### 10.6 Parity scope
+
+- Is the loan-installments omission a bug to fix or a behavior to preserve?
+- Which net-worth formula is canonical?
+- Should the seven-day change include interest/dividend/refund as positive?
+- Is `FinanceChatView` in scope?
+
+### 10.7 Security and compliance
+
+- Where are PDF passwords and OAuth tokens stored server-side?
+- Is an audit trail required?
+- What is the data-retention and deletion policy?
+- Is at-rest encryption required explicitly, beyond platform defaults?
+
+---
+
+## 11. Recommended pre-migration validation
+
+These are audit/definition activities, not implementation.
+
+1. **Build a behavior parity checklist** from `05-business-logic.md` and have the product owner sign off on each rule.
+2. **Define one canonical data dictionary** covering all 16 models, including sign conventions and exclusion flags.
+3. **Decide the export contract** — either a complete SwiftData dump or an extended backup format that fills the G-07 gaps.
+4. **Prototype the AI replacement** on a representative set of emails, statements, and demat PDFs before committing to a web parser.
+5. **Map every screen and modal** from `02-screen-navigation.md` to a route/dialog model.
+6. **List every background job** and decide server vs client execution.
+7. **Confirm Google API access** — project ownership, scope verification, and quota.
+8. **Define the identity model** and migration path for existing users’ local data.
+9. **Add a test strategy** for financial calculations before rewriting them.
+10. **Audit accessibility and localization** separately; they were not covered here.
+
+---
+
+## 12. Explicit unknowns
+
+| Unknown                                                        | Why it matters                             |
+| -------------------------------------------------------------- | ------------------------------------------ |
+| Whether the app has shipped to the App Store                   | Affects whether real user data exists      |
+| Google Cloud project ownership and quota                       | Required for OAuth/Drive/Gmail migration   |
+| Gmail restricted-scope verification status                     | May block production import                |
+| FoundationModels accuracy on real inputs                       | Determines whether replacement is feasible |
+| Whether Speech uses on-device recognition                      | Privacy claims                             |
+| Whether the iPad plist keys are intentional                    | Target family says iPhone only             |
+| Whether `FinanceChatView` is intentionally unreachable         | Scope decision                             |
+| Whether the seven-day change behavior is intentional           | Parity decision                            |
+| Whether loan installments are intentionally excluded from dues | Parity decision                            |
+| Whether `MoneyEvent` is transitional or permanent              | Architecture decision                      |
+| Real-world data volume and performance                         | Affects DB/index design                    |
+| Legal/regulatory requirements for financial data               | Affects storage, audit, retention          |
+
+---
+
+## 13. Bottom line
+
+The iOS app is a **feature-rich prototype with strong domain logic and weak portability boundaries**. The hardest parts of a web migration are not the screens; they are:
+
+- replacing on-device AI,
+- re-establishing Google API access,
+- defining a canonical data model and aggregation path,
+- moving device-bound security and scheduling to a server,
+- and deciding which current behaviors are intentional versus accidental.
+
+A migration should begin with **data-contract and behavior-parity decisions**, not UI implementation. Without those decisions, a web app can look complete while producing different financial numbers.

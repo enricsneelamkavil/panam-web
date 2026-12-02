@@ -1,0 +1,185 @@
+# 11 — Web Product Acceptance Checklist
+
+**Replaces the active feature-parity checklist.** Panam Web is an independent, web-first, local-first product.
+Acceptance means: **works offline; correct financial results; accessible; no data loss; no original-app parity
+requirement.** The original feature-parity checklist is retained as historical evidence at
+`docs/archive/11-feature-parity-checklist.md` and is **not** an active requirement.
+
+**Sources (this repository):** `05-business-logic.md`, `03-data-models.md`, `08-decisions.md` (D-01…D-35),
+`09-web-architecture.md`, `10-implementation-roadmap.md`, `07-risks-and-issues.md`, and
+`docs/archive/01-feature-inventory.md` (feature IDs F-01…F-35; original app naming retained there).
+
+**Use:** sign-off sheet. A row is only **Done** when the acceptance test in `10-implementation-roadmap.md`
+(the web product roadmap) and the listed verification pass. **Nothing here may be marked Done without
+evidence; known limitations must be disclosed.** Reference verification in this repo: `npm run verify`
+(typecheck → lint → unit tests → production build) + `npm run test:e2e`; `npm run test:coverage`.
+
+---
+
+## 0. Status vocabulary
+
+| Status              | Meaning                                                                                             |
+| ------------------- | --------------------------------------------------------------------------------------------------- |
+| **Done**            | Acceptance verified with automated tests and/or documented manual checks. Correct financial result. |
+| **Partial**         | Ships with a documented constraint (accuracy, availability, background, scope).                     |
+| **Deferred**        | Intentionally out of v1; requires separate approval + later phase. Not silently dropped.            |
+| **Blocked**         | Depends on an external approval (e.g. Google restricted-scope verification, D-11).                  |
+| **Not implemented** | Not built in this repository; no requirement is created by listing it.                              |
+
+---
+
+## 1. Global acceptance (every area)
+
+A feature is not acceptable until all are true (see `10-implementation-roadmap.md` §1):
+
+1. Acceptance criteria demonstrably met; no `any` in `src/domain/` or `src/data/`; boundary lint passes.
+2. Unit + integration tests for new domain logic pass; E2E for critical journeys passes; production build succeeds.
+3. **Financial correctness:** integer paise; `balanceDelta`; exclusion flags; no `effectiveAmount` vs `amount`
+   regressions; category totals + uncategorized == net expense; apply→reverse is a no-op; D-09 corrections preserved.
+4. **Offline:** works with network disabled except explicitly network-dependent features.
+5. **Accessibility:** keyboard + screen-reader smoke; no serious axe violations (WCAG 2.2 AA target, D-25).
+6. **Data integrity:** transactional writes; cascades; no partial import; `events` rebuilt; `/health` scans clean.
+7. **No silent loss:** known limitations disclosed; nothing silently dropped on import/export.
+8. Known limitation note added to `/health` or docs.
+
+---
+
+## 2. Core product areas (web acceptance)
+
+| ID   | Area                              | Acceptance                                                                                                                                | Status |
+| ---- | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| W-01 | Local-first identity              | Boots into local profile; no app account required; Google optional (D-04); no server identity in v1                                       |        |
+| W-02 | App lock                          | Optional WebAuthn/passphrase UI gate + idle timer + privacy masking; not a data-encryption boundary (D-05/D-06)                           |        |
+| W-03 | Today dashboard                   | Pinned balance; salary-cycle/monthly/custom; upcoming dues; top categories; accounts; lending; recurring; reorder/hide                    |        |
+| W-04 | Period engine                     | Salary-cycle/monthly/custom; month-end; Asia/Kolkata; inclusive-start/exclusive-end; tested                                               |        |
+| W-05 | Transactions                      | 9 types; validation; account+category rules; signed adjustments; note-required; tested `balanceDelta`                                     |        |
+| W-06 | Transfers                         | Two distinct accounts; atomic; excluded from flow; reverse on edit/delete                                                                 |        |
+| W-07 | Splits                            | Equal/by-amount; locked rows; allocations sum to total; largest-remainder exact paise; full amount on account; `effectiveAmount` in spend |        |
+| W-08 | Someone else paid                 | `paidByPersonId`; borrowed lending entry; no balance move; still user spend                                                               |        |
+| W-09 | Multi-method                      | Primary + raw list + typed details preserved; v2 keeps; legacy v1 export omits extras                                                     |        |
+| W-10 | Refunds                           | Optional link to original; reduce expense + category; not income; 30-day matcher; no double-claim                                         |        |
+| W-11 | Lending ledger                    | Four kinds; signs; linked transaction; settle-up full/partial; `isLendingRepayment` excluded; orphan-safe; overpayment policy documented  |        |
+| W-12 | Categories / merchants / UPI apps | CRUD; 21 presets; nullify on delete; derived views                                                                                        |        |
+| W-13 | Accounts                          | bank/cash/wallet/card; signed `balanceMinor`; cards positive=owed; `safelyDelete`; no blind net-worth sum                                 |        |
+| W-14 | Credit cards                      | Statement period; utilization; fee waiver; card payment settlement + fee/extra legs; EMI; no double-count                                 |        |
+| W-15 | Recurring / subscriptions         | Cadence; 12-month generation; pause/cancel/restart; mark paid/unpaid/bounced; one linked transaction; `isIncome` corrected (D-09)         |        |
+| W-16 | Autopay                           | Eligibility; once per local day; idempotent; on-open scheduler; no double-pay (D-12)                                                      |        |
+| W-17 | Investments                       | Lumpsum + SIP; invested value; contribution; `currentValue` only from confirmed match; no XIRR invention                                  |        |
+| W-18 | EMI + loans                       | Upfront `tenureMonths`; pay/unpay; remaining; loans in dues/commitments/outlook (D-09); interest informational                            |        |
+| W-19 | Dues + outlook                    | Upcoming dues; month-end commitments; 12-month outlook; loans incl; EMI-in-commitments-not-outlook; documented                            |        |
+| W-20 | Analyze                           | One aggregation engine; metrics; heat map; net-worth trend; single reconstruction (D-09); no screen-local math                            |        |
+| W-21 | Net worth                         | Canonical labelled D-08; known original variants not reintroduced                                                                         |        |
+| W-22 | Monthly replay                    | Month selector; sections; insights; approximate savings labelled                                                                          |        |
+| W-23 | Search                            | `events` token search + source filters; `events` derived not authoritative (D-01)                                                         |        |
+| W-24 | Backup/restore                    | See §3; restore all-or-nothing; snapshot+rollback; no partial                                                                             |        |
+| W-25 | Settings                          | One `settings` row; not `localStorage`; exported in v2; legacy v1 lists on import (D-22)                                                  |        |
+| W-26 | Secrets                           | `secrets` table AES-GCM non-extractable key; not `localStorage`; no logging (D-05/D-23)                                                   |        |
+| W-27 | Data integrity / health           | Orphan scan; duplicate id; negative/NaN; `events` drift; `rebuildEvents`; `repairOrphans`; recalc diff (`/health`)                        |        |
+| W-28 | Schema migrations                 | Ordered `.upgrade()`; pure + tested; `meta.schemaVersion`; no engine lightweight-migration reliance                                       |        |
+| W-29 | Routing                           | Static export; no dynamic entity segments; query-param IDs; missing/invalid/unknown panels; no host 404 (D-29)                            |        |
+| W-30 | PWA / offline                     | Manifest; icons; installable; service worker (Phase 3, D-34); offline CRUD + reports + backup; no background promise (D-18)               |        |
+| W-31 | Security                          | Strict CSP; no third-party scripts; sanitized; Zod on untrusted input; tokens memory-only; secrets encrypted; no telemetry (D-23)         |        |
+| W-32 | Sync readiness                    | `id`/`createdAt`/`updatedAt`/`deviceId`/`deletedAt`; `syncLog`; `UnitOfWork`; sync NOT implemented in v1 (D-24)                           |        |
+
+---
+
+## 3. Backup acceptance (retained legacy compatibility; no new iOS dependency)
+
+| ID   | Check                                                                                                                                                                                                                                                                                                                                             | Status |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| B-01 | **v1 legacy import:** `panam_backup.json` `version:1`; rupees→paise `Math.round(x*100)`; `backupID`→`id`; ISO→instant; `Asia/Kolkata` local dates; FK resolve; duplicates rejected; unknown keys reported                                                                                                                                         |        |
+| B-02 | **v1 documented defaults** applied + reported: `Category.colorIndex`→-1+assign; `Account.statementFetchDay`→unset; `RecurringPayment.isPaused`→false; `Investment.currentValue`/`lastValuationDate`/`upstoxHoldingName`→unset; `Transaction.paymentMethodsRaw`→derive; `RecurringOccurrence.isBounced`→false; settings→defaults; `events`→rebuild |        |
+| B-03 | **v1 lossy fields known** (G-07): not carried on v1; not silently discarded — reported; v2 full fidelity                                                                                                                                                                                                                                          |        |
+| B-04 | **v2 strict full-fidelity:** `z.strictObject`; all entities + all fields + complete settings + `schemaVersion` + `deviceId`; integer paise; `id`; `localDate`; dangling FK rejected before write; deterministic sorted output; `events` rebuilt; round-trip golden test empty except documented defaults                                          |        |
+| B-05 | **v1-compatible export (legacy, D-07):** exactly legacy v1 mirror shape; rupees; seconds-precision UTC ISO; `backupID`; sorted keys; web-only extras omitted; **no new iOS source/runtime dependency**                                                                                                                                            |        |
+| B-06 | **Atomic restore:** snapshot → clear → import → validate → rollback on failure; corrupt file leaves data intact; rebuild `events`; no partial                                                                                                                                                                                                     |        |
+| B-07 | **No new iOS dependencies:** original iOS repo / migration workspace not required at runtime or build; legacy backup compatibility is JSON-format-only                                                                                                                                                                                            |        |
+| B-08 | Legacy fixtures retained: `src/data/backup/fixtures/backup-v1-full.json`, `backup-v1-minimal.json`                                                                                                                                                                                                                                                |        |
+
+---
+
+## 4. Known defects carried forward (must not regress)
+
+Corrected in Panam Web per D-09; original-app evidence in `07-risks-and-issues.md` + `docs/archive/`. Known
+defects are **preserved in documentation**, not silently re-introduced:
+
+- G-13 inverted seven-day / net-worth reconstruction → corrected single reconstruction.
+- G-14 loan installments excluded from dues → included.
+- G-16 income-recurring inconsistency → `isIncome` creates income.
+- G-17 split full-amount vs effective; wallet inclusion → `effectiveAmount`; one labelled definition.
+- Card trend sign → match `balanceDelta`.
+- `CardPayment.cardTransaction`/`cardTransactionId` original never-assigned → verified handling.
+- G-07 lossy legacy backup → documented + v2 full fidelity.
+- G-10 dual aggregation → `events` derived-only.
+- G-16/G-13/G-14/G-17 + X-1…X-10 recorded in `08-decisions.md` D-09 + this checklist §5.
+
+---
+
+## 5. Intentional corrections (not regressions)
+
+D-09 approved; no `parityMode`; no strict-original parity mode in v1.
+
+| #    | Original-app defect                   | Panam Web behaviour                  | Status               |
+| ---- | ------------------------------------- | ------------------------------------ | -------------------- |
+| X-1  | Inverted seven-day change             | Correct `balanceDelta` reversal      | Done (rule tested)   |
+| X-2  | Inconsistent net-worth reconstruction | One documented reconstruction        | Done (rule tested)   |
+| X-3  | Loan dues excluded                    | Included in dues/commitments/outlook | Done (rule tested)   |
+| X-4  | Income recurring creates expense      | `isIncome` creates income            | Done (rule tested)   |
+| X-5  | Full split amount in burn             | `effectiveAmount` everywhere         | Done (rule tested)   |
+| X-6  | Wallet exclusion inconsistency        | One labelled definition (D-08)       | Done (rule tested)   |
+| X-7  | Split rounding                        | Largest remainder, exact sum         | Done (property test) |
+| X-8  | Import candidates lost on termination | Persisted + resumable                | Verify per phase     |
+| X-9  | Settings backup (4 lists)             | All settings in v2                   | Verify per phase     |
+| X-10 | `cardTransaction` never assigned      | Correct handling + tests             | Verify per phase     |
+
+---
+
+## 6. Known limitations (must be disclosed)
+
+| #    | Limitation                                        | Mitigation                                                                      |
+| ---- | ------------------------------------------------- | ------------------------------------------------------------------------------- |
+| L-1  | No jobs while browser closed                      | On-open catch-up + clear status (D-12)                                          |
+| L-2  | No closed-tab reminders                           | In-app + Notification API while open; Web Push deferred (D-17)                  |
+| L-3  | Gmail restricted scope                            | Testing mode; self-host client; D-11 open for public launch                     |
+| L-4  | Drive `appDataFolder` cross-client access         | Q-2 spike; fallback local JSON; disclose (G-02)                                 |
+| L-5  | No on-device AI model equivalent                  | Deterministic-first + optional provider; review (D-13)                          |
+| L-6  | OCR/voice accuracy varies                         | Editable review + manual fallback                                               |
+| L-7  | IndexedDB not encrypted at rest beyond OS profile | Encrypted secrets; optional vault later                                         |
+| L-8  | No multi-device sync                              | Backup/restore; sync-ready schema; not implemented                              |
+| L-9  | INR / India-only                                  | Centralized formatting; i18n scaffolding; no new feature                        |
+| L-10 | Insurance not implemented                         | `insurancePremium` + category only; D-26                                        |
+| L-11 | Finance chat not shipped                          | Deferred; D-26                                                                  |
+| L-12 | No Siri/Shortcuts equivalent                      | Command palette; not ported                                                     |
+| L-13 | Browser storage eviction                          | `persist()`; backup nudges; quota UI                                            |
+| L-14 | Legacy v1 backup data loss                        | Documented defaults + report; v2 full fidelity; original iOS runtime not needed |
+| L-15 | No server copy                                    | Local-first; backup discipline; restore destructive                             |
+| L-16 | Settle-up overpayment undefined                   | Documented; no invented silent cap                                              |
+| L-17 | No reliable background execution                  | On-open; no promise                                                             |
+| L-18 | No server in v1                                   | Static export; any future server requires approval (D-30)                       |
+
+---
+
+## 7. Phase sign-off (summary)
+
+| Gate         | Must be true                                                                                   |
+| ------------ | ---------------------------------------------------------------------------------------------- |
+| Acceptance   | All listed rows Done / Partial (reason) / Deferred (approved) / Blocked (documented)           |
+| Financial    | `npm run test:coverage` green; invariants; D-01/D-02/D-08/D-09 hold                            |
+| Verification | `npm run verify` + `npm run test:e2e` green on pinned Node 24.15.0 (`npm ci` from lockfile)    |
+| Integrity    | `/health` scans clean on golden data; round-trip backup tests pass                             |
+| Docs         | Active docs reference only in-repo targets; archive retained; known defects + risks documented |
+| Scope        | No new features; no Phase 2 resumption in restructuring task; no original-app dependency       |
+
+---
+
+## 8. Sign-off
+
+| Area                              | Owner | Date | Result                         |
+| --------------------------------- | ----- | ---- | ------------------------------ |
+| Core product areas (W-01…W-32)    |       |      | ☐ Done ☐ Partial ☐ Deferred    |
+| Backup (B-01…B-08)                |       |      | ☐ Done ☐ Partial ☐ Deferred    |
+| Known defects §4 / corrections §5 |       |      | ☐ verified ☐ regressions found |
+| Known limitations §6              |       |      | ☐ disclosed ☐ accepted         |
+| Verification gates §7             |       |      | ☐ green ☐ blocked              |
+
+**Historical:** original feature-parity sign-off preserved at `docs/archive/11-feature-parity-checklist.md`.

@@ -39,7 +39,7 @@ export function PlaceholderPage({
           <p className="text-sm text-muted-foreground">
             No financial logic, data access, or integration is implemented on this page. See{" "}
             <code className="rounded bg-muted px-1.5 py-0.5 text-xs">
-              migration-docs/10-implementation-roadmap.md
+              docs/10-implementation-roadmap.md
             </code>{" "}
             for the phase acceptance criteria.
           </p>
