@@ -1,0 +1,113 @@
+/**
+ * Account repository — `09` §6.4, `05` §2.
+ *
+ * `remove` implements the **user-approved (2026-12-02) iOS-parity rule**:
+ * every reference to the account is nullified and the account's transactions
+ * are *kept* (verified `Panam/Models/Account+SafeDelete.swift`), because
+ * `03-data-models.md` §4 lists all non-cascade relationships as nullify and
+ * destroying transaction history on account delete was rejected. This
+ * supersedes the earlier "delete linked transactions" wording in `09` §6.4,
+ * which is corrected in the same pass.
+ *
+ * Writes run inside `write`; the method throws on failure so an enclosing
+ * `UnitOfWork` can abort.
+ */
+
+import type { Account, AccountType, Draft, UUID } from "@/domain/models/entities";
+
+import type { RepoContext } from "./run";
+import { touched, withIdentity, write } from "./run";
+
+export type AccountsRepository = {
+  get(id: UUID): Promise<Account | null>;
+  list(): Promise<Account[]>;
+  listByType(type: AccountType): Promise<Account[]>;
+  create(draft: Draft<Account>): Promise<Account>;
+  /** Full-fidelity insert/replace (import, restore). */
+  put(entity: Account): Promise<void>;
+  /** Patches an account in place, touching `updatedAt`. */
+  update(id: UUID, patch: Partial<Account>): Promise<Account | null>;
+  /** Nullifies every reference, then deletes the account. */
+  remove(id: UUID): Promise<boolean>;
+};
+
+export function accountsRepository(ctx: RepoContext): AccountsRepository {
+  const { db } = ctx;
+
+  return {
+    async get(id) {
+      return (await db.accounts.get(id)) ?? null;
+    },
+
+    async list() {
+      return db.accounts.toArray();
+    },
+
+    async listByType(type) {
+      return db.accounts.where("type").equals(type).toArray();
+    },
+
+    async create(draft) {
+      const account = withIdentity<Account>(ctx, draft);
+      await write(ctx, () => db.accounts.put(account));
+      return account;
+    },
+
+    async put(entity) {
+      await write(ctx, () => db.accounts.put(entity));
+    },
+
+    async update(id, patch) {
+      return write(ctx, async () => {
+        const existing = await db.accounts.get(id);
+        if (!existing) return null;
+        const next = touched(ctx, { ...existing, ...patch, id });
+        await db.accounts.put(next);
+        return next;
+      });
+    },
+
+    async remove(id) {
+      return write(ctx, async () => {
+        const account = await db.accounts.get(id);
+        if (!account) return false;
+
+        await db.transactions.where("accountId").equals(id).modify((t) => {
+          delete t.accountId;
+        });
+        await db.transactions.where("toAccountId").equals(id).modify((t) => {
+          delete t.toAccountId;
+        });
+        await db.events.where("accountId").equals(id).modify((e) => {
+          delete e.accountId;
+        });
+        // `toAccountId` is not an events index (`09` §6.1) — filtered scan.
+        await db.events.filter((e) => e.toAccountId === id).modify((e) => {
+          delete e.toAccountId;
+        });
+        await db.recurringPayments.where("accountId").equals(id).modify((p) => {
+          delete p.accountId;
+        });
+        // `accountId` is not an investments/loans index (`09` §6.1).
+        await db.investments.filter((i) => i.accountId === id).modify((i) => {
+          delete i.accountId;
+        });
+        await db.loans.filter((l) => l.accountId === id).modify((l) => {
+          delete l.accountId;
+        });
+        await db.creditCardEMIs.where("accountId").equals(id).modify((e) => {
+          delete e.accountId;
+        });
+        await db.cardPayments.where("cardId").equals(id).modify((p) => {
+          delete p.cardId;
+        });
+        await db.cardPayments.where("sourceAccountId").equals(id).modify((p) => {
+          delete p.sourceAccountId;
+        });
+
+        await db.accounts.delete(id);
+        return true;
+      });
+    },
+  };
+}

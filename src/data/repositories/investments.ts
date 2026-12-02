@@ -1,0 +1,163 @@
+/**
+ * Investments and investment occurrences — `03` §4, `09` §6.4/§8.1.
+ *
+ * Deleting an `Investment` cascade-deletes its `InvestmentOccurrence`s and
+ * their events (`03` §4 row 5). Contribution rows keep their linked
+ * transactions (`03` §4 does not cascade them).
+ *
+ * Only *contributed* occurrences project an event (D-01, `09` §8.1); the
+ * projected date is `contributedDate ?? dueDate` per the domain projector.
+ */
+
+import type {
+  Draft,
+  Investment,
+  InvestmentOccurrence,
+  UUID,
+} from "@/domain/models/entities";
+import { projectInvestmentOccurrence } from "@/domain/events/projector";
+
+import type { RepoContext } from "./run";
+import { touched, withIdentity, write } from "./run";
+import { removeEventsFor, syncEvent } from "./events";
+
+async function syncOccurrenceEvent(
+  ctx: RepoContext,
+  occurrence: InvestmentOccurrence,
+): Promise<void> {
+  const { db } = ctx;
+  if (!occurrence.isContributed || !occurrence.parentId) {
+    await removeEventsFor(ctx, [occurrence.id]);
+    return;
+  }
+  const parent = await db.investments.get(occurrence.parentId);
+  if (!parent) {
+    await removeEventsFor(ctx, [occurrence.id]);
+    return;
+  }
+  await syncEvent(ctx, projectInvestmentOccurrence(parent, occurrence));
+}
+
+export type InvestmentsRepository = {
+  get(id: UUID): Promise<Investment | null>;
+  list(): Promise<Investment[]>;
+  create(draft: Draft<Investment>): Promise<Investment>;
+  put(entity: Investment): Promise<void>;
+  update(id: UUID, patch: Partial<Investment>): Promise<Investment | null>;
+  remove(id: UUID): Promise<{ deleted: boolean; occurrencesRemoved: number }>;
+};
+
+export function investmentsRepository(ctx: RepoContext): InvestmentsRepository {
+  const { db } = ctx;
+
+  return {
+    async get(id) {
+      return (await db.investments.get(id)) ?? null;
+    },
+
+    async list() {
+      return db.investments.toArray();
+    },
+
+    async create(draft) {
+      const investment = withIdentity<Investment>(ctx, draft);
+      await write(ctx, () => db.investments.put(investment));
+      return investment;
+    },
+
+    async put(entity) {
+      await write(ctx, () => db.investments.put(entity));
+    },
+
+    async update(id, patch) {
+      return write(ctx, async () => {
+        const existing = await db.investments.get(id);
+        if (!existing) return null;
+        const next = touched(ctx, { ...existing, ...patch, id });
+        await db.investments.put(next);
+        return next;
+      });
+    },
+
+    async remove(id) {
+      return write(ctx, async () => {
+        const investment = await db.investments.get(id);
+        if (!investment) return { deleted: false, occurrencesRemoved: 0 };
+
+        const occurrences = await db.investmentOccurrences.where("parentId").equals(id).toArray();
+        if (occurrences.length > 0) {
+          await removeEventsFor(
+            ctx,
+            occurrences.map((occurrence) => occurrence.id),
+          );
+          await db.investmentOccurrences.where("parentId").equals(id).delete();
+        }
+
+        await db.investments.delete(id);
+        return { deleted: true, occurrencesRemoved: occurrences.length };
+      });
+    },
+  };
+}
+
+export type InvestmentOccurrencesRepository = {
+  get(id: UUID): Promise<InvestmentOccurrence | null>;
+  listByParent(parentId: UUID): Promise<InvestmentOccurrence[]>;
+  create(draft: Draft<InvestmentOccurrence>): Promise<InvestmentOccurrence>;
+  put(entity: InvestmentOccurrence): Promise<void>;
+  update(
+    id: UUID,
+    patch: Partial<InvestmentOccurrence>,
+  ): Promise<InvestmentOccurrence | null>;
+  remove(id: UUID): Promise<boolean>;
+};
+
+export function investmentOccurrencesRepository(
+  ctx: RepoContext,
+): InvestmentOccurrencesRepository {
+  const { db } = ctx;
+
+  return {
+    async get(id) {
+      return (await db.investmentOccurrences.get(id)) ?? null;
+    },
+
+    async listByParent(parentId) {
+      return db.investmentOccurrences.where("parentId").equals(parentId).toArray();
+    },
+
+    async create(draft) {
+      const occurrence = withIdentity<InvestmentOccurrence>(ctx, draft);
+      await write(ctx, async () => {
+        await db.investmentOccurrences.put(occurrence);
+        await syncOccurrenceEvent(ctx, occurrence);
+      });
+      return occurrence;
+    },
+
+    async put(entity) {
+      await write(ctx, () => db.investmentOccurrences.put(entity));
+    },
+
+    async update(id, patch) {
+      return write(ctx, async () => {
+        const existing = await db.investmentOccurrences.get(id);
+        if (!existing) return null;
+        const next = touched(ctx, { ...existing, ...patch, id });
+        await db.investmentOccurrences.put(next);
+        await syncOccurrenceEvent(ctx, next);
+        return next;
+      });
+    },
+
+    async remove(id) {
+      return write(ctx, async () => {
+        const occurrence = await db.investmentOccurrences.get(id);
+        if (!occurrence) return false;
+        await removeEventsFor(ctx, [id]);
+        await db.investmentOccurrences.delete(id);
+        return true;
+      });
+    },
+  };
+}

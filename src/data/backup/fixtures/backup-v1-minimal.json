@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "exportedAt": "2026-01-01T00:00:00Z",
+  "accounts": [],
+  "categories": [],
+  "transactions": [],
+  "people": [],
+  "recurringPayments": [],
+  "recurringOccurrences": [],
+  "investments": [],
+  "investmentOccurrences": [],
+  "lendingEntries": [],
+  "creditCardEMIs": [],
+  "emiInstallments": [],
+  "cardPayments": [],
+  "splitAllocations": [],
+  "loans": [],
+  "loanInstallments": []
+}

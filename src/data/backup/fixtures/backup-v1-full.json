@@ -1,0 +1,297 @@
+{
+  "version": 1,
+  "exportedAt": "2026-03-10T12:00:00Z",
+  "accounts": [
+    {
+      "backupID": "acc-1",
+      "name": "HDFC Savings",
+      "type": "bank",
+      "balance": 152340.55,
+      "statementDay": 5,
+      "dueDay": 15,
+      "feeYearStartDate": "2026-01-04T18:30:00Z",
+      "createdAt": "2026-01-15T08:30:00Z",
+      "lastFourDigits": "1234"
+    },
+    {
+      "backupID": "acc-2",
+      "name": "ICICI Platinum",
+      "type": "creditCard",
+      "balance": 12500.75,
+      "creditLimit": 250000,
+      "dueDay": 20,
+      "network": "Visa",
+      "annualFeeAmount": 4999,
+      "feeWaiverSpendTarget": 150000,
+      "feeYearStartDate": "2025-04-04T18:30:00Z",
+      "createdAt": "2026-02-01T10:00:00Z",
+      "lastFourDigits": "5678"
+    }
+  ],
+  "categories": [
+    {
+      "backupID": "cat-1",
+      "name": "Groceries",
+      "icon": "shopping-cart",
+      "isPreset": false,
+      "groupName": "Daily"
+    },
+    {
+      "backupID": "cat-2",
+      "name": "Salary",
+      "icon": "wallet",
+      "isPreset": true
+    }
+  ],
+  "transactions": [
+    {
+      "backupID": "tx-1",
+      "amount": 1250.5,
+      "date": "2026-03-01T10:30:00Z",
+      "note": "Weekly groceries",
+      "type": "expense",
+      "merchantName": "BigBasket",
+      "accountID": "acc-1",
+      "categoryID": "cat-1",
+      "paymentMethod": "UPI",
+      "upiApp": "GPay",
+      "isSplit": false,
+      "isLendingRepayment": false,
+      "isCardPaymentSettlement": false
+    },
+    {
+      "backupID": "tx-2",
+      "amount": 5000,
+      "date": "2026-03-02T12:00:00Z",
+      "note": "To savings",
+      "type": "Self Transfer",
+      "accountID": "acc-1",
+      "toAccountID": "acc-2",
+      "paymentMethod": "Net Banking",
+      "isSplit": false,
+      "isLendingRepayment": false,
+      "isCardPaymentSettlement": false
+    },
+    {
+      "backupID": "tx-3",
+      "amount": 3000,
+      "date": "2026-03-03T18:00:00Z",
+      "note": "Dinner",
+      "type": "expense",
+      "accountID": "acc-2",
+      "categoryID": "cat-1",
+      "paymentMethod": "Card",
+      "isSplit": true,
+      "myPortionAmount": 1500,
+      "isLendingRepayment": false,
+      "isCardPaymentSettlement": false
+    },
+    {
+      "backupID": "tx-4",
+      "amount": 2000,
+      "date": "2026-03-04T09:00:00Z",
+      "note": "ATM",
+      "type": "Cash Withdrawal",
+      "accountID": "acc-1",
+      "paymentMethod": "Cash",
+      "isSplit": false,
+      "isLendingRepayment": true,
+      "isCardPaymentSettlement": false
+    },
+    {
+      "backupID": "tx-5",
+      "amount": 180,
+      "date": "2026-03-06T07:00:00Z",
+      "note": "Card fee",
+      "type": "Tax and Fee",
+      "accountID": "acc-2",
+      "paymentMethod": "Card",
+      "isSplit": false,
+      "isLendingRepayment": false,
+      "isCardPaymentSettlement": false
+    },
+    {
+      "backupID": "tx-6",
+      "amount": 100,
+      "date": "2026-03-05T15:00:00Z",
+      "note": "Refund",
+      "type": "refund",
+      "accountID": "acc-1",
+      "categoryID": "cat-1",
+      "paymentMethod": "UPI",
+      "upiApp": "PhonePe",
+      "isSplit": false,
+      "isLendingRepayment": false,
+      "isCardPaymentSettlement": false
+    },
+    {
+      "backupID": "tx-7",
+      "amount": 8000,
+      "date": "2026-03-06T16:00:00Z",
+      "note": "Card bill payment",
+      "type": "expense",
+      "accountID": "acc-1",
+      "paymentMethod": "UPI",
+      "isSplit": false,
+      "isLendingRepayment": false,
+      "isCardPaymentSettlement": true
+    }
+  ],
+  "people": [
+    {
+      "backupID": "per-1",
+      "name": "Ravi",
+      "createdAt": "2026-01-20T06:00:00Z"
+    }
+  ],
+  "recurringPayments": [
+    {
+      "backupID": "rp-1",
+      "name": "Netflix",
+      "expectedAmount": 649,
+      "cadence": "monthly",
+      "startDate": "2026-01-14T18:30:00Z",
+      "accountID": "acc-1",
+      "isSubscription": true,
+      "isNecessary": false,
+      "isActive": true,
+      "autopayEnabled": true,
+      "isIncome": false
+    }
+  ],
+  "recurringOccurrences": [
+    {
+      "backupID": "ro-1",
+      "dueDate": "2026-03-14T18:30:00Z",
+      "expectedAmount": 649,
+      "actualAmount": 649,
+      "isPaid": true,
+      "paidDate": "2026-03-15T18:30:00Z",
+      "parentID": "rp-1"
+    },
+    {
+      "backupID": "ro-2",
+      "dueDate": "2026-04-14T18:30:00Z",
+      "expectedAmount": 649,
+      "isPaid": false,
+      "parentID": "rp-1"
+    }
+  ],
+  "investments": [
+    {
+      "backupID": "inv-1",
+      "instrumentType": "mutualFund",
+      "name": "Parag Parikh Flexi",
+      "amount": 250000,
+      "date": "2026-02-10T18:30:00Z",
+      "note": "SIP",
+      "accountID": "acc-1",
+      "isRecurring": true,
+      "isActive": true,
+      "cadence": "monthly",
+      "autopayEnabled": true,
+      "priorAmount": 100000,
+      "isPaused": false
+    }
+  ],
+  "investmentOccurrences": [
+    {
+      "backupID": "io-1",
+      "dueDate": "2026-03-10T18:30:00Z",
+      "expectedAmount": 10000,
+      "actualAmount": 10000,
+      "isContributed": true,
+      "contributedDate": "2026-03-11T18:30:00Z",
+      "parentID": "inv-1",
+      "isBounced": false,
+      "isPaused": false
+    }
+  ],
+  "lendingEntries": [
+    {
+      "backupID": "lend-1",
+      "amount": 5000,
+      "date": "2026-03-05T14:00:00Z",
+      "note": "Dinner split",
+      "kind": "lent",
+      "personID": "per-1"
+    }
+  ],
+  "creditCardEMIs": [
+    {
+      "backupID": "emi-1",
+      "name": "iPhone EMI",
+      "accountID": "acc-2",
+      "principalAmount": 54000,
+      "monthlyAmount": 4500,
+      "tenureMonths": 12,
+      "startDate": "2026-01-04T18:30:00Z",
+      "isActive": true
+    }
+  ],
+  "emiInstallments": [
+    {
+      "backupID": "inst-1",
+      "installmentNumber": 1,
+      "dueDate": "2026-02-04T18:30:00Z",
+      "amount": 4500,
+      "isPaid": true,
+      "paidDate": "2026-02-05T18:30:00Z",
+      "parentID": "emi-1"
+    }
+  ],
+  "cardPayments": [
+    {
+      "backupID": "cp-1",
+      "type": "Bill Payment",
+      "amount": 8000,
+      "feeAmount": 0,
+      "extraUnloggedAmount": 500,
+      "extraAmountCategoryID": "cat-1",
+      "date": "2026-03-06T18:30:00Z",
+      "note": "March bill",
+      "cardID": "acc-2",
+      "sourceAccountID": "acc-1",
+      "sourceTransactionID": "tx-7"
+    }
+  ],
+  "splitAllocations": [
+    {
+      "backupID": "split-1",
+      "amount": 1500,
+      "personID": "per-1",
+      "transactionID": "tx-3",
+      "lendingEntryID": "lend-1"
+    }
+  ],
+  "loans": [
+    {
+      "backupID": "loan-1",
+      "name": "Home Loan",
+      "principalAmount": 5000000,
+      "interestRate": 8.5,
+      "emiAmount": 43000,
+      "tenureMonths": 60,
+      "startDate": "2025-12-31T18:30:00Z",
+      "accountID": "acc-1",
+      "isActive": true
+    }
+  ],
+  "loanInstallments": [
+    {
+      "backupID": "li-1",
+      "installmentNumber": 1,
+      "dueDate": "2026-02-28T18:30:00Z",
+      "amount": 43000,
+      "isPaid": true,
+      "paidDate": "2026-03-01T18:30:00Z",
+      "parentID": "loan-1"
+    }
+  ],
+  "settings": {
+    "gmailSenderTerms": "alerts@hdfcbank.bank.in\nalerts@axis.bank.in",
+    "statementSenderTerms": "statements@hdfcbank.bank.in",
+    "dematSenderTerms": "",
+    "knownUPIApps": "Google Pay\nPhonePe\nPaytm"
+  }
+}

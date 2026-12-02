@@ -1,0 +1,596 @@
+/**
+ * v2 backup format — `09` §14.2: "All entities, all fields, settings,
+ * `schemaVersion`, `deviceId`".
+ *
+ * v2 is the web-native, **strict** counterpart of v1:
+ *
+ * - rows are the domain JSON as stored: `id` (not `backupID`), paise
+ *   integers (`amountMinor`), epoch-millisecond instants, `localDate`
+ *   strings — no unit or key translation on either side;
+ * - validation is strict (`z.strictObject`): an unknown key, a duplicate id
+ *   or a dangling foreign key rejects the file with a field-level error
+ *   *before* anything is written — v2 never degrades, repairs or defaults
+ *   (`09` §14 risk mitigation: permissive on v1, strict on v2);
+ * - `events` are omitted like in v1: the projection is derived (`D-01`) and
+ *   is rebuilt by the importer, so a stale file can never poison it;
+ * - output is deterministic (`json.ts`, sorted keys).
+ *
+ * The schemas mirror the domain interfaces field-for-field, so a parsed row
+ * is a domain row: the JSON round-trip below only drops `undefined`
+ * optional keys (JSON has none) to satisfy `exactOptionalPropertyTypes`
+ * without a hand-written converter per table.
+ */
+
+import { z } from "zod";
+
+import type { Instant } from "@/domain/models/entities";
+import { defaultSettings, type Settings } from "@/domain/models/supporting";
+import { err, ok, type AppError, type Result } from "@/lib/result";
+
+import type { PanamDatabase } from "../db/schema";
+import { findDuplicateKeys } from "../repositories/integrity";
+import { sortedStringify } from "./json";
+import type { ParsedV1Backup } from "./v1-codec";
+
+/** Entity rows are identical in both codecs; only the wire format differs. */
+export type BackupEntities = ParsedV1Backup["entities"];
+
+export type ParsedV2Backup = {
+  entities: BackupEntities;
+  settings: Settings;
+};
+
+/* ------------------------------------------------------------------ */
+/* Schemas (strict: unknown keys are errors)                           */
+/* ------------------------------------------------------------------ */
+
+const id = z.string().min(1);
+const instant = z.number().int();
+const localDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const paise = z.number().int();
+const flag = z.boolean();
+const note = z.string();
+
+const accountType = z.enum(["bank", "cash", "wallet", "creditCard"]);
+const cardNetwork = z.enum(["visa", "mastercard", "rupay", "amex", "diners"]);
+const transactionType = z.enum([
+  "income",
+  "expense",
+  "selfTransfer",
+  "refund",
+  "cashWithdrawal",
+  "interest",
+  "dividend",
+  "taxAndFee",
+  "adjustment",
+]);
+const paymentMethod = z.enum(["cash", "upi", "card", "netBanking", "wallet", "other"]);
+const cadence = z.enum(["daily", "monthly", "quarterly", "halfYearly", "yearly"]);
+const instrumentType = z.enum([
+  "mutualFund",
+  "stock",
+  "epf",
+  "gold",
+  "silver",
+  "chitFund",
+  "recurringDeposit",
+  "platinum",
+  "other",
+]);
+const lendingKind = z.enum(["lent", "repaymentReceived", "borrowed", "repaymentMade"]);
+const cardPaymentType = z.enum(["billPayment", "cashAdvance"]);
+
+const base = {
+  id,
+  createdAt: instant,
+  updatedAt: instant,
+  deviceId: z.string(),
+  deletedAt: instant.optional(),
+};
+
+const additionalMethodSchema = z.strictObject({
+  method: paymentMethod,
+  detail: z.string(),
+  amountMinor: paise.optional(),
+  upiApp: z.string(),
+  accountId: id.optional(),
+});
+
+const accountSchema = z.strictObject({
+  ...base,
+  name: z.string(),
+  type: accountType,
+  balanceMinor: paise,
+  creditLimitMinor: paise.optional(),
+  statementDay: z.number().int().optional(),
+  dueDay: z.number().int().optional(),
+  network: cardNetwork.optional(),
+  annualFeeMinor: paise.optional(),
+  feeWaiverSpendTargetMinor: paise.optional(),
+  feeYearStartDate: localDate.optional(),
+  lastFourDigits: z.string().optional(),
+  statementFetchDay: z.number().int().optional(),
+});
+
+const categorySchema = z.strictObject({
+  ...base,
+  name: z.string(),
+  icon: z.string(),
+  isPreset: flag,
+  groupName: z.string().optional(),
+  colorIndex: z.number().int(),
+});
+
+const transactionSchema = z.strictObject({
+  ...base,
+  amountMinor: paise,
+  occurredAt: instant,
+  localDate,
+  note,
+  type: transactionType,
+  merchantName: z.string().optional(),
+  accountId: id.optional(),
+  toAccountId: id.optional(),
+  categoryId: id.optional(),
+  paymentMethod: paymentMethod.optional(),
+  paymentMethodsRaw: z.string().optional(),
+  additionalPaymentMethods: z.array(additionalMethodSchema).optional(),
+  upiApp: z.string().optional(),
+  paidByPersonId: id.optional(),
+  isSplit: flag,
+  myPortionMinor: paise.optional(),
+  isLendingRepayment: flag,
+  isCardPaymentSettlement: flag,
+  refundedTransactionId: id.optional(),
+});
+
+const personSchema = z.strictObject({ ...base, name: z.string() });
+
+const recurringPaymentSchema = z.strictObject({
+  ...base,
+  name: z.string(),
+  expectedAmountMinor: paise,
+  cadence,
+  startDate: localDate,
+  categoryId: id.optional(),
+  accountId: id.optional(),
+  isSubscription: flag,
+  isNecessary: flag.optional(),
+  isActive: flag,
+  autopayEnabled: flag,
+  isIncome: flag,
+  cancelledDate: localDate.optional(),
+  isPaused: flag,
+  pausedDate: localDate.optional(),
+  personId: id.optional(),
+});
+
+const recurringOccurrenceSchema = z.strictObject({
+  ...base,
+  parentId: id.optional(),
+  dueDate: localDate,
+  expectedAmountMinor: paise,
+  actualAmountMinor: paise.optional(),
+  isPaid: flag,
+  paidDate: localDate.optional(),
+  isBounced: flag,
+  bouncedDate: localDate.optional(),
+  linkedTransactionId: id.optional(),
+});
+
+const investmentSchema = z.strictObject({
+  ...base,
+  instrumentType,
+  name: z.string(),
+  amountMinor: paise,
+  date: localDate,
+  note,
+  accountId: id.optional(),
+  linkedTransactionId: id.optional(),
+  isRecurring: flag,
+  isActive: flag,
+  isPaused: flag,
+  pausedDate: localDate.optional(),
+  cadence: cadence.optional(),
+  autopayEnabled: flag,
+  priorAmountMinor: paise,
+  currentValueMinor: paise.optional(),
+  lastValuationDate: localDate.optional(),
+  upstoxHoldingName: z.string().optional(),
+});
+
+const investmentOccurrenceSchema = z.strictObject({
+  ...base,
+  parentId: id.optional(),
+  dueDate: localDate,
+  expectedAmountMinor: paise,
+  actualAmountMinor: paise.optional(),
+  isContributed: flag,
+  contributedDate: localDate.optional(),
+  isBounced: flag,
+  bouncedDate: localDate.optional(),
+  isPaused: flag,
+  pausedDate: localDate.optional(),
+  linkedTransactionId: id.optional(),
+});
+
+const lendingEntrySchema = z.strictObject({
+  ...base,
+  amountMinor: paise,
+  occurredAt: instant,
+  localDate,
+  note,
+  kind: lendingKind,
+  personId: id.optional(),
+  linkedTransactionId: id.optional(),
+  sourceTransactionId: id.optional(),
+});
+
+const splitAllocationSchema = z.strictObject({
+  ...base,
+  amountMinor: paise,
+  personId: id.optional(),
+  transactionId: id.optional(),
+  lendingEntryId: id.optional(),
+});
+
+const creditCardEmiSchema = z.strictObject({
+  ...base,
+  name: z.string(),
+  accountId: id.optional(),
+  principalAmountMinor: paise,
+  monthlyAmountMinor: paise,
+  tenureMonths: z.number().int(),
+  startDate: localDate,
+  isActive: flag,
+});
+
+const emiInstallmentSchema = z.strictObject({
+  ...base,
+  parentId: id.optional(),
+  installmentNumber: z.number().int(),
+  dueDate: localDate,
+  amountMinor: paise,
+  isPaid: flag,
+  paidDate: localDate.optional(),
+  linkedTransactionId: id.optional(),
+});
+
+const cardPaymentSchema = z.strictObject({
+  ...base,
+  type: cardPaymentType,
+  amountMinor: paise,
+  feeAmountMinor: paise.optional(),
+  extraUnloggedAmountMinor: paise,
+  extraAmountCategoryId: id.optional(),
+  date: localDate,
+  note,
+  cardId: id.optional(),
+  sourceAccountId: id.optional(),
+  cardTransactionId: id.optional(),
+  sourceTransactionId: id.optional(),
+  feeTransactionId: id.optional(),
+});
+
+const loanSchema = z.strictObject({
+  ...base,
+  name: z.string(),
+  principalAmountMinor: paise,
+  interestRate: z.number().optional(),
+  emiAmountMinor: paise,
+  tenureMonths: z.number().int(),
+  startDate: localDate,
+  accountId: id.optional(),
+  isActive: flag,
+});
+
+const loanInstallmentSchema = z.strictObject({
+  ...base,
+  parentId: id.optional(),
+  installmentNumber: z.number().int(),
+  dueDate: localDate,
+  amountMinor: paise,
+  isPaid: flag,
+  paidDate: localDate.optional(),
+  linkedTransactionId: id.optional(),
+});
+
+const settingsSchema = z.strictObject({
+  id: z.literal("app"),
+  salaryDay: z.number().int(),
+  salaryDayMode: z.enum(["first", "last", "custom"]),
+  autoLockMinutes: z.number().int(),
+  biometricLockEnabled: flag,
+  autoBackupEnabled: flag,
+  autoBackupHour: z.number().int(),
+  autopayHour: z.number().int(),
+  autoEmailFetchEnabled: flag,
+  autoEmailFetchHour: z.number().int(),
+  dailyReminderEnabled: flag,
+  dailyReminderHour: z.number().int(),
+  dailyReminderMinute: z.number().int(),
+  gmailSenderTerms: z.string(),
+  gmailStatementSenderTerms: z.string(),
+  gmailDematSenderTerms: z.string(),
+  knownUPIApps: z.string(),
+  dashboardSectionOrder: z.array(z.string()),
+  dashboardHiddenSections: z.array(z.string()),
+  hideAutoRecurringTransactions: flag,
+  amountsHidden: flag,
+  categoryColorPaletteOrder: z.array(z.number().int()),
+  timezone: z.string(),
+  currency: z.literal("INR"),
+  aiProvider: z.enum(["none", "server", "byok"]),
+  updatedAt: instant,
+});
+
+const payloadSchema = z.strictObject({
+  schemaVersion: z.literal(2),
+  exportedAt: instant,
+  deviceId: z.string(),
+  accounts: z.array(accountSchema),
+  categories: z.array(categorySchema),
+  transactions: z.array(transactionSchema),
+  people: z.array(personSchema),
+  recurringPayments: z.array(recurringPaymentSchema),
+  recurringOccurrences: z.array(recurringOccurrenceSchema),
+  investments: z.array(investmentSchema),
+  investmentOccurrences: z.array(investmentOccurrenceSchema),
+  lendingEntries: z.array(lendingEntrySchema),
+  splitAllocations: z.array(splitAllocationSchema),
+  creditCardEMIs: z.array(creditCardEmiSchema),
+  emiInstallments: z.array(emiInstallmentSchema),
+  cardPayments: z.array(cardPaymentSchema),
+  loans: z.array(loanSchema),
+  loanInstallments: z.array(loanInstallmentSchema),
+  settings: settingsSchema,
+});
+
+/* ------------------------------------------------------------------ */
+/* Foreign keys (web field names)                                      */
+/* ------------------------------------------------------------------ */
+
+type EntityKey = keyof BackupEntities;
+
+const FK_FIELDS: Record<EntityKey, ReadonlyArray<{ field: string; target: EntityKey }>> = {
+  accounts: [],
+  categories: [],
+  people: [],
+  transactions: [
+    { field: "accountId", target: "accounts" },
+    { field: "toAccountId", target: "accounts" },
+    { field: "categoryId", target: "categories" },
+    { field: "paidByPersonId", target: "people" },
+    { field: "refundedTransactionId", target: "transactions" },
+  ],
+  recurringPayments: [
+    { field: "categoryId", target: "categories" },
+    { field: "accountId", target: "accounts" },
+    { field: "personId", target: "people" },
+  ],
+  recurringOccurrences: [
+    { field: "parentId", target: "recurringPayments" },
+    { field: "linkedTransactionId", target: "transactions" },
+  ],
+  investments: [
+    { field: "accountId", target: "accounts" },
+    { field: "linkedTransactionId", target: "transactions" },
+  ],
+  investmentOccurrences: [
+    { field: "parentId", target: "investments" },
+    { field: "linkedTransactionId", target: "transactions" },
+  ],
+  lendingEntries: [
+    { field: "personId", target: "people" },
+    { field: "linkedTransactionId", target: "transactions" },
+    { field: "sourceTransactionId", target: "transactions" },
+  ],
+  splitAllocations: [
+    { field: "personId", target: "people" },
+    { field: "transactionId", target: "transactions" },
+    { field: "lendingEntryId", target: "lendingEntries" },
+  ],
+  creditCardEMIs: [{ field: "accountId", target: "accounts" }],
+  emiInstallments: [
+    { field: "parentId", target: "creditCardEMIs" },
+    { field: "linkedTransactionId", target: "transactions" },
+  ],
+  loans: [{ field: "accountId", target: "accounts" }],
+  loanInstallments: [
+    { field: "parentId", target: "loans" },
+    { field: "linkedTransactionId", target: "transactions" },
+  ],
+  cardPayments: [
+    { field: "extraAmountCategoryId", target: "categories" },
+    { field: "cardId", target: "accounts" },
+    { field: "sourceAccountId", target: "accounts" },
+    { field: "cardTransactionId", target: "transactions" },
+    { field: "sourceTransactionId", target: "transactions" },
+    { field: "feeTransactionId", target: "transactions" },
+  ],
+};
+
+/* ------------------------------------------------------------------ */
+/* Parse (strict)                                                      */
+/* ------------------------------------------------------------------ */
+
+type Issue = { path: string; message: string };
+
+function invalidBackup(issues: readonly Issue[]): AppError {
+  const first = issues[0];
+  return {
+    kind: "import",
+    code: "import.invalid-backup",
+    message:
+      issues.length === 1
+        ? `Backup file is not valid at ${first?.path ?? "top level"}.`
+        : `Backup file is not valid at ${issues.length} fields, starting with ${first?.path ?? "top level"}.`,
+    ...(first?.path === undefined ? {} : { field: first.path }),
+  };
+}
+
+/**
+ * Validates a v2 file end to end. Any unknown key, duplicate id or dangling
+ * reference returns `err` with field-level issues; nothing touches the
+ * database before this returns `ok`.
+ */
+export function parseV2Backup(json: unknown): Result<ParsedV2Backup> {
+  if (typeof json !== "object" || json === null || Array.isArray(json)) {
+    return err({
+      kind: "import",
+      code: "import.invalid-backup",
+      message: "Backup file is not a JSON object.",
+      field: "",
+    });
+  }
+
+  const parsed = payloadSchema.safeParse(json);
+  if (!parsed.success) {
+    return err(
+      invalidBackup(
+        parsed.error.issues.map((issue) => ({
+          path: issue.path.map(String).join("."),
+          message: issue.message,
+        })),
+      ),
+    );
+  }
+  const payload = parsed.data;
+
+  // Duplicate ids: a `put` would silently overwrite a row.
+  const duplicates: Issue[] = [];
+  for (const key of Object.keys(FK_FIELDS) as EntityKey[]) {
+    const rows = payload[key] as ReadonlyArray<{ id: string }>;
+    for (const dup of findDuplicateKeys(rows, (row) => row.id, key)) {
+      duplicates.push({ path: `${key}.id`, message: `Duplicate id in ${key}: ${dup.id}.` });
+    }
+  }
+  if (duplicates.length > 0) return err(invalidBackup(duplicates));
+
+  // Dangling references: strict on v2 — unset is a repair, so reject instead.
+  const idSets = new Map<EntityKey, Set<string>>();
+  for (const key of Object.keys(FK_FIELDS) as EntityKey[]) {
+    const rows = payload[key] as ReadonlyArray<{ id: string }>;
+    idSets.set(key, new Set(rows.map((row) => row.id)));
+  }
+  const dangling: Issue[] = [];
+  for (const key of Object.keys(FK_FIELDS) as EntityKey[]) {
+    const rows = payload[key] as Array<Record<string, unknown>>;
+    for (const fk of FK_FIELDS[key]) {
+      const targets = idSets.get(fk.target);
+      if (!targets) continue;
+      rows.forEach((row, index) => {
+        const value = row[fk.field];
+        if (typeof value === "string" && value.length > 0 && !targets.has(value)) {
+          dangling.push({
+            path: `${key}[${index}].${fk.field}`,
+            message: `References a missing ${fk.target} row (${value}).`,
+          });
+        }
+      });
+    }
+  }
+  if (dangling.length > 0) return err(invalidBackup(dangling));
+
+  // Schema-mirrored shapes: the round-trip only drops `undefined` keys.
+  const entities = JSON.parse(
+    JSON.stringify({
+      accounts: payload.accounts,
+      categories: payload.categories,
+      transactions: payload.transactions,
+      people: payload.people,
+      recurringPayments: payload.recurringPayments,
+      recurringOccurrences: payload.recurringOccurrences,
+      investments: payload.investments,
+      investmentOccurrences: payload.investmentOccurrences,
+      lendingEntries: payload.lendingEntries,
+      splitAllocations: payload.splitAllocations,
+      creditCardEMIs: payload.creditCardEMIs,
+      emiInstallments: payload.emiInstallments,
+      cardPayments: payload.cardPayments,
+      loans: payload.loans,
+      loanInstallments: payload.loanInstallments,
+    }),
+  ) as unknown as BackupEntities;
+
+  return ok({ entities, settings: payload.settings as Settings });
+}
+
+/* ------------------------------------------------------------------ */
+/* Export                                                              */
+/* ------------------------------------------------------------------ */
+
+export type V2ExportOptions = {
+  /** `exportedAt` (epoch ms). Defaults to now. */
+  now?: Instant;
+  /** Top-level writer identity; row `deviceId`s are exported as stored. */
+  deviceId?: string;
+};
+
+/** Serialises the whole database as a v2 backup file. */
+export async function exportV2Backup(
+  db: PanamDatabase,
+  options: V2ExportOptions = {},
+): Promise<string> {
+  const exportedAt = options.now ?? Date.now();
+  const deviceId = options.deviceId ?? "web";
+  const [
+    accounts,
+    categories,
+    transactions,
+    people,
+    recurringPayments,
+    recurringOccurrences,
+    investments,
+    investmentOccurrences,
+    lendingEntries,
+    splitAllocations,
+    creditCardEMIs,
+    emiInstallments,
+    cardPayments,
+    loans,
+    loanInstallments,
+    settings,
+  ] = await Promise.all([
+    db.accounts.toArray(),
+    db.categories.toArray(),
+    db.transactions.toArray(),
+    db.people.toArray(),
+    db.recurringPayments.toArray(),
+    db.recurringOccurrences.toArray(),
+    db.investments.toArray(),
+    db.investmentOccurrences.toArray(),
+    db.lendingEntries.toArray(),
+    db.splitAllocations.toArray(),
+    db.creditCardEMIs.toArray(),
+    db.emiInstallments.toArray(),
+    db.cardPayments.toArray(),
+    db.loans.toArray(),
+    db.loanInstallments.toArray(),
+    db.settings.get("app"),
+  ]);
+
+  const payload = {
+    schemaVersion: 2,
+    exportedAt,
+    deviceId,
+    accounts,
+    categories,
+    transactions,
+    people,
+    recurringPayments,
+    recurringOccurrences,
+    investments,
+    investmentOccurrences,
+    lendingEntries,
+    splitAllocations,
+    creditCardEMIs,
+    emiInstallments,
+    cardPayments,
+    loans,
+    loanInstallments,
+    settings: settings ?? defaultSettings(exportedAt),
+  };
+
+  return sortedStringify(payload);
+}

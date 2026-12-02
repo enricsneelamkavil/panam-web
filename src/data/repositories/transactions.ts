@@ -1,0 +1,247 @@
+/**
+ * Transaction repository — `09` §6.4, `05` §2.
+ *
+ * Write-path rules enforced here (not left to callers):
+ *
+ * - **Balance effects** (`05` §2.1–§2.3): `create` applies the delta, `update`
+ *   reverses the old effect before applying the new one, `remove` reverses
+ *   before deleting. `put` is the import/restore path and never touches
+ *   balances — an imported account carries its own balance.
+ * - **Cascade** (`03` §4): deleting a transaction deletes its
+ *   `SplitAllocation`s and, through them, their `LendingEntry`s.
+ * - **Nullify** (`03` §4, "all other relationships"): every remaining
+ *   reference to the row is cleared (mirrors verified iOS
+ *   `Transaction+SafeDelete.swift`), including un-setting the paid flag on
+ *   occurrences/installments whose payment transaction is gone — iOS resets
+ *   those flags in the same helper so a deleted payment cannot leave a
+ *   "paid" row with no money movement behind it.
+ * - **Events** (`D-01`): the derived event is written/removed inside the same
+ *   transaction as the row it projects.
+ *
+ * Deleting a *lending entry's* linked transaction (Phase 5's "reverse linked
+ * transaction") is out of scope here: `03` §4 does not cascade it.
+ */
+
+import type { Draft, Transaction, UUID } from "@/domain/models/entities";
+import { isTransferLike } from "@/domain/models/enums";
+import {
+  applyTransaction,
+  applyTransfer,
+  reverseTransaction,
+  reverseTransfer,
+} from "@/domain/services/balance";
+import { projectTransaction } from "@/domain/events/projector";
+
+import type { RepoContext } from "./run";
+import { touched, withIdentity, write } from "./run";
+import { removeEventsFor, syncEvent } from "./events";
+
+export type TransactionsRepository = {
+  get(id: UUID): Promise<Transaction | null>;
+  list(): Promise<Transaction[]>;
+  /** Indexed range over `[localDate]` — inclusive start, exclusive end. */
+  listByDateRange(start: string, endExclusive: string): Promise<Transaction[]>;
+  listByAccount(accountId: UUID): Promise<Transaction[]>;
+  /** Creates the row, applies its balance effect, projects its event. */
+  create(draft: Draft<Transaction>): Promise<Transaction>;
+  /** Raw insert/replace for import and restore (no balance effect). */
+  put(entity: Transaction): Promise<void>;
+  /** Reverses the old effect, applies the new one, re-projects the event. */
+  update(id: UUID, patch: Partial<Transaction>): Promise<Transaction | null>;
+  /** Reverses the balance effect, cascades, nullifies, deletes events. */
+  remove(id: UUID): Promise<boolean>;
+};
+
+export function transactionsRepository(ctx: RepoContext): TransactionsRepository {
+  const { db } = ctx;
+
+  /** Applies both legs (transfer-like) or the single account leg. */
+  async function applyBalance(tx: Transaction, sign: 1 | -1): Promise<void> {
+    const sourceId = tx.accountId;
+    if (!sourceId) return;
+    const source = await db.accounts.get(sourceId);
+    if (!source) return;
+
+    if (isTransferLike(tx.type) && tx.toAccountId) {
+      const destination = await db.accounts.get(tx.toAccountId);
+      if (sign === 1) {
+        if (destination) {
+          const { source: nextSource, destination: nextDestination } = applyTransfer(
+            source,
+            destination,
+            tx.amountMinor,
+          );
+          await db.accounts.put(nextSource);
+          await db.accounts.put(nextDestination);
+        } else {
+          // Dangling destination (imported FK): only the source leg can move.
+          await db.accounts.put(applyTransaction(source, tx.amountMinor, "expense"));
+        }
+        return;
+      }
+      const { source: nextSource, destination: nextDestination } = reverseTransfer(
+        source,
+        destination ?? null,
+        tx.amountMinor,
+      );
+      await db.accounts.put(nextSource);
+      if (nextDestination) await db.accounts.put(nextDestination);
+      return;
+    }
+
+    const fn = sign === 1 ? applyTransaction : reverseTransaction;
+    await db.accounts.put(fn(source, tx.amountMinor, tx.type));
+  }
+
+  return {
+    async get(id) {
+      return (await db.transactions.get(id)) ?? null;
+    },
+
+    async list() {
+      return db.transactions.toArray();
+    },
+
+    async listByDateRange(start, endExclusive) {
+      return db.transactions.where("localDate").between(start, endExclusive).toArray();
+    },
+
+    async listByAccount(accountId) {
+      return db.transactions.where("accountId").equals(accountId).toArray();
+    },
+
+    async create(draft) {
+      const transaction = withIdentity<Transaction>(ctx, draft);
+      await write(ctx, async () => {
+        await applyBalance(transaction, 1);
+        await db.transactions.put(transaction);
+        await syncEvent(ctx, projectTransaction(transaction));
+      });
+      return transaction;
+    },
+
+    async put(entity) {
+      await write(ctx, () => db.transactions.put(entity));
+    },
+
+    async update(id, patch) {
+      return write(ctx, async () => {
+        const existing = await db.transactions.get(id);
+        if (!existing) return null;
+        const next = touched(ctx, { ...existing, ...patch, id });
+        await applyBalance(existing, -1);
+        await applyBalance(next, 1);
+        await db.transactions.put(next);
+        await syncEvent(ctx, projectTransaction(next));
+        return next;
+      });
+    },
+
+    async remove(id) {
+      return write(ctx, async () => {
+        const transaction = await db.transactions.get(id);
+        if (!transaction) return false;
+
+        // 1. Reverse the balance effect before anything disappears.
+        await applyBalance(transaction, -1);
+
+        // 2. Cascade (`03` §4): allocations first, then their lending entries.
+        const allocations = await db.splitAllocations
+          .where("transactionId")
+          .equals(id)
+          .toArray();
+        const lendingEntryIds = allocations
+          .map((allocation) => allocation.lendingEntryId)
+          .filter((entryId): entryId is UUID => entryId !== undefined);
+        if (lendingEntryIds.length > 0) {
+          const entries = await db.lendingEntries
+            .where("id")
+            .anyOf(lendingEntryIds)
+            .toArray();
+          await removeEventsFor(
+            ctx,
+            entries.map((entry) => entry.id),
+          );
+          await db.lendingEntries.where("id").anyOf(lendingEntryIds).delete();
+        }
+        await db.splitAllocations.where("transactionId").equals(id).delete();
+
+        // 3. Nullify every other reference (verified iOS safelyDelete order).
+        await db.transactions
+          .where("refundedTransactionId")
+          .equals(id)
+          .modify((refund) => {
+            delete refund.refundedTransactionId;
+          });
+
+        // Occurrences: unlink and un-pay when this row was their payment.
+        // Un-paying drops the row out of the projection, so its derived event
+        // must go in the same transaction or `events` would drift (D-01).
+        const unprojected: string[] = [];
+        await db.recurringOccurrences
+          .filter((occurrence) => occurrence.linkedTransactionId === id)
+          .modify((occurrence) => {
+            delete occurrence.linkedTransactionId;
+            if (occurrence.isPaid) {
+              occurrence.isPaid = false;
+              delete occurrence.actualAmountMinor;
+              delete occurrence.paidDate;
+              unprojected.push(occurrence.id);
+            }
+          });
+        await db.investmentOccurrences
+          .filter((occurrence) => occurrence.linkedTransactionId === id)
+          .modify((occurrence) => {
+            delete occurrence.linkedTransactionId;
+            if (occurrence.isContributed) {
+              occurrence.isContributed = false;
+              delete occurrence.actualAmountMinor;
+              delete occurrence.contributedDate;
+              unprojected.push(occurrence.id);
+            }
+          });
+        for (const table of [db.emiInstallments, db.loanInstallments]) {
+          await table
+            .filter((installment) => installment.linkedTransactionId === id)
+            .modify((installment) => {
+              delete installment.linkedTransactionId;
+              if (installment.isPaid) {
+                installment.isPaid = false;
+                delete installment.paidDate;
+                unprojected.push(installment.id);
+              }
+            });
+        }
+        await removeEventsFor(ctx, unprojected);
+
+        await db.lendingEntries
+          .filter(
+            (entry) => entry.linkedTransactionId === id || entry.sourceTransactionId === id,
+          )
+          .modify((entry) => {
+            delete entry.linkedTransactionId;
+            delete entry.sourceTransactionId;
+          });
+
+        await db.cardPayments
+          .filter(
+            (payment) =>
+              payment.cardTransactionId === id ||
+              payment.sourceTransactionId === id ||
+              payment.feeTransactionId === id,
+          )
+          .modify((payment) => {
+            delete payment.cardTransactionId;
+            delete payment.sourceTransactionId;
+            delete payment.feeTransactionId;
+          });
+
+        // 4. Derived event goes with its source.
+        await removeEventsFor(ctx, [id]);
+
+        await db.transactions.delete(id);
+        return true;
+      });
+    },
+  };
+}
