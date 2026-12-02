@@ -1,0 +1,190 @@
+/**
+ * v2 full-fidelity round-trip — `10` Phase 2 acceptance + `09` §14.2.
+ *
+ * v2 is strict (`z.strictObject`), carries every entity field + complete
+ * settings + `schemaVersion` + `deviceId`, uses integer paise, `id`, and
+ * `localDate`, omits `events`, and rebuilds the projection. Round-trip:
+ * source DB → `exportV2Backup` → `importV2Backup` → identical rows.
+ *
+ * NOTE (Checkpoint 2A): these are `fake-indexeddb` SIMULATED tests. They
+ * prove transactional atomicity and rollback logic, NOT real-browser
+ * tab-termination recovery — no claim is made that killing a browser tab
+ * mid-import is proven here.
+ */
+import { describe, expect, it } from "vitest";
+
+import { ENTITY_STORES, type StoreName } from "@/data/db/schema";
+import { createTestDatabase, loadFixture, withTestDatabase } from "@/data/testing/harness";
+
+import { diffRows, eventKey, V1_ROUND_TRIP_IGNORES } from "./diff";
+import { importV1Backup, importV2Backup } from "./restore";
+import { exportV2Backup } from "./v2";
+
+const NOW = 1_772_000_000_000;
+const EXPORTED_AT = 1_772_100_000_000;
+const TABLES: readonly StoreName[] = [...ENTITY_STORES];
+
+function v1Fixture(): Record<string, unknown> {
+  return loadFixture("backup-v1-full.json") as Record<string, unknown>;
+}
+
+/** Build a rich source DB (via legacy v1 import) then v2-export it. */
+async function seedSource(): Promise<{
+  db: Awaited<ReturnType<typeof createTestDatabase>>;
+  json: string;
+}> {
+  const test = await createTestDatabase();
+  const imported = await importV1Backup(test.db, v1Fixture(), { now: () => NOW });
+  if (!imported.ok) throw new Error(`seed failed: ${imported.error.message}`);
+  const json = await exportV2Backup(test.db, { now: EXPORTED_AT, deviceId: "roundtrip" });
+  return { db: test, json };
+}
+
+describe("v2 export → import full-fidelity round-trip", () => {
+  it("emits schemaVersion 2 + every entity + complete settings, no events, no v1 keys", async () => {
+    const { db, json } = await seedSource();
+    try {
+      const payload = JSON.parse(json) as Record<string, unknown>;
+      expect(payload.schemaVersion).toBe(2);
+      expect(payload.exportedAt).toBe(EXPORTED_AT);
+      expect(payload.deviceId).toBe("roundtrip");
+      expect(payload.version).toBeUndefined(); // not a v1 file
+      expect(payload).not.toHaveProperty("events");
+      for (const table of TABLES) expect(Array.isArray(payload[table])).toBe(true);
+      expect(payload.settings).toBeTypeOf("object");
+      expect(payload.settings).not.toBeNull();
+    } finally {
+      await db.destroy();
+    }
+  });
+
+  it("re-imports into a fresh DB with identical entity rows + settings", async () => {
+    const a = await createTestDatabase();
+    const b = await createTestDatabase();
+    try {
+      const imported = await importV1Backup(a.db, v1Fixture(), { now: () => NOW });
+      expect(imported.ok).toBe(true);
+      const json = await exportV2Backup(a.db, { now: EXPORTED_AT, deviceId: "roundtrip" });
+
+      const result = await importV2Backup(b.db, JSON.parse(json) as Record<string, unknown>, {
+        now: () => NOW,
+        deviceId: "roundtrip",
+      });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.value.version).toBe(2);
+      expect(result.value.parse).toBeNull(); // strict v2 has no lossy-default report
+
+      for (const table of TABLES) {
+        const before = await a.db.table(table).toArray();
+        const after = await b.db.table(table).toArray();
+        // v2 carries every field; only nothing is ignored for entities.
+        expect(
+          diffRows(table, before, after, {
+            ignore: new Set<string>(),
+            keyOf: (row) => (row as { id: string }).id,
+          }),
+        ).toEqual([]);
+      }
+
+      // events are NOT carried; projection rebuilt identically (only id/ts regenerate).
+      const eventsBefore = await a.db.events.toArray();
+      const eventsAfter = await b.db.events.toArray();
+      expect(
+        diffRows("events", eventsBefore, eventsAfter, {
+          ignore: V1_ROUND_TRIP_IGNORES.events ?? new Set<string>(),
+          keyOf: eventKey,
+        }),
+      ).toEqual([]);
+      expect(await b.db.events.count()).toBe(await a.db.events.count());
+
+      // complete settings row round-trips exactly.
+      const settingsA = await a.db.settings.get("app");
+      const settingsB = await b.db.settings.get("app");
+      expect(settingsB).toEqual(settingsA);
+    } finally {
+      await a.destroy();
+      await b.destroy();
+    }
+  });
+
+  it("exporting twice with the same clock is byte-identical (deterministic sorted keys)", async () => {
+    await withTestDatabase(async (db) => {
+      const imported = await importV1Backup(db, v1Fixture(), { now: () => NOW });
+      expect(imported.ok).toBe(true);
+      const first = await exportV2Backup(db, { now: EXPORTED_AT, deviceId: "x" });
+      const second = await exportV2Backup(db, { now: EXPORTED_AT, deviceId: "x" });
+      expect(first).toBe(second);
+    });
+  });
+});
+
+describe("v2 strictness — corrupted backups rejected before any write", () => {
+  it("rejects invalid JSON / non-object / unsupported schemaVersion without touching data", async () => {
+    await withTestDatabase(async (db) => {
+      await db.accounts.put({
+        id: "keep-1",
+        name: "Untouched",
+        type: "bank",
+        balanceMinor: 42_000,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deviceId: "test",
+      });
+
+      for (const bad of [
+        "{not json",
+        "[]",
+        "null",
+        JSON.stringify({ schemaVersion: 1, version: 1 }),
+        JSON.stringify({ schemaVersion: 3 }),
+      ]) {
+        const result = await importV2Backup(db, bad, { now: () => NOW });
+        expect(result.ok).toBe(false);
+      }
+      expect(await db.accounts.count()).toBe(1);
+      expect((await db.accounts.get("keep-1"))?.balanceMinor).toBe(42_000);
+    });
+  });
+
+  it("rejects unknown keys (strict), duplicate ids, dangling refs, missing fields", async () => {
+    const { db: src, json } = await seedSource();
+    await src.destroy();
+    const base = JSON.parse(json) as Record<string, unknown>;
+
+    await withTestDatabase(async (db) => {
+      await db.accounts.put({
+        id: "keep-1",
+        name: "Untouched",
+        type: "bank",
+        balanceMinor: 42_000,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deviceId: "test",
+      });
+
+      // unknown key on a strict row
+      const unknown = structuredClone(base);
+      (unknown.accounts as Array<Record<string, unknown>>)[0]!.futureField = "x";
+      // duplicate id
+      const dup = structuredClone(base);
+      const accs = dup.accounts as Array<Record<string, unknown>>;
+      accs.push({ ...accs[0]! });
+      // dangling reference
+      const dangling = structuredClone(base);
+      (dangling.transactions as Array<Record<string, unknown>>)[0]!.accountId = "ghost";
+      // missing required field
+      const missing = structuredClone(base);
+      delete (missing.accounts as Array<Record<string, unknown>>)[0]!.name;
+
+      for (const bad of [unknown, dup, dangling, missing]) {
+        const result = await importV2Backup(db, bad, { now: () => NOW });
+        expect(result.ok).toBe(false);
+        if (!result.ok) expect(result.error.code).toBe("import.invalid-backup");
+      }
+      // existing data untouched across all rejected attempts
+      expect(await db.accounts.count()).toBe(1);
+      expect((await db.accounts.get("keep-1"))?.name).toBe("Untouched");
+    });
+  });
+});
