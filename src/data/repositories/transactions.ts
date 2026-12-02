@@ -93,6 +93,25 @@ export function transactionsRepository(ctx: RepoContext): TransactionsRepository
     await db.accounts.put(fn(source, tx.amountMinor, tx.type));
   }
 
+  /** Reject a write that would introduce a dangling reference (`09` §6.4). */
+  async function assertValidTransactionRefs(tx: Transaction): Promise<void> {
+    if (tx.accountId && !(await db.accounts.get(tx.accountId))) {
+      throw new Error("transaction references a missing account");
+    }
+    if (tx.toAccountId && !(await db.accounts.get(tx.toAccountId))) {
+      throw new Error("transaction references a missing destination account");
+    }
+    if (tx.categoryId && !(await db.categories.get(tx.categoryId))) {
+      throw new Error("transaction references a missing category");
+    }
+    if (tx.paidByPersonId && !(await db.people.get(tx.paidByPersonId))) {
+      throw new Error("transaction references a missing person");
+    }
+    if (tx.refundedTransactionId && !(await db.transactions.get(tx.refundedTransactionId))) {
+      throw new Error("transaction references a missing original transaction");
+    }
+  }
+
   return {
     async get(id) {
       return (await db.transactions.get(id)) ?? null;
@@ -113,6 +132,7 @@ export function transactionsRepository(ctx: RepoContext): TransactionsRepository
     async create(draft) {
       const transaction = withIdentity<Transaction>(ctx, draft);
       await write(ctx, async () => {
+        await assertValidTransactionRefs(transaction);
         await applyBalance(transaction, 1);
         await db.transactions.put(transaction);
         await syncEvent(ctx, projectTransaction(transaction));
@@ -129,6 +149,7 @@ export function transactionsRepository(ctx: RepoContext): TransactionsRepository
         const existing = await db.transactions.get(id);
         if (!existing) return null;
         const next = touched(ctx, { ...existing, ...patch, id });
+        await assertValidTransactionRefs(next);
         await applyBalance(existing, -1);
         await applyBalance(next, 1);
         await db.transactions.put(next);
@@ -146,18 +167,12 @@ export function transactionsRepository(ctx: RepoContext): TransactionsRepository
         await applyBalance(transaction, -1);
 
         // 2. Cascade (`03` §4): allocations first, then their lending entries.
-        const allocations = await db.splitAllocations
-          .where("transactionId")
-          .equals(id)
-          .toArray();
+        const allocations = await db.splitAllocations.where("transactionId").equals(id).toArray();
         const lendingEntryIds = allocations
           .map((allocation) => allocation.lendingEntryId)
           .filter((entryId): entryId is UUID => entryId !== undefined);
         if (lendingEntryIds.length > 0) {
-          const entries = await db.lendingEntries
-            .where("id")
-            .anyOf(lendingEntryIds)
-            .toArray();
+          const entries = await db.lendingEntries.where("id").anyOf(lendingEntryIds).toArray();
           await removeEventsFor(
             ctx,
             entries.map((entry) => entry.id),
@@ -215,9 +230,7 @@ export function transactionsRepository(ctx: RepoContext): TransactionsRepository
         await removeEventsFor(ctx, unprojected);
 
         await db.lendingEntries
-          .filter(
-            (entry) => entry.linkedTransactionId === id || entry.sourceTransactionId === id,
-          )
+          .filter((entry) => entry.linkedTransactionId === id || entry.sourceTransactionId === id)
           .modify((entry) => {
             delete entry.linkedTransactionId;
             delete entry.sourceTransactionId;

@@ -224,10 +224,17 @@ export async function scanAmounts(db: PanamDatabase): Promise<AmountProblem[]> {
   ] as const satisfies readonly StoreName[]) {
     const rows = (await db.table(table).toArray()) as Array<Record<string, unknown>>;
     for (const row of rows) {
+      // Legitimate signed `adjustment` transactions (and their projected events)
+      // carry signed amounts by design; they are NOT invalid monetary values.
+      // Everything else must be a finite, non-negative number.
+      const isAdjustment = row["type"] === "adjustment";
       for (const field of MONEY_FIELDS) {
         const value = row[field];
         if (value === undefined) continue;
-        if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+        const invalidNumber = typeof value !== "number" || !Number.isFinite(value);
+        const invalidNegative =
+          !invalidNumber && (value as number) < 0 && !(isAdjustment && field === "amountMinor");
+        if (invalidNumber || invalidNegative) {
           problems.push({
             table,
             rowId: String(row.id),

@@ -538,3 +538,54 @@ are not screens; they are:
 Architecture and behaviour decisions are recorded in `08-decisions.md`; verify with
 `11-web-product-acceptance-checklist.md`. A web app can look complete while producing different financial numbers
 unless invariants are tested.
+
+---
+
+## 14. Checkpoint 2B — verified findings (financial data integrity)
+
+**Verified defects discovered & corrected (small, no rule/architecture change):**
+
+- **Missing `linkedTransactionId` assignment** (original independent-audit finding): domain plans
+  (`markOccurrencePaid`, `markOccurrenceContributed`, `markEmiInstallmentPaid`, `markLoanInstallmentPaid`) built a
+  transaction draft but **did not set `linkedTransactionId`**, and repositories persisted rows + projections without
+  atomically applying payment. → **`src/data/repositories/linked-payments.ts`** atomic `record*`/`reverse*` commands
+  (see `09-web-architecture.md` §6.4). No financial-rule change.
+- **Unsafe reversal** (`markEmiInstallmentUnpaid`/`markLoanInstallmentUnpaid`, domain, pre-existing uncalled):
+  reversed a **caller-supplied** transaction not necessarily `installment.linkedTransactionId`, didn't clear
+  `linkedTransactionId`, didn't guard repeated reversal. → safe atomic `reverse*` (uses stored link; no-op if not
+  paid; clears link; never reverses twice). Existing domain functions left intact (not called in app); safe path added.
+- **Silent dangling references on `transactions.create`/`update`:** `applyBalance` silently skipped a missing account
+  and rows were written with dangling `accountId`/`toAccountId`/`categoryId`/`paidByPersonId`/`refundedTransactionId`.
+  → **`assertValidTransactionRefs`** rejects; atomic abort; nothing partial; **`put`/`bulkPut` legacy import unaffected**.
+- **Legitimate signed adjustments flagged as invalid:** `scanAmounts` flagged negative `adjustment` `amountMinor` (and
+  its event) as invalid monetary + `ok=false`. → exempt signed `adjustment` (only `amountMinor`); non-finite still
+  invalid; `ok`/`structural` unaffected; **restore acceptance unchanged**. (A separate proposed-change question for
+  negative `balanceMinor` and the proposed change to restore acceptance remain open for approval; none implemented.)
+
+**Payment transaction relationship guarantees (Checkpoint 2B):** see `09-web-architecture.md` §6.4 — atomic; correct
+`linkedTransactionId`; single transaction + balance + event; **repeated payment no duplicate effects**; **repeated
+reversal no double-reversal**; **missing/mismatched references fail safe**; **legacy paid rows w/o link preserved +
+reported, never fabricated**; **`createTransaction:false` explicitly distinguished** (`status:"no-transaction"`);
+`transactions.remove` unlinks + un-pays once; `Result`, no throw. Recurring/investment/EMI/loan. No new feature/UI.
+
+**Financial integrity classification (Checkpoint 2B, `integrity.ts` + `restore.ts`):** structural corruption (orphans/
+duplicate ids) vs invalid monetary values (non-finite; illegitimate negatives) vs legitimate signed adjustments vs
+legacy balance discrepancies (`balanceDiffs`, not `ok`-blocking, not auto-repaired) vs invalid payment relationships
+(`linkedTransactionId` dangling + `unresolvedLegacyLinks`) vs derived event drift. Read-only; no silent recalc/repair/
+overwrite. **Restore acceptance UNCHANGED:** structural fails→rollback; amount + balance informational; no proposed
+change; **reported for approval separately.**
+
+**Restore concurrency review (Checkpoint 2B, `restore.ts`, NOT implemented without approval):** snapshot→apply→
+post-commit-verify→`rollbackTo`. IndexedDB serializes `rw` transactions per DB, **but** there is **no cross-tab lock**,
+no `BroadcastChannel`, no single-writer fence, no version check on rollback. **Concurrent writes from another tab
+(CLEAR + concurrent commit + verify interleave) can be overwritten; verify may falsely fail → `rollbackTo` may clobber
+concurrently committed writes.** Severity: **high for concurrent multi-tab use; not triggered by single-tab + tests.**
+Evidence: `applyParsedBackup` commits, `verifyRestore` reads outside a tx, `rollbackTo` separate `write` rewriting
+snapshot stores. Recommended mitigation (approval required, not built): cross-tab exclusive lock
+(`navigator.locks`/Web Locks) around restore; `BroadcastChannel` + reject/queue concurrent writes during restore;
+re-read + re-verify or version-CAS before `rollbackTo`; don't rollback over foreign writes; surface `rollback-failed`.
+**Simulated transaction-abort tests (fake-indexeddb) ≠ real-browser tab-termination; no real-browser recovery claimed.**
+
+**Remaining persistence data-integrity risks:** see above + `docs/09-web-architecture.md` §6.4/§6.5 + §14 + `10` Phase 2 (Phase 2 NOT
+complete); no silent recalculation; original-app known defects preserved; `CardPayment.cardTransaction` original-app
+(see `CardPayment`); EMI `not in outlook` etc. unchanged.

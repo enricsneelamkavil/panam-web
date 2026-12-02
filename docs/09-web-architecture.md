@@ -732,24 +732,67 @@ this.version(2)
 
 IndexedDB has no foreign keys. Repositories implement:
 
-| Parent delete            | Behaviour                                                                                          |
-| ------------------------ | -------------------------------------------------------------------------------------------------- |
-| `Transaction`            | delete `splitAllocations`, then their `lendingEntries`; nullify `refundedTransactionId` on refunds |
-| `Person`                 | delete `lendingEntries` and `splitAllocations`; nullify references                                 |
-| `RecurringPayment`       | delete `recurringOccurrences`                                                                      |
-| `Investment`             | delete `investmentOccurrences`                                                                     |
-| `CreditCardEMI` / `Loan` | delete installments                                                                                |
-| `Account`                | `safelyDelete` sequence: nullify/remove dependents, delete linked transactions, then account       |
-| `Category`               | nullify `categoryId` on transactions/recurring; warn if in use                                     |
+| Parent delete            | Behaviour                                                                                                           |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| `Transaction`            | delete `splitAllocations`, then their `lendingEntries`; nullify `refundedTransactionId` on refunds                  |
+| `Person`                 | delete `lendingEntries` and `splitAllocations`; nullify references                                                  |
+| `RecurringPayment`       | delete `recurringOccurrences`                                                                                       |
+| `Investment`             | delete `investmentOccurrences`                                                                                      |
+| `CreditCardEMI` / `Loan` | delete installments                                                                                                 |
+| `Account`                | safe-delete: nullify references (transactions kept, not destroyed), then account (user-approved; see `accounts.ts`) |
+| `Category`               | nullify `categoryId` on transactions/recurring; warn if in use                                                      |
 
 All multi-table mutations run inside `db.transaction('rw', tables, fn)` and update `events` in the same transaction.
 
+**New-write reference validation (Checkpoint 2B, `src/data/repositories/transactions.ts`):** `transactions.create`/`update`
+reject a write that would introduce a dangling reference — `accountId`, `toAccountId`, `categoryId`, `paidByPersonId`,
+`refundedTransactionId` must resolve — instead of silently skipping the balance effect; atomic abort. `applyBalance`
+silently no-ops on a missing account only on already-created rows during reversal/cascade, never on `create`/`update`.
+Imported/restored legacy rows go through `put`/`bulkPut` and may carry missing links (see §6.5); they are preserved,
+not fabricated.
+
+**Linked-payment relationship contracts (Checkpoint 2B, `src/data/repositories/linked-payments.ts`):** bounded atomic
+commands for recurring occurrences, investment contributions, credit-card-EMI installments and loan installments.
+`record*` creates the payment `Transaction`, moves balance, syncs `events`, sets `linkedTransactionId` to the created
+transaction, all in ONE `write()`; **idempotent** (already paid/contributed → no duplicate transaction/balance/event);
+**reversal** `reverse*` uses the stored `linkedTransactionId` (not a caller-supplied id) to reverse the ORIGINAL
+transaction exactly once via `transactions.remove`, clears `isPaid`/`isContributed` + date + `linkedTransactionId`,
+removes the event, restores balance; **repeated reversal is a no-op**; **missing/mismatched references fail safely**
+(`not-found`, `validation`, `import.invalid-reference`), never silently unpaid, never reverse twice; **legacy paid rows
+without `linkedTransactionId` are preserved + reported** (`unresolvedLegacyLinks()`), reversal reverses nothing;
+**explicit no-transaction** payments (`createTransaction:false`) are distinguished (`status:"no-transaction"`);
+amount/type/date/category rules unchanged (reuse `markOccurrencePaid`/`markOccurrenceContributed`/
+`markEmiInstallmentPaid`/`markLoanInstallmentPaid`); no financial-rule or architecture change; no Phase-3 UI; `Result`
+returned, never throws across layers. `transactions.remove` already nullifies `linkedTransactionId` + un-pays
+occurrences/installments when a payment transaction is deleted (D-01).
+
 ### 6.5 Integrity and recovery
 
-- `health` page runs: orphan scan (missing FK targets), duplicate `id`, negative/NaN amounts, `events` drift count.
+- `health` page runs (`src/data/repositories/integrity.ts` `runIntegrityCheck`): orphan scan (missing FK targets,
+  including `linkedTransactionId`, `cardTransactionId`, `sourceTransactionId`, `feeTransactionId`,
+  `refundedTransactionId`, `linkedTransactionId` source etc.), duplicate `id`, **invalid monetary values**
+  (non-finite/NaN; negative on fields that cannot be negative; **legitimate signed `adjustment` amounts NOT flagged**),
+  `events` drift count, balance recalculation diff. **Classification:** structural corruption (orphans/duplicates) vs
+  invalid monetary values (`amountProblems`) vs **legitimate signed adjustments** vs **legacy balance discrepancies**
+  (`balanceDiffs`, from-zero recompute vs stored incl. manual/initial balance; NOT `ok`-blocking, NOT auto-repaired) vs
+  **invalid payment relationships** (`scanOrphans` `linkedTransactionId` dangling + `unresolvedLegacyLinks`
+  paid-without-link) vs **derived event drift** (`eventsDrift`). **Read-only; never silently recalculates, repairs, or
+  overwrites financial data**; `ok` = no orphan/duplicate/amount/drift (not `balanceDiffs`); separate legacy unresolved
+  links reported. `unresolvedLegacyLinks()` preserves + reports legacy missing links; nothing is fabricated.
 - `rebuildEvents()` regenerates the projection from source entities.
 - `repairOrphans()` implements orphan cleanup (four passes: transactions, accounts, people, lending entries).
 - Restore procedure (D-07): snapshot current DB to an in-memory export → clear → import → validate → on failure re-import the snapshot.
+- **Restore acceptance (unchanged; `src/data/backup/restore.ts` `verifyRestore`):** parse-first (corrupt rejected before
+  any write); snapshot (consistent read tx); single all-store atomic apply; post-commit validation; **structural**
+  problems (per-table counts, orphans, duplicate ids, `events` drift) FAIL → rollback to snapshot; **balance and amount
+  findings remain INFORMATIONAL, never fail native v2 restore** (signed adjustments + legacy discrepancies legitimate;
+  `amountProblems`/`balanceDiffs` returned). No proposed change to restore acceptance. See `07-risks-and-issues.md`.
+- **Restore concurrency (Checkpoint 2B review, NOT implemented without approval):** no cross-tab write lock /
+  `BroadcastChannel` / single-writer fence around snapshot→apply→verify→rollback. IndexedDB serializes transactions
+  per database, but concurrent writes from another tab in separate `rw` transactions can interleave between
+  snapshot/apply/verify/rollback; verification may then fail on the other tab's changes and **`rollbackTo` could
+  overwrite concurrently committed writes** (not restoring them). See `07-risks-and-issues.md`. No major locking
+  architecture or browser-compatibility change introduced.
 
 ---
 
