@@ -798,29 +798,31 @@ occurrences/installments when a payment transaction is deleted (D-01).
   overwrites financial data**; `ok` = no orphan/duplicate/amount/drift (not `balanceDiffs`); separate legacy unresolved
   links reported. `unresolvedLegacyLinks()` preserves + reports legacy missing links; nothing is fabricated.
 - `rebuildEvents()` regenerates the projection from source entities.
-- `repairOrphans()` implements orphan cleanup (four passes: transactions, accounts, people, lending entries).
-- Restore procedure (D-07): snapshot current DB to an in-memory export → clear → import → validate → on failure re-import the snapshot.
-- **Restore acceptance (unchanged; `src/data/backup/restore.ts` `verifyRestore`):** parse-first (corrupt rejected before
-  any write); snapshot (consistent read tx); single all-store atomic apply; post-commit validation; **structural**
-  problems (per-table counts, orphans, duplicate ids, `events` drift) FAIL → rollback to snapshot; **balance and amount
-  findings remain INFORMATIONAL, never fail native v2 restore** (signed adjustments + legacy discrepancies legitimate;
-  `amountProblems`/`balanceDiffs` returned). No proposed change to restore acceptance. **Task-2 review: balance and
-  amount findings should REMAIN informational**; tightening is **proposed for approval only** (see §6.5 proposed
-  changes + `07-risks-and-issues.md` §14). See `07-risks-and-issues.md`.
-- **Restore concurrency (Checkpoint 2B review, NOT implemented without approval):** no cross-tab write lock /
-  `BroadcastChannel` / single-writer fence around snapshot→apply→verify→rollback. IndexedDB serializes transactions
-  per database, but concurrent writes from another tab in separate `rw` transactions can interleave between
-  snapshot/apply/verify/rollback; verification may then fail on the other tab's changes and **`rollbackTo` could
-  overwrite concurrently committed writes** (not restoring them). **Evidence:** `snapshotDatabase` (own read tx) →
-  `applyParsedBackup` (separate all-store `rw`, clears `ENTITY_STORES`+`events`, writes; modifies `settings`) →
-  `verifyRestore` (post-commit reads outside any tx; counts + `runIntegrityCheck`; `verifyAfter`) → `rollbackTo`
-  (separate all-store `rw`, `clear`+`bulkPut` snapshot incl. `settings`); no `navigator.locks`, no `BroadcastChannel`,
-  no version check. **Severity: high for concurrent multi-tab use; not triggered by single-tab or tests.** Simulated
-  transaction-abort tests (fake-indexeddb) are not real-browser tab-termination. **Recommended mitigation (approval
-  required, not built):** cross-tab exclusive lock (Web Locks `navigator.locks`) around snapshot→apply→verify→
-  rollback; `BroadcastChannel` + reject/queue concurrent writes during restore; re-read + re-verify or version-CAS
-  before `rollbackTo`; do not rollback over foreign writes; surface `rollback-failed`. See `07-risks-and-issues.md`.
-  No major locking architecture or browser-compatibility change introduced.
+- `repairOrphans()`: **documented but NOT implemented** in `src` (no such function). Orphans are **reported** read-only
+  (`scanOrphans`); **no automatic orphan repair**; nothing silently recalculated/repaired/overwritten. (Known defect
+  `11` W-27; `07`.) Do not claim `repairOrphans()`.
+- Restore procedure (Checkpoint 2B.1, D-07): parse-first → **ONE all-store `rw`** restore transaction containing
+  clear → insert → rebuild `events` → settings → **structural verification** → **abort**; **no post-commit rollback**
+  (`rollbackTo` removed). `snapshotDatabase` retained for consistent reads; `applyParsedBackupCore` shared;
+  `applyParsedBackup` retained standalone. On any failure nothing commits; existing financial data intact.
+- **Restore acceptance (Checkpoint 2B.1 Task 2; `restore.ts` `verifyRestore`):** parse-first; **strict monetary
+  validation for native V2** in `v2.ts` BEFORE any write (reject non-finite/NaN; non-safe-integer; fractional paise;
+  prohibited negative `amountMinor`+fields; only `adjustment.amountMinor` signed; **`accounts.balanceMinor` may be
+  negative** [overdraft/overpaid-card]; lending amounts non-negative but net `personNetBalanceMinor` can be signed);
+  **structural** problems (counts, orphans, duplicate ids, `events` drift) FAIL → abort; **balance-reconstruction
+  discrepancies (`balanceDiffs`) + amount findings remain INFORMATIONAL** unless a verified invariant violation;
+  nothing silently recalculated/repaired/overwritten. **V1 retained PERMISSIVE** with explicit `V1ParseReport`;
+  recoverable legacy issues reported, not silently repaired. See `07-risks-and-issues.md`.
+- **Restore concurrency (Checkpoint 2B.1):** single all-store `rw` + IndexedDB cross-connection serialization.
+  No concurrent `rw` can commit during snapshot+replacement+verification; verification on consistent state; no rollback
+  → **no rollback can overwrite unrelated changes; no concurrent-during-restore write silently erased**; concurrent
+  `rw` from another tab is serialized and applied AFTER; **restore replaces the DB**; a concurrent write committed
+  before restore acquires `rw` is part of pre-restore state replaced by backup (not silently; restore intent); no
+  `navigator.locks`/`BroadcastChannel`/version-CAS added; **not fully atomic across external `verifyAfter` async**
+  (`verifyAfter` runs inside `rw`, must only read IndexedDB / be synchronous; no external async; Dexie `write` rules).
+  **Browser limitation:** relies on IndexedDB `rw` serialization across connections/tabs (supported browsers); NOT
+  claiming real-browser tab-kill recovery; simulated tests only. `navigator.locks` not required. Unsupported
+  IndexedDB → restore unavailable (app requires IndexedDB; no compatibility change).
 
 ---
 

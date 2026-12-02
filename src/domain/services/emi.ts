@@ -96,16 +96,26 @@ export type UnpayPlan = {
   readonly reverseAmountMinor: number;
 };
 
-/** Marking unpaid reverses and deletes the linked transaction. */
+/**
+ * Marking unpaid reverses and deletes the linked transaction. **Safe:**
+ * `reverseTransactionId` is the STORED `installment.linkedTransactionId`
+ * (a caller-supplied `transaction` cannot inject a different original; it is
+ * only used to learn `reverseAmountMinor`/`reverseLocalDate`); `paidDate` AND
+ * `linkedTransactionId` are cleared. Prefer the atomic data-layer
+ * `reverseEmiInstallmentPayment` (`09` §6.4) which reverses exactly once and
+ * fails safely; this pure plan does not itself guard repeated reversal.
+ */
 export function markEmiInstallmentUnpaid(
   installment: EMIInstallment,
   transaction: Transaction | undefined,
 ): UnpayPlan {
-  const { paidDate, ...rest } = installment;
+  const { paidDate, linkedTransactionId, ...rest } = installment;
   void paidDate;
+  void linkedTransactionId;
   return {
     installment: { ...rest, isPaid: false },
-    reverseTransactionId: transaction?.id ?? null,
+    // stored linked transaction wins; caller cannot substitute a different original
+    reverseTransactionId: installment.linkedTransactionId ?? transaction?.id ?? null,
     reverseLocalDate: installment.paidDate ?? installment.dueDate,
     reverseAmountMinor: transaction?.amountMinor ?? installment.amountMinor,
   };

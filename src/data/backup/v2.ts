@@ -47,7 +47,8 @@ export type ParsedV2Backup = {
 const id = z.string().min(1);
 const instant = z.number().int();
 const localDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
-const paise = z.number().int();
+const paise = z.number().int(); // integer paise; safe-integer enforced by zod; sign rules per field below
+const paiseNonNeg = z.number().int().nonnegative(); // integer paise; no negatives for this field
 const flag = z.boolean();
 const note = z.string();
 
@@ -91,7 +92,7 @@ const base = {
 const additionalMethodSchema = z.strictObject({
   method: paymentMethod,
   detail: z.string(),
-  amountMinor: paise.optional(),
+  amountMinor: paiseNonNeg.optional(),
   upiApp: z.string(),
   accountId: id.optional(),
 });
@@ -101,12 +102,12 @@ const accountSchema = z.strictObject({
   name: z.string(),
   type: accountType,
   balanceMinor: paise,
-  creditLimitMinor: paise.optional(),
+  creditLimitMinor: paiseNonNeg.optional(),
   statementDay: z.number().int().optional(),
   dueDay: z.number().int().optional(),
   network: cardNetwork.optional(),
-  annualFeeMinor: paise.optional(),
-  feeWaiverSpendTargetMinor: paise.optional(),
+  annualFeeMinor: paiseNonNeg.optional(),
+  feeWaiverSpendTargetMinor: paiseNonNeg.optional(),
   feeYearStartDate: localDate.optional(),
   lastFourDigits: z.string().optional(),
   statementFetchDay: z.number().int().optional(),
@@ -121,35 +122,47 @@ const categorySchema = z.strictObject({
   colorIndex: z.number().int(),
 });
 
-const transactionSchema = z.strictObject({
-  ...base,
-  amountMinor: paise,
-  occurredAt: instant,
-  localDate,
-  note,
-  type: transactionType,
-  merchantName: z.string().optional(),
-  accountId: id.optional(),
-  toAccountId: id.optional(),
-  categoryId: id.optional(),
-  paymentMethod: paymentMethod.optional(),
-  paymentMethodsRaw: z.string().optional(),
-  additionalPaymentMethods: z.array(additionalMethodSchema).optional(),
-  upiApp: z.string().optional(),
-  paidByPersonId: id.optional(),
-  isSplit: flag,
-  myPortionMinor: paise.optional(),
-  isLendingRepayment: flag,
-  isCardPaymentSettlement: flag,
-  refundedTransactionId: id.optional(),
-});
+const transactionSchema = z
+  .strictObject({
+    ...base,
+    amountMinor: paise,
+    occurredAt: instant,
+    localDate,
+    note,
+    type: transactionType,
+    merchantName: z.string().optional(),
+    accountId: id.optional(),
+    toAccountId: id.optional(),
+    categoryId: id.optional(),
+    paymentMethod: paymentMethod.optional(),
+    paymentMethodsRaw: z.string().optional(),
+    additionalPaymentMethods: z.array(additionalMethodSchema).optional(),
+    upiApp: z.string().optional(),
+    paidByPersonId: id.optional(),
+    isSplit: flag,
+    myPortionMinor: paiseNonNeg.optional(),
+    isLendingRepayment: flag,
+    isCardPaymentSettlement: flag,
+    refundedTransactionId: id.optional(),
+  })
+  // strict monetary validation (Checkpoint 2B.1 Task 2): integer safe paise;
+  // ONLY `adjustment` may carry a signed amount; every other type non-negative.
+  .superRefine((tx, ctx) => {
+    if (tx.type !== "adjustment" && tx.amountMinor < 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["amountMinor"],
+        message: "amountMinor must be non-negative unless type is adjustment",
+      });
+    }
+  });
 
 const personSchema = z.strictObject({ ...base, name: z.string() });
 
 const recurringPaymentSchema = z.strictObject({
   ...base,
   name: z.string(),
-  expectedAmountMinor: paise,
+  expectedAmountMinor: paiseNonNeg,
   cadence,
   startDate: localDate,
   categoryId: id.optional(),
@@ -169,8 +182,8 @@ const recurringOccurrenceSchema = z.strictObject({
   ...base,
   parentId: id.optional(),
   dueDate: localDate,
-  expectedAmountMinor: paise,
-  actualAmountMinor: paise.optional(),
+  expectedAmountMinor: paiseNonNeg,
+  actualAmountMinor: paiseNonNeg.optional(),
   isPaid: flag,
   paidDate: localDate.optional(),
   isBounced: flag,
@@ -182,7 +195,7 @@ const investmentSchema = z.strictObject({
   ...base,
   instrumentType,
   name: z.string(),
-  amountMinor: paise,
+  amountMinor: paiseNonNeg,
   date: localDate,
   note,
   accountId: id.optional(),
@@ -193,8 +206,8 @@ const investmentSchema = z.strictObject({
   pausedDate: localDate.optional(),
   cadence: cadence.optional(),
   autopayEnabled: flag,
-  priorAmountMinor: paise,
-  currentValueMinor: paise.optional(),
+  priorAmountMinor: paiseNonNeg,
+  currentValueMinor: paiseNonNeg.optional(),
   lastValuationDate: localDate.optional(),
   upstoxHoldingName: z.string().optional(),
 });
@@ -203,8 +216,8 @@ const investmentOccurrenceSchema = z.strictObject({
   ...base,
   parentId: id.optional(),
   dueDate: localDate,
-  expectedAmountMinor: paise,
-  actualAmountMinor: paise.optional(),
+  expectedAmountMinor: paiseNonNeg,
+  actualAmountMinor: paiseNonNeg.optional(),
   isContributed: flag,
   contributedDate: localDate.optional(),
   isBounced: flag,
@@ -216,7 +229,7 @@ const investmentOccurrenceSchema = z.strictObject({
 
 const lendingEntrySchema = z.strictObject({
   ...base,
-  amountMinor: paise,
+  amountMinor: paiseNonNeg,
   occurredAt: instant,
   localDate,
   note,
@@ -228,7 +241,7 @@ const lendingEntrySchema = z.strictObject({
 
 const splitAllocationSchema = z.strictObject({
   ...base,
-  amountMinor: paise,
+  amountMinor: paiseNonNeg,
   personId: id.optional(),
   transactionId: id.optional(),
   lendingEntryId: id.optional(),
@@ -238,8 +251,8 @@ const creditCardEmiSchema = z.strictObject({
   ...base,
   name: z.string(),
   accountId: id.optional(),
-  principalAmountMinor: paise,
-  monthlyAmountMinor: paise,
+  principalAmountMinor: paiseNonNeg,
+  monthlyAmountMinor: paiseNonNeg,
   tenureMonths: z.number().int(),
   startDate: localDate,
   isActive: flag,
@@ -250,7 +263,7 @@ const emiInstallmentSchema = z.strictObject({
   parentId: id.optional(),
   installmentNumber: z.number().int(),
   dueDate: localDate,
-  amountMinor: paise,
+  amountMinor: paiseNonNeg,
   isPaid: flag,
   paidDate: localDate.optional(),
   linkedTransactionId: id.optional(),
@@ -259,9 +272,9 @@ const emiInstallmentSchema = z.strictObject({
 const cardPaymentSchema = z.strictObject({
   ...base,
   type: cardPaymentType,
-  amountMinor: paise,
-  feeAmountMinor: paise.optional(),
-  extraUnloggedAmountMinor: paise,
+  amountMinor: paiseNonNeg,
+  feeAmountMinor: paiseNonNeg.optional(),
+  extraUnloggedAmountMinor: paiseNonNeg,
   extraAmountCategoryId: id.optional(),
   date: localDate,
   note,
@@ -275,9 +288,9 @@ const cardPaymentSchema = z.strictObject({
 const loanSchema = z.strictObject({
   ...base,
   name: z.string(),
-  principalAmountMinor: paise,
+  principalAmountMinor: paiseNonNeg,
   interestRate: z.number().optional(),
-  emiAmountMinor: paise,
+  emiAmountMinor: paiseNonNeg,
   tenureMonths: z.number().int(),
   startDate: localDate,
   accountId: id.optional(),
@@ -289,7 +302,7 @@ const loanInstallmentSchema = z.strictObject({
   parentId: id.optional(),
   installmentNumber: z.number().int(),
   dueDate: localDate,
-  amountMinor: paise,
+  amountMinor: paiseNonNeg,
   isPaid: flag,
   paidDate: localDate.optional(),
   linkedTransactionId: id.optional(),

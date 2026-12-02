@@ -582,8 +582,8 @@ id`. `scanAmounts` now flags **non-integer/non-safe-integer** money; `recalculat
   id; never fabricate); reversal **fails safely if `linkedTransactionId` target is missing or shared**; `already-paid`
   no-op; repeated reversal no-op; `unresolvedLegacyLinks` also reports **shared target**; `reversed-unlinked-legacy`.
 - **`repairOrphans()` documented but not implemented (pre-existing known defect, not silently fixed):** `09` §6.5 /
-  `11` W-27 list it; no such function exists in `src`. Orphans are **reported** read-only; no silent repair. Not in
-  Checkpoint 2B scope.
+  `11` W-27 list it; no such function exists in `src`. Orphans are **reported** read-only; no silent repair;
+  **Checkpoint 2B.1 Task 4 corrects doc references; no automatic orphan repair added.**
 
 **Payment transaction relationship guarantees (Checkpoint 2B):** see `09-web-architecture.md` §6.4 — atomic; correct
 `linkedTransactionId`; single transaction + balance + event; **repeated payment no duplicate effects**; **repeated
@@ -595,12 +595,13 @@ reported, never fabricated**; **`createTransaction:false` explicitly distinguish
 duplicate ids; `parentId` dangling; `refundedTransactionId`/`card*` dangling) vs invalid monetary values (non-finite;
 non-integer/non-safe-integer paise; illegitimate negatives; self-refund; self-transfer) vs legitimate signed
 adjustments (`adjustment`, `amountMinor` exempt) vs legacy balance discrepancies (`balanceDiffs`, not `ok`-blocking,
-not auto-repaired; negative `balanceMinor` currently flagged by `scanAmounts`, see proposed change below) vs
+not auto-repaired; negative `balanceMinor` NOT invalid money, informational `balanceDiffs`) vs
 invalid payment relationships (`linkedTransactionId` dangling/shared; paid-without-link `unresolvedLegacyLinks`;
 `transactions` refund-self/transfer-self/dangling rejected on write) vs derived event drift. Read-only; no silent
-recalc/repair/overwrite. **Restore acceptance UNCHANGED (reviewed Task 2):** native V2 strict-parse + structural
-fails→rollback; **balance and amount findings REMAIN informational** (signed adjustments + legacy discrepancies
-legitimate); **no proposed change implemented; tightening requires approval.** Note: `scanAmounts` currently flags
+recalc/repair/overwrite. **Restore acceptance (Checkpoint 2B.1 Task 2; tightening APPROVED+IMPLEMENTED for invalid money):** native V2
+strict-parse; **strict monetary validation rejects invalid fields BEFORE any write** + structural fails→abort (single
+`rw`, no rollback); **balance-reconstruction discrepancies + amount findings remain informational** (not every negative;
+signed adjustments + overdraft + overpaid-card + signed net-lending legitimate); **V1 permissive + reported**. Note: `scanAmounts` currently flags
 negative `accounts.balanceMinor` as invalid monetary **and** `balanceDiffs` reports from-zero drift; negative account
 balances (credit-card-overpaid / overdraft) are arguably legitimate; see proposed change below.
 
@@ -635,3 +636,70 @@ no major locking architecture introduced; reported for approval.**
 **Remaining persistence data-integrity risks:** see above + `docs/09-web-architecture.md` §6.4/§6.5 + §14 + `10` Phase 2 (Phase 2 NOT
 complete); no silent recalculation; original-app known defects preserved; `CardPayment.cardTransaction` original-app
 (see `CardPayment`); EMI `not in outlook` etc. unchanged.
+
+---
+
+## 15. Checkpoint 2B.1 — restore safety + integrity hardening
+
+**Restore concurrency → single atomic transaction (NO rollback).** Verified `snapshot`+`apply`+`verify` CAN run in one
+all-store `rw`. `restoreParsed` now does parse-first → **ONE `write(ctx, ALL_STORES)`**: clear → insert → rebuild
+`events` → settings → **structural verification INSIDE** → `verifyAfter` inside → commit; **any failure aborts;
+nothing commits; existing data intact; NO `rollbackTo`.** `rollbackTo` removed. `snapshotDatabase` kept.
+`applyParsedBackupCore` extracted; `applyParsedBackup` retained. **Concurrency:** all app writes use `write`→`rw`
+all-stores; IndexedDB serializes overlapping `rw` across connections/tabs; no concurrent `rw` commits during restore;
+verification consistent; concurrent `rw` serialized + applied after; **no rollback to clobber; no silent erasure of
+concurrent-during writes.** `verifyAfter` inside `rw`, **must only read IndexedDB / be synchronous** (no external
+async; existing `write` rule). **Restore replaces DB** (clears + inserts backup); concurrent write committed before
+`rw` acquires is pre-restore state replaced (not silently; restore intent). **Not fully atomic for external
+`verifyAfter` async; no `navigator.locks`/`BroadcastChannel`/version-CAS.** **Browser limitation:** requires
+IndexedDB `rw` serialization (supported browsers); **simulated fake-indexeddb multi-connection concurrency tests are
+NOT actual-browser multi-tab tests; no real-browser tab-kill recovery claimed.** **Unsupported browser capabilities
+explicitly:** app requires IndexedDB; restore unavailable otherwise; no compatibility change. `restore` raw
+`applyParsedBackupCore` `db.table.clear/bulkPut` controlled internal; clears `ENTITY_STORES`+`events`; `settings`
+replaced; `secrets`/etc not restored.
+
+**Monetary validation (Task 2; strict native V2; NOT silently repaired):** `v2.ts` `paise`/`paiseNonNeg` =
+`z.number().int()` safe integer; **non-finite/NaN + unsafe-integer + fractional rejected**; `transactions.amountMinor`
+non-negative **unless `type:'adjustment'`**; prohibited-negative fields rejected (`expectedAmountMinor`,`actualAmount`,
+`myPortion`,`lending`,`split`,`EMI`,`loan`,`cardPayment`,`fee`,`investment`,`prior`,`currentValue`,`creditLimit`,`fee…`);
+**signed kept:** `adjustment.amountMinor`, `accounts.balanceMinor` (overdraft/overpaid), signed `personNetBalanceMinor`
+(lending net; stored `lendingEntries.amountMinor` non-neg + `kind`); **not every negative invalid**; rejected BEFORE
+modifying. `scanAmounts` matches. `balanceDiffs` info; `ok`. **V1 permissive + `V1ParseReport`.**
+
+**Close relationship bypasses (Task 3):** `transactions.create/update` strict (amount+refs+self/transfer-self);
+`record*`/`reverse*` atomic + shared-prevention + parent/account/category + parent-mismatch + `already-paid`/`not-paid`
+no-op; `transactions.remove` reverses once + clears/un-pays + nullifies + cascade; **`markEmiInstallmentUnpaid`/
+`markLoanInstallmentUnpaid` hardened** (stored `linkedTransactionId` wins; caller can't inject; `linkedTransactionId`
+cleared) + safe `reverse*`; occurrence/installment `create/update` reject dangling `parentId`+`linkedTransactionId`.
+**New payments cannot share transaction links** (native can't; reverseX + `unresolvedLegacyLinks` shared). **Intentional
+no-transaction (`createTransaction:false`,`no-transaction`,`reversed-unlinked-legacy`,`noTransaction`...) vs unresolved
+legacy (`paid without linkedTransactionId`,`target missing`,`target shared`)** — currently operational + reported; NOT
+fabricated. **`transactions.remove` baseline clears ALL matching occurrences (incl shared) + nullifies `cardPayments`
+etc.; shared rejection is at `reverse*`.** Raw `put`/`bulkPut`...
+
+**Raw put/bulkPut restriction + ordinary-app bypass + transaction-deletion:** `transactionsRepository.put` (restore)
+
+- `applyParsedBackupCore` `db.table` raw are **not fully restricted from app callers** (UI never imports `db`, writes
+  via repositories/`UnitOfWork`, restore controlled; `put` not blocked); occurrence `linkedTransactionId`... `create/
+update` validated but `put`/`remove` + `transactions.remove` + `applyParsedBackup` raw + `transactions.remove`
+  clearing shared remain. `transactionsRepository.update` on a linked payment `amountMinor`... `reverseX` uses stored;
+  occurrence `actualAmountMinor` not resynced; **not fully atomic-payment-only.** **`transactions.remove` can clear
+  unrelated-payment-linked rows + `cardPayments` nullify.**
+
+**Proposed design / schema change for APPROVAL (not implemented):**
+
+- fully route payment-state changes through `record*`/`reverse*` + block `isPaid`/`isContributed`/`linkedTransactionId`/
+  paid-date/amount on ordinary `create`/`update` (needs adjusting raw-seed restore + tests; restore stays `put`);
+  `transactions.remove` reject shared + not nullify `cardPayments`/unrelated (conflicts existing cascades tests);
+  raw `put`/`bulkPut` internal-only.
+- **persisted payment-link schema** to distinguish intentional no-transaction vs unresolved legacy:
+  `paymentLinkStatus: 'linked'|'no-transaction'|'legacy-unresolved'` (+ optional) + `noTransaction` flag; **migration**
+  `SCHEMA_VERSIONS` + `.upgrade()`; v1/v2 backup schema + codecs + `unresolvedLegacyLinks`; **report for approval
+  before implementing.** Currently not distinguished persistently.
+- (`repairOrphans()` not implemented; no auto repair.)
+
+**`repairOrphans()`.** `09` §6.5 + `11` W-27 previously claimed `repairOrphans()`; **function absent.** References
+corrected; **no automatic orphan repair**; `scanOrphans` read-only; `rebuildEvents` restores derived events only.
+
+**Verified + not claimed:** no product-rule change; no schema/migration; no restore-acceptance weakening; no
+silent recalc/repair; no Phase 2 completion; no Checkpoint 2C; no real-browser concurrency proof.

@@ -75,56 +75,73 @@ export async function applyParsedBackup(
   const grandTotal = Object.values(counts).reduce((sum, count) => sum + count, 0);
 
   try {
-    const eventsRebuilt = await write(ctx, async () => {
-      const progress = options.onProgress;
-      let cleared = 0;
-      const clearTotal = ENTITY_STORES.length + 1;
-      for (const table of [...ENTITY_STORES, EVENT_STORE]) {
-        await db.table(table).clear();
-        cleared += 1;
-        progress?.({ phase: "clear", table, done: cleared, total: clearTotal });
-      }
-
-      let done = 0;
-      for (const table of ENTITY_STORES) {
-        const rows = entities[table];
-        for (let start = 0; start < rows.length; start += BATCH_SIZE) {
-          await db.table(table).bulkPut(rows.slice(start, start + BATCH_SIZE));
-          done += Math.min(BATCH_SIZE, rows.length - start);
-          progress?.({ phase: "insert", table, done, total: grandTotal });
-        }
-      }
-
-      const { inserted } = await rebuildEvents(ctx);
-      progress?.({ phase: "events", table: EVENT_STORE, done: inserted, total: inserted });
-
-      if (parsed.version === 2) {
-        await settingsRepository(ctx).replace(parsed.data.settings);
-        progress?.({ phase: "settings", table: "settings", done: 1, total: 1 });
-        return inserted;
-      }
-      if (parsed.data.settingsLists) {
-        await settingsRepository(ctx).applyV1Lists(parsed.data.settingsLists);
-        progress?.({ phase: "settings", table: "settings", done: 1, total: 1 });
-      }
-      return inserted;
-    });
-
-    let settingsApplied: ImportReport["settingsApplied"] = "none";
-    if (parsed.version === 2) settingsApplied = "replaced";
-    else if (parsed.data.settingsLists) settingsApplied = "lists";
-
+    const eventsRebuilt = await write(ctx, () =>
+      applyParsedBackupCore(db, parsed, ctx, options, grandTotal),
+    );
     return ok({
       version: parsed.version,
       counts,
       eventsRebuilt,
-      settingsApplied,
+      settingsApplied: settingsAppliedFor(parsed),
       parse: parsed.version === 1 ? parsed.data.report : null,
     });
   } catch (thrown) {
     // The transaction aborted: existing data is untouched.
     return err(isQuotaError(thrown) ? quotaFailure() : writeFailure(thrown));
   }
+}
+
+export function settingsAppliedFor(parsed: ParsedBackup): ImportReport["settingsApplied"] {
+  if (parsed.version === 2) return "replaced";
+  if (parsed.data.settingsLists) return "lists";
+  return "none";
+}
+
+/**
+ * Core apply. **Does NOT open a transaction and does NOT catch** — caller runs
+ * it inside ONE `write()`; any throw aborts the whole transaction. (Used by
+ * `applyParsedBackup` and by the atomic `restoreParsed`.)
+ */
+export async function applyParsedBackupCore(
+  db: PanamDatabase,
+  parsed: ParsedBackup,
+  ctx: ReturnType<typeof createRepoContext>,
+  options: ApplyOptions,
+  grandTotal: number,
+): Promise<number> {
+  const { entities } = parsed.data;
+  const progress = options.onProgress;
+  let cleared = 0;
+  const clearTotal = ENTITY_STORES.length + 1;
+  for (const table of [...ENTITY_STORES, EVENT_STORE]) {
+    await db.table(table).clear();
+    cleared += 1;
+    progress?.({ phase: "clear", table, done: cleared, total: clearTotal });
+  }
+
+  let done = 0;
+  for (const table of ENTITY_STORES) {
+    const rows = entities[table];
+    for (let start = 0; start < rows.length; start += BATCH_SIZE) {
+      await db.table(table).bulkPut(rows.slice(start, start + BATCH_SIZE));
+      done += Math.min(BATCH_SIZE, rows.length - start);
+      progress?.({ phase: "insert", table, done, total: grandTotal });
+    }
+  }
+
+  const { inserted } = await rebuildEvents(ctx);
+  progress?.({ phase: "events", table: EVENT_STORE, done: inserted, total: inserted });
+
+  if (parsed.version === 2) {
+    await settingsRepository(ctx).replace(parsed.data.settings);
+    progress?.({ phase: "settings", table: "settings", done: 1, total: 1 });
+    return inserted;
+  }
+  if (parsed.data.settingsLists) {
+    await settingsRepository(ctx).applyV1Lists(parsed.data.settingsLists);
+    progress?.({ phase: "settings", table: "settings", done: 1, total: 1 });
+  }
+  return inserted;
 }
 
 function isQuotaError(thrown: unknown): boolean {

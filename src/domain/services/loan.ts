@@ -97,15 +97,23 @@ export type LoanUnpayPlan = {
   readonly reverseAmountMinor: number;
 };
 
+/**
+ * Safe unpaid plan: `reverseTransactionId` is the STORED
+ * `installment.linkedTransactionId` (a caller-supplied `transaction` cannot
+ * inject a different original; only used for amount/date); `paidDate` AND
+ * `linkedTransactionId` are cleared. Prefer atomic `reverseLoanInstallmentPayment`
+ * (`09` §6.4); this pure plan does not itself guard repeated reversal.
+ */
 export function markLoanInstallmentUnpaid(
   installment: LoanInstallment,
   transaction: Transaction | undefined,
 ): LoanUnpayPlan {
-  const { paidDate, ...rest } = installment;
+  const { paidDate, linkedTransactionId, ...rest } = installment;
   void paidDate;
+  void linkedTransactionId;
   return {
     installment: { ...rest, isPaid: false },
-    reverseTransactionId: transaction?.id ?? null,
+    reverseTransactionId: installment.linkedTransactionId ?? transaction?.id ?? null,
     reverseLocalDate: installment.paidDate ?? installment.dueDate,
     reverseAmountMinor: transaction?.amountMinor ?? installment.amountMinor,
   };

@@ -233,11 +233,13 @@ export async function scanAmounts(db: PanamDatabase): Promise<AmountProblem[]> {
         if (value === undefined) continue;
         // Money is integer paise (`09` §7): non-finite, non-integer,
         // non-safe-integer or (where sign is disallowed) negative is invalid.
-        // Legitimate signed `adjustment` amounts (only `amountMinor`) are NOT.
+        // NOT invalid: legitimate signed `adjustment` `amountMinor`, AND
+        // `accounts.balanceMinor` (bank overdraft / overpaid credit card /
+        // signed account balance); those are separate legacy `balanceDiffs`.
         const invalidNumber =
           typeof value !== "number" || !Number.isFinite(value) || !Number.isSafeInteger(value);
-        const invalidNegative =
-          !invalidNumber && (value as number) < 0 && !(isAdjustment && field === "amountMinor");
+        const signedOk = (isAdjustment && field === "amountMinor") || field === "balanceMinor";
+        const invalidNegative = !invalidNumber && (value as number) < 0 && !signedOk;
         if (invalidNumber || invalidNegative) {
           problems.push({
             table,

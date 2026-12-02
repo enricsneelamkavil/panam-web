@@ -1,40 +1,35 @@
 /**
- * Restore with snapshot + rollback — D-07, `09` §6.5, `10` Phase 2.
+ * Restore — D-07, `09` §6.5, `10` Phase 2. **Checkpoint 2B.1: single atomic
+ * transaction; NO post-commit rollback.**
  *
- * Procedure, exactly as `09` §6.5 documents it:
- *
+ * Procedure:
  * 1. **Parse first.** `parseBackupJson` validates the whole file (v1
- *    permissive-with-report, v2 strict) before anything is touched, so a
- *    corrupt backup is rejected with a field-level error and existing data
- *    stays untouched — no snapshot needed for a parse failure.
- * 2. **Snapshot** every store the restore can modify to an in-memory export
- *    (one read-only transaction, so it is consistent).
- * 3. **Apply** in one transaction (`applyParsedBackup`): clear → insert →
- *    rebuild `events` → settings. A failure here means the transaction
- *    aborted — the database is already untouched, so no rollback runs.
- * 4. **Validate** after commit: per-table counts, orphan scan, duplicate
- *    ids, `events` drift, plus an optional caller hook (`verifyAfter`, used
- *    to compare totals against the source app). Amount and balance findings
- *    are reported but never fail a restore: signed `adjustment` amounts and
- *    manually edited balances are legitimate data (`09` §6.5 reports them
- *    on the health page instead).
- * 5. **Roll back** to the snapshot when step 4 fails (D-07: "on failure
- *    re-import the snapshot").
+ *    permissive-with-report, v2 strict; strict monetary validation for v2
+ *    BEFORE any write) before anything is touched.
+ * 2. **ONE all-store read-write transaction** (`write(ctx, ALL_STORES)`):
+ *    clear → insert → rebuild `events` → settings → **structural
+ *    verification INSIDE** (per-table counts, settings, orphan scan, duplicate
+ *    ids, `events` drift; `scanAmounts`/`balanceDiffs` NOT failing) → optional
+ *    `verifyAfter` INSIDE. Verification reads a consistent state; no concurrent
+ *    `rw` from another tab can commit during it.
+ * 3. **Any failure aborts** the transaction; nothing commits; existing
+ *    financial data intact; **NO rollback** (`rollbackTo` removed); no
+ *    rollback can overwrite unrelated/concurrent changes. `snapshotDatabase`
+ *    retained for consistent reads.
+ *
+ * Structural problems FAIL; **amount + balance findings remain informational**
+ * (`09` §6.5). `verifyAfter` runs inside `rw`, must only read IndexedDB /
+ * be synchronous (no external async; `write` rules); throwing aborts.
  */
 
 import { err, ok, type AppError, type Result } from "@/lib/result";
 
-import {
-  ENTITY_STORES,
-  EVENT_STORE,
-  type PanamDatabase,
-  type StoreName,
-} from "../db/schema";
+import { ENTITY_STORES, EVENT_STORE, type PanamDatabase, type StoreName } from "../db/schema";
 import { runIntegrityCheck, type IntegrityReport } from "../repositories/integrity";
 import { createRepoContext, write } from "../repositories/run";
 import {
-  applyParsedBackup,
-  BATCH_SIZE,
+  applyParsedBackupCore,
+  settingsAppliedFor,
   type ApplyOptions,
   type ImportReport,
   type ParsedBackup,
@@ -56,8 +51,9 @@ export type DatabaseSnapshot = {
 
 export type RestoreOptions = ApplyOptions & {
   /**
-   * Extra post-commit check; throwing rolls the restore back. Callers use
-   * it to assert app-level invariants (e.g. totals before vs after).
+   * Extra check; **runs inside the restore `rw`**; throwing **aborts** (nothing
+   * commits; no rollback). Must only read IndexedDB / be synchronous (no
+   * external async; `write` rules). Callers assert app-level invariants.
    */
   verifyAfter?: (db: PanamDatabase) => Promise<void> | void;
 };
@@ -168,20 +164,87 @@ async function restoreParsed(
   parsed: ParsedBackup,
   options: RestoreOptions,
 ): Promise<Result<RestoreReport>> {
-  const snapshot = await snapshotDatabase(db);
+  // Parse-first has already happened. Everything below runs inside ONE
+  // all-store read-write transaction (snapshot+replacement+verification),
+  // so verification sees a consistent state and NO concurrent `rw` from
+  // another tab can commit during restoration. Any failure ABORTS the single
+  // transaction: existing financial data is left intact and NO rollback runs.
+  const ctx = createRepoContext(db, {
+    now: options.now ?? (() => Date.now()),
+    deviceId: options.deviceId ?? "import",
+  });
+  const counts: Record<string, number> = {};
+  for (const table of ENTITY_STORES) counts[table] = parsed.data.entities[table].length;
+  const grandTotal = Object.values(counts).reduce((sum, count) => sum + count, 0);
 
-  const applied = await applyParsedBackup(db, parsed, options);
-  // The transaction aborted: the database is untouched — no rollback needed.
-  if (!applied.ok) return applied;
-
-  const verified = await verifyRestore(db, applied.value, options);
-  if (!verified.ok) {
-    const rolledBack = await rollbackTo(db, snapshot);
-    if (!rolledBack.ok) return rolledBack;
-    return err(verified.error);
+  try {
+    const result = await write(ctx, async () => {
+      const eventsRebuilt = await applyParsedBackupCore(db, parsed, ctx, options, grandTotal);
+      const applied: ImportReport = {
+        version: parsed.version,
+        counts,
+        eventsRebuilt,
+        settingsApplied: settingsAppliedFor(parsed),
+        parse: parsed.version === 1 ? parsed.data.report : null,
+      };
+      // Structural verification INSIDE the transaction on consistent state.
+      const verified = await verifyRestore(db, applied, options);
+      if (!verified.ok) throw new RestoreAbort(verified.error);
+      // Optional caller invariant, INSIDE the transaction; throwing aborts.
+      // Must only read IndexedDB / be synchronous (no external async; see `write`).
+      try {
+        await options.verifyAfter?.(db);
+      } catch (thrown) {
+        throw new RestoreAbort(
+          verifyFailed(
+            `Restore verification failed (${thrown instanceof Error ? thrown.message : String(thrown)}).`,
+          ),
+        );
+      }
+      return { ...applied, integrity: verified.value };
+    });
+    return ok(result);
+  } catch (thrown) {
+    // single transaction aborted; nothing persisted; NO rollback-to-snapshot.
+    if (thrown instanceof RestoreAbort) return err(thrown.error);
+    if (isQuotaError(thrown)) return err(quotaExceeded());
+    // apply-phase failure OR verification read failure: aborted, untouched.
+    return err(applyError(thrown));
   }
+}
 
-  return ok({ ...applied.value, integrity: verified.value });
+class RestoreAbort extends Error {
+  constructor(readonly error: AppError) {
+    super(error.message);
+    this.name = "RestoreAbort";
+  }
+}
+
+function verifyFailed(message: string): AppError {
+  return { kind: "import", code: "import.verify-failed", message };
+}
+
+function isQuotaError(thrown: unknown): boolean {
+  if (!(thrown instanceof Error)) return false;
+  return thrown.name === "QuotaExceededError" || /\bquota\b/i.test(thrown.message);
+}
+
+function quotaExceeded(): AppError {
+  return {
+    kind: "import",
+    code: "import.quota-exceeded",
+    message:
+      "There is not enough storage space to restore this backup. Free some space and try again.",
+  };
+}
+
+function applyError(thrown: unknown): AppError {
+  const detail = thrown instanceof Error ? thrown.message : String(thrown);
+  return {
+    kind: "import",
+    code: "import.write-failed",
+    message: `The backup could not be written (${detail}). Existing data was not changed.`,
+  };
 }
 
 /** Captures every store a restore can modify in one consistent read. */
@@ -197,32 +260,12 @@ export async function snapshotDatabase(db: PanamDatabase): Promise<DatabaseSnaps
 }
 
 /** D-07's "re-import the snapshot": clear and write the captured rows back. */
-export async function rollbackTo(
-  db: PanamDatabase,
-  snapshot: DatabaseSnapshot,
-): Promise<Result<void>> {
-  const ctx = createRepoContext(db);
-  try {
-    await write(ctx, async () => {
-      for (const table of SNAPSHOT_STORES) {
-        const target = db.table(table);
-        await target.clear();
-        const rows = snapshot.rows[table] ?? [];
-        for (let start = 0; start < rows.length; start += BATCH_SIZE) {
-          await target.bulkPut(rows.slice(start, start + BATCH_SIZE));
-        }
-      }
-    });
-    return ok(undefined);
-  } catch {
-    return err({
-      kind: "import",
-      code: "import.rollback-failed",
-      message:
-        "The restore failed and the previous data could not be restored automatically. Reload before making changes.",
-    });
-  }
-}
+// NOTE (Checkpoint 2B.1): there is intentionally NO `rollbackTo`.
+// `restoreParsed` runs snapshot+replacement+structural verification inside ONE
+// all-store `rw`; on any failure the transaction is aborted and existing
+// financial data is left intact — no post-commit rollback, so no rollback can
+// overwrite concurrently committed unrelated changes. `snapshotDatabase` is
+// kept for consistent reads / callers; `DatabaseSnapshot` for that.
 
 /**
  * Post-commit validation. Structural problems (counts, orphans, duplicate
@@ -277,7 +320,6 @@ async function verifyRestore(
       });
     }
 
-    await options.verifyAfter?.(db);
     return ok(integrity);
   } catch (thrown) {
     return err({
