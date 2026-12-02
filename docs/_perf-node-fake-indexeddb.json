@@ -1,0 +1,876 @@
+{
+  "env": {
+    "node": "v24.15.0",
+    "platform": "darwin",
+    "arch": "arm64",
+    "fakeIndexedDb": true,
+    "actualBrowser": false
+  },
+  "warmup": 1,
+  "reps": 5,
+  "repsHeavy": 3,
+  "timeoutMs": 240000,
+  "generatedAt": "2026-12-02T18:25:58.530Z",
+  "datasets": [
+    {
+      "size": 1000,
+      "results": [
+        {
+          "op": "database-init",
+          "medianMs": 3.173917000000017,
+          "minMs": 3.0394580000000246,
+          "maxMs": 3.4147080000000187,
+          "reps": 3,
+          "incomplete": 0
+        },
+        {
+          "op": "bulk-insert-populate-applyParsedBackup",
+          "medianMs": 110.62791600000003,
+          "minMs": 110.62791600000003,
+          "maxMs": 110.62791600000003,
+          "reps": 1,
+          "incomplete": 0
+        },
+        {
+          "op": "paginated-first-page-50-listByDateRange+slice",
+          "medianMs": 2.9841670000000136,
+          "minMs": 2.7350829999999746,
+          "maxMs": 3.945875000000001,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "paginated-list-then-slice-50",
+          "medianMs": 1.6537079999999946,
+          "minMs": 1.54445800000002,
+          "maxMs": 1.6671660000000088,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "list-orderBy-then-slice-50",
+          "medianMs": 2.435625000000016,
+          "minMs": 2.2245000000000346,
+          "maxMs": 3.740666000000033,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "date-range-1-month",
+          "medianMs": 0.1262090000000171,
+          "minMs": 0.11404100000004291,
+          "maxMs": 0.14358299999997826,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "date-range-full",
+          "medianMs": 2.4071250000000077,
+          "minMs": 2.3327079999999683,
+          "maxMs": 3.2652080000000296,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "account-filter-listByAccount",
+          "medianMs": 0.49141700000001265,
+          "minMs": 0.48458299999998644,
+          "maxMs": 0.537666999999999,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "category-filter-where-categoryId",
+          "medianMs": 0.20070799999996325,
+          "minMs": 0.18137500000000273,
+          "maxMs": 1.048833000000002,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "balance-reconstruction-recalculateBalances",
+          "medianMs": 1.8018329999999878,
+          "minMs": 1.792874999999981,
+          "maxMs": 1.8126659999999788,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "apply+reverse-1k-loop",
+          "medianMs": 0.13091700000001083,
+          "minMs": 0.12520799999998644,
+          "maxMs": 0.15179200000000037,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "monthly-income-expense-flowTotals",
+          "medianMs": 0.13375000000002046,
+          "minMs": 0.12225000000000819,
+          "maxMs": 0.15645900000004076,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "monthlyIncomeExpense-24mo",
+          "medianMs": 0.9397500000000036,
+          "minMs": 0.8986249999999814,
+          "maxMs": 1.0127499999999827,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "category-spending-categoryTotals",
+          "medianMs": 0.16250000000002274,
+          "minMs": 0.14937499999996362,
+          "maxMs": 0.16370799999998553,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "net-worth-netWorthBreakdown",
+          "medianMs": 0.030082999999990534,
+          "minMs": 0.02349999999995589,
+          "maxMs": 0.03858300000001691,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "events-rebuildEvents",
+          "medianMs": 46.36529099999996,
+          "minMs": 44.14162500000009,
+          "maxMs": 54.22312499999998,
+          "reps": 3,
+          "incomplete": 0
+        },
+        {
+          "op": "events-collectEventDrafts",
+          "medianMs": 3.5039170000000013,
+          "minMs": 3.236332999999945,
+          "maxMs": 3.5940839999999525,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "events-scanEventsDrift",
+          "medianMs": 6.5147080000000415,
+          "minMs": 5.98858400000006,
+          "maxMs": 9.711332999999968,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "v2-export",
+          "medianMs": 4.817750000000046,
+          "minMs": 4.817750000000046,
+          "maxMs": 4.817750000000046,
+          "reps": 1,
+          "incomplete": 0
+        },
+        {
+          "op": "v2-parse-validate",
+          "medianMs": 4.156417000000033,
+          "minMs": 3.9766670000000204,
+          "maxMs": 7.694499999999948,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "v2-atomic-restore",
+          "medianMs": 183.78695900000002,
+          "minMs": 183.78695900000002,
+          "maxMs": 183.78695900000002,
+          "reps": 1,
+          "incomplete": 0
+        },
+        {
+          "op": "integrity-scanAmounts",
+          "medianMs": 5.23337499999991,
+          "minMs": 5.111041999999998,
+          "maxMs": 5.460207999999966,
+          "reps": 3,
+          "incomplete": 0
+        },
+        {
+          "op": "integrity-scanOrphans",
+          "medianMs": 53.16750000000002,
+          "minMs": 53.16750000000002,
+          "maxMs": 53.16750000000002,
+          "reps": 1,
+          "incomplete": 0
+        },
+        {
+          "op": "integrity-runIntegrityCheck",
+          "medianMs": 71.17904199999998,
+          "minMs": 71.17904199999998,
+          "maxMs": 71.17904199999998,
+          "reps": 1,
+          "incomplete": 0
+        }
+      ],
+      "extra": {
+        "txCount": 1000,
+        "accounts": 7,
+        "events": 1237,
+        "recurringPayments": 10,
+        "recurringOccurrences": 240,
+        "investments": 5,
+        "investmentOccurrences": 60,
+        "emiInstallments": 24,
+        "loanInstallments": 60,
+        "splitAllocations": 57,
+        "people": 2,
+        "backupFileBytes": 447958,
+        "backupFileKB": 437,
+        "bytesPerTx": 448,
+        "rssMB": 322,
+        "heapUsedMB": 171
+      }
+    },
+    {
+      "size": 10000,
+      "results": [
+        {
+          "op": "database-init",
+          "medianMs": 2.3468749999999545,
+          "minMs": 2.2532079999998587,
+          "maxMs": 2.5903749999999945,
+          "reps": 3,
+          "incomplete": 0
+        },
+        {
+          "op": "bulk-insert-populate-applyParsedBackup",
+          "medianMs": 967.8392920000001,
+          "minMs": 967.8392920000001,
+          "maxMs": 967.8392920000001,
+          "reps": 1,
+          "incomplete": 0
+        },
+        {
+          "op": "paginated-first-page-50-listByDateRange+slice",
+          "medianMs": 29.60766599999988,
+          "minMs": 29.094499999999698,
+          "maxMs": 30.765541000000212,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "paginated-list-then-slice-50",
+          "medianMs": 16.88079199999993,
+          "minMs": 16.264541999999892,
+          "maxMs": 19.71920900000032,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "list-orderBy-then-slice-50",
+          "medianMs": 29.865457999999762,
+          "minMs": 29.145375000000058,
+          "maxMs": 30.82724999999982,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "date-range-1-month",
+          "medianMs": 1.0801669999996193,
+          "minMs": 1.0289999999999964,
+          "maxMs": 1.1476250000000618,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "date-range-full",
+          "medianMs": 29.888958000000002,
+          "minMs": 29.872499999999945,
+          "maxMs": 30.445292000000336,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "account-filter-listByAccount",
+          "medianMs": 5.722459000000072,
+          "minMs": 5.606124999999793,
+          "maxMs": 7.123124999999618,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "category-filter-where-categoryId",
+          "medianMs": 1.9757920000001832,
+          "minMs": 1.9060420000000704,
+          "maxMs": 3.302791999999954,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "balance-reconstruction-recalculateBalances",
+          "medianMs": 19.825374999999894,
+          "minMs": 19.689082999999755,
+          "maxMs": 22.679457999999613,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "apply+reverse-1k-loop",
+          "medianMs": 0.11762499999986176,
+          "minMs": 0.11408400000027541,
+          "maxMs": 0.15200000000004366,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "monthly-income-expense-flowTotals",
+          "medianMs": 1.2668330000001333,
+          "minMs": 0.8664169999997284,
+          "maxMs": 1.2821250000001783,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "monthlyIncomeExpense-24mo",
+          "medianMs": 8.43637499999977,
+          "minMs": 7.081250000000182,
+          "maxMs": 11.582082999999784,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "category-spending-categoryTotals",
+          "medianMs": 1.0129579999997986,
+          "minMs": 0.9912920000001577,
+          "maxMs": 1.0335840000002463,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "net-worth-netWorthBreakdown",
+          "medianMs": 0.022041000000172062,
+          "minMs": 0.01970900000014808,
+          "maxMs": 0.027541999999812106,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "events-rebuildEvents",
+          "medianMs": 444.0982920000006,
+          "minMs": 442.02404200000046,
+          "maxMs": 445.1029169999997,
+          "reps": 3,
+          "incomplete": 0
+        },
+        {
+          "op": "events-collectEventDrafts",
+          "medianMs": 30.3154999999997,
+          "minMs": 27.382040999999845,
+          "maxMs": 30.474582999999257,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "events-scanEventsDrift",
+          "medianMs": 63.12129199999981,
+          "minMs": 61.07970900000055,
+          "maxMs": 64.64158300000054,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "v2-export",
+          "medianMs": 37.2881669999997,
+          "minMs": 37.2881669999997,
+          "maxMs": 37.2881669999997,
+          "reps": 1,
+          "incomplete": 0
+        },
+        {
+          "op": "v2-parse-validate",
+          "medianMs": 38.330417000000125,
+          "minMs": 37.746374999999716,
+          "maxMs": 40.453125,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "v2-atomic-restore",
+          "medianMs": 2069.2435830000004,
+          "minMs": 2069.2435830000004,
+          "maxMs": 2069.2435830000004,
+          "reps": 1,
+          "incomplete": 0
+        },
+        {
+          "op": "integrity-scanAmounts",
+          "medianMs": 55.20245799999975,
+          "minMs": 54.735875000000306,
+          "maxMs": 56.708458000000064,
+          "reps": 3,
+          "incomplete": 0
+        },
+        {
+          "op": "integrity-scanOrphans",
+          "medianMs": 852.5682500000003,
+          "minMs": 852.5682500000003,
+          "maxMs": 852.5682500000003,
+          "reps": 1,
+          "incomplete": 0
+        },
+        {
+          "op": "integrity-runIntegrityCheck",
+          "medianMs": 1088.1369999999988,
+          "minMs": 1088.1369999999988,
+          "maxMs": 1088.1369999999988,
+          "reps": 1,
+          "incomplete": 0
+        }
+      ],
+      "extra": {
+        "txCount": 10000,
+        "accounts": 7,
+        "events": 11075,
+        "recurringPayments": 50,
+        "recurringOccurrences": 1200,
+        "investments": 20,
+        "investmentOccurrences": 240,
+        "emiInstallments": 60,
+        "loanInstallments": 120,
+        "splitAllocations": 485,
+        "people": 2,
+        "backupFileBytes": 3919078,
+        "backupFileKB": 3827,
+        "bytesPerTx": 392,
+        "rssMB": 715,
+        "heapUsedMB": 284
+      }
+    },
+    {
+      "size": 50000,
+      "results": [
+        {
+          "op": "database-init",
+          "medianMs": 2.3643749999991996,
+          "minMs": 2.308083000001716,
+          "maxMs": 5.7519999999985885,
+          "reps": 3,
+          "incomplete": 0
+        },
+        {
+          "op": "bulk-insert-populate-applyParsedBackup",
+          "medianMs": 6457.577542000001,
+          "minMs": 6457.577542000001,
+          "maxMs": 6457.577542000001,
+          "reps": 1,
+          "incomplete": 0
+        },
+        {
+          "op": "paginated-first-page-50-listByDateRange+slice",
+          "medianMs": 194.67458400000032,
+          "minMs": 191.24795900000026,
+          "maxMs": 197.2122500000005,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "paginated-list-then-slice-50",
+          "medianMs": 99.89908300000025,
+          "minMs": 91.14150000000154,
+          "maxMs": 111.47495899999922,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "list-orderBy-then-slice-50",
+          "medianMs": 186.3094999999994,
+          "minMs": 183.851749999998,
+          "maxMs": 187.48420800000167,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "date-range-1-month",
+          "medianMs": 6.6102499999979045,
+          "minMs": 6.397333000000799,
+          "maxMs": 8.06762499999968,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "date-range-full",
+          "medianMs": 193.4887920000001,
+          "minMs": 193.4562079999996,
+          "maxMs": 194.26050000000032,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "account-filter-listByAccount",
+          "medianMs": 37.11316700000316,
+          "minMs": 35.95941599999787,
+          "maxMs": 38.05195800000001,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "category-filter-where-categoryId",
+          "medianMs": 11.846332999997685,
+          "minMs": 11.19279099999767,
+          "maxMs": 13.900375000001077,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "balance-reconstruction-recalculateBalances",
+          "medianMs": 105.75633300000118,
+          "minMs": 103.86612500000047,
+          "maxMs": 106.22037499999715,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "apply+reverse-1k-loop",
+          "medianMs": 0.11637499999778811,
+          "minMs": 0.11512500000026193,
+          "maxMs": 0.15270800000143936,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "monthly-income-expense-flowTotals",
+          "medianMs": 4.104833999997936,
+          "minMs": 3.8410839999996824,
+          "maxMs": 4.597042000001238,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "monthlyIncomeExpense-24mo",
+          "medianMs": 32.42137500000172,
+          "minMs": 32.377166000002035,
+          "maxMs": 32.8804999999993,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "category-spending-categoryTotals",
+          "medianMs": 4.718208999998751,
+          "minMs": 4.446625000000495,
+          "maxMs": 5.164832999998907,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "net-worth-netWorthBreakdown",
+          "medianMs": 0.02224999999816646,
+          "minMs": 0.020250000001396984,
+          "maxMs": 0.0305000000007567,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "events-rebuildEvents",
+          "medianMs": 3816.3521249999976,
+          "minMs": 3684.1357089999947,
+          "maxMs": 3860.9100419999995,
+          "reps": 3,
+          "incomplete": 0
+        },
+        {
+          "op": "events-collectEventDrafts",
+          "medianMs": 155.04499999999825,
+          "minMs": 152.84425000000192,
+          "maxMs": 165.56179200000042,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "events-scanEventsDrift",
+          "medianMs": 343.5619999999981,
+          "minMs": 340.21545799999876,
+          "maxMs": 395.8954159999994,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "v2-export",
+          "medianMs": 199.46879199999967,
+          "minMs": 199.46879199999967,
+          "maxMs": 199.46879199999967,
+          "reps": 1,
+          "incomplete": 0
+        },
+        {
+          "op": "v2-parse-validate",
+          "medianMs": 180.9621249999982,
+          "minMs": 178.23033299999952,
+          "maxMs": 186.09029200000077,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "v2-atomic-restore",
+          "medianMs": 26220.834958000007,
+          "minMs": 26220.834958000007,
+          "maxMs": 26220.834958000007,
+          "reps": 1,
+          "incomplete": 0
+        },
+        {
+          "op": "integrity-scanAmounts",
+          "medianMs": 289.7646669999958,
+          "minMs": 289.0718749999942,
+          "maxMs": 291.77983400000085,
+          "reps": 3,
+          "incomplete": 0
+        },
+        {
+          "op": "integrity-scanOrphans",
+          "medianMs": 18930.340291999993,
+          "minMs": 18930.340291999993,
+          "maxMs": 18930.340291999993,
+          "reps": 1,
+          "incomplete": 0
+        },
+        {
+          "op": "integrity-runIntegrityCheck",
+          "medianMs": 20425.858999999997,
+          "minMs": 20425.858999999997,
+          "maxMs": 20425.858999999997,
+          "reps": 1,
+          "incomplete": 0
+        }
+      ],
+      "extra": {
+        "txCount": 50000,
+        "accounts": 7,
+        "events": 55355,
+        "recurringPayments": 250,
+        "recurringOccurrences": 6000,
+        "investments": 100,
+        "investmentOccurrences": 1200,
+        "emiInstallments": 300,
+        "loanInstallments": 600,
+        "splitAllocations": 2353,
+        "people": 2,
+        "backupFileBytes": 19613073,
+        "backupFileKB": 19153,
+        "bytesPerTx": 392,
+        "rssMB": 2773,
+        "heapUsedMB": 1270
+      }
+    },
+    {
+      "size": 100000,
+      "results": [
+        {
+          "op": "database-init",
+          "medianMs": 2.3276670000050217,
+          "minMs": 2.272500000006403,
+          "maxMs": 2.6437500000029104,
+          "reps": 3,
+          "incomplete": 0
+        },
+        {
+          "op": "bulk-insert-populate-applyParsedBackup",
+          "medianMs": 16946.525458000004,
+          "minMs": 16946.525458000004,
+          "maxMs": 16946.525458000004,
+          "reps": 1,
+          "incomplete": 0
+        },
+        {
+          "op": "paginated-first-page-50-listByDateRange+slice",
+          "medianMs": 429.0089580000058,
+          "minMs": 426.6683339999872,
+          "maxMs": 431.4038750000036,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "paginated-list-then-slice-50",
+          "medianMs": 194.48704199999338,
+          "minMs": 194.0598750000063,
+          "maxMs": 195.12816699998803,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "list-orderBy-then-slice-50",
+          "medianMs": 414.89945799999987,
+          "minMs": 414.14145799999824,
+          "maxMs": 416.8998329999886,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "date-range-1-month",
+          "medianMs": 18.13308299999335,
+          "minMs": 15.834165999985998,
+          "maxMs": 18.494458000001032,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "date-range-full",
+          "medianMs": 434.63516700000037,
+          "minMs": 433.7377919999999,
+          "maxMs": 437.864957999991,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "account-filter-listByAccount",
+          "medianMs": 77.69445800001267,
+          "minMs": 75.45449999999255,
+          "maxMs": 78.52958400000352,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "category-filter-where-categoryId",
+          "medianMs": 27.48108300002059,
+          "minMs": 25.618583000003127,
+          "maxMs": 27.594415999978082,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "balance-reconstruction-recalculateBalances",
+          "medianMs": 214.67974999998114,
+          "minMs": 212.19545800000196,
+          "maxMs": 226.734375,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "apply+reverse-1k-loop",
+          "medianMs": 0.13324999998440035,
+          "minMs": 0.11891699998523109,
+          "maxMs": 0.1598750000121072,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "monthly-income-expense-flowTotals",
+          "medianMs": 7.705999999976484,
+          "minMs": 7.652374999976018,
+          "maxMs": 7.867582999984734,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "monthlyIncomeExpense-24mo",
+          "medianMs": 73.48870899999747,
+          "minMs": 73.3051250000135,
+          "maxMs": 74.0245419999992,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "category-spending-categoryTotals",
+          "medianMs": 9.592666999989888,
+          "minMs": 9.504957999975886,
+          "maxMs": 14.604749999998603,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "net-worth-netWorthBreakdown",
+          "medianMs": 0.022209000017028302,
+          "minMs": 0.01916599998367019,
+          "maxMs": 0.03254200000083074,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "events-rebuildEvents",
+          "medianMs": 10188.864958999999,
+          "minMs": 10154.423624999996,
+          "maxMs": 10485.229499999987,
+          "reps": 3,
+          "incomplete": 0
+        },
+        {
+          "op": "events-collectEventDrafts",
+          "medianMs": 306.8385830000043,
+          "minMs": 306.2701249999809,
+          "maxMs": 311.56716700000106,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "events-scanEventsDrift",
+          "medianMs": 739.0402919999906,
+          "minMs": 715.999375000014,
+          "maxMs": 855.2687089999963,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "v2-export",
+          "medianMs": 379.380582999991,
+          "minMs": 379.380582999991,
+          "maxMs": 379.380582999991,
+          "reps": 1,
+          "incomplete": 0
+        },
+        {
+          "op": "v2-parse-validate",
+          "medianMs": 368.4743749999907,
+          "minMs": 365.59283399998094,
+          "maxMs": 370.04933300000266,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "v2-atomic-restore",
+          "medianMs": 105294.08379199999,
+          "minMs": 105294.08379199999,
+          "maxMs": 105294.08379199999,
+          "reps": 1,
+          "incomplete": 0
+        },
+        {
+          "op": "integrity-scanAmounts",
+          "medianMs": 599.7398750000284,
+          "minMs": 596.3102080000099,
+          "maxMs": 599.9594579999684,
+          "reps": 3,
+          "incomplete": 0
+        },
+        {
+          "op": "integrity-scanOrphans",
+          "medianMs": 82044.921209,
+          "minMs": 82044.921209,
+          "maxMs": 82044.921209,
+          "reps": 1,
+          "incomplete": 0
+        },
+        {
+          "op": "integrity-runIntegrityCheck",
+          "medianMs": 87317.350584,
+          "minMs": 87317.350584,
+          "maxMs": 87317.350584,
+          "reps": 1,
+          "incomplete": 0
+        }
+      ],
+      "extra": {
+        "txCount": 100000,
+        "accounts": 7,
+        "events": 110800,
+        "recurringPayments": 500,
+        "recurringOccurrences": 12000,
+        "investments": 200,
+        "investmentOccurrences": 2400,
+        "emiInstallments": 600,
+        "loanInstallments": 1200,
+        "splitAllocations": 4656,
+        "people": 2,
+        "backupFileBytes": 39241814,
+        "backupFileKB": 38322,
+        "bytesPerTx": 392,
+        "rssMB": 3028,
+        "heapUsedMB": 1191
+      }
+    }
+  ]
+}

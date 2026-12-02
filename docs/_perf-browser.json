@@ -1,0 +1,631 @@
+{
+  "actualBrowser": true,
+  "browserInfo": {
+    "chromium": "159.0.8154.6",
+    "webkit": "27.2"
+  },
+  "warmup": 1,
+  "reps": 5,
+  "repsHeavy": 3,
+  "timeoutMs": 240000,
+  "generatedAt": "2026-12-02T18:22:52.374Z",
+  "results": [
+    {
+      "browser": "chromium",
+      "size": 1000,
+      "ops": [
+        {
+          "op": "database-init",
+          "medianMs": 0.6000000014901161,
+          "minMs": 0.5,
+          "maxMs": 2.6999999955296516,
+          "reps": 3,
+          "incomplete": 0
+        },
+        {
+          "medianMs": 14.899999998509884,
+          "minMs": 14.899999998509884,
+          "maxMs": 14.899999998509884,
+          "reps": 1,
+          "incomplete": 0,
+          "op": "bulk-insert"
+        },
+        {
+          "op": "paginated-cursor-50",
+          "medianMs": 1.6000000014901161,
+          "minMs": 1.5,
+          "maxMs": 1.8999999985098839,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "paginated-getAll-then-slice-50",
+          "medianMs": 15.399999998509884,
+          "minMs": 15,
+          "maxMs": 16.799999997019768,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "date-range-1-month",
+          "medianMs": 0.20000000298023224,
+          "minMs": 0.09999999403953552,
+          "maxMs": 0.30000000447034836,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "date-range-full",
+          "medianMs": 17.299999997019768,
+          "minMs": 16.5,
+          "maxMs": 18.69999999552965,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "account-filter",
+          "medianMs": 2.5999999940395355,
+          "minMs": 2.399999998509884,
+          "maxMs": 2.7000000029802322,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "category-filter",
+          "medianMs": 0.30000000447034836,
+          "minMs": 0.19999999552965164,
+          "maxMs": 0.3999999985098839,
+          "reps": 5,
+          "incomplete": 0
+        }
+      ],
+      "extra": {
+        "txCount": 1000,
+        "storageUsageBytes": 888832,
+        "storageQuotaBytes": 10738307072,
+        "persisted": false,
+        "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.8154.6 Safari/537.36"
+      }
+    },
+    {
+      "browser": "chromium",
+      "size": 10000,
+      "ops": [
+        {
+          "op": "database-init",
+          "medianMs": 0.6999999955296516,
+          "minMs": 0.6000000014901161,
+          "maxMs": 0.8999999985098839,
+          "reps": 3,
+          "incomplete": 0
+        },
+        {
+          "medianMs": 209.5,
+          "minMs": 209.5,
+          "maxMs": 209.5,
+          "reps": 1,
+          "incomplete": 0,
+          "op": "bulk-insert"
+        },
+        {
+          "op": "paginated-cursor-50",
+          "medianMs": 1.6999999955296516,
+          "minMs": 1.6000000014901161,
+          "maxMs": 2,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "paginated-getAll-then-slice-50",
+          "medianMs": 148,
+          "minMs": 146.89999999850988,
+          "maxMs": 158.5,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "date-range-1-month",
+          "medianMs": 0.7000000029802322,
+          "minMs": 0.5999999940395355,
+          "maxMs": 0.8000000044703484,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "date-range-full",
+          "medianMs": 158.5,
+          "minMs": 151,
+          "maxMs": 163.5,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "account-filter",
+          "medianMs": 22.599999994039536,
+          "minMs": 22.200000002980232,
+          "maxMs": 22.700000002980232,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "category-filter",
+          "medianMs": 2.7999999970197678,
+          "minMs": 2.7000000029802322,
+          "maxMs": 2.8000000044703484,
+          "reps": 5,
+          "incomplete": 0
+        }
+      ],
+      "extra": {
+        "txCount": 10000,
+        "storageUsageBytes": 6578176,
+        "storageQuotaBytes": 10743996416,
+        "persisted": false,
+        "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.8154.6 Safari/537.36"
+      }
+    },
+    {
+      "browser": "chromium",
+      "size": 50000,
+      "ops": [
+        {
+          "op": "database-init",
+          "medianMs": 0.6000000014901161,
+          "minMs": 0.5,
+          "maxMs": 7.799999997019768,
+          "reps": 3,
+          "incomplete": 0
+        },
+        {
+          "medianMs": 808.1000000014901,
+          "minMs": 808.1000000014901,
+          "maxMs": 808.1000000014901,
+          "reps": 1,
+          "incomplete": 0,
+          "op": "bulk-insert"
+        },
+        {
+          "op": "paginated-cursor-50",
+          "medianMs": 1.7000000029802322,
+          "minMs": 1.6999999955296516,
+          "maxMs": 1.8000000044703484,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "paginated-getAll-then-slice-50",
+          "medianMs": 732.5,
+          "minMs": 720.9000000059605,
+          "maxMs": 741.8999999985099,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "date-range-1-month",
+          "medianMs": 2.100000001490116,
+          "minMs": 2,
+          "maxMs": 40.100000001490116,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "date-range-full",
+          "medianMs": 761.1000000014901,
+          "minMs": 758.8000000044703,
+          "maxMs": 825.1999999955297,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "account-filter",
+          "medianMs": 105.69999999552965,
+          "minMs": 104.69999999552965,
+          "maxMs": 107.40000000596046,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "category-filter",
+          "medianMs": 14.399999998509884,
+          "minMs": 13.799999997019768,
+          "maxMs": 15,
+          "reps": 5,
+          "incomplete": 0
+        }
+      ],
+      "extra": {
+        "txCount": 50000,
+        "storageUsageBytes": 31117312,
+        "storageQuotaBytes": 10768535552,
+        "persisted": false,
+        "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.8154.6 Safari/537.36"
+      }
+    },
+    {
+      "browser": "chromium",
+      "size": 100000,
+      "ops": [
+        {
+          "op": "database-init",
+          "medianMs": 0.6000000014901161,
+          "minMs": 0.5,
+          "maxMs": 4.5,
+          "reps": 3,
+          "incomplete": 0
+        },
+        {
+          "medianMs": 1765.2000000029802,
+          "minMs": 1765.2000000029802,
+          "maxMs": 1765.2000000029802,
+          "reps": 1,
+          "incomplete": 0,
+          "op": "bulk-insert"
+        },
+        {
+          "op": "paginated-cursor-50",
+          "medianMs": 1.7000000029802322,
+          "minMs": 1.5,
+          "maxMs": 1.9000000059604645,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "paginated-getAll-then-slice-50",
+          "medianMs": 1522.2000000029802,
+          "minMs": 1469,
+          "maxMs": 1555.3999999985099,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "date-range-1-month",
+          "medianMs": 3.7999999970197678,
+          "minMs": 3.7000000029802322,
+          "maxMs": 4.0999999940395355,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "date-range-full",
+          "medianMs": 1589.3999999985099,
+          "minMs": 1581.5999999940395,
+          "maxMs": 1612.7000000029802,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "account-filter",
+          "medianMs": 224.69999999552965,
+          "minMs": 217.29999999701977,
+          "maxMs": 230.80000000447035,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "category-filter",
+          "medianMs": 26.299999997019768,
+          "minMs": 26.099999994039536,
+          "maxMs": 26.5,
+          "reps": 5,
+          "incomplete": 0
+        }
+      ],
+      "extra": {
+        "txCount": 100000,
+        "storageUsageBytes": 61865984,
+        "storageQuotaBytes": 10799284224,
+        "persisted": false,
+        "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.8154.6 Safari/537.36"
+      }
+    },
+    {
+      "browser": "webkit",
+      "size": 1000,
+      "ops": [
+        {
+          "op": "database-init",
+          "medianMs": 2,
+          "minMs": 1,
+          "maxMs": 5,
+          "reps": 3,
+          "incomplete": 0
+        },
+        {
+          "medianMs": 29,
+          "minMs": 29,
+          "maxMs": 29,
+          "reps": 1,
+          "incomplete": 0,
+          "op": "bulk-insert"
+        },
+        {
+          "op": "paginated-cursor-50",
+          "medianMs": 2,
+          "minMs": 1,
+          "maxMs": 2,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "paginated-getAll-then-slice-50",
+          "medianMs": 2,
+          "minMs": 2,
+          "maxMs": 3,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "date-range-1-month",
+          "medianMs": 0,
+          "minMs": 0,
+          "maxMs": 1,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "date-range-full",
+          "medianMs": 4,
+          "minMs": 4,
+          "maxMs": 4,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "account-filter",
+          "medianMs": 1,
+          "minMs": 0,
+          "maxMs": 1,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "category-filter",
+          "medianMs": 0,
+          "minMs": 0,
+          "maxMs": 1,
+          "reps": 5,
+          "incomplete": 0
+        }
+      ],
+      "extra": {
+        "txCount": 1000,
+        "storageUsageBytes": 468145,
+        "storageQuotaBytes": 1048576000,
+        "persisted": false,
+        "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15"
+      }
+    },
+    {
+      "browser": "webkit",
+      "size": 10000,
+      "ops": [
+        {
+          "op": "database-init",
+          "medianMs": 1,
+          "minMs": 0,
+          "maxMs": 2,
+          "reps": 3,
+          "incomplete": 0
+        },
+        {
+          "medianMs": 266,
+          "minMs": 266,
+          "maxMs": 266,
+          "reps": 1,
+          "incomplete": 0,
+          "op": "bulk-insert"
+        },
+        {
+          "op": "paginated-cursor-50",
+          "medianMs": 2,
+          "minMs": 1,
+          "maxMs": 2,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "paginated-getAll-then-slice-50",
+          "medianMs": 20,
+          "minMs": 20,
+          "maxMs": 22,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "date-range-1-month",
+          "medianMs": 0,
+          "minMs": 0,
+          "maxMs": 1,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "date-range-full",
+          "medianMs": 46,
+          "minMs": 44,
+          "maxMs": 46,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "account-filter",
+          "medianMs": 7,
+          "minMs": 6,
+          "maxMs": 7,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "category-filter",
+          "medianMs": 1,
+          "minMs": 1,
+          "maxMs": 1,
+          "reps": 5,
+          "incomplete": 0
+        }
+      ],
+      "extra": {
+        "txCount": 10000,
+        "storageUsageBytes": 5143850,
+        "storageQuotaBytes": 1048576000,
+        "persisted": false,
+        "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15"
+      }
+    },
+    {
+      "browser": "webkit",
+      "size": 50000,
+      "ops": [
+        {
+          "op": "database-init",
+          "medianMs": 1,
+          "minMs": 0,
+          "maxMs": 1,
+          "reps": 3,
+          "incomplete": 0
+        },
+        {
+          "medianMs": 1462,
+          "minMs": 1462,
+          "maxMs": 1462,
+          "reps": 1,
+          "incomplete": 0,
+          "op": "bulk-insert"
+        },
+        {
+          "op": "paginated-cursor-50",
+          "medianMs": 2,
+          "minMs": 1,
+          "maxMs": 2,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "paginated-getAll-then-slice-50",
+          "medianMs": 107,
+          "minMs": 101,
+          "maxMs": 109,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "date-range-1-month",
+          "medianMs": 1,
+          "minMs": 1,
+          "maxMs": 3,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "date-range-full",
+          "medianMs": 245,
+          "minMs": 243,
+          "maxMs": 259,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "account-filter",
+          "medianMs": 33,
+          "minMs": 32,
+          "maxMs": 33,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "category-filter",
+          "medianMs": 4,
+          "minMs": 4,
+          "maxMs": 5,
+          "reps": 5,
+          "incomplete": 0
+        }
+      ],
+      "extra": {
+        "txCount": 50000,
+        "storageUsageBytes": 28546898,
+        "storageQuotaBytes": 1048576000,
+        "persisted": false,
+        "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15"
+      }
+    },
+    {
+      "browser": "webkit",
+      "size": 100000,
+      "ops": [
+        {
+          "op": "database-init",
+          "medianMs": 1,
+          "minMs": 0,
+          "maxMs": 1,
+          "reps": 3,
+          "incomplete": 0
+        },
+        {
+          "medianMs": 3107,
+          "minMs": 3107,
+          "maxMs": 3107,
+          "reps": 1,
+          "incomplete": 0,
+          "op": "bulk-insert"
+        },
+        {
+          "op": "paginated-cursor-50",
+          "medianMs": 2,
+          "minMs": 1,
+          "maxMs": 2,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "paginated-getAll-then-slice-50",
+          "medianMs": 208,
+          "minMs": 206,
+          "maxMs": 209,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "date-range-1-month",
+          "medianMs": 1,
+          "minMs": 1,
+          "maxMs": 2,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "date-range-full",
+          "medianMs": 522,
+          "minMs": 515,
+          "maxMs": 536,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "account-filter",
+          "medianMs": 69,
+          "minMs": 68,
+          "maxMs": 78,
+          "reps": 5,
+          "incomplete": 0
+        },
+        {
+          "op": "category-filter",
+          "medianMs": 9,
+          "minMs": 9,
+          "maxMs": 16,
+          "reps": 5,
+          "incomplete": 0
+        }
+      ],
+      "extra": {
+        "txCount": 100000,
+        "storageUsageBytes": 75337185,
+        "storageQuotaBytes": 1048576000,
+        "persisted": false,
+        "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15"
+      }
+    }
+  ],
+  "note": "ACTUAL BROWSER native IndexedDB (Playwright); NOT simulated. App-domain ops measured separately in npm run bench."
+}
