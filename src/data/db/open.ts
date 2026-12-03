@@ -17,7 +17,7 @@
 import Dexie from "dexie";
 
 import { err, ok, type Result } from "@/lib/result";
-import { defaultSettings } from "@/domain/models/supporting";
+import { defaultSettings, type Settings } from "@/domain/models/supporting";
 
 import type { Clock } from "../repositories/run";
 
@@ -46,7 +46,7 @@ export async function openDatabase(options: OpenOptions = {}): Promise<Result<Op
   if (!migration.ok) return migration;
 
   try {
-    await ensureSeeded(db, now());
+    await ensureSeeded(db, now(), migration.value.previousVersion !== null);
     return ok({ db, migration: migration.value });
   } catch (thrown) {
     db.close();
@@ -58,11 +58,27 @@ export async function openDatabase(options: OpenOptions = {}): Promise<Result<Op
  * Seeds the settings row when missing. Runs in one transaction over
  * `meta` + `settings` so a crash cannot leave a half-initialised store.
  */
-async function ensureSeeded(db: PanamDatabase, now: number): Promise<void> {
+async function ensureSeeded(
+  db: PanamDatabase,
+  now: number,
+  wasExistingDatabase: boolean,
+): Promise<void> {
   await db.transaction("rw", db.settings, async () => {
     const existing = await db.settings.get("app");
     if (!existing) {
       await db.settings.put(defaultSettings(now));
+      return;
+    }
+
+    // Pre-FP-1.1 databases have no onboarding field. Existing users are not
+    // forced through first-launch onboarding; newly initialized DBs keep `false`
+    // until `completeOnboarding` persists `true`.
+    if (wasExistingDatabase && existing.onboardingCompleted === undefined) {
+      await db.settings.put({
+        ...existing,
+        onboardingCompleted: true,
+        updatedAt: now,
+      } satisfies Settings);
     }
   });
 }

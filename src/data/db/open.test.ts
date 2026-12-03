@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { defaultSettings } from "@/domain/models/supporting";
+import { defaultSettings, type Settings } from "@/domain/models/supporting";
 import { createTestDatabase } from "@/data/testing/harness";
 
 import { closeDatabase, deleteDatabase, openDatabase } from "./open";
@@ -65,6 +65,45 @@ describe("openDatabase", () => {
       changed: false,
     });
     expect(await readMigrationLog(second.value.db)).toHaveLength(1);
+
+    closeDatabase(second.value.db);
+    await deleteDatabase(name);
+  });
+
+  it("does not mark a newly initialized incomplete database as existing-user onboarding", async () => {
+    const name = uniqueName("panam-open-incomplete");
+    const first = await openDatabase({ name, now: () => NOW });
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    expect((await first.value.db.settings.get("app"))?.onboardingCompleted).toBe(false);
+    closeDatabase(first.value.db);
+
+    const second = await openDatabase({ name, now: () => NOW });
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+    expect(second.value.migration.previousVersion).toBe(1);
+    expect((await second.value.db.settings.get("app"))?.onboardingCompleted).toBe(false);
+
+    closeDatabase(second.value.db);
+    await deleteDatabase(name);
+  });
+
+  it("treats a migrated database without onboarding state as an existing user", async () => {
+    const name = uniqueName("panam-open-migrated");
+    const first = await openDatabase({ name, now: () => NOW });
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+
+    const legacy = { ...defaultSettings(NOW) } as Partial<Settings>;
+    delete legacy.onboardingCompleted;
+    await first.value.db.settings.put(legacy as Settings);
+    closeDatabase(first.value.db);
+
+    const second = await openDatabase({ name, now: () => NOW });
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+    expect(second.value.migration.previousVersion).toBe(1);
+    expect((await second.value.db.settings.get("app"))?.onboardingCompleted).toBe(true);
 
     closeDatabase(second.value.db);
     await deleteDatabase(name);

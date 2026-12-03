@@ -100,8 +100,7 @@ export function AppInitProvider({
 
       try {
         const persisted = await uow.settings.get();
-        const completed =
-          persisted.onboardingCompleted === true || opened.value.migration.previousVersion !== null;
+        const completed = persisted.onboardingCompleted === true;
 
         if (cancelled) {
           closeDatabase(opened.value.db);

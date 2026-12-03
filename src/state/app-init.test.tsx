@@ -59,6 +59,35 @@ describe("AppInitProvider", () => {
     expect(screen.getByTestId("error").textContent).toBe("");
   });
 
+  it("keeps onboarding required after a fresh incomplete database is closed and reopened", async () => {
+    const name = uniqueDbName();
+    createdDbs.push(name);
+
+    const first = render(
+      <AppInitProvider databaseName={name}>
+        <Consumer />
+      </AppInitProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId("status").textContent).toBe("ready"));
+    expect(screen.getByTestId("first-launch").textContent).toBe("true");
+    expect(screen.getByTestId("onboarding").textContent).toBe("false");
+
+    first.unmount();
+
+    render(
+      <AppInitProvider databaseName={name}>
+        <Consumer />
+      </AppInitProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId("status").textContent).toBe("ready"));
+    // The schema was migrated on first open, but onboarding was not completed.
+    expect(screen.getByTestId("first-launch").textContent).toBe("false");
+    expect(screen.getByTestId("onboarding").textContent).toBe("false");
+    expect(screen.getByTestId("setting").textContent).toBe("false");
+  });
+
   it("persists onboarding completion through UnitOfWork + settings repository and restores it on reopen", async () => {
     const name = uniqueDbName();
     createdDbs.push(name);
