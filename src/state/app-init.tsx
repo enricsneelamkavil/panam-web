@@ -15,6 +15,7 @@ import { closeDatabase, openDatabase, type OpenedDatabase } from "@/data/db/open
 import type { RepoContext } from "@/data/repositories/run";
 import { runUnitOfWork, unitOfWorkFor } from "@/data/repositories/unit-of-work";
 import { seedPresetCategories } from "@/data/repositories/category-seeding";
+import { processOnOpenAutopay } from "@/data/repositories/autopay-scheduler";
 import { err, ok, toAppError, type AppError, type Result } from "@/lib/result";
 
 export type AppInitStatus = "loading" | "ready" | "error";
@@ -106,6 +107,13 @@ export function AppInitProvider({
       try {
         // FP-MD-004: seed original 21 presets once when count=0; never overwrite.
         await seedPresetCategories(uow.ctx);
+
+        // FP-6 on-open autopay; no closed-tab/service-worker cron.
+        try {
+          await processOnOpenAutopay(uow.ctx);
+        } catch {
+          /* autopay must not block app boot; no silent financial claim */
+        }
 
         const persisted = await uow.settings.get();
         const completed = persisted.onboardingCompleted === true;

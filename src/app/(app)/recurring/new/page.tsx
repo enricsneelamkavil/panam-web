@@ -1,16 +1,4 @@
 import type { Metadata } from "next";
-
-import { PlaceholderPage } from "@/components/placeholder-page";
-
+import { RecurringForm } from "@/components/recurring/recurring-form";
 export const metadata: Metadata = { title: "Add recurring" };
-
-export default function Page() {
-  return (
-    <PlaceholderPage
-      title="Add recurring"
-      route="/recurring/new"
-      phase="Phase 6"
-      description="Create a recurring payment or subscription template."
-    />
-  );
-}
+export default function Page() { return <RecurringForm mode="create" />; }
