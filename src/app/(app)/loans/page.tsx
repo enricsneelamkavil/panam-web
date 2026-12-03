@@ -1,16 +1,4 @@
 import type { Metadata } from "next";
-
-import { PlaceholderPage } from "@/components/placeholder-page";
-
+import { LoanScreen } from "@/components/loans/loan-screen";
 export const metadata: Metadata = { title: "Loans" };
-
-export default function Page() {
-  return (
-    <PlaceholderPage
-      title="Loans"
-      route="/loans"
-      phase="Phase 6"
-      description="Loan schedules and installment tracking."
-    />
-  );
-}
+export default function Page() { return <LoanScreen />; }

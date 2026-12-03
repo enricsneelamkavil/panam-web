@@ -34,6 +34,15 @@ Not committed-green; offline-production E2E not green.
   is disabled** (`SERVICE_WORKER_REGISTRATION_ENABLED=false` in `src/state/service-worker.tsx`) to not
   interfere with FP-2 functional work; implementation preserved; FP-1.2 not complete.
 
+## FP-7 Loans — remaining dependencies
+- **FP-7 implemented** (`/loans`, `/loans/new`, `/loans/detail`, `/loans/detail/edit`); `Partially functional`; not `Verified`; `424` unchanged. All 14 `FP-LN2-*`.
+- **Loan:** list/create/edit/delete; name/principal/EMI/tenure/start; `isActive`; `accountId`; `interestRate` **informational only; no amortization; no principal/interest split**; no invented category field in `Loan`, but `recordLoanInstallmentPayment.categoryId` supports payment category; no loan-disbursement transaction invented. `isActive`. `Loan` no `isPaused`. no invented. `loanRemainingAmountMinor` `(tenure-paid)*EMI`. `loanPaidCount`. `firstUnpaid`. `isActive` filter. `completed`.
+- **Schedule:** `generateLoanInstallments` upfront monthly; month-end; no rolling; paid/unpaid/overdue; `loanPaidCount`; `loanRemaining`; `markLoanInstallmentPaid` `isPaid`+`paidDate`; no `isPaused`. `recordLoanInstallmentPayment` `actualAmountMinor` + `today` + `occurredAt` + `categoryId` + `createTransaction`; atomic `linkedTransactionId`; no duplicate; `reverseLoanInstallmentPayment` safe stored id; reverse once; `paidDate`/`linkedTransactionId` clear; `not-paid`; no `transactionsRepository.update`; `unresolvedLegacyLinks`; no invented link; `linked-transaction-shared`. paid history preserve on edit; `Partially functional` schedule regen not fully proven; no silent.
+- **Dues D-09:** `upcomingDueItems` + `outlook12Months` + `unpaidCommitments` include unpaid loan installments (correction; original excluded not silently preserved); `isActive`; no `isPaused`. `FP-LN2-013`. no FP-8. `isReminder`. 
+- **Delete:** `loans.remove` cascades installments+events; linked transactions independent; no orphan; no silent; no `repairOrphans`. `loan-commands`. `rebuildEvents`. `no disbursement`. 
+- Ordinary `transactionsRepository.remove` `loanInstallments` un-pay + clear + `removeEventsFor` + nullify `loan.accountId`; no silent; `linked-transaction-shared`. no `transactions.update`. 
+- `interestRate`. `category`. `source`. no `endDate`. no `amortize`. no `overpayment`. `account` `Loan.account`. 
+
 ## FP-6 Recurring Payments — remaining dependencies
 - **FP-6 implemented** (`/recurring`, `/recurring/new`, `/recurring/detail`, `/recurring/detail/edit`, `/recurring/detail/resume`); `Partially functional`; not `Verified`; `424` unchanged. All 37 `FP-RP-*`.
 - **Recurring:** income+expense; fields; `Cadence` daily/monthly/quarterly/halfYearly/yearly; daily not reminder eligible; `isSubscription`+`isNecessary`; `isActive`; `isPaused`+`pausedDate`; `cancelledDate`; `isIncome` D-09; `personId` reference no auto lending. No invented fields (no endDate in model; no merchant field invented). `isActive/isPaused/cancelledDate` lifecycle preserved.
