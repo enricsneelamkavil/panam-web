@@ -1,23 +1,37 @@
 # 10 — Functional-First Implementation Roadmap
 
 **Depends on:** `08-decisions.md`, `09-web-architecture.md`, `13-functional-feature-checklist.md`
-**Ordering principle:** **functional parity before visual refinement.** Database → financial logic → tests → screens; every checkpoint ends green. No checkpoint starts before dependencies pass. No phase starts before its dependencies pass. No original iOS repository is required. No backend is introduced. No new dependencies. No application code is changed by this documentation checkpoint.
+**Ordering principle:** **functional parity before visual refinement.** Database → financial logic → tests → screens; every checkpoint ends green. No checkpoint starts before dependencies pass. No phase starts before its dependencies pass. No original iOS repository is required. **Current implementation introduces no cloud infrastructure; future cloud infrastructure requires explicit architecture approval.** No new dependencies without approval. No application code is changed by this documentation checkpoint.
 
 **Active feature source:** `docs/13-functional-feature-checklist.md`. Historical infrastructure roadmap retained at `docs/archive/10-implementation-roadmap.md`; historical feature parity target retained at `docs/archive/11-feature-parity-checklist.md`. These are not active requirements. Known defects/risks: `docs/07-risks-and-issues.md`. Persistence sign-off: `docs/11-web-product-acceptance-checklist.md`. Performance: `docs/12-performance-report.md`.
 
 ---
 
-## 0. Updated development priorities (product-owner)
+## 0. Revised product phases + development approach (product-owner)
 
-**Order:** complete working product functionality → product-owner UI/UX redesign → comprehensive testing,
-security, performance, production hardening → new product features. Build complete functional modules, not
-tiny checkpoints; logical commits; minimal verification per module (TS compiles, app builds, smoke primary
-flows, targeted tests for financial/persistence changes); defer exhaustive testing/hardening to final stage.
-Do not introduce novel features; do not repeat completed infrastructure; **FP-1.2 stopped and not complete**
-(WIP preserved; known issues in `docs/14-known-issues.md`); **FP-1.3 app lock deferred**; **FP-2 — Accounts
-started**. **Track known issues + deferred work in `docs/14-known-issues.md`.** No push; no original iOS.
-Supersedes prior `FP-1.2`-gated sequencing and "no Phase 2 restart" for module ordering; financial invariants
-and hard rules below still apply.
+### Phase 1 — Panam
+
+Complete **Panam** as a standalone financial management web application. Existing remaining priorities, in order:
+
+1. **Existing mobile backup discovery and restoration.**
+2. **Live Google Drive, Gmail and Upstox integration functionality.**
+3. **Real cloud authentication.**
+4. **Cloud database and cross-device synchronization while retaining offline functionality.**
+5. **Remaining financial feature parity gaps.**
+6. **Owner-led UI/UX redesign.**
+7. **FP-15 final verification and production hardening.**
+
+**Functionality first; minimal verification during implementation; comprehensive testing and refinement at the end.** Build complete functional modules, preserve all existing financial functionality and data, use logical commits, and do not mark unverified functionality complete. **FP-1.2 stopped/not complete; FP-1.3 app lock currently deferred** pending explicit feature work; known issues in `docs/14-known-issues.md`; existing implemented app-lock functionality is preserved. No push; no original iOS access. The active feature checklist remains `docs/13-functional-feature-checklist.md`, currently **424 items with unchanged actual statuses**; FP-15 does not retroactively mark items verified.
+
+### Phase 2 — Future expansion (deferred)
+
+The **Yours** application and broader personal management platform are deferred to **product Phase 2**. Do not audit, access, or integrate Yours during Phase 1. No Phase-2 product work in Phase-1 checkpoints. This product phase does not mark existing persistence/infrastructure gates complete; §6 below remains required.
+
+### Deployment
+
+- Continue using the **existing Vercel deployment URL**; **no custom domain**; no product renaming/rebranding.
+- Preserve working static-export deployment configuration: current Vercel preset **`Other`** (`framework: null`), install `npm ci`, build `npm run build`, output `out`, `trailingSlash`, no `nodeVersion` in `vercel.json`, Node **24.x** in Vercel project settings.
+- Real cloud authentication/cloud database/synchronization are Phase-1 goals, **not implemented or authorized by this documentation update**; introduce no cloud infrastructure until architecture is explicitly approved. No remote changes.
 
 ---
 
@@ -27,9 +41,9 @@ Panam Web is an independent, local-first web application.
 
 - Complete working functionality before visual design refinement.
 - Immediate objective: reproduce every currently implemented feature of the original Panam mobile application in Panam Web at granular level, wherever technically feasible. Source list: `docs/13-functional-feature-checklist.md`.
-- **Visual parity is not required.** Functional parity is required where technically feasible. Final visual direction comes after functional completion.
-- No new novel product features. No unimplemented mobile concepts. No unreachable original experimental features as requirements. No bug-for-bug known-defect reproduction. Panam D-09 corrections preserved; no `parityMode`.
-- Do not modify financial rules. Do not rewrite application logic. Do not introduce backend, sync, multi-user, insurance, server AI, or new dependencies in this checkpoint or without approved decision. Do not access/modify original iOS repository. Do not push. No new features in placeholder-only routes.
+- **Visual parity is not required.** Functional parity is required where technically feasible. Owner-led UI/UX redesign comes after remaining Phase-1 functionality; no redesign in this checkpoint.
+- No new novel product features in functional checkpoints. No unimplemented mobile concepts. No unreachable original experimental features as requirements. No bug-for-bug known-defect reproduction. Panam D-09 corrections preserved; no `parityMode`.
+- Do not modify financial rules. Do not rewrite application logic. Revised Phase-1 targets for cloud authentication/cloud database/synchronization require explicitly approved architecture before any cloud infrastructure; do not infer approval from this roadmap. No insurance/server AI or new dependencies without approved decision. Do not access/modify original iOS repository. Do not push. No new features in placeholder-only routes. Phase-2 expansion remains deferred.
 - Temporary UI is simple, consistent, responsive, accessible, light/dark capable, modular, replaceable. See §4.
 
 ---

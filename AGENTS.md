@@ -21,8 +21,16 @@ mobile audit in `docs/archive/01-feature-inventory.md`, `docs/archive/02-screen-
 Effective immediately, prioritize **building the entire working product** over infrastructure,
 exhaustive testing, documentation, production hardening, and small checkpoints.
 
-**Order:** 1) complete working product functionality; 2) product-owner UI/UX redesign; 3) comprehensive
-testing, security, performance, production hardening; 4) new product features.
+**Revised product direction:** **Phase 1 — Panam:** complete Panam as a standalone financial management
+web application. Remaining ordered priorities: 1) existing mobile backup discovery + restoration; 2) live
+Google Drive, Gmail and Upstox integration functionality; 3) real cloud authentication; 4) cloud database +
+cross-device synchronization while retaining offline functionality; 5) remaining financial feature parity gaps;
+6) owner-led UI/UX redesign; 7) FP-15 final verification + production hardening. **Phase 2 — Future expansion:**
+the Yours application + broader personal management platform are deferred; do not audit, access or integrate
+Yours during Phase 1. **Functionality first; minimal verification during implementation; comprehensive testing +
+refinement at the end.** Preserve existing financial functionality + data; keep original iOS untouched; do not
+introduce cloud infrastructure until its architecture is explicitly approved. No custom domain; continue using
+the existing Vercel deployment URL; no product renaming/rebranding; preserve working static-export deployment.
 
 - **Stop FP-1.2 debugging.** Preserve onboarding regression fix (`38cacf9`); preserve current PWA
   implementation as recoverable WIP; **FP-1.2 not complete**; known issues tracked in `docs/14-known-issues.md`.
@@ -89,7 +97,7 @@ testing, security, performance, production hardening; 4) new product features.
   unpaid; 12-month generation; EMI/loan upfront `tenureMonths`; `currentValue` only from confirmed match.
 - **D-09 six corrections** + X-1…X-10; canonical net worth D-08; single history reconstruction; no `parityMode`.
 - **D-29** static query-param detail routes; no dynamic entity segments; validate before lookup; not-found states.
-- **D-30** static export, client-only, no backend in v1; any future server requires approval.
+- **D-30** static export, client-only, no backend in current v1; future cloud infrastructure requires explicit architecture approval.
 - **Routing/screens:** every new page under `src/app/` needs **Playwright E2E** coverage.
 - Known original-app defects + outstanding risks documented (`docs/07-risks-and-issues.md`); never silently dropped.
 
