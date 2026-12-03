@@ -275,7 +275,10 @@ export async function recordInvestmentContribution(
     }
     const investment = parent;
 
-    const plan = markOccurrenceContributed({ ...input, occurrence, investment });
+    // FP-IV-020: resolve `Investment` category (seeded; no invented rule).
+    const investmentCategoryId =
+      input.categoryId ?? (await db.categories.filter((c) => c.name === "Investment").first())?.id;
+    const plan = markOccurrenceContributed({ ...input, occurrence, investment, ...(investmentCategoryId ? { categoryId: investmentCategoryId } : {}) });
     if (!plan.ok) return plan;
 
     const accountCheck = await checkAccount(ctx, plan.value.transaction.accountId);

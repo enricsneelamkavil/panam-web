@@ -1,0 +1,39 @@
+"use client";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
+import type { Account, Cadence, InstrumentType, Investment } from "@/domain/models/entities";
+import { parseRupees } from "@/domain/money";
+import { toLocalDate } from "@/domain/dates";
+import { accountsRepository } from "@/data/repositories/accounts";
+import { createInvestmentWithSchedule, updateInvestmentPreservingPaid } from "@/data/repositories/investment-commands";
+import { useRepoContext } from "@/state/use-repo-context";
+const inputClass="w-full rounded-md border bg-background px-3 py-2 text-sm";
+const INSTRUMENTS: InstrumentType[]=["mutualFund","stock","epf","gold","silver","chitFund","recurringDeposit","platinum","other"]; const CADENCES: Cadence[]=["daily","monthly","quarterly","halfYearly","yearly"];
+
+export function InvestmentForm({mode,investment}:{mode:"create"|"edit";investment?:Investment}){
+ const ctx=useRepoContext(); const router=useRouter(); const [accounts,setAccounts]=useState<Account[]>([]);
+ const [instrumentType,setInstrumentType]=useState<InstrumentType>(investment?.instrumentType??"mutualFund"); const [name,setName]=useState(investment?.name??""); const [amount,setAmount]=useState(()=>investment?(investment.amountMinor/100).toString():""); const [date,setDate]=useState(investment?.date??""); const [note,setNote]=useState(investment?.note??""); const [accountId,setAccountId]=useState(investment?.accountId??""); const [isRecurring,setIsRecurring]=useState(investment?.isRecurring??false); const [cadence,setCadence]=useState<Cadence>(investment?.cadence??"monthly"); const [isActive,setIsActive]=useState(investment?.isActive??true); const [isPaused,setIsPaused]=useState(investment?.isPaused??false); const [autopayEnabled,setAutopayEnabled]=useState(investment?.autopayEnabled??false); const [priorAmount,setPriorAmount]=useState(()=>investment?(investment.priorAmountMinor/100).toString():"0"); const [currentValue,setCurrentValue]=useState(()=>investment?.currentValueMinor!==undefined?(investment.currentValueMinor/100).toString():""); const [lastValuationDate,setLastValuationDate]=useState(investment?.lastValuationDate??""); const [upstoxHoldingName,setUpstoxHoldingName]=useState(investment?.upstoxHoldingName??""); const [error,setError]=useState<string|null>(null); const [saving,setSaving]=useState(false);
+ useEffect(()=>{ if(!ctx) return; accountsRepository(ctx).list().then(setAccounts).catch(()=>undefined); },[ctx]);
+ async function submit(){ if(!ctx) return; const amt=parseRupees(amount===""?"0":amount,{allowZero:true}); if(!amt.ok){setError(amt.error.message);return;} const prior=parseRupees(priorAmount===""?"0":priorAmount,{allowZero:true}); if(!prior.ok){setError(prior.error.message);return;} let current:number|undefined; if(currentValue.trim()!==""){ const c=parseRupees(currentValue,{allowZero:true}); if(!c.ok){setError(c.error.message);return;} current=c.value; } if(!name.trim()){setError("Name required.");return;} if(!date){setError("Start date required.");return;} setSaving(true); const today=toLocalDate(ctx.now());
+  if(mode==="create"){ const r=await createInvestmentWithSchedule(ctx,{instrumentType,name,amountMinor:amt.value,date,note,...(accountId?{accountId}:{}),isRecurring,...(isRecurring?{cadence}:{}),isActive,isPaused,autopayEnabled,priorAmountMinor:prior.value,...(current!==undefined?{currentValueMinor:current}:{}),...(lastValuationDate?{lastValuationDate}:{}),...(upstoxHoldingName.trim()?{upstoxHoldingName:upstoxHoldingName.trim()}:{})},today); setSaving(false); if(!r.ok){setError(r.error.message);return;} router.push(`/investments/detail/?id=${encodeURIComponent(r.value.investment.id)}`); }
+  else if(investment){ const r=await updateInvestmentPreservingPaid(ctx,investment.id,{instrumentType,name:name.trim(),amountMinor:amt.value,date,note,...(accountId?{accountId}:{}),isRecurring,...(isRecurring?{cadence}:{}),isActive,isPaused,autopayEnabled,priorAmountMinor:prior.value,...(current!==undefined?{currentValueMinor:current}:{}),...(lastValuationDate?{lastValuationDate}:{}),...(upstoxHoldingName.trim()?{upstoxHoldingName:upstoxHoldingName.trim()}:{})},today); setSaving(false); if(!r.ok){setError(r.error.message);return;} router.push(`/investments/detail/?id=${encodeURIComponent(investment.id)}`); }
+ }
+ return <section className="mx-auto w-full max-w-2xl space-y-4"><h1 className="text-2xl font-semibold">{mode==="create"?"Add investment":"Edit investment"}</h1>
+ <Field label="Instrument"><select className={inputClass} value={instrumentType} onChange={(e)=>setInstrumentType(e.target.value as InstrumentType)}>{INSTRUMENTS.map((i)=><option key={i} value={i}>{i}</option>)}</select></Field>
+ <Field label="Name"><input className={inputClass} value={name} onChange={(e)=>setName(e.target.value)} /></Field>
+ <Field label="Amount / contribution"><input className={inputClass} inputMode="decimal" value={amount} onChange={(e)=>setAmount(e.target.value)} /></Field>
+ <Field label="Start date"><input type="date" className={inputClass} value={date} onChange={(e)=>setDate(e.target.value)} /></Field>
+ <Field label="Note"><input className={inputClass} value={note} onChange={(e)=>setNote(e.target.value)} /></Field>
+ <Field label="Account"><select className={inputClass} value={accountId} onChange={(e)=>setAccountId(e.target.value)}><option value="">None</option>{accounts.map((a)=><option key={a.id} value={a.id}>{a.name}</option>)}</select></Field>
+ <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={isRecurring} onChange={(e)=>setIsRecurring(e.target.checked)} /> Recurring / SIP</label>
+ {isRecurring?<><Field label="Cadence"><select className={inputClass} value={cadence} onChange={(e)=>setCadence(e.target.value as Cadence)}>{CADENCES.map((c)=><option key={c} value={c}>{c}</option>)}</select></Field><Field label="Prior amount invested"><input className={inputClass} inputMode="decimal" value={priorAmount} onChange={(e)=>setPriorAmount(e.target.value)} /></Field><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={autopayEnabled} onChange={(e)=>setAutopayEnabled(e.target.checked)} /> Autopay on-open (no background)</label></>:null}
+ <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={isActive} onChange={(e)=>setIsActive(e.target.checked)} /> Active</label><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={isPaused} onChange={(e)=>setIsPaused(e.target.checked)} /> Paused</label>
+ <Field label="Current value (optional; only confirmed valuation)"><input className={inputClass} inputMode="decimal" value={currentValue} onChange={(e)=>setCurrentValue(e.target.value)} /></Field>
+ <Field label="Last valuation date"><input type="date" className={inputClass} value={lastValuationDate} onChange={(e)=>setLastValuationDate(e.target.value)} /></Field>
+ <Field label="Remembered demat name (upstoxHoldingName)"><input className={inputClass} value={upstoxHoldingName} onChange={(e)=>setUpstoxHoldingName(e.target.value)} /></Field>
+ <p className="text-xs text-muted-foreground">No live prices / sync; invested from app records; no invented XIRR/CAGR; `Investment` category for contributions; no double count.</p>
+ {error?<p role="alert" className="text-sm text-destructive">{error}</p>:null}<div className="flex gap-2"><Button onClick={()=>void submit()} disabled={saving}>{saving?"Saving…":"Save"}</Button><Button asChild variant="outline"><Link href="/investments/">Cancel</Link></Button></div></section>;
+}
+function Field({label,children}:{label:string;children:React.ReactNode}){return <div className="space-y-1"><label className="text-sm font-medium">{label}</label>{children}</div>;}

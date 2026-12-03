@@ -1,16 +1,4 @@
 import type { Metadata } from "next";
-
-import { PlaceholderPage } from "@/components/placeholder-page";
-
+import { InvestmentForm } from "@/components/investments/investment-form";
 export const metadata: Metadata = { title: "Add investment" };
-
-export default function Page() {
-  return (
-    <PlaceholderPage
-      title="Add investment"
-      route="/investments/new"
-      phase="Phase 6"
-      description="Create a lumpsum or recurring investment."
-    />
-  );
-}
+export default function Page() { return <InvestmentForm mode="create" />; }
