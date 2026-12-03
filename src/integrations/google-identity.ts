@@ -150,7 +150,6 @@ export async function renderGoogleIdentityButton(
       size: "large",
       text: "signin_with",
       shape: "rectangular",
-      width: Math.max(element.clientWidth || 320, 200),
     });
   } catch {
     if (isActive()) {

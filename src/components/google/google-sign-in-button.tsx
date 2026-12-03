@@ -62,17 +62,13 @@ export function GoogleSignInButton({
   }
 
   return (
-    <div className="space-y-2 border-0 bg-transparent p-0 shadow-none">
-      <div ref={elementRef} className="border-0 bg-transparent p-0 shadow-none" />
+    <>
+      <div ref={elementRef} />
       {message ? (
         <p role="alert" className="text-xs">
           {message}
         </p>
       ) : null}
-      <p className="text-xs text-muted-foreground">
-        Basic identity only; local profile, not trusted session/cloud auth; no Drive/Gmail scope; no
-        token persisted.
-      </p>
-    </div>
+    </>
   );
 }
