@@ -16,6 +16,36 @@ mobile audit in `docs/archive/01-feature-inventory.md`, `docs/archive/02-screen-
 `docs/archive/05-business-logic.md`, `docs/archive/06-native-dependencies.md`,
 `docs/archive/07-migration-gaps.md`.
 
+## Development priorities (product-owner update)
+
+Effective immediately, prioritize **building the entire working product** over infrastructure,
+exhaustive testing, documentation, production hardening, and small checkpoints.
+
+**Order:** 1) complete working product functionality; 2) product-owner UI/UX redesign; 3) comprehensive
+testing, security, performance, production hardening; 4) new product features.
+
+- **Stop FP-1.2 debugging.** Preserve onboarding regression fix (`38cacf9`); preserve current PWA
+  implementation as recoverable WIP; **FP-1.2 not complete**; known issues tracked in `docs/14-known-issues.md`.
+  Do not debug service-worker races / WebKit compatibility now. If incomplete service worker interferes
+  with normal development, **disable its registration temporarily without deleting** implementation.
+  **FP-1.3 app lock deferred.**
+- **Start FP-2 — Accounts** (`docs/13-functional-feature-checklist.md` Module 2 + archived mobile audit).
+  Implement the entire Accounts module in one session where feasible; use existing domain logic +
+  persistence repositories + `UnitOfWork`; real IndexedDB; no hardcoded balances; no invented features.
+  Where an Accounts feature depends on a later module, implement available functionality + record dependency.
+- Build complete functional modules; not numerous tiny checkpoints. Make logical Git commits as
+  functionality completes. Connect actual UI screens to actual persisted financial data. Implement all
+  documented primary + secondary actions. Simple consistent responsive usable UI (existing shadcn/Tailwind/Lucide).
+  Presentation separate from business logic. No visual polish; no novel features; no repeating completed infra.
+- **Minimal verification per module:** TypeScript compiles; application builds; smoke-test primary flows;
+  run targeted existing tests when changing financial logic or persistence; record known failures/limitations.
+  No full E2E suite / no performance benchmarks / no exhaustive audit per change. Defer non-blocking edge
+  cases + production hardening to final verification. **Resolve defects immediately only when they prevent
+  normal functionality, incorrect financial results, data loss, or immediate security issue.**
+  **Do not weaken tests or falsely mark failing tests passing.** Maintain `docs/13-functional-feature-checklist.md` `424` count.
+- **Track known issues + deferred work in one concise document:** `docs/14-known-issues.md`.
+- No access/modify original iOS; no push; no remote changes.
+
 ## Hard rules
 
 - **Do not rewrite application logic.** No behavior changes without an approved decision; document first.

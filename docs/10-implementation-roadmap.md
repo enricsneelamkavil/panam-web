@@ -7,6 +7,20 @@
 
 ---
 
+## 0. Updated development priorities (product-owner)
+
+**Order:** complete working product functionality → product-owner UI/UX redesign → comprehensive testing,
+security, performance, production hardening → new product features. Build complete functional modules, not
+tiny checkpoints; logical commits; minimal verification per module (TS compiles, app builds, smoke primary
+flows, targeted tests for financial/persistence changes); defer exhaustive testing/hardening to final stage.
+Do not introduce novel features; do not repeat completed infrastructure; **FP-1.2 stopped and not complete**
+(WIP preserved; known issues in `docs/14-known-issues.md`); **FP-1.3 app lock deferred**; **FP-2 — Accounts
+started**. **Track known issues + deferred work in `docs/14-known-issues.md`.** No push; no original iOS.
+Supersedes prior `FP-1.2`-gated sequencing and "no Phase 2 restart" for module ordering; financial invariants
+and hard rules below still apply.
+
+---
+
 ## 1. Product direction
 
 Panam Web is an independent, local-first web application.
