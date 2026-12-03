@@ -14,6 +14,15 @@ export default function ErrorBoundary({
   useEffect(() => {
     // Local-only logging. No financial data and no network calls (D-23).
     console.error("Unhandled route error", error.digest ?? "");
+      if (process.env.NODE_ENV === "development") {
+        // Development-only, privacy-safe diagnostics; never log app data/secrets.
+        console.error("Panam route error details", {
+          name: error.name,
+          message: error.message,
+          stack: error.stack ?? "",
+          digest: error.digest ?? "",
+        });
+      }
   }, [error]);
 
   return (

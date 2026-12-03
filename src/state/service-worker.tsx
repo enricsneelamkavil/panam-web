@@ -37,9 +37,8 @@ function swSupported(): boolean {
 export function ServiceWorkerProvider({ children }: { children: ReactNode }) {
   const supported = swSupported();
   const [registered, setRegistered] = useState(false);
-  const [offline, setOffline] = useState(() =>
-    typeof navigator !== "undefined" ? !navigator.onLine : false,
-  );
+  // Deterministic SSR/first-client markup; browser online state is applied after mount.
+  const [offline, setOffline] = useState(false);
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
@@ -48,6 +47,7 @@ export function ServiceWorkerProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    queueMicrotask(() => setOffline(typeof navigator !== "undefined" ? !navigator.onLine : false));
     const onOnline = () => setOffline(false);
     const onOffline = () => setOffline(true);
     window.addEventListener("online", onOnline);
