@@ -33,14 +33,14 @@ function NavLink({
       title={compact ? item.label : undefined}
       className={cn(
         "group flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
-        compact && "justify-center px-2",
+        compact && "justify-center px-2 lg:justify-start lg:px-3",
         active
           ? "bg-sidebar-accent text-sidebar-accent-foreground"
           : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground",
       )}
     >
       <Icon className="size-4 shrink-0" aria-hidden="true" />
-      <span className={cn(compact && "sr-only")}>{item.label}</span>
+      <span className={cn(compact && "sr-only lg:not-sr-only")}>{item.label}</span>
     </Link>
   );
 }
