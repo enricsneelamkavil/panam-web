@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import { useAppInit } from "@/state/app-init";
 import { usePWA } from "@/state/service-worker";
 import { Wordmark } from "./wordmark";
+import { AppLockController,AppLockOverlay } from "@/components/layout/app-lock";
 import { ThemeToggle } from "./theme-toggle";
 import { addNavItem, isActivePath, primaryNav, secondaryNav, type NavItem } from "./nav";
 import { Button } from "@/components/ui/button";
@@ -120,6 +121,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     content = children;
   }
 
+      <AppLockController />
   return (
     <div className="min-h-dvh md:grid md:grid-cols-[5rem_minmax(0,1fr)] lg:grid-cols-[16rem_minmax(0,1fr)]">
       <a
@@ -204,7 +206,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               </Button>
             </div>
           ) : null}
-          {content}
+          <AppLockOverlay>{content}</AppLockOverlay>
         </main>
       </div>
 

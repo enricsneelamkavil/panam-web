@@ -62,7 +62,7 @@ export interface Settings {
 /** A partial settings write; `undefined` clears an optional-free field. */
 export type SettingsPatch = Partial<Omit<Settings, "id">>;
 
-export type SecretKind = "pdfStatement" | "pdfDemat" | "aiApiKey" | "oauth";
+export type SecretKind = "pdfStatement" | "pdfDemat" | "aiApiKey" | "oauth" | "appLock";
 
 export interface SecretRecord {
   id: UUID;
