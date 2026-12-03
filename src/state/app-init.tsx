@@ -26,9 +26,11 @@ export type AppInit = {
   readonly settings: Settings | null;
   readonly firstLaunch: boolean;
   readonly onboardingCompleted: boolean;
-  /** Existing restore architecture coordination; FP-1.1 does not implement restore UI. */
+  /** Existing restore architecture coordination. */
   readonly restoring: boolean;
   readonly setRestoring: (restoring: boolean) => void;
+  /** Clear restoring, reload data, and skip one post-restore autopay run. */
+  readonly completeRestoration: () => void;
   readonly reload: () => void;
   readonly completeOnboarding: () => Promise<Result<void>>;
   /** Shared repository context once `status === "ready"`; `null` before/after. */
@@ -65,9 +67,19 @@ export function AppInitProvider({
   const [attempt, setAttempt] = useState(0);
 
   const repoContextRef = useRef<RepoContext | null>(null);
+  const restoringRef = useRef(false);
+  const skipNextAutopayRef = useRef(false);
 
   const setRestoring = useCallback((value: boolean) => {
+    restoringRef.current = value;
     setRestoringState(value);
+  }, []);
+
+  const completeRestoration = useCallback(() => {
+    skipNextAutopayRef.current = true;
+    restoringRef.current = false;
+    setRestoringState(false);
+    setAttempt((value) => value + 1);
   }, []);
 
   const reload = useCallback(() => {
@@ -109,10 +121,15 @@ export function AppInitProvider({
         await seedPresetCategories(uow.ctx);
 
         // FP-6 on-open autopay; no closed-tab/service-worker cron.
-        try {
-          await processOnOpenAutopay(uow.ctx);
-        } catch {
-          /* autopay must not block app boot; no silent financial claim */
+        // FP-12: skip one post-restore boot so restored paid occurrences cannot autopay twice.
+        if (skipNextAutopayRef.current) {
+          skipNextAutopayRef.current = false;
+        } else if (!restoringRef.current) {
+          try {
+            await processOnOpenAutopay(uow.ctx);
+          } catch {
+            /* autopay must not block app boot; no silent financial claim */
+          }
         }
 
         const persisted = await uow.settings.get();
@@ -177,6 +194,7 @@ export function AppInitProvider({
       onboardingCompleted,
       restoring,
       setRestoring,
+      completeRestoration,
       reload,
       completeOnboarding,
       repoContext,
@@ -189,6 +207,7 @@ export function AppInitProvider({
       onboardingCompleted,
       restoring,
       setRestoring,
+      completeRestoration,
       reload,
       completeOnboarding,
       repoContext,

@@ -1,0 +1,19 @@
+import { expect, test } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+
+async function completeOnboarding(page: import("@playwright/test").Page) { await page.goto("/login/"); await page.getByRole("button", { name: "Continue with local profile" }).click(); await expect(page).toHaveURL(/\/today\/?$/); }
+async function addSyntheticRecords(page: import("@playwright/test").Page) {
+  await page.goto("/accounts/new/"); await page.getByLabel(/Account name/).fill("Synthetic bank"); await page.getByLabel(/Opening balance/).fill("1000.00"); await page.getByRole("button", { name: "Add account" }).click(); await expect(page).toHaveURL(/\/accounts\/?$/);
+  await page.goto("/flow/new/"); await page.getByLabel(/^Type/).selectOption("expense"); await page.getByLabel(/^Amount/).fill("25.00"); await page.getByLabel(/^Date/).fill("2026-01-15"); await page.getByLabel(/^Account/).selectOption({ label: "Synthetic bank" }); await page.getByLabel(/^Category/).selectOption({ label: "Meal" }); await page.getByLabel(/Note/).fill("FP12 synthetic"); await page.getByRole("button", { name: "Add transaction" }).click(); await expect(page).toHaveURL(/\/flow\/?$/);
+}
+
+test("FP-12 settings persist; V2 synthetic restore; invalid backup leaves data unchanged", async ({ page }) => {
+  await completeOnboarding(page); await addSyntheticRecords(page);
+  await page.goto("/settings/"); await page.getByLabel(/Salary day mode/).selectOption("custom"); await page.getByLabel(/Salary day \(1–31/).fill("15"); await expect(page.getByLabel(/Salary day \(1–31/)).toHaveValue("15"); await page.reload(); await expect(page.getByLabel(/Salary day mode/)).toHaveValue("custom"); await expect(page.getByLabel(/Salary day \(1–31/)).toHaveValue("15");
+  await page.goto("/backup/"); const downloadPromise = page.waitForEvent("download"); await page.getByRole("button", { name: "Export V2 (default)" }).click(); const download = await downloadPromise; const backupPath = await download.path(); const backupBuffer = await readFile(backupPath); expect(JSON.parse(backupBuffer.toString("utf8")).schemaVersion).toBe(2); expect(backupBuffer.toString("utf8")).not.toContain("ciphertext");
+  await page.locator("input[type='file']").setInputFiles(backupPath); await expect(page.getByText(/native V2/)).toBeVisible(); await page.getByLabel(/I confirm replacement/).check(); await page.getByRole("button", { name: "Restore + replace" }).click(); await expect(page.getByRole("alert").filter({ hasText: /Restoration failed/ })).toHaveCount(0);
+  await page.goto("/flow/?date=2026-01-15"); await expect(page.getByText("FP12 synthetic")).toBeVisible(); await page.goto("/analyze/"); await expect(page.getByRole("heading", { level: 1, name: "Analyze" })).toBeVisible(); await page.goto("/replay/"); await expect(page.getByRole("heading", { level: 1, name: "Monthly Replay" })).toBeVisible(); await page.goto("/future/"); await expect(page.getByRole("heading", { level: 1, name: "12-month outlook" })).toBeVisible();
+  await page.goto("/backup/"); await page.locator("input[type='file']").setInputFiles({ name: "invalid.json", mimeType: "application/json", buffer: Buffer.from("{not json") }); await expect(page.getByRole("alert").filter({ hasText: /Invalid\/unsupported backup rejected before writes/ })).toBeVisible(); await page.goto("/flow/?date=2026-01-15"); await expect(page.getByText("FP12 synthetic")).toBeVisible();
+});
+
+test("FP-12 imports existing synthetic V1 fixture", async ({ page }) => { await completeOnboarding(page); await page.goto("/backup/"); await page.locator("input[type='file']").setInputFiles("src/data/backup/fixtures/backup-v1-minimal.json"); await expect(page.getByText(/format legacy V1/)).toBeVisible(); await page.getByLabel(/I confirm replacement/).check(); await page.getByRole("button", { name: "Restore + replace" }).click(); await expect(page.getByRole("alert").filter({ hasText: /Restoration failed/ })).toHaveCount(0); });
