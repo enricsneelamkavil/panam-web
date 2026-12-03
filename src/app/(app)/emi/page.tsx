@@ -1,16 +1,4 @@
 import type { Metadata } from "next";
-
-import { PlaceholderPage } from "@/components/placeholder-page";
-
+import { EmiList } from "@/components/emi/emi-list";
 export const metadata: Metadata = { title: "EMI" };
-
-export default function Page() {
-  return (
-    <PlaceholderPage
-      title="EMI"
-      route="/emi"
-      phase="Phase 6"
-      description="Credit-card EMI schedules."
-    />
-  );
-}
+export default function Page() { return <EmiList />; }

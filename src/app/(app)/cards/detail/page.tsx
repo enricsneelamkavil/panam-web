@@ -1,21 +1,4 @@
 import type { Metadata } from "next";
-
-import { ReferencePlaceholder } from "@/components/reference-placeholder";
-
+import { CardDetail } from "@/components/cards/card-detail";
 export const metadata: Metadata = { title: "Credit card detail" };
-
-const fields = [{ key: "id", kind: "uuid", label: "card ID" }] as const;
-
-export default function Page() {
-  return (
-    <ReferencePlaceholder
-      title="Credit card detail"
-      route="/cards/detail/"
-      phase="Phase 4"
-      description="Statement cycle, utilization, and card transactions."
-      fields={fields}
-      backHref="/cards/"
-      backLabel="Back to Cards"
-    />
-  );
-}
+export default function Page() { return <CardDetail />; }

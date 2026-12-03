@@ -34,6 +34,17 @@ Not committed-green; offline-production E2E not green.
   is disabled** (`SERVICE_WORKER_REGISTRATION_ENABLED=false` in `src/state/service-worker.tsx`) to not
   interfere with FP-2 functional work; implementation preserved; FP-1.2 not complete.
 
+## FP-4 Credit Cards + EMI — remaining dependencies
+- **FP-4 implemented** (`/cards`, `/cards/detail`, `/cards/detail/payment`, `/cards/detail/emi/new`, `/emi`, `/emi/detail`, `/emi/detail/edit`; reuses `/accounts` card management + `/flow/detail`); `Partially functional`; not `Verified`; `424` unchanged. All 33 `FP-CC-*` wired/partially.
+- **Card payment:** `planCardPayment` + `recordCardPayment` atomic; `CardPayment` restored via `reverseCardPayment`; settlement excluded; fee/extra separate; `Credit Card Bill`; source optional; no double count; reversal no double. `cardPaymentsRepository.update` exists but safe reversal uses `reverseCardPayment`. 
+- **FP-CC-018 `cardTransactionId`:** no separate card transaction created; `cardTransactionId` not assigned; no unassigned claim; `sourceTransactionId`/`feeTransactionId` preserve + reverse; `scanOrphans` ignores absent; no silent orphan. No invented rule.
+- **`CardPayments` vs `linked-payments`:** not same `linked-payments` contract; `cardPayment` direct card ledger + `transactions` legs; ordinary transaction editing/deletion relies on existing `transactionsRepository` `emiInstallments`/`cardPayments` safe nullify/un-pay + `reverseCardPayment` + `reverseEmiInstallmentPayment`; no `repairOrphans`. `scan...` read-only.
+- **EMI:** `generateEmiInstallments` upfront; principal informational; `recordEmiInstallmentPayment`/`reverseEmiInstallmentPayment` atomic `linked-payments`; no duplicate; `transactionsRepository.update` not substitute; delete cascades installments; linked transactions independent; no FP-5. `isActive` preserved; no invented generation changes.
+- **EMI editing:** `creditCardEMI.update` updates fields; schedule regeneration/read-only child safety not fully proven; no silent reversal; `Partially functional`.
+- **Fee:** annual no auto-charge; `feeWaiverStatus`; `feeYearStartDate`. 
+- **Statement:** `statementPeriod`/`statementDueDate`/`outstandingDueDate`/`categoryTotals`/`historicalAccountBalance`; no invented billed/unbilled beyond period; no screen-local financial rewrite. `cardUtilization`; no negative; `utilizationBand`. 
+- No `bounced`/`paused` invented. `Payment summary` shows persisted only. `cardTransaction`/`fee`/`extra` links open `/flow/detail`. No `taxAndFee` invented. `history reconstruction` existing.
+
 ## FP-3 Transactions + Master Data — remaining dependencies
 - **FP-3 implemented** (`/flow`, `/flow/new`, `/flow/detail`, `/flow/search`, categories/merchants/UPI screens); not all original exhaustive acceptance/tests complete; `Partially functional`; `424` count unchanged.
 - **FP-MD-004 resolved per product instruction + archived `CategorySeeder`:** seed original 21 once count=0; no duplicate/overwrite; no novel categories. `FP-ST-038`/docs stale conflicts preserved.
