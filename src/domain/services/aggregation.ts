@@ -72,6 +72,7 @@ export type BurnMetrics = {
   readonly safeToSpendMinor: Paise;
   readonly trailingThreeMonthAverageMinor: Paise | null;
   readonly projectedMonthSpendMinor: Paise;
+  readonly yearlyProjectionMinor: Paise;
   readonly risk: "onTrack" | "watch" | "high" | "unknown";
 };
 
@@ -346,6 +347,7 @@ export function burnMetrics(
     safeToSpendMinor: liquidCashMinor - commitmentsMinor,
     trailingThreeMonthAverageMinor,
     projectedMonthSpendMinor,
+    yearlyProjectionMinor: projectedMonthSpendMinor * 12,
     risk,
   };
 }
@@ -372,6 +374,40 @@ export function dailySpend(
     }
   }
   return totals;
+}
+
+/** Spend by payment method; excluded transfers/lending/card-settlements are not counted. */
+export function paymentMethodBreakdown(transactions: readonly Transaction[]): { name: string; amountMinor: Paise }[] {
+  const totals = new Map<string, Paise>();
+  for (const transaction of transactions) {
+    if (isExcludedFromFlow(transaction) || !isExpenseLike(transaction.type)) continue;
+    const name = transaction.paymentMethod ?? "other";
+    totals.set(name, (totals.get(name) ?? 0) + effectiveAmount(transaction));
+  }
+  return [...totals.entries()].map(([name, amountMinor]) => ({ name, amountMinor })).sort((a, b) => b.amountMinor - a.amountMinor || a.name.localeCompare(b.name));
+}
+
+/** Cumulative spend this month vs last month, day-aligned (FP-AN-011). */
+export function cumulativeSpendThisMonthVsLastMonth(
+  transactions: readonly Transaction[],
+  today: LocalDate,
+): { day: number; currentMinor: Paise; previousMinor: Paise }[] {
+  const currentPeriod = monthPeriod(today);
+  const previousPeriod = previousMonthPeriods(today, 1)[0];
+  const currentDaily = dailySpend(transactions, currentPeriod);
+  const previousDaily = previousPeriod ? dailySpend(transactions, previousPeriod) : new Map<LocalDate, Paise>();
+  const elapsed = Math.max(1, parseLocalDate(today).day);
+  const result: { day: number; currentMinor: Paise; previousMinor: Paise }[] = [];
+  let currentTotal = 0;
+  let previousTotal = 0;
+  for (let day = 1; day <= elapsed; day += 1) {
+    const currentDate = addDays(currentPeriod.start, day - 1);
+    const previousDate = previousPeriod ? addDays(previousPeriod.start, day - 1) : "";
+    currentTotal += currentDaily.get(currentDate) ?? 0;
+    previousTotal += previousDate ? (previousDaily.get(previousDate) ?? 0) : 0;
+    result.push({ day, currentMinor: currentTotal, previousMinor: previousTotal });
+  }
+  return result;
 }
 
 export type IncomeExpenseBucket = {
