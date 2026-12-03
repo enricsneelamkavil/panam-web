@@ -1,16 +1,4 @@
 import type { Metadata } from "next";
-
-import { PlaceholderPage } from "@/components/placeholder-page";
-
+import { DashboardSettings } from "@/components/today/dashboard-settings";
 export const metadata: Metadata = { title: "Dashboard layout" };
-
-export default function Page() {
-  return (
-    <PlaceholderPage
-      title="Dashboard layout"
-      route="/settings/dashboard"
-      phase="Phase 7"
-      description="Reorder and hide dashboard sections."
-    />
-  );
-}
+export default function Page() { return <DashboardSettings />; }

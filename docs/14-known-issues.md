@@ -34,6 +34,14 @@ Not committed-green; offline-production E2E not green.
   is disabled** (`SERVICE_WORKER_REGISTRATION_ENABLED=false` in `src/state/service-worker.tsx`) to not
   interfere with FP-2 functional work; implementation preserved; FP-1.2 not complete.
 
+## FP-9 Today dashboard — remaining dependencies
+- **FP-9 implemented** `/today`, `/today/dues`, `/today/categories`, `/settings/dashboard`; `Partially functional`; not `Verified`; `424` unchanged. All 29 `FP-TD-*`.
+- Real IndexedDB; no hardcoded; no screen-local financial math; existing domain `totalNonCardBalance` + `creditCardDue` + `netWorthBreakdown` D-08 + `sevenDayChange` + `salaryCycle/monthly/custom resolvePeriod` + `flowTotals` + `categoryTotals` + `uncategorizedTotal` + `burnMetrics`; `monthPeriod`. `totalNonCard` `bank+cash+wallet` `cardDue` separate; netWorth `bank+cash+wallet-card`. no blind sum. `salaryDay` `first/last/custom` settings. no FP-11.
+- `upcomingDueItems` `unpaidCommitmentsThroughMonthEnd` `outlook12Months`; original scope + `DueSource` Panam corrected recurring/EMI/loan/investment; `FP-TD-013`; `isReminderEligible`; daily no; `isBounced`/`isPaused`/`isActive`/`cancelledDate`/`isPaid` where existing; no silent scope expansion; credit-card bills `outstandingDueDate` `isOutstandingOverdue` shown separate; `no double`; `no accidental`. `mark paid` existing atomic not auto; no FP-11. `/today/dues`. 
+- Recent activity; accounts; spending; category totals + uncategorized; spend bar simple; `/today/categories`; `/flow?categoryId`; lending; recurring; loans; `/replay`; investments; quick actions add/accounts/cards/EMI/lending/recurring/loans/investments; no invented. `month-end`; `safeToSpend`; `burnMetrics`; no screen math. 
+- **8 sections** `/settings/dashboard`; `dashboardSectionOrder`/`dashboardHiddenSections`; reorder/hide; built-in; persisted; `profile`/`settings`; **`amountsHidden` privacy**; `Partially functional`. no FP-11. 
+- loading/empty/error; no fake; no data zero states. `app-init` refresh + `appInit.reload`. `no double`. `no hardcoded`. `424`. `no. `/today`. no `FP-11`.
+
 ## FP-8 Investments — remaining dependencies
 - **FP-8 implemented** (`/investments`, `/investments/new`, `/investments/detail`, `/investments/detail/edit`); `Partially functional`; not `Verified`; `424` unchanged. All 27 `FP-IV-*`.
 - **Investment:** grouped instruments `mutualFund/stock/epf/gold/silver/chitFund/recurringDeposit/platinum/other` no new; lumpsum vs recurring/SIP; fields; account; `linkedTransactionId`; note; `priorAmountMinor`; `currentValueMinor`; `lastValuationDate`; `upstoxHoldingName`; `isActive`+`isPaused`+`pausedDate`; no invented completed/maturity; pause/resume accessible; delete confirm + `investments.remove` cascade occurrences + events + linked independent + no orphan + safe linked; search/filter/sort. no new `categoryId` invented on `Investment`.
