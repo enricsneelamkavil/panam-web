@@ -19,7 +19,7 @@ import { useRepoContext } from "@/state/use-repo-context";
 export function ReplayScreen() {
   const ctx = useRepoContext(); const [events, setEvents] = useState<MoneyEvent[]>([]); const [accounts, setAccounts] = useState<Account[]>([]); const [transactions, setTransactions] = useState<Transaction[]>([]); const [cardPayments, setCardPayments] = useState<CardPayment[]>([]); const [recurringPayments, setRecurringPayments] = useState<RecurringPayment[]>([]); const [categories, setCategories] = useState<Category[]>([]); const [today, setToday] = useState(""); const [month, setMonth] = useState(""); const [status, setStatus] = useState<"loading"|"ready"|"error">("loading");
 
-  useEffect(() => { if (!ctx) return; let cancelled = false; async function run() { const todayLocal = toLocalDate(ctx!.now()); const [ev, a, t, cp, rp, c] = await Promise.all([eventsRepository(ctx!).list(), accountsRepository(ctx!).list(), transactionsRepository(ctx!).list(), cardPaymentsRepository(ctx!).list(), recurringPaymentsRepository(ctx!).list(), categoriesRepository(ctx!).list()]); if (cancelled) return; setEvents(ev); setAccounts(a); setTransactions(t); setCardPayments(cp); setRecurringPayments(rp); setCategories(c); setToday(todayLocal); setMonth(replayMonthKey(lastCompletedMonthStart(todayLocal))); setStatus("ready"); } void run().catch(() => { if (!cancelled) setStatus("error"); }); return () => { cancelled = true; }; }, [ctx]);
+  useEffect(() => { if (!ctx) return; let cancelled = false; async function run() { const todayLocal = toLocalDate(ctx!.now()); const [ev, a, t, cp, rp, c] = await Promise.all([eventsRepository(ctx!).list(), accountsRepository(ctx!).list(), transactionsRepository(ctx!).list(), cardPaymentsRepository(ctx!).list(), recurringPaymentsRepository(ctx!).list(), categoriesRepository(ctx!).list()]); if (cancelled) return; setEvents(ev); setAccounts(a); setTransactions(t); setCardPayments(cp); setRecurringPayments(rp); setCategories(c); setToday(todayLocal); setMonth(lastCompletedMonthStart(todayLocal)); setStatus("ready"); } void run().catch(() => { if (!cancelled) setStatus("error"); }); return () => { cancelled = true; }; }, [ctx]);
 
   const replay = useMemo(() => { if (!today || !month) return null; return buildMonthlyReplay({ events, accounts, transactions, cardPayments, recurringPayments, today, month, categoryNames: new Map(categories.map((c) => [c.id, c.name])) }); }, [events, accounts, transactions, cardPayments, recurringPayments, today, month, categories]);
   const monthEvents = useMemo(() => replay ? events.filter((e) => e.localDate >= replay.period.start && e.localDate < replay.period.endExclusive) : [], [events, replay]);
@@ -28,10 +28,10 @@ export function ReplayScreen() {
   return <section className="mx-auto w-full max-w-4xl space-y-4">
     <h1 className="text-2xl font-semibold">Monthly Replay</h1>
     <div className="flex flex-wrap items-center gap-2">
-      <Button size="sm" variant="outline" onClick={() => setMonth(replayMonthKey(previousReplayMonth(replay.monthStart)))}>Previous</Button>
-      <input type="month" className="rounded border px-2 py-1 text-sm" value={replayMonthKey(replay.monthStart)} onChange={(e) => setMonth(e.target.value)} />
-      <Button size="sm" variant="outline" onClick={() => setMonth(replayMonthKey(nextReplayMonth(replay.monthStart)))}>Next</Button>
-      <Button size="sm" variant="outline" onClick={() => setMonth(replayMonthKey(lastCompletedMonthStart(today)))}>Last completed</Button>
+      <Button size="sm" variant="outline" onClick={() => setMonth(previousReplayMonth(replay.monthStart))}>Previous</Button>
+      <input type="month" className="rounded border px-2 py-1 text-sm" value={replayMonthKey(replay.monthStart)} onChange={(e) => setMonth(`${e.target.value}-01`)} />
+      <Button size="sm" variant="outline" onClick={() => setMonth(nextReplayMonth(replay.monthStart))}>Next</Button>
+      <Button size="sm" variant="outline" onClick={() => setMonth(lastCompletedMonthStart(today))}>Last completed</Button>
       <span className="text-xs text-muted-foreground">{replay.period.start} → {lastDayOfReplayMonth(replay.monthStart)} · Asia/Kolkata</span>
     </div>
     <nav className="flex flex-wrap gap-2 text-xs"><a className="underline" href="#summary">Summary</a><a className="underline" href="#income">Income</a><a className="underline" href="#purchases">Purchases</a><a className="underline" href="#investments">Investments</a><a className="underline" href="#bills">Bills</a><a className="underline" href="#insights">Insights</a></nav>

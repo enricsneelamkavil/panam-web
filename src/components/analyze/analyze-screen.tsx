@@ -23,13 +23,14 @@ import { useRepoContext } from "@/state/use-repo-context";
 const RANGES = ["day","week","month","quarter","year","salaryCycle","custom"] as const; type Range = (typeof RANGES)[number];
 
 function periodFor(range: Range, anchor: string, salaryDayMode: "first"|"last"|"custom", salaryDay: number, customStart: string, customEnd: string): Period {
-  if (range === "custom") { const r = resolvePeriod({ mode: "custom", start: customStart || anchor, end: customEnd || anchor }); return r.ok ? r.value : monthPeriod(anchor); }
-  if (range === "salaryCycle") { const r = resolvePeriod({ mode: "salaryCycle", today: anchor, salaryDayMode, salaryDay }); return r.ok ? r.value : monthPeriod(anchor); }
-  const monthStart = monthPeriod(anchor).start;
+  const safeAnchor = anchor || "1970-01-01";
+  if (range === "custom") { const r = resolvePeriod({ mode: "custom", start: customStart || safeAnchor, end: customEnd || safeAnchor }); return r.ok ? r.value : monthPeriod(safeAnchor); }
+  if (range === "salaryCycle") { const r = resolvePeriod({ mode: "salaryCycle", today: safeAnchor, salaryDayMode, salaryDay }); return r.ok ? r.value : monthPeriod(safeAnchor); }
+  const monthStart = monthPeriod(safeAnchor).start;
   const quarterStart = addMonths(monthStart, -2);
-  const yearStart = `${anchor.slice(0, 4)}-01-01`;
-  const start = range === "day" ? anchor : range === "week" ? addDays(anchor, -6) : range === "month" ? monthStart : range === "quarter" ? quarterStart : range === "year" ? yearStart : monthStart;
-  const end = range === "day" ? addDays(anchor, 1) : range === "week" ? addDays(anchor, 1) : range === "month" ? monthPeriod(anchor).endExclusive : range === "quarter" ? addMonths(quarterStart, 3) : range === "year" ? addMonths(yearStart, 12) : monthPeriod(anchor).endExclusive;
+  const yearStart = `${safeAnchor.slice(0, 4)}-01-01`;
+  const start = range === "day" ? safeAnchor : range === "week" ? addDays(safeAnchor, -6) : range === "month" ? monthStart : range === "quarter" ? quarterStart : range === "year" ? yearStart : monthStart;
+  const end = range === "day" ? addDays(safeAnchor, 1) : range === "week" ? addDays(safeAnchor, 1) : range === "month" ? monthPeriod(safeAnchor).endExclusive : range === "quarter" ? addMonths(quarterStart, 3) : range === "year" ? addMonths(yearStart, 12) : monthPeriod(safeAnchor).endExclusive;
   return { start, endExclusive: end };
 }
 
@@ -45,26 +46,27 @@ export function AnalyzeScreen() {
     const todayLocal = toLocalDate(ctx!.now()); setAccounts(a); setTransactions(t); setCardPayments(cp); setCategories(c); setDuesInput({ recurringOccurrences, recurringPayments, investmentOccurrences, investments, emiInstallments, emis, loanInstallments, loans }); setToday(todayLocal); setAnchor(todayLocal); setCustomStart(todayLocal); setCustomEnd(todayLocal); setStatus("ready"); } void run().catch(() => { if (!cancelled) setStatus("error"); }); return () => { cancelled = true; }; }, [ctx]);
 
   const salaryDayMode = app.settings?.salaryDayMode ?? "first"; const salaryDay = app.settings?.salaryDay ?? 1;
-  const period = useMemo(() => periodFor(range, anchor || today, salaryDayMode, salaryDay, customStart, customEnd), [range, anchor, today, salaryDayMode, salaryDay, customStart, customEnd]);
+  const effectiveAnchor = anchor || today || "1970-01-01";
+  const period = useMemo(() => periodFor(range, effectiveAnchor, salaryDayMode, salaryDay, customStart, customEnd), [range, anchor, today, salaryDayMode, salaryDay, customStart, customEnd]);
   const scopedTransactions = useMemo(() => transactions.filter((t) => accountFilter === "all" || t.accountId === accountFilter || t.toAccountId === accountFilter), [transactions, accountFilter]);
   const scopedAccounts = useMemo(() => accountFilter === "all" ? accounts : accounts.filter((a) => a.id === accountFilter), [accounts, accountFilter]);
   const inPeriod = useMemo(() => scopedTransactions.filter((t) => t.localDate >= period.start && t.localDate < period.endExclusive), [scopedTransactions, period]);
   const categoryNames = useMemo(() => new Map(categories.map((c) => [c.id, c.name])), [categories]);
   const metrics = useMemo(() => {
-    const flow = flowTotals(inPeriod, period); const cats = categoryTotals(inPeriod, period); const commitments = duesInput ? unpaidCommitmentsThroughMonthEnd(duesInput, anchor || today) : 0; const burn = burnMetrics(scopedAccounts, scopedTransactions, anchor || today, commitments); const net = netWorthBreakdown(scopedAccounts); const prevStart = period.start; const prevEnd = period.endExclusive; const prevPeriod: Period = { start: addDays(prevStart, -daysBetweenInclusive(prevStart, addDays(prevEnd, -1))), endExclusive: prevStart }; const prev = scopedTransactions.filter((t) => t.localDate >= prevPeriod.start && t.localDate < prevPeriod.endExclusive); const prevFlow = flowTotals(prev, prevPeriod);
-    return { flow, cats, burn, net, commitments, prevFlow, uncat: uncategorizedTotal(inPeriod, period), merchants: derivedMerchants(inPeriod), daily: [...dailySpend(inPeriod, period).entries()].map(([date, amountMinor]) => ({ date, amountMinor })).sort((a, b) => a.date.localeCompare(b.date)), monthly: monthlyIncomeExpense(scopedTransactions, addMonths(anchor || today, -11), anchor || today), liquid: totalNonCardBalance(scopedAccounts), historicalStart: historicalNetWorth(scopedAccounts, scopedTransactions, period.start, cardPayments).netWorthMinor, historicalEnd: historicalNetWorth(scopedAccounts, scopedTransactions, period.endExclusive, cardPayments).netWorthMinor };
+    const flow = flowTotals(inPeriod, period); const cats = categoryTotals(inPeriod, period); const commitments = duesInput ? unpaidCommitmentsThroughMonthEnd(duesInput, effectiveAnchor) : 0; const burn = burnMetrics(scopedAccounts, scopedTransactions, effectiveAnchor, commitments); const net = netWorthBreakdown(scopedAccounts); const prevStart = period.start; const prevEnd = period.endExclusive; const prevPeriod: Period = { start: addDays(prevStart, -daysBetweenInclusive(prevStart, addDays(prevEnd, -1))), endExclusive: prevStart }; const prev = scopedTransactions.filter((t) => t.localDate >= prevPeriod.start && t.localDate < prevPeriod.endExclusive); const prevFlow = flowTotals(prev, prevPeriod);
+    return { flow, cats, burn, net, commitments, prevFlow, uncat: uncategorizedTotal(inPeriod, period), merchants: derivedMerchants(inPeriod), daily: [...dailySpend(inPeriod, period).entries()].map(([date, amountMinor]) => ({ date, amountMinor })).sort((a, b) => a.date.localeCompare(b.date)), monthly: monthlyIncomeExpense(scopedTransactions, addMonths(effectiveAnchor, -11), effectiveAnchor), liquid: totalNonCardBalance(scopedAccounts), historicalStart: historicalNetWorth(scopedAccounts, scopedTransactions, period.start, cardPayments).netWorthMinor, historicalEnd: historicalNetWorth(scopedAccounts, scopedTransactions, period.endExclusive, cardPayments).netWorthMinor };
   }, [inPeriod, period, scopedAccounts, scopedTransactions, anchor, today, cardPayments, duesInput]);
 
   const upi = useMemo(() => derivedUpiApps(inPeriod).map((x) => ({ name: x.name, amountMinor: x.spendMinor })), [inPeriod]);
   const methods = useMemo(() => paymentMethodBreakdown(inPeriod), [inPeriod]);
   const accountSpend = useMemo(() => accounts.map((a) => ({ name: a.name, amountMinor: flowTotals(inPeriod.filter((t) => t.accountId === a.id || t.toAccountId === a.id), period).netExpenseMinor })).filter((x) => x.amountMinor > 0).sort((a, b) => b.amountMinor - a.amountMinor), [accounts, inPeriod, period]);
 
-  const heatPeriod = monthPeriod(heatMonth ? `${heatMonth}-01` : today || anchor); const heatSpend = dailySpend(scopedTransactions, heatPeriod);
+  const heatPeriod = monthPeriod(heatMonth ? `${heatMonth}-01` : effectiveAnchor); const heatSpend = dailySpend(scopedTransactions, heatPeriod);
   const selectedDayAmount = selectedDay ? (metrics.daily.find((d) => d.date === selectedDay)?.amountMinor ?? 0) : 0;
 
   function navigatePeriod(direction: number) {
-    if (range === "custom") { const length = daysBetweenInclusive(customStart || anchor || today, customEnd || anchor || today); const start = customStart || anchor || today; const end = customEnd || anchor || today; setCustomStart(addDays(start, direction * length)); setCustomEnd(addDays(end, direction * length)); return; }
-    setAnchor(shift(anchor || today, range, direction));
+    if (range === "custom") { const length = daysBetweenInclusive(customStart || effectiveAnchor, customEnd || effectiveAnchor); const start = customStart || effectiveAnchor; const end = customEnd || effectiveAnchor; setCustomStart(addDays(start, direction * length)); setCustomEnd(addDays(end, direction * length)); return; }
+    setAnchor(shift(effectiveAnchor, range, direction));
   }
 
   if (status === "loading") return <p className="text-sm text-muted-foreground">Loading…</p>; if (status === "error") return <p role="alert">Analyze could not be loaded.</p>;
@@ -87,8 +89,8 @@ export function AnalyzeScreen() {
     </div>
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       <Chart title="Daily spend"><ResponsiveContainer width="100%" height={180}><BarChart data={metrics.daily} onClick={(state) => { const label = (state as { activeLabel?: unknown }).activeLabel; setSelectedDay(typeof label === "string" ? label : ""); }}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="date" hide /><YAxis /><Tooltip /><Bar dataKey="amountMinor" /></BarChart></ResponsiveContainer>{selectedDay ? <p className="mt-2 text-xs">Selected {selectedDay}: {formatPaise(selectedDayAmount)} · <Link className="underline" href={`/flow?date=${selectedDay}`}>Flow</Link></p> : null}</Chart>
-      <CalendarHeatMap title="Calendar heat map" period={heatPeriod} spend={heatSpend} onPrev={() => setHeatMonth(monthKey(addMonths(heatPeriod.start, -1)))} onNext={() => setHeatMonth(monthKey(addMonths(heatPeriod.start, 1)))} onToday={() => setHeatMonth(monthKey(today || anchor))} />
-      <Chart title="Cumulative spend this month vs last month"><ResponsiveContainer width="100%" height={180}><LineChart data={cumulativeSpendThisMonthVsLastMonth(scopedTransactions, anchor || today)}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="day" /><YAxis /><Tooltip /><Line dataKey="currentMinor" /><Line dataKey="previousMinor" /></LineChart></ResponsiveContainer></Chart>
+      <CalendarHeatMap title="Calendar heat map" period={heatPeriod} spend={heatSpend} onPrev={() => setHeatMonth(monthKey(addMonths(heatPeriod.start, -1)))} onNext={() => setHeatMonth(monthKey(addMonths(heatPeriod.start, 1)))} onToday={() => setHeatMonth(monthKey(effectiveAnchor))} />
+      <Chart title="Cumulative spend this month vs last month"><ResponsiveContainer width="100%" height={180}><LineChart data={cumulativeSpendThisMonthVsLastMonth(scopedTransactions, effectiveAnchor)}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="day" /><YAxis /><Tooltip /><Line dataKey="currentMinor" /><Line dataKey="previousMinor" /></LineChart></ResponsiveContainer></Chart>
       <Chart title="Net-worth trend"><ResponsiveContainer width="100%" height={180}><LineChart data={balanceHistory(scopedAccounts, scopedTransactions, cardPayments, period.start, addDays(period.endExclusive, -1), 1)}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="date" hide /><YAxis /><Tooltip /><Line dataKey="netWorthMinor" /></LineChart></ResponsiveContainer></Chart>
       <Chart title="Income vs expense"><ResponsiveContainer width="100%" height={180}><LineChart data={metrics.monthly}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="month" hide /><YAxis /><Tooltip /><Line dataKey="incomeMinor" /><Line dataKey="expenseMinor" /></LineChart></ResponsiveContainer></Chart>
       <ListChart title="Category trend" rows={metrics.cats.map((c) => ({ name: c.categoryId ? categoryNames.get(c.categoryId) ?? c.categoryId : "Uncategorized", amountMinor: c.totalMinor, href: `/flow/?categoryId=${encodeURIComponent(c.categoryId ?? "")}` }))} />

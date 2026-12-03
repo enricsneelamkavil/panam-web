@@ -23,7 +23,7 @@ export function FutureScreen() {
   const months = useMemo(() => [...new Set(outlook.map((d) => monthKey(d.dueDate)))].sort(), [outlook]);
   const filtered = useMemo(() => outlook.filter((d) => (sourceFilter === "all" || d.source === sourceFilter) && (monthFilter === "all" || monthKey(d.dueDate) === monthFilter) && d.source !== "emi"), [outlook, sourceFilter, monthFilter]);
   const byMonth = useMemo(() => { const map = new Map<string, DueItem[]>(); for (const d of filtered) map.set(monthKey(d.dueDate), [...(map.get(monthKey(d.dueDate)) ?? []), d]); return [...map.entries()].sort(([a], [b]) => a.localeCompare(b)); }, [filtered]);
-  const currentMonth = startOfMonth(today); const horizonEnd = addMonths(currentMonth, 12);
+  const currentMonth = startOfMonth(today || "1970-01-01"); const horizonEnd = addMonths(currentMonth, 12);
 
   if (status === "loading") return <p className="text-sm text-muted-foreground">Loading…</p>; if (status === "error") return <p role="alert">Outlook could not be loaded.</p>;
   return <section className="mx-auto w-full max-w-4xl space-y-4">
