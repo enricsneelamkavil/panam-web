@@ -334,6 +334,8 @@ const settingsSchema = z.strictObject({
   timezone: z.string(),
   currency: z.literal("INR"),
   aiProvider: z.enum(["none", "server", "byok"]),
+  // FP-1.1; optional for backwards-compatible v2 parsing of pre-onboarding exports.
+  onboardingCompleted: flag.default(false),
   updatedAt: instant,
 });
 

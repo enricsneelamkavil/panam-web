@@ -31,7 +31,10 @@ export function settingsRepository(ctx: RepoContext): SettingsRepository {
   const { db } = ctx;
 
   async function current(): Promise<Settings> {
-    return (await db.settings.get("app")) ?? defaultSettings(ctx.now());
+    const existing = await db.settings.get("app");
+    if (!existing) return defaultSettings(ctx.now());
+    // Rows created before FP-1.1 may lack `onboardingCompleted`; normalize in-memory.
+    return { ...existing, onboardingCompleted: existing.onboardingCompleted ?? false };
   }
 
   return {

@@ -1,13 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Settings } from "lucide-react";
+import { useEffect, type ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
+import { useAppInit } from "@/state/app-init";
 import { Wordmark } from "./wordmark";
 import { ThemeToggle } from "./theme-toggle";
 import { addNavItem, isActivePath, primaryNav, secondaryNav, type NavItem } from "./nav";
+import { Button } from "@/components/ui/button";
 
 function NavLink({
   item,
@@ -40,19 +43,86 @@ function NavLink({
   );
 }
 
-export function AppShell({ children }: { children: React.ReactNode }) {
+function InitState({
+  title,
+  message,
+  busy = false,
+}: {
+  title: string;
+  message: string;
+  busy?: boolean;
+}) {
+  return (
+    <section
+      className="mx-auto max-w-md space-y-3 py-12 text-center"
+      role={busy ? "status" : "alert"}
+      aria-busy={busy}
+      aria-live="polite"
+    >
+      <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
+      <p className="text-sm text-muted-foreground">{message}</p>
+    </section>
+  );
+}
+
+export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const allItems = [...primaryNav, ...secondaryNav];
+  const router = useRouter();
+  const appInit = useAppInit();
+  const items = [...primaryNav, ...secondaryNav, addNavItem];
   const current =
-    allItems
+    items
       .filter((item) => isActivePath(pathname, item.href))
       .sort((a, b) => b.href.length - a.href.length)[0] ?? null;
+
+  const onboardingRedirect =
+    appInit.status === "ready" && !appInit.onboardingCompleted && !appInit.restoring;
+
+  useEffect(() => {
+    if (onboardingRedirect) {
+      router.replace("/login/");
+    }
+  }, [onboardingRedirect, router]);
+
+  let content: ReactNode;
+  if (appInit.restoring) {
+    content = (
+      <InitState
+        title="Restoring backup…"
+        message="Your app is temporarily paused while local data is restored."
+        busy
+      />
+    );
+  } else if (appInit.status === "loading") {
+    content = (
+      <InitState title="Opening Panam…" message="Loading your local profile and settings." busy />
+    );
+  } else if (appInit.status === "error") {
+    content = (
+      <section className="mx-auto max-w-md space-y-4 py-12 text-center" role="alert">
+        <h1 className="text-xl font-semibold tracking-tight">Could not open local data</h1>
+        <p className="text-sm text-muted-foreground">
+          {appInit.errorMessage ?? "Local storage could not be opened."} Your local data has not
+          been changed.
+        </p>
+        <Button type="button" onClick={appInit.reload}>
+          Try again
+        </Button>
+      </section>
+    );
+  } else if (onboardingRedirect) {
+    content = (
+      <InitState title="Opening onboarding…" message="Please continue with a local profile." busy />
+    );
+  } else {
+    content = children;
+  }
 
   return (
     <div className="min-h-dvh md:grid md:grid-cols-[5rem_minmax(0,1fr)] lg:grid-cols-[16rem_minmax(0,1fr)]">
       <a
         href="#main"
-        className="sr-only rounded-md bg-background px-3 py-2 focus-visible:not-sr-only focus-visible:absolute focus-visible:top-3 focus-visible:left-3 focus-visible:z-50 focus-visible:ring-2 focus-visible:ring-ring"
+        className="sr-only rounded-md bg-background px-3 py-2 text-sm focus-visible:not-sr-only focus-visible:absolute focus-visible:top-3 focus-visible:left-3 focus-visible:z-50 focus-visible:ring-2 focus-visible:ring-ring"
       >
         Skip to content
       </a>
@@ -110,8 +180,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <main
           id="main"
           className="mx-auto w-full max-w-6xl flex-1 px-4 pt-6 pb-24 md:px-6 md:pb-10 lg:px-8"
+          aria-busy={appInit.status === "loading" || appInit.restoring}
         >
-          {children}
+          {content}
         </main>
       </div>
 
@@ -149,6 +220,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <Link
               key={item.href}
               href={item.href}
+              aria-label={item.label}
               aria-current={active ? "page" : undefined}
               className={cn(
                 "flex flex-col items-center gap-1 py-2 text-[11px] font-medium",

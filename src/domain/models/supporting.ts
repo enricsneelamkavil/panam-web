@@ -54,6 +54,8 @@ export interface Settings {
   timezone: string;
   currency: "INR";
   aiProvider: AiProvider;
+  /** FP-1.1 local onboarding; no app identity or backend account. */
+  onboardingCompleted: boolean;
   updatedAt: Instant;
 }
 
@@ -177,6 +179,7 @@ export function defaultSettings(now: Instant): Settings {
     timezone: "Asia/Kolkata",
     currency: "INR",
     aiProvider: "none",
+    onboardingCompleted: false,
     updatedAt: now,
   };
 }

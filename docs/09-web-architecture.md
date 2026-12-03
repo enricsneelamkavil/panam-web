@@ -586,6 +586,7 @@ export interface Settings {
   timezone: string; // default 'Asia/Kolkata'
   currency: "INR";
   aiProvider: "none" | "server" | "byok";
+  onboardingCompleted: boolean; // FP-1.1 local onboarding; no app identity
   updatedAt: Instant;
 }
 
