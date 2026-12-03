@@ -133,6 +133,7 @@ export async function renderGoogleIdentityButton(
   element: HTMLElement,
   onError: (message: string) => void,
   isActive: () => boolean = () => true,
+  width = googleButtonWidth(element.clientWidth),
 ): Promise<void> {
   if (!hasGoogleIdentityConfiguration()) {
     onError("Google sign-in is not configured; use Continue without an account.");
@@ -150,13 +151,17 @@ export async function renderGoogleIdentityButton(
       size: "large",
       text: "signin_with",
       shape: "rectangular",
-      width: Math.max(element.clientWidth || 320, 200),
+      width: googleButtonWidth(width),
     });
   } catch {
     if (isActive()) {
       onError("Google sign-in network/configuration error; local sign-in remains available.");
     }
   }
+}
+
+function googleButtonWidth(availableWidth: number): number {
+  return Math.min(400, Math.max(1, Math.floor(availableWidth || 320)));
 }
 
 async function dispatchGoogleCredential(response: GoogleCredentialResponse): Promise<void> {

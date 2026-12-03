@@ -137,6 +137,12 @@
     color-scheme: dark;
   }
 
+  .panam-google-sign-in-mount {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+
   .panam-google-sign-in-mount,
   .panam-google-sign-in-mount iframe {
     color-scheme: light;

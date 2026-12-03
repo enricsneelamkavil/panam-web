@@ -10,6 +10,10 @@ import {
 } from "@/integrations/google-identity";
 import { useRepoContext } from "@/state/use-repo-context";
 
+function googleButtonWidth(availableWidth: number): number {
+  return Math.min(400, Math.max(1, Math.floor(availableWidth || 320)));
+}
+
 export function GoogleSignInButton({
   onSignedIn,
 }: {
@@ -30,6 +34,9 @@ export function GoogleSignInButton({
     if (!ctx || !element || !configured) return;
 
     let active = true;
+    let renderGeneration = 0;
+    let lastRenderedWidth = -1;
+    let observer: ResizeObserver | null = null;
     const onError = (error: string) => {
       if (active) setMessage(error);
     };
@@ -43,10 +50,37 @@ export function GoogleSignInButton({
       isActive: () => active,
     });
 
-    void renderGoogleIdentityButton(element, onError, () => active);
+    const render = (force = false) => {
+      if (!active) return;
+      if (force) {
+        lastRenderedWidth = -1;
+        element.replaceChildren();
+      }
+      const width = googleButtonWidth(element.clientWidth);
+      if (width === lastRenderedWidth) return;
+      lastRenderedWidth = width;
+      const generation = ++renderGeneration;
+      void renderGoogleIdentityButton(
+        element,
+        onError,
+        () => active && generation === renderGeneration,
+        width,
+      );
+    };
+    const onWindowResize = () => render(true);
+
+    render();
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(() => render());
+      observer.observe(element);
+    }
+    window.addEventListener("resize", onWindowResize);
 
     return () => {
       active = false;
+      renderGeneration += 1;
+      observer?.disconnect();
+      window.removeEventListener("resize", onWindowResize);
       unregister();
       element.replaceChildren();
     };
