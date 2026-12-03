@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -16,18 +17,22 @@ const inputClass = "rounded-md border bg-background px-3 py-2 text-sm";
 
 export function FlowScreen({ searchMode = false }: { searchMode?: boolean }) {
   const ctx = useRepoContext();
+  const searchParams = useSearchParams();
+  const initialDate = searchParams.get("date");
+  const initialCategory = searchParams.get("categoryId") ?? searchParams.get("category");
+  const initialType = searchParams.get("type");
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
-  const [query, setQuery] = useState("");
-  const [typeFilter, setTypeFilter] = useState<TransactionType | "all">("all");
-  const [accountFilter, setAccountFilter] = useState("all");
-  const [categoryFilter, setCategoryFilter] = useState("all");
-  const [merchantFilter, setMerchantFilter] = useState("");
+  const [query, setQuery] = useState(() => searchParams.get("query") ?? searchParams.get("q") ?? "");
+  const [typeFilter, setTypeFilter] = useState<TransactionType | "all">(() => initialType ? (initialType as TransactionType) : "all");
+  const [accountFilter, setAccountFilter] = useState(() => searchParams.get("accountId") ?? "all");
+  const [categoryFilter, setCategoryFilter] = useState(() => initialCategory === "uncategorized" ? "all" : initialCategory ?? "all");
+  const [merchantFilter, setMerchantFilter] = useState(() => searchParams.get("merchantName") ?? searchParams.get("merchant") ?? "");
   const [sort, setSort] = useState<"date-desc" | "date-asc" | "amount-desc" | "amount-asc">("date-desc");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
+  const [from, setFrom] = useState(() => searchParams.get("from") ?? initialDate ?? "");
+  const [to, setTo] = useState(() => searchParams.get("to") ?? initialDate ?? "");
   const [page, setPage] = useState(1);
   const PAGE_SIZE = 200;
 

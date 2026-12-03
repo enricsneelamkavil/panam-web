@@ -51,6 +51,7 @@ export type MonthlyReplay = {
   readonly billsMinor: number;
   readonly savingsMinor: number;
   readonly incomeItems: readonly ReplayAmount[];
+  readonly majorPurchases: readonly ReplayAmount[];
   readonly investmentsByInstrument: readonly ReplayAmount[];
   readonly billsByType: readonly ReplayAmount[];
   readonly netWorthStartMinor: number;
@@ -214,6 +215,12 @@ export function buildMonthlyReplay(input: ReplayInput): MonthlyReplay {
     billsMinor,
     savingsMinor: incomeMinor - purchasesMinor - billsMinor - investedMinor,
     incomeItems: [...incomeEvents]
+      .sort((left, right) => right.amountMinor - left.amountMinor)
+      .map((event) => ({
+        name: event.note.length > 0 ? event.note : event.type,
+        amountMinor: event.amountMinor,
+      })),
+    majorPurchases: [...purchaseEvents]
       .sort((left, right) => right.amountMinor - left.amountMinor)
       .map((event) => ({
         name: event.note.length > 0 ? event.note : event.type,
