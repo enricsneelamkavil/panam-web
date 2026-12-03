@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { NotificationPanel } from "@/components/notifications/notification-panel";
 import { useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -84,7 +85,7 @@ export function TodayScreen(){
     <section className="rounded-lg border p-4 space-y-2"><h2 className="font-semibold">Recent activity</h2>{data.transactions.length===0?<p className="text-sm text-muted-foreground">No transactions yet.</p>:<ul className="space-y-1">{[...data.transactions].sort((a,b)=>b.occurredAt-a.occurredAt).slice(0,8).map((t)=><li key={t.id} className="text-sm"><Link className="underline" href={`/flow/detail/?id=${encodeURIComponent(t.id)}`}>{t.localDate} · {t.type} · {t.note||"—"} · {money(t.amountMinor,hidden)}</Link></li>)}</ul>}</section>
     <section className="rounded-lg border p-4 space-y-2"><h2 className="font-semibold">Investments</h2><p className="text-sm">Invested {money(data.investments.reduce((s,i)=>s+investedValueMinor(i,data.investmentOccurrences.filter((o)=>o.parentId===i.id)),0),hidden)}. No double count.</p><Button size="sm" variant="outline" asChild><Link href="/investments/">View</Link></Button></section>
     {(data.accounts.length===0&&data.transactions.length===0)?<p className="text-sm text-muted-foreground">No data yet. Add an account and transaction.</p>:null}
-  </section>;
+  <NotificationPanel dues={totals.dues} today={today} /></section>;
 }
 
 type Totals = { totalNonCard: number; cardDue: number; net: NetWorthBreakdown; flow: FlowTotals; seven: SevenDayChange; dues: DueItem[]; monthEnd: number; outlook: DueItem[]; burn: BurnMetrics; uncat: number; cats: CategoryTotal[] };
