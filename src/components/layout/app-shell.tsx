@@ -7,6 +7,7 @@ import { useEffect, type ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
 import { useAppInit } from "@/state/app-init";
+import { usePWA } from "@/state/service-worker";
 import { Wordmark } from "./wordmark";
 import { ThemeToggle } from "./theme-toggle";
 import { addNavItem, isActivePath, primaryNav, secondaryNav, type NavItem } from "./nav";
@@ -69,6 +70,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const appInit = useAppInit();
+  const pwa = usePWA();
   const items = [...primaryNav, ...secondaryNav, addNavItem];
   const current =
     items
@@ -182,6 +184,26 @@ export function AppShell({ children }: { children: ReactNode }) {
           className="mx-auto w-full max-w-6xl flex-1 px-4 pt-6 pb-24 md:px-6 md:pb-10 lg:px-8"
           aria-busy={appInit.status === "loading" || appInit.restoring}
         >
+          {pwa.offline ? (
+            <p
+              className="mb-4 rounded-md border bg-muted p-3 text-sm"
+              role="status"
+              aria-live="polite"
+            >
+              Offline. Local data remains available; network-only actions are paused.
+            </p>
+          ) : null}
+          {pwa.updateAvailable ? (
+            <div
+              className="mb-4 flex flex-wrap items-center gap-3 rounded-md border bg-muted p-3 text-sm"
+              role="status"
+            >
+              <span>A new version is available.</span>
+              <Button type="button" size="sm" onClick={pwa.reloadForUpdate}>
+                Reload to update
+              </Button>
+            </div>
+          ) : null}
           {content}
         </main>
       </div>

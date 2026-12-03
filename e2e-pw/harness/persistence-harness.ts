@@ -20,6 +20,7 @@ import {
 } from "../../src/data/repositories/integrity";
 import { rebuildEvents } from "../../src/data/repositories/events";
 import type { PanamDatabase } from "../../src/data/db/schema";
+import type { Transaction } from "../../src/domain/models/entities";
 
 const NOW = Date.UTC(2025, 0, 1);
 
@@ -97,6 +98,21 @@ export const api = {
       createRepoContext(db, { now: () => NOW, deviceId: "pw" }),
     ).create(draft as never);
     return tx.id;
+  },
+
+  /** REAL production repository update (reverse old + apply new). */
+  async updateTx(db: PanamDatabase, id: string, patch: Partial<Transaction>) {
+    return transactionsRepository(createRepoContext(db, { now: () => NOW, deviceId: "pw" })).update(
+      id,
+      patch,
+    );
+  },
+
+  /** REAL production repository delete (reverse + cascade + nullify). */
+  async removeTx(db: PanamDatabase, id: string): Promise<boolean> {
+    return transactionsRepository(createRepoContext(db, { now: () => NOW, deviceId: "pw" })).remove(
+      id,
+    );
   },
 
   async snapshot(db: PanamDatabase) {

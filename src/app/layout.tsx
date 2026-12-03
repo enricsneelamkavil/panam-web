@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 import { AppInitProvider } from "@/state/app-init";
+import { ServiceWorkerProvider } from "@/state/service-worker";
 
 const themeScript = `
 (function () {
@@ -44,7 +45,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
       <body>
-        <AppInitProvider>{children}</AppInitProvider>
+        <ServiceWorkerProvider>
+          <AppInitProvider>{children}</AppInitProvider>
+        </ServiceWorkerProvider>
       </body>
     </html>
   );
