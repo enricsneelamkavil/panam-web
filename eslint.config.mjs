@@ -11,6 +11,7 @@ export default defineConfig([
   globalIgnores([
     ".next/**",
     "out/**",
+    "public/ocr/**",
     "coverage/**",
     "playwright-report/**",
     "e2e-pw/harness-dist/**",
