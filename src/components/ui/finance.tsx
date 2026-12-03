@@ -1,0 +1,63 @@
+import type { ReactNode } from "react";
+
+export const controlClass =
+  "min-w-0 rounded-md border bg-card px-3 py-2 text-sm focus-visible:ring-2 focus-visible:ring-ring";
+
+export function PageHeader({
+  title,
+  context,
+  children,
+}: {
+  title: string;
+  context: string;
+  children?: ReactNode;
+}) {
+  return (
+    <header className="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <p className="mb-1 text-xs font-medium tracking-wide text-muted-foreground">{context}</p>
+        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+      </div>
+      {children}
+    </header>
+  );
+}
+export function FinancialMetric({
+  label,
+  value,
+  large = false,
+}: {
+  label: string;
+  value: string;
+  large?: boolean;
+}) {
+  return (
+    <div>
+      <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
+      <dd
+        className={`money mt-1 font-medium tracking-tight ${large ? "text-3xl md:text-4xl" : "text-lg"}`}
+      >
+        {value}
+      </dd>
+    </div>
+  );
+}
+export function DataState({
+  message,
+  error,
+  children,
+}: {
+  message: string;
+  error?: boolean;
+  children?: ReactNode;
+}) {
+  return (
+    <div
+      role={error ? "alert" : "status"}
+      className="space-y-3 rounded-lg border bg-card p-6 text-sm text-muted-foreground"
+    >
+      <p>{message}</p>
+      {children}
+    </div>
+  );
+}

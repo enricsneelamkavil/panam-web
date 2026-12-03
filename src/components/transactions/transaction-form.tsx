@@ -2,7 +2,16 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from "react";
+import {
+  useId,
+  useEffect,
+  useMemo,
+  useState,
+  type Dispatch,
+  type FormEvent,
+  type ReactNode,
+  type SetStateAction,
+} from "react";
 
 import { Button } from "@/components/ui/button";
 import type {
@@ -16,7 +25,7 @@ import type {
 } from "@/domain/models/entities";
 import { isExpenseLike, isExcludedFromFlow, isTransferLike } from "@/domain/models/enums";
 import { formatPaise, parseRupees, type Paise } from "@/domain/money";
-import { startOfLocalDayInstant } from "@/domain/dates";
+import { toLocalDate, startOfLocalDayInstant } from "@/domain/dates";
 import { matchRefund } from "@/domain/import/refundMatcher";
 import { buildSplitPlan, splitEqually } from "@/domain/services/split";
 import {
@@ -26,6 +35,8 @@ import {
 } from "@/domain/services/payment-method";
 import { accountsRepository } from "@/data/repositories/accounts";
 import { categoriesRepository } from "@/data/repositories/categories";
+import { transactionsRepository } from "@/data/repositories/transactions";
+import { splitAllocationsRepository } from "@/data/repositories/lending";
 import { peopleRepository } from "@/data/repositories/people";
 import { runUnitOfWork, type UnitOfWork } from "@/data/repositories/unit-of-work";
 import { knownListFromNewlines } from "@/domain/services/master-data";
@@ -34,18 +45,8 @@ import { toAppError } from "@/lib/result";
 import { useRepoContext } from "@/state/use-repo-context";
 import { CategoryIcon } from "@/components/master-data/category-icon";
 
-const TYPE_LABEL: Record<TransactionType, string> = {
-  income: "Income",
-  expense: "Expense",
-  selfTransfer: "Self transfer",
-  refund: "Refund",
-  cashWithdrawal: "Cash withdrawal",
-  interest: "Interest",
-  dividend: "Dividend",
-  taxAndFee: "Tax and fee",
-  adjustment: "Adjustment",
-};
-
+import { TYPE_LABEL } from "./type-label";
+import { controlClass } from "@/components/ui/finance";
 const TYPES: readonly TransactionType[] = [
   "expense",
   "income",
@@ -61,20 +62,24 @@ const TYPES: readonly TransactionType[] = [
 type SplitMode = "none" | "equal" | "amount";
 type SplitRow = { personId: string; name: string; amount: string; locked: boolean };
 
-const inputClass =
-  "w-full rounded-md border bg-background px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring";
+const inputClass = `${controlClass} w-full`;
 
 export function TransactionForm({
   mode,
   transaction,
+  onSaved,
+  onCancel,
   backHref = "/flow/",
 }: {
   mode: "create" | "edit";
   transaction?: Transaction;
   backHref?: string;
+  onSaved?: () => void;
+  onCancel?: () => void;
 }) {
   const ctx = useRepoContext();
   const router = useRouter();
+  const prefix = useId();
 
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -84,17 +89,23 @@ export function TransactionForm({
 
   const [type, setType] = useState<TransactionType>(transaction?.type ?? "expense");
   const [amount, setAmount] = useState(() =>
-    transaction ? (Math.abs(transaction.amountMinor) / 100).toString() : "",
+    transaction && (mode === "edit" || transaction.amountMinor !== 0)
+      ? (transaction.amountMinor / 100).toString()
+      : "",
   );
-  const [localDate, setLocalDate] = useState(transaction?.localDate ?? "");
+  const [localDate, setLocalDate] = useState(transaction?.localDate || toLocalDate(Date.now()));
   const [note, setNote] = useState(transaction?.note ?? "");
   const [accountId, setAccountId] = useState(transaction?.accountId ?? "");
   const [toAccountId, setToAccountId] = useState(transaction?.toAccountId ?? "");
   const [categoryId, setCategoryId] = useState(transaction?.categoryId ?? "");
   const [merchantName, setMerchantName] = useState(transaction?.merchantName ?? "");
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod | "">(transaction?.paymentMethod ?? "");
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod | "">(
+    transaction?.paymentMethod ?? "",
+  );
   const [upiApp, setUpiApp] = useState(transaction?.upiApp ?? "");
-  const [refundedTransactionId, setRefundedTransactionId] = useState(transaction?.refundedTransactionId ?? "");
+  const [refundedTransactionId, setRefundedTransactionId] = useState(
+    transaction?.refundedTransactionId ?? "",
+  );
   const [paidByPersonId, setPaidByPersonId] = useState(transaction?.paidByPersonId ?? "");
   const [paidByName, setPaidByName] = useState("");
   const [someoneElsePaid, setSomeoneElsePaid] = useState(Boolean(transaction?.paidByPersonId));
@@ -113,6 +124,7 @@ export function TransactionForm({
   ]);
 
   const [error, setError] = useState<string | null>(null);
+  const [optionsReady, setOptionsReady] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -120,28 +132,41 @@ export function TransactionForm({
     let cancelled = false;
     async function load() {
       const repoAccounts = accountsRepository(ctx!);
-      const [a, c, , p, s] = await Promise.all([
+      const [a, c, allTx, p, s, allocations] = await Promise.all([
         repoAccounts.list(),
         categoriesRepository(ctx!).list(),
-        ctx!.db ? Promise.resolve([] as Transaction[]) : Promise.resolve([] as Transaction[]),
+        transactionsRepository(ctx!).list(),
         peopleRepository(ctx!).list(),
         settingsRepository(ctx!).get(),
+        transaction?.isSplit
+          ? splitAllocationsRepository(ctx!).listByTransaction(transaction.id)
+          : Promise.resolve([]),
       ]);
-      // load transactions for refund matching + account history
-      const { transactionsRepository } = await import("@/data/repositories/transactions");
-      const allTx = await transactionsRepository(ctx!).list();
       if (cancelled) return;
+      if (allocations.length)
+        setSplitRows(
+          allocations.map((row) => ({
+            personId: row.personId ?? "",
+            name: "",
+            amount: String(row.amountMinor / 100),
+            locked: false,
+          })),
+        );
+      setOptionsReady(true);
       setAccounts(a);
       setCategories(c);
       setTransactions(allTx.filter((x) => x.id !== transaction?.id));
       setPeople(p.map((x) => ({ id: x.id, name: x.name })));
       setKnownUPIApps(knownListFromNewlines(s.knownUPIApps));
     }
-    void load();
+    void load().catch(() => {
+      if (!cancelled)
+        setError("Could not load transaction fields. Close and reopen this form to try again.");
+    });
     return () => {
       cancelled = true;
     };
-  }, [ctx, transaction?.id]);
+  }, [ctx, transaction?.id, transaction?.isSplit]);
 
   const isTransfer = isTransferLike(type);
   const isAdjustment = type === "adjustment";
@@ -160,11 +185,7 @@ export function TransactionForm({
   const refundCandidates = useMemo(
     () =>
       transactions.filter(
-        (t) =>
-          isExpenseLike(t.type) &&
-          !isExcludedFromFlow(t) &&
-          !claimed.has(t.id) &&
-          t.id !== refundedTransactionId,
+        (t) => isExpenseLike(t.type) && !isExcludedFromFlow(t) && !claimed.has(t.id),
       ),
     [transactions, claimed, refundedTransactionId],
   );
@@ -290,7 +311,9 @@ export function TransactionForm({
         const personCache = new Map(people.map((p) => [p.id, p.name]));
         async function resolvePerson(ref: string, name?: string): Promise<UUID> {
           if (ref && (await uow.people.get(ref))) return ref;
-          const existing = [...personCache.entries()].find(([, n]) => n.toLowerCase() === (name ?? ref).toLowerCase());
+          const existing = [...personCache.entries()].find(
+            ([, n]) => n.toLowerCase() === (name ?? ref).toLowerCase(),
+          );
           if (existing) return existing[0];
           const created = await uow.people.create({ name: (name ?? ref).trim() || "Person" });
           personCache.set(created.id, created.name);
@@ -306,7 +329,8 @@ export function TransactionForm({
         let splitParticipantIds: UUID[] = [];
         if (type === "expense" && splitMode !== "none") {
           const activeRows = splitRows.filter((r) => r.personId || r.name.trim());
-          if (activeRows.length === 0) throw new Error("Split mode requires at least one participant.");
+          if (activeRows.length === 0)
+            throw new Error("Split mode requires at least one participant.");
           splitParticipantIds = await Promise.all(
             activeRows.map((r) => resolvePerson(r.personId, r.name)),
           );
@@ -325,9 +349,12 @@ export function TransactionForm({
           paymentMethod: paymentMethod === "" ? undefined : paymentMethod,
           upiApp: upiApp.trim() === "" ? undefined : upiApp.trim(),
           paidByPersonId: paidPersonId,
-          refundedTransactionId: isRefund && refundedTransactionId ? refundedTransactionId : undefined,
+          refundedTransactionId:
+            isRefund && refundedTransactionId ? refundedTransactionId : undefined,
           paymentMethodsRaw: paymentMethodsRaw.trim() === "" ? undefined : paymentMethodsRaw,
-          additionalPaymentMethods: additionalPaymentMethods.length ? additionalPaymentMethods : undefined,
+          additionalPaymentMethods: additionalPaymentMethods.length
+            ? additionalPaymentMethods
+            : undefined,
           isSplit: type === "expense" && splitMode !== "none",
           myPortionMinor: undefined,
           isLendingRepayment,
@@ -355,10 +382,21 @@ export function TransactionForm({
             participantIds: splitParticipantIds,
             explicitShares:
               splitMode === "amount"
-                ? shares.map((s, i) => ({ personId: splitParticipantIds[i] ?? s.personId, amountMinor: s.amountMinor }))
+                ? shares.map((s, i) => ({
+                    personId: splitParticipantIds[i] ?? s.personId,
+                    amountMinor: s.amountMinor,
+                  }))
                 : undefined,
             myPortionMinor,
-          } as { totalMinor: Paise; note: string; occurredAt: number; localDate: string; participantIds: UUID[]; explicitShares?: { personId: UUID; amountMinor: Paise }[]; myPortionMinor?: Paise });
+          } as {
+            totalMinor: Paise;
+            note: string;
+            occurredAt: number;
+            localDate: string;
+            participantIds: UUID[];
+            explicitShares?: { personId: UUID; amountMinor: Paise }[];
+            myPortionMinor?: Paise;
+          });
         } else {
           // clear split-derived rows safely if editing a split into non-split
           const allocs = await uow.splitAllocations.listByTransaction(saved.id);
@@ -381,7 +419,8 @@ export function TransactionForm({
 
         await uow.rebuildEvents();
       });
-      router.push("/flow/");
+      if (onSaved) onSaved();
+      else router.push("/flow/");
     } catch (thrown) {
       const appError = toAppError(thrown, {
         kind: "storage",
@@ -396,89 +435,173 @@ export function TransactionForm({
 
   return (
     <section className="mx-auto w-full max-w-2xl space-y-6">
-      <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">
-        {mode === "create" ? "Add transaction" : "Edit transaction"}
-      </h1>
+      {!onSaved && (
+        <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">
+          {mode === "create" ? "Add transaction" : "Edit transaction"}
+        </h1>
+      )}
 
-      <form onSubmit={onSubmit} className="space-y-4" noValidate>
-        <Field label="Type" htmlFor="type">
-          <select id="type" className={inputClass} value={type} onChange={(e) => setType(e.target.value as TransactionType)}>
+      <form onSubmit={onSubmit} className="entry-form grid gap-4 sm:grid-cols-2" noValidate>
+        <Field label="Type" htmlFor={`${prefix}-type`}>
+          <select
+            id={`${prefix}-type`}
+            className={inputClass}
+            value={type}
+            onChange={(e) => setType(e.target.value as TransactionType)}
+          >
             {TYPES.map((t) => (
-              <option key={t} value={t}>{TYPE_LABEL[t]}</option>
+              <option key={t} value={t}>
+                {TYPE_LABEL[t]}
+              </option>
             ))}
           </select>
         </Field>
 
-        <Field label={isAdjustment ? "Amount (signed)" : "Amount"} htmlFor="amount" required>
-          <input id="amount" inputMode="decimal" className={inputClass} value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" required />
+        <Field
+          label={isAdjustment ? "Amount (signed)" : "Amount"}
+          htmlFor={`${prefix}-amount`}
+          required
+        >
+          <input
+            data-money-input
+            id={`${prefix}-amount`}
+            inputMode="decimal"
+            className={inputClass}
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+            placeholder="0.00"
+            required
+          />
           <p className="text-xs text-muted-foreground">
-            {isAdjustment ? "Signed integer paise; negative reduces balance." : "Integer paise; positive amount."}
+            {isAdjustment
+              ? "Enter rupees. A negative adjustment reduces the balance."
+              : "Indian rupees (₹)"}
           </p>
         </Field>
 
-        <Field label="Date" htmlFor="date" required>
-          <input id="date" type="date" className={inputClass} value={localDate} onChange={(e) => setLocalDate(e.target.value)} required />
+        <Field label="Date" htmlFor={`${prefix}-date`} required>
+          <input
+            id={`${prefix}-date`}
+            type="date"
+            className={inputClass}
+            value={localDate}
+            onChange={(e) => setLocalDate(e.target.value)}
+            required
+          />
         </Field>
 
         {isTransfer ? (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <Field label="From account" htmlFor="accountId" required>
-              <select id="accountId" className={inputClass} value={accountId} onChange={(e) => setAccountId(e.target.value)} required>
+            <Field label="From account" htmlFor={`${prefix}-accountId`} required>
+              <select
+                id={`${prefix}-accountId`}
+                className={inputClass}
+                value={accountId}
+                onChange={(e) => setAccountId(e.target.value)}
+                required
+              >
                 <option value="">Select…</option>
-                {accounts.map((a) => (<option key={a.id} value={a.id}>{a.name}</option>))}
+                {accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
               </select>
             </Field>
-            <Field label="To account" htmlFor="toAccountId" required>
-              <select id="toAccountId" className={inputClass} value={toAccountId} onChange={(e) => setToAccountId(e.target.value)} required>
+            <Field label="To account" htmlFor={`${prefix}-toAccountId`} required>
+              <select
+                id={`${prefix}-toAccountId`}
+                className={inputClass}
+                value={toAccountId}
+                onChange={(e) => setToAccountId(e.target.value)}
+                required
+              >
                 <option value="">Select…</option>
-                {accounts.filter((a) => a.id !== accountId).map((a) => (<option key={a.id} value={a.id}>{a.name}</option>))}
+                {accounts
+                  .filter((a) => a.id !== accountId)
+                  .map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
               </select>
             </Field>
           </div>
         ) : !isAdjustment ? (
           <>
             {!someoneElsePaid ? (
-              <Field label="Account" htmlFor="accountId" required>
-                <select id="accountId" className={inputClass} value={accountId} onChange={(e) => setAccountId(e.target.value)} required={!someoneElsePaid}>
+              <Field label="Account" htmlFor={`${prefix}-accountId`} required>
+                <select
+                  id={`${prefix}-accountId`}
+                  className={inputClass}
+                  value={accountId}
+                  onChange={(e) => setAccountId(e.target.value)}
+                  required={!someoneElsePaid}
+                >
                   <option value="">Select…</option>
-                  {availableAccounts.map((a) => (<option key={a.id} value={a.id}>{a.name}</option>))}
+                  {availableAccounts.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
                 </select>
-                {accounts.length === 0 ? <p className="text-xs text-muted-foreground">Add an account first.</p> : null}
+                {optionsReady && accounts.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">Add an account first.</p>
+                ) : null}
               </Field>
             ) : (
-              <Field label="Who paid?" htmlFor="paidBy">
-                <select id="paidBy" className={inputClass} value={paidByPersonId} onChange={(e) => setPaidByPersonId(e.target.value)}>
+              <Field label="Who paid?" htmlFor={`${prefix}-paidBy`}>
+                <select
+                  id={`${prefix}-paidBy`}
+                  className={inputClass}
+                  value={paidByPersonId}
+                  onChange={(e) => setPaidByPersonId(e.target.value)}
+                >
                   <option value="">Select or type new…</option>
-                  {people.map((p) => (<option key={p.id} value={p.id}>{p.name}</option>))}
+                  {people.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
                 </select>
-                <input className={`${inputClass} mt-2`} value={paidByName} onChange={(e) => setPaidByName(e.target.value)} placeholder="New person name" />
+                <input
+                  className={`${inputClass} mt-2`}
+                  aria-label="New payer name"
+                  value={paidByName}
+                  onChange={(e) => setPaidByName(e.target.value)}
+                  placeholder="New person name"
+                />
               </Field>
             )}
-
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={someoneElsePaid} onChange={(e) => setSomeoneElsePaid(e.target.checked)} />
-              Someone else paid (no account move; creates borrowed lending)
-            </label>
-
-            <Field label="Payment method" htmlFor="paymentMethod">
-              <select id="paymentMethod" className={inputClass} value={paymentMethod} onChange={(e) => { setPaymentMethod(e.target.value as PaymentMethod | ""); setAccountId(""); }}>
-                <option value="">Unspecified</option>
-                {PAYMENT_METHODS.map((m) => (<option key={m} value={m}>{PAYMENT_METHOD_LABEL[m]}</option>))}
-              </select>
-            </Field>
           </>
         ) : (
-          <Field label="Account" htmlFor="accountId" required>
-            <select id="accountId" className={inputClass} value={accountId} onChange={(e) => setAccountId(e.target.value)} required>
+          <Field label="Account" htmlFor={`${prefix}-accountId`} required>
+            <select
+              id={`${prefix}-accountId`}
+              className={inputClass}
+              value={accountId}
+              onChange={(e) => setAccountId(e.target.value)}
+              required
+            >
               <option value="">Select…</option>
-              {accounts.map((a) => (<option key={a.id} value={a.id}>{a.name}</option>))}
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
             </select>
           </Field>
         )}
 
         {requiresCategory ? (
-          <Field label="Category" htmlFor="categoryId" required>
-            <select id="categoryId" className={inputClass} value={categoryId} onChange={(e) => setCategoryId(e.target.value)} required>
+          <Field label="Category" htmlFor={`${prefix}-categoryId`} required>
+            <select
+              id={`${prefix}-categoryId`}
+              className={inputClass}
+              value={categoryId}
+              onChange={(e) => setCategoryId(e.target.value)}
+              required
+            >
               <option value="">Select…</option>
               {categories.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -487,136 +610,359 @@ export function TransactionForm({
               ))}
             </select>
             {/* icon shown for selected */}
-            {categoryId ? <span className="inline-flex items-center gap-1 text-xs text-muted-foreground"><CategoryIcon name={categories.find((c) => c.id === categoryId)?.icon ?? "Circle"} /> selected</span> : null}
+            {categoryId ? (
+              <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                <CategoryIcon
+                  name={categories.find((c) => c.id === categoryId)?.icon ?? "Circle"}
+                />{" "}
+                selected
+              </span>
+            ) : null}
           </Field>
         ) : null}
 
         {!isTransfer && !isAdjustment ? (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <Field label="Merchant (optional)" htmlFor="merchantName">
-              <input id="merchantName" className={inputClass} value={merchantName} onChange={(e) => setMerchantName(e.target.value)} list="merchant-list" />
-              <datalist id="merchant-list">
-                {derivedMerchantOptions(transactions).map((m) => (<option key={m} value={m} />))}
-              </datalist>
-            </Field>
-            {(paymentMethod === "upi" || upiApp || knownUPIApps.length) ? (
-              <Field label="UPI app (optional/freeform)" htmlFor="upiApp">
-                <input id="upiApp" className={inputClass} value={upiApp} onChange={(e) => setUpiApp(e.target.value)} list="upi-list" />
-                <datalist id="upi-list">{knownUPIApps.map((u) => (<option key={u} value={u} />))}</datalist>
-              </Field>
-            ) : null}
-          </div>
-        ) : null}
-
-        {isRefund ? (
-          <Field label="Original transaction (optional)" htmlFor="refund">
-            <select id="refund" className={inputClass} value={refundedTransactionId} onChange={(e) => { const id = e.target.value; setRefundedTransactionId(id); if (id) { const orig = transactions.find((t) => t.id === id); if (orig?.categoryId && !categoryId) setCategoryId(orig.categoryId); } }}>
-              <option value="">None</option>
-              {refundCandidates.map((t) => (<option key={t.id} value={t.id}>{t.localDate} · {t.note || t.type} · {formatPaise(t.amountMinor)}</option>))}
-            </select>
-            <Button type="button" size="sm" variant="outline" onClick={() => void findOriginal()}>Find original (auto-match)</Button>
+          <Field label="Merchant (optional)" htmlFor={`${prefix}-merchantName`}>
+            <input
+              id={`${prefix}-merchantName`}
+              className={inputClass}
+              value={merchantName}
+              onChange={(e) => setMerchantName(e.target.value)}
+              list={`${prefix}-merchant-list`}
+            />
+            <datalist id={`${prefix}-merchant-list`}>
+              {derivedMerchantOptions(transactions).map((m) => (
+                <option key={m} value={m} />
+              ))}
+            </datalist>
           </Field>
         ) : null}
 
-        <Field label={isAdjustment ? "Note (required)" : "Note"} htmlFor="note" required={isAdjustment}>
-          <textarea id="note" className={inputClass} value={note} onChange={(e) => setNote(e.target.value)} rows={3} required={isAdjustment} />
+        <Field
+          label={isAdjustment ? "Note (required)" : "Description"}
+          htmlFor={`${prefix}-note`}
+          required={isAdjustment}
+        >
+          <textarea
+            data-note-input
+            id={`${prefix}-note`}
+            className={inputClass}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            rows={2}
+            required={isAdjustment}
+          />
         </Field>
 
-        {/* Split */}
-        {type === "expense" ? (
-          <fieldset className="space-y-3 rounded-lg border p-4">
-            <legend className="px-1 text-sm font-medium">Split expense</legend>
-            <select className={inputClass} value={splitMode} onChange={(e) => setSplitMode(e.target.value as SplitMode)}>
-              <option value="none">Not split</option>
-              <option value="equal">Split equally (user + participants)</option>
-              <option value="amount">Split by explicit amounts</option>
-            </select>
-            {splitMode !== "none" ? (
-              <>
-                <p className="text-xs text-muted-foreground">
-                  Parent account charged full total; your spend uses `effectiveAmount`. Shares must sum to total. Participants create one `lent` entry each (not the Lending module UI).
-                </p>
-                {splitMode === "amount" ? (
-                  <Field label="My portion" htmlFor="myPortion">
-                    <input id="myPortion" inputMode="decimal" className={inputClass} value={myPortion} onChange={(e) => setMyPortion(e.target.value)} placeholder="0.00" />
-                  </Field>
-                ) : null}
-                {splitRows.map((row, i) => (
-                  <div key={i} className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                    <select className={inputClass} value={row.personId} onChange={(e) => updateSplitRow(setSplitRows, i, { personId: e.target.value })}>
-                      <option value="">New / existing…</option>
-                      {people.map((p) => (<option key={p.id} value={p.id}>{p.name}</option>))}
-                    </select>
-                    <input className={inputClass} value={row.name} onChange={(e) => updateSplitRow(setSplitRows, i, { name: e.target.value })} placeholder="Person name" />
-                    {splitMode === "amount" ? (
-                      <div className="flex gap-2">
-                        <input inputMode="decimal" className={inputClass} value={row.amount} onChange={(e) => updateSplitRow(setSplitRows, i, { amount: e.target.value })} placeholder="0.00" />
-                        <Button type="button" size="sm" variant="outline" onClick={() => updateSplitRow(setSplitRows, i, { locked: !row.locked })}>{row.locked ? "Locked" : "Lock"}</Button>
-                      </div>
-                    ) : null}
-                  </div>
+        <details
+          className="space-y-4 border-y py-3"
+          open={
+            Boolean(
+              transaction?.isSplit ||
+              transaction?.paidByPersonId ||
+              transaction?.refundedTransactionId,
+            ) || undefined
+          }
+        >
+          <summary className="cursor-pointer text-sm font-medium">
+            Payment, sharing & other details
+          </summary>
+          {!isTransfer && !isAdjustment ? (
+            <div className="space-y-3">
+              {" "}
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={someoneElsePaid}
+                  onChange={(e) => setSomeoneElsePaid(e.target.checked)}
+                />
+                Someone else paid — record an amount owed
+              </label>
+              <Field label="Payment method" htmlFor={`${prefix}-paymentMethod`}>
+                <select
+                  id={`${prefix}-paymentMethod`}
+                  className={inputClass}
+                  value={paymentMethod}
+                  onChange={(e) => {
+                    setPaymentMethod(e.target.value as PaymentMethod | "");
+                    setAccountId("");
+                  }}
+                >
+                  <option value="">Unspecified</option>
+                  {PAYMENT_METHODS.map((m) => (
+                    <option key={m} value={m}>
+                      {PAYMENT_METHOD_LABEL[m]}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              {paymentMethod === "upi" || upiApp || knownUPIApps.length ? (
+                <Field label="UPI app (optional/freeform)" htmlFor={`${prefix}-upiApp`}>
+                  <input
+                    id={`${prefix}-upiApp`}
+                    className={inputClass}
+                    value={upiApp}
+                    onChange={(e) => setUpiApp(e.target.value)}
+                    list={`${prefix}-upi-list`}
+                  />
+                  <datalist id={`${prefix}-upi-list`}>
+                    {knownUPIApps.map((u) => (
+                      <option key={u} value={u} />
+                    ))}
+                  </datalist>
+                </Field>
+              ) : null}
+            </div>
+          ) : null}
+          {isRefund ? (
+            <Field label="Original transaction (optional)" htmlFor={`${prefix}-refund`}>
+              <select
+                id={`${prefix}-refund`}
+                className={inputClass}
+                value={refundedTransactionId}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  setRefundedTransactionId(id);
+                  if (id) {
+                    const orig = transactions.find((t) => t.id === id);
+                    if (orig?.categoryId && !categoryId) setCategoryId(orig.categoryId);
+                  }
+                }}
+              >
+                <option value="">None</option>
+                {refundCandidates.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.localDate} · {t.note || t.type} · {formatPaise(t.amountMinor)}
+                  </option>
                 ))}
-                <Button type="button" size="sm" variant="outline" onClick={() => setSplitRows((r) => [...r, { personId: "", name: "", amount: "", locked: false }])}>Add participant</Button>
-                {splitMode === "amount" ? <Button type="button" size="sm" variant="outline" onClick={() => redistribute(setSplitRows, myPortion, amount)}>Redistribute unlocked</Button> : null}
-              </>
-            ) : null}
+              </select>
+              <Button type="button" size="sm" variant="outline" onClick={() => void findOriginal()}>
+                Find original (auto-match)
+              </Button>
+            </Field>
+          ) : null}
+
+          {/* Split */}
+          {type === "expense" ? (
+            <fieldset className="space-y-3 rounded-lg border p-4">
+              <legend className="px-1 text-sm font-medium">Split expense</legend>
+              <select
+                className={inputClass}
+                aria-label="How to split"
+                value={splitMode}
+                onChange={(e) => setSplitMode(e.target.value as SplitMode)}
+              >
+                <option value="none">Not split</option>
+                <option value="equal">Split equally (user + participants)</option>
+                <option value="amount">Split by explicit amounts</option>
+              </select>
+              {splitMode !== "none" ? (
+                <>
+                  <p className="text-xs text-muted-foreground">
+                    Your account pays the full amount. Only your share counts as spending; each
+                    other share is recorded as money owed to you.
+                  </p>
+                  {splitMode === "amount" ? (
+                    <Field label="My portion" htmlFor={`${prefix}-myPortion`}>
+                      <input
+                        id={`${prefix}-myPortion`}
+                        inputMode="decimal"
+                        className={inputClass}
+                        value={myPortion}
+                        onChange={(e) => setMyPortion(e.target.value)}
+                        placeholder="0.00"
+                      />
+                    </Field>
+                  ) : null}
+                  {splitRows.map((row, i) => (
+                    <div key={i} className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      <select
+                        className={inputClass}
+                        aria-label={`Participant ${i + 1}`}
+                        value={row.personId}
+                        onChange={(e) =>
+                          updateSplitRow(setSplitRows, i, { personId: e.target.value })
+                        }
+                      >
+                        <option value="">New / existing…</option>
+                        {people.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        className={inputClass}
+                        aria-label={`Participant ${i + 1} name`}
+                        value={row.name}
+                        onChange={(e) => updateSplitRow(setSplitRows, i, { name: e.target.value })}
+                        placeholder="Person name"
+                      />
+                      {splitMode === "amount" ? (
+                        <div className="flex gap-2">
+                          <input
+                            inputMode="decimal"
+                            className={inputClass}
+                            aria-label={`Participant ${i + 1} share`}
+                            value={row.amount}
+                            onChange={(e) =>
+                              updateSplitRow(setSplitRows, i, { amount: e.target.value })
+                            }
+                            placeholder="0.00"
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => updateSplitRow(setSplitRows, i, { locked: !row.locked })}
+                          >
+                            {row.locked ? "Locked" : "Lock"}
+                          </Button>
+                        </div>
+                      ) : null}
+                    </div>
+                  ))}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      setSplitRows((r) => [
+                        ...r,
+                        { personId: "", name: "", amount: "", locked: false },
+                      ])
+                    }
+                  >
+                    Add participant
+                  </Button>
+                  {splitMode === "amount" ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => redistribute(setSplitRows, myPortion, amount)}
+                    >
+                      Redistribute unlocked
+                    </Button>
+                  ) : null}
+                </>
+              ) : null}
+            </fieldset>
+          ) : null}
+
+          {/* Multi-method preserve */}
+          <fieldset className="space-y-3 rounded-lg border p-4">
+            <legend className="px-1 text-sm font-medium">Additional payment details</legend>
+            <Field label="Payment methods, one per line" htmlFor={`${prefix}-pmraw`}>
+              <textarea
+                id={`${prefix}-pmraw`}
+                className={inputClass}
+                value={paymentMethodsRaw}
+                onChange={(e) => setPaymentMethodsRaw(e.target.value)}
+                rows={2}
+              />
+            </Field>
+            <p className="text-xs text-muted-foreground">
+              Saved additional methods: {additionalPaymentMethods.length}. Use a v2 backup to retain
+              all payment details.
+            </p>
           </fieldset>
+        </details>
+        {error ? (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
         ) : null}
 
-        {/* Multi-method preserve */}
-        <fieldset className="space-y-3 rounded-lg border p-4">
-          <legend className="px-1 text-sm font-medium">Payment-method raw fields (preserved)</legend>
-          <Field label="paymentMethodsRaw (newline list)" htmlFor="pmraw">
-            <textarea id="pmraw" className={inputClass} value={paymentMethodsRaw} onChange={(e) => setPaymentMethodsRaw(e.target.value)} rows={2} />
-          </Field>
-          <p className="text-xs text-muted-foreground">
-            `additionalPaymentMethods` preserved on edit ({additionalPaymentMethods.length}). v1 legacy may lose multi-method raw fields; v2 preserves.
-          </p>
-        </fieldset>
-
-        {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
-
         <div className="flex flex-wrap gap-3">
-          <Button type="submit" disabled={saving}>{saving ? "Saving…" : mode === "create" ? "Add transaction" : "Save changes"}</Button>
-          <Button asChild variant="outline"><Link href={backHref}>Cancel</Link></Button>
+          <Button type="submit" disabled={saving || !optionsReady}>
+            {saving ? "Saving…" : mode === "create" ? "Add transaction" : "Save changes"}
+          </Button>
+          {onCancel ? (
+            <Button type="button" variant="outline" onClick={onCancel}>
+              Cancel
+            </Button>
+          ) : (
+            <Button asChild variant="outline">
+              <Link href={backHref}>Cancel</Link>
+            </Button>
+          )}
         </div>
       </form>
     </section>
   );
 }
 
-function Field({ label, htmlFor, required, children }: { label: string; htmlFor: string; required?: boolean; children: ReactNode }) {
+function Field({
+  label,
+  htmlFor,
+  required,
+  children,
+}: {
+  label: string;
+  htmlFor: string;
+  required?: boolean;
+  children: ReactNode;
+}) {
   return (
     <div className="space-y-1">
-      <label htmlFor={htmlFor} className="text-sm font-medium">{label}{required ? <span className="text-destructive"> *</span> : null}</label>
+      <label htmlFor={htmlFor} className="text-sm font-medium">
+        {label}
+        {required ? <span className="text-destructive"> *</span> : null}
+      </label>
       {children}
     </div>
   );
 }
 
 function derivedMerchantOptions(txs: readonly Transaction[]): string[] {
-  return [...new Set(txs.map((t) => t.merchantName?.trim()).filter((m): m is string => Boolean(m)))].sort();
+  return [
+    ...new Set(txs.map((t) => t.merchantName?.trim()).filter((m): m is string => Boolean(m))),
+  ].sort();
 }
 
-function updateSplitRow(setSplitRows: Dispatch<SetStateAction<SplitRow[]>>, index: number, patch: Partial<SplitRow>) {
+function updateSplitRow(
+  setSplitRows: Dispatch<SetStateAction<SplitRow[]>>,
+  index: number,
+  patch: Partial<SplitRow>,
+) {
   setSplitRows((rows) => rows.map((r, i) => (i === index ? { ...r, ...patch } : r)));
 }
 
-function redistribute(setSplitRows: Dispatch<SetStateAction<SplitRow[]>>, myPortionStr: string, totalStr: string) {
+function redistribute(
+  setSplitRows: Dispatch<SetStateAction<SplitRow[]>>,
+  myPortionStr: string,
+  totalStr: string,
+) {
   const total = parseRupees(totalStr === "" ? "0" : totalStr, { allowZero: true });
   const mine = parseRupees(myPortionStr === "" ? "0" : myPortionStr, { allowZero: true });
   if (!total.ok || !mine.ok) return;
   setSplitRows((rows) => {
     const active = rows.filter((r) => r.personId || r.name.trim());
     if (active.length === 0) return rows;
-    const lockedSum = active.filter((r) => r.locked).reduce((sum, r) => sum + (parseRupees(r.amount === "" ? "0" : r.amount, { allowZero: true }).ok ? (parseRupees(r.amount === "" ? "0" : r.amount, { allowZero: true }) as { ok: true; value: number }).value : 0), 0);
+    const lockedSum = active
+      .filter((r) => r.locked)
+      .reduce(
+        (sum, r) =>
+          sum +
+          (parseRupees(r.amount === "" ? "0" : r.amount, { allowZero: true }).ok
+            ? (
+                parseRupees(r.amount === "" ? "0" : r.amount, { allowZero: true }) as {
+                  ok: true;
+                  value: number;
+                }
+              ).value
+            : 0),
+        0,
+      );
     const remaining = Math.max(total.value - mine.value - lockedSum, 0);
     const unlocked = active.filter((r) => !r.locked);
     // equal distribute remaining across unlocked
     return rows.map((r) => {
       if (!(r.personId || r.name.trim()) || r.locked) return r;
       const idx = unlocked.indexOf(r);
-      const share = Math.floor(remaining / unlocked.length) + (idx < remaining % unlocked.length ? 1 : 0);
+      const share =
+        Math.floor(remaining / unlocked.length) + (idx < remaining % unlocked.length ? 1 : 0);
       return { ...r, amount: (share / 100).toString() };
     });
   });
@@ -663,7 +1009,10 @@ async function rebuildSplit(
   });
   if (!plan.ok) throw new Error(plan.error.message);
 
-  await uow.transactions.update(tx.id, { myPortionMinor: plan.value.myPortionMinor, isSplit: true });
+  await uow.transactions.update(tx.id, {
+    myPortionMinor: plan.value.myPortionMinor,
+    isSplit: true,
+  });
 
   for (const share of plan.value.shares) {
     const allocation = await uow.splitAllocations.create({

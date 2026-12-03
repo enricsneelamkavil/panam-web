@@ -2,16 +2,27 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Settings } from "lucide-react";
-import { useEffect, type ReactNode } from "react";
+import { Menu, Plus, PanelsTopLeft } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
 
+import { ContextPanel } from "@/components/ui/context-panel";
+import { TransactionForm } from "@/components/transactions/transaction-form";
+import { TransactionWorkspace } from "@/components/transactions/transaction-workspace";
 import { cn } from "@/lib/utils";
 import { useAppInit } from "@/state/app-init";
 import { usePWA } from "@/state/service-worker";
 import { Wordmark } from "./wordmark";
-import { AppLockController,AppLockOverlay } from "@/components/layout/app-lock";
+import { AppLockController, AppLockOverlay } from "@/components/layout/app-lock";
 import { ThemeToggle } from "./theme-toggle";
-import { addNavItem, isActivePath, primaryNav, secondaryNav, type NavItem } from "./nav";
+import {
+  addNavItem,
+  isActivePath,
+  primaryNav,
+  manageNav,
+  settingsNav,
+  relatedNav,
+  type NavItem,
+} from "./nav";
 import { Button } from "@/components/ui/button";
 
 function NavLink({
@@ -72,7 +83,16 @@ export function AppShell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const appInit = useAppInit();
   const pwa = usePWA();
-  const items = [...primaryNav, ...secondaryNav, addNavItem];
+  const [panel, setPanel] = useState<"add" | "more" | null>(null);
+  const [revision, setRevision] = useState(0);
+  const openEntry = () => setPanel("add");
+  const groups = [
+    ["Workspace", primaryNav],
+    ["Manage", manageNav],
+    ["Settings", settingsNav],
+    ["More destinations", relatedNav],
+  ] as const;
+  const items = [...primaryNav, ...manageNav, ...settingsNav, ...relatedNav, addNavItem];
   const current =
     items
       .filter((item) => isActivePath(pathname, item.href))
@@ -121,9 +141,9 @@ export function AppShell({ children }: { children: ReactNode }) {
     content = children;
   }
 
-      <AppLockController />
   return (
-    <div className="min-h-dvh md:grid md:grid-cols-[5rem_minmax(0,1fr)] lg:grid-cols-[16rem_minmax(0,1fr)]">
+    <div className="min-h-dvh md:grid md:grid-cols-[5rem_minmax(0,1fr)] lg:grid-cols-[14rem_minmax(0,1fr)]">
+      <AppLockController />
       <a
         href="#main"
         className="sr-only rounded-md bg-background px-3 py-2 text-sm focus-visible:not-sr-only focus-visible:absolute focus-visible:top-3 focus-visible:left-3 focus-visible:z-50 focus-visible:ring-2 focus-visible:ring-ring"
@@ -141,23 +161,30 @@ export function AppShell({ children }: { children: ReactNode }) {
           </span>
         </div>
 
-        <nav aria-label="Primary" className="flex w-full flex-col gap-1 lg:px-0">
-          {primaryNav.map((item) => (
-            <NavLink key={item.href} item={item} pathname={pathname} compact />
+        <Button aria-label="Add transaction" onClick={openEntry}>
+          <Plus />
+          <span className="hidden lg:inline">Add transaction</span>
+        </Button>
+        <div className="w-full space-y-5 overflow-y-auto">
+          {groups.slice(0, 3).map(([label, links]) => (
+            <nav key={label} aria-label={label} className="space-y-0.5">
+              <p className="hidden px-3 pb-1 text-xs font-medium text-muted-foreground lg:block">
+                {label}
+              </p>
+              {links.map((item) => (
+                <NavLink key={item.href} item={item} pathname={pathname} compact />
+              ))}
+            </nav>
           ))}
-          <div className="lg:hidden">
-            <NavLink item={addNavItem} pathname={pathname} compact />
-          </div>
-        </nav>
-
-        <nav aria-label="More" className="hidden w-full flex-col gap-1 lg:flex">
-          <p className="px-3 pt-2 pb-1 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-            More
-          </p>
-          {secondaryNav.map((item) => (
-            <NavLink key={item.href} item={item} pathname={pathname} />
-          ))}
-        </nav>
+          <button
+            className="flex w-full items-center justify-center gap-3 px-3 py-2 text-sm text-muted-foreground lg:justify-start"
+            onClick={() => setPanel("more")}
+            aria-label="More destinations"
+          >
+            <Menu size={16} />
+            <span className="hidden lg:inline">More destinations</span>
+          </button>
+        </div>
       </aside>
 
       <div className="flex min-w-0 flex-col">
@@ -166,17 +193,10 @@ export function AppShell({ children }: { children: ReactNode }) {
             <span className="lg:hidden">
               <Wordmark compact />
             </span>
+            <PanelsTopLeft size={15} className="hidden text-muted-foreground lg:block" />
             <h2 className="truncate text-sm font-medium">{current?.label ?? "Panam"}</h2>
           </div>
           <div className="flex items-center gap-1">
-            <Link
-              href="/settings"
-              aria-label="Settings"
-              title="Settings"
-              className="grid size-9 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-            >
-              <Settings className="size-4" aria-hidden="true" />
-            </Link>
             <ThemeToggle />
           </div>
         </header>
@@ -206,7 +226,51 @@ export function AppShell({ children }: { children: ReactNode }) {
               </Button>
             </div>
           ) : null}
-          <AppLockOverlay>{content}</AppLockOverlay>
+          <AppLockOverlay>
+            <TransactionWorkspace.Provider value={{ revision, openEntry }}>
+              {content}
+            </TransactionWorkspace.Provider>
+            {appInit.status === "ready" &&
+            !onboardingRedirect &&
+            !appInit.restoring &&
+            panel === "add" ? (
+              <ContextPanel title="Add transaction" onClose={() => setPanel(null)}>
+                <TransactionForm
+                  mode="create"
+                  onCancel={() => setPanel(null)}
+                  onSaved={() => {
+                    setPanel(null);
+                    setRevision((v) => v + 1);
+                    if (!["/today", "/flow", "/flow/search"].includes(pathname.replace(/\/$/, "")))
+                      router.push("/flow/");
+                  }}
+                />
+                <Link
+                  href="/flow/new/"
+                  className="mt-4 inline-block text-sm text-primary underline"
+                  onClick={() => setPanel(null)}
+                >
+                  Full entry & import tools
+                </Link>
+              </ContextPanel>
+            ) : null}
+            {panel === "more" ? (
+              <ContextPanel title="Destinations" onClose={() => setPanel(null)}>
+                <div className="grid gap-5 sm:grid-cols-2">
+                  {groups.map(([label, links]) => (
+                    <nav key={label} aria-label={label}>
+                      <h3 className="px-3 text-xs font-medium text-muted-foreground">{label}</h3>
+                      <div onClick={() => setPanel(null)}>
+                        {links.map((item) => (
+                          <NavLink key={item.href} item={item} pathname={pathname} />
+                        ))}
+                      </div>
+                    </nav>
+                  ))}
+                </div>
+              </ContextPanel>
+            ) : null}
+          </AppLockOverlay>
         </main>
       </div>
 
@@ -214,30 +278,39 @@ export function AppShell({ children }: { children: ReactNode }) {
         aria-label="Primary"
         className="safe-bottom fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t bg-background/95 backdrop-blur md:hidden"
       >
-        {[primaryNav[0], primaryNav[1], null, primaryNav[2], primaryNav[3]].map((item) => {
+        {[
+          primaryNav[0],
+          primaryNav[1],
+          null,
+          primaryNav[2],
+          { href: "#more", label: "More", icon: Menu },
+        ].map((item) => {
           if (!item) {
-            const active = isActivePath(pathname, addNavItem.href);
             const Icon = addNavItem.icon;
             return (
-              <Link
+              <button
                 key="add"
-                href={addNavItem.href}
+                onClick={openEntry}
                 aria-label="Add transaction"
-                aria-current={active ? "page" : undefined}
-                className="flex items-center justify-center py-2"
+                className="grid place-items-center"
               >
-                <span
-                  className={cn(
-                    "grid size-11 place-items-center rounded-full bg-teal-700 text-white shadow-sm transition-transform active:scale-95",
-                    active && "ring-2 ring-ring ring-offset-2",
-                  )}
-                >
-                  <Icon className="size-5" aria-hidden="true" />
+                <span className="grid size-10 place-items-center rounded-lg bg-primary text-primary-foreground">
+                  <Icon size={20} />
                 </span>
-              </Link>
+              </button>
             );
           }
-
+          if (item.href === "#more")
+            return (
+              <button
+                key="more"
+                onClick={() => setPanel("more")}
+                className="flex flex-col items-center gap-1 py-2 text-[11px]"
+              >
+                <Menu size={20} />
+                More
+              </button>
+            );
           const active = isActivePath(pathname, item.href);
           const Icon = item.icon;
           return (

@@ -7,13 +7,17 @@ import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { Account, Category, Transaction, TransactionType } from "@/domain/models/entities";
 import { effectiveAmount } from "@/domain/models/enums";
-import { formatPaise } from "@/domain/money";
+import { Search, SlidersHorizontal } from "lucide-react";
+import { controlClass as inputClass, PageHeader, DataState } from "@/components/ui/finance";
+import { ContextPanel } from "@/components/ui/context-panel";
+import { TransactionInspector } from "./transaction-detail";
+import { TransactionRow } from "./transaction-row";
+import { TYPE_LABEL } from "./type-label";
+import { useTransactionWorkspace } from "./transaction-workspace";
 import { accountsRepository } from "@/data/repositories/accounts";
 import { categoriesRepository } from "@/data/repositories/categories";
 import { transactionsRepository } from "@/data/repositories/transactions";
 import { useRepoContext } from "@/state/use-repo-context";
-
-const inputClass = "rounded-md border bg-background px-3 py-2 text-sm";
 
 export function FlowScreen({ searchMode = false }: { searchMode?: boolean }) {
   const ctx = useRepoContext();
@@ -25,119 +29,340 @@ export function FlowScreen({ searchMode = false }: { searchMode?: boolean }) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
-  const [query, setQuery] = useState(() => searchParams.get("query") ?? searchParams.get("q") ?? "");
-  const [typeFilter, setTypeFilter] = useState<TransactionType | "all">(() => initialType ? (initialType as TransactionType) : "all");
+  const [query, setQuery] = useState(
+    () => searchParams.get("query") ?? searchParams.get("q") ?? "",
+  );
+  const [typeFilter, setTypeFilter] = useState<TransactionType | "all">(() =>
+    initialType ? (initialType as TransactionType) : "all",
+  );
   const [accountFilter, setAccountFilter] = useState(() => searchParams.get("accountId") ?? "all");
-  const [categoryFilter, setCategoryFilter] = useState(() => initialCategory === "uncategorized" ? "all" : initialCategory ?? "all");
-  const [merchantFilter, setMerchantFilter] = useState(() => searchParams.get("merchantName") ?? searchParams.get("merchant") ?? "");
-  const [sort, setSort] = useState<"date-desc" | "date-asc" | "amount-desc" | "amount-asc">("date-desc");
+  const [categoryFilter, setCategoryFilter] = useState(() => initialCategory ?? "all");
+  const [merchantFilter, setMerchantFilter] = useState(
+    () => searchParams.get("merchantName") ?? searchParams.get("merchant") ?? "",
+  );
+  const [sort, setSort] = useState<"date-desc" | "date-asc" | "amount-desc" | "amount-asc">(
+    "date-desc",
+  );
   const [from, setFrom] = useState(() => searchParams.get("from") ?? initialDate ?? "");
   const [to, setTo] = useState(() => searchParams.get("to") ?? initialDate ?? "");
   const [page, setPage] = useState(1);
+  const { revision, openEntry } = useTransactionWorkspace();
+  const [refresh, setRefresh] = useState(0);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [showFilters, setShowFilters] = useState(false);
+  const filterCount = [
+    typeFilter !== "all",
+    accountFilter !== "all",
+    categoryFilter !== "all",
+    !!merchantFilter,
+    !!from,
+    !!to,
+    sort !== "date-desc",
+  ].filter(Boolean).length;
+  function reset() {
+    setQuery("");
+    setTypeFilter("all");
+    setAccountFilter("all");
+    setCategoryFilter("all");
+    setMerchantFilter("");
+    setFrom("");
+    setTo("");
+    setSort("date-desc");
+    setPage(1);
+  }
   const PAGE_SIZE = 200;
 
   useEffect(() => {
     if (!ctx) return;
     let cancelled = false;
     async function run() {
-      const [txs, a, c] = await Promise.all([transactionsRepository(ctx!).list(), accountsRepository(ctx!).list(), categoriesRepository(ctx!).list()]);
+      const [txs, a, c] = await Promise.all([
+        transactionsRepository(ctx!).list(),
+        accountsRepository(ctx!).list(),
+        categoriesRepository(ctx!).list(),
+      ]);
       if (cancelled) return;
-      setTransactions(txs); setAccounts(a); setCategories(c); setStatus("ready");
+      setTransactions(txs);
+      setAccounts(a);
+      setCategories(c);
+      setStatus("ready");
     }
-    void run().catch(() => { if (!cancelled) setStatus("error"); });
-    return () => { cancelled = true; };
-  }, [ctx]);
+    void run().catch(() => {
+      if (!cancelled) setStatus("error");
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [ctx, revision, refresh]);
 
   const filtered = useMemo(() => {
     let list = transactions;
     const q = query.trim().toLowerCase();
-    if (q) list = list.filter((t) => `${t.note} ${t.merchantName ?? ""} ${t.upiApp ?? ""}`.toLowerCase().includes(q));
+    if (q)
+      list = list.filter((t) =>
+        `${t.note} ${t.merchantName ?? ""} ${t.upiApp ?? ""}`.toLowerCase().includes(q),
+      );
     if (typeFilter !== "all") list = list.filter((t) => t.type === typeFilter);
-    if (accountFilter !== "all") list = list.filter((t) => t.accountId === accountFilter || t.toAccountId === accountFilter);
-    if (categoryFilter !== "all") list = list.filter((t) => t.categoryId === categoryFilter);
-    if (merchantFilter.trim()) list = list.filter((t) => (t.merchantName?.trim() ?? "") === merchantFilter.trim());
+    if (accountFilter !== "all")
+      list = list.filter((t) => t.accountId === accountFilter || t.toAccountId === accountFilter);
+    if (categoryFilter !== "all")
+      list = list.filter((t) => (t.categoryId || "uncategorized") === categoryFilter);
+    if (merchantFilter.trim())
+      list = list.filter((t) => (t.merchantName?.trim() ?? "") === merchantFilter.trim());
     if (from) list = list.filter((t) => t.localDate >= from);
     if (to) list = list.filter((t) => t.localDate <= to);
     const sorted = [...list];
     sorted.sort((a, b) => {
-      if (sort === "date-asc") return a.localDate.localeCompare(b.localDate) || a.occurredAt - b.occurredAt;
+      if (sort === "date-asc")
+        return a.localDate.localeCompare(b.localDate) || a.occurredAt - b.occurredAt;
       if (sort === "amount-desc") return effectiveAmount(b) - effectiveAmount(a);
       if (sort === "amount-asc") return effectiveAmount(a) - effectiveAmount(b);
       return b.localDate.localeCompare(a.localDate) || b.occurredAt - a.occurredAt;
     });
     return sorted;
-  }, [transactions, query, typeFilter, accountFilter, categoryFilter, merchantFilter, from, to, sort]);
+  }, [
+    transactions,
+    query,
+    typeFilter,
+    accountFilter,
+    categoryFilter,
+    merchantFilter,
+    from,
+    to,
+    sort,
+  ]);
 
   // FP-FL-013: pagination; large lists are sliced; no synthetic events.
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
   const pageSlice = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
   const grouped = useMemo(() => {
-    const map = new Map<string, Transaction[]>();
-    for (const t of pageSlice) map.set(t.localDate, [...(map.get(t.localDate) ?? []), t]);
-    return [...map.entries()];
+    const days: [string, Transaction[]][] = [];
+    for (const t of pageSlice) {
+      const last = days.at(-1);
+      if (last?.[0] === t.localDate) last[1].push(t);
+      else days.push([t.localDate, [t]]);
+    }
+    return days;
   }, [pageSlice]);
 
+  function rowContext(t: Transaction) {
+    return [
+      accounts.find((a) => a.id === t.accountId)?.name,
+      accounts.find((a) => a.id === t.toAccountId)?.name,
+      categories.find((c) => c.id === t.categoryId)?.name,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
+  const selectedRecord = selected ? transactions.find((t) => t.id === selected) : undefined;
   return (
-    <section className="mx-auto w-full max-w-3xl space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">{searchMode ? "Search" : "Flow"}</h1>
-        <Button asChild><Link href="/flow/new/">Add transaction</Link></Button>
+    <section className="mx-auto max-w-5xl space-y-5">
+      <PageHeader
+        title={searchMode ? "Search transactions" : "Transactions"}
+        context="Activity ledger"
+      >
+        <span className="text-sm text-muted-foreground">
+          {status === "ready" ? `${filtered.length} records` : ""}
+        </span>
+      </PageHeader>
+      <div className="space-y-3">
+        <div className="flex gap-2">
+          <label className="flex min-w-0 flex-1 items-center gap-2 rounded-md border bg-card px-3">
+            <Search size={16} className="text-muted-foreground" />
+            <input
+              aria-label="Search transactions"
+              className="min-w-0 flex-1 py-2 text-sm"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setPage(1);
+              }}
+              placeholder="Search notes, merchants or UPI"
+            />
+          </label>
+          <Button
+            variant="outline"
+            aria-expanded={showFilters}
+            onClick={() => setShowFilters(!showFilters)}
+          >
+            <SlidersHorizontal />
+            Filters {filterCount || ""}
+          </Button>
+        </div>
+        {showFilters && (
+          <div className="grid gap-2 rounded-md border bg-card p-3 sm:grid-cols-3">
+            <select
+              aria-label="Type"
+              className={inputClass}
+              value={typeFilter}
+              onChange={(e) => setTypeFilter(e.target.value as TransactionType | "all")}
+            >
+              <option value="all">All types</option>
+              {(
+                [
+                  "income",
+                  "expense",
+                  "selfTransfer",
+                  "refund",
+                  "cashWithdrawal",
+                  "interest",
+                  "dividend",
+                  "taxAndFee",
+                  "adjustment",
+                ] as const
+              ).map((t) => (
+                <option key={t} value={t}>
+                  {TYPE_LABEL[t]}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Account"
+              className={inputClass}
+              value={accountFilter}
+              onChange={(e) => setAccountFilter(e.target.value)}
+            >
+              <option value="all">All accounts</option>
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Category"
+              className={inputClass}
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+            >
+              <option value="all">All categories</option>
+              <option value="uncategorized">Uncategorized</option>
+              {categories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+            <input
+              className={inputClass}
+              value={merchantFilter}
+              onChange={(e) => setMerchantFilter(e.target.value)}
+              placeholder="Merchant"
+            />
+            <input
+              type="date"
+              className={inputClass}
+              value={from}
+              onChange={(e) => setFrom(e.target.value)}
+              aria-label="From"
+            />
+            <input
+              type="date"
+              className={inputClass}
+              value={to}
+              onChange={(e) => setTo(e.target.value)}
+              aria-label="To"
+            />
+            <select
+              aria-label="Sort"
+              className={inputClass}
+              value={sort}
+              onChange={(e) => setSort(e.target.value as typeof sort)}
+            >
+              <option value="date-desc">Newest</option>
+              <option value="date-asc">Oldest</option>
+              <option value="amount-desc">Amount high</option>
+              <option value="amount-asc">Amount low</option>
+            </select>
+            <Link className="text-sm text-primary underline" href="/flow/search/">
+              Full-page search
+            </Link>
+          </div>
+        )}
+        {(query || filterCount > 0) && (
+          <button onClick={reset} className="text-sm text-primary underline">
+            Clear search and filters
+          </button>
+        )}
       </div>
-
-      <div className="flex flex-wrap gap-2">
-        <input className={inputClass} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search notes, merchants, UPI" />
-        <select className={inputClass} value={typeFilter} onChange={(e) => setTypeFilter(e.target.value as TransactionType | "all")}>
-          <option value="all">All types</option>
-          {(["income","expense","selfTransfer","refund","cashWithdrawal","interest","dividend","taxAndFee","adjustment"] as const).map((t) => <option key={t} value={t}>{t}</option>)}
-        </select>
-        <select className={inputClass} value={accountFilter} onChange={(e) => setAccountFilter(e.target.value)}>
-          <option value="all">All accounts</option>
-          {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-        </select>
-        <select className={inputClass} value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
-          <option value="all">All categories</option>
-          {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-        </select>
-        <input className={inputClass} value={merchantFilter} onChange={(e) => setMerchantFilter(e.target.value)} placeholder="Merchant" />
-        <input type="date" className={inputClass} value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From" />
-        <input type="date" className={inputClass} value={to} onChange={(e) => setTo(e.target.value)} aria-label="To" />
-        <select className={inputClass} value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}>
-          <option value="date-desc">Newest</option>
-          <option value="date-asc">Oldest</option>
-          <option value="amount-desc">Amount high</option>
-          <option value="amount-asc">Amount low</option>
-        </select>
-        {searchMode ? null : <Button asChild variant="outline"><Link href="/flow/search/">Search</Link></Button>}
-      </div>
-
-      {status === "loading" ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
-      {status === "error" ? <p role="alert" className="text-sm text-destructive">Transactions could not be loaded.</p> : null}
-      {status === "ready" && transactions.length === 0 ? <p className="text-sm text-muted-foreground">No transactions yet. Add a transaction.</p> : null}
-      {status === "ready" && transactions.length > 0 && filtered.length === 0 ? <p className="text-sm text-muted-foreground">No transactions match these filters.</p> : null}
-
-      <div className="space-y-4">
-        {grouped.map(([date, txs]) => (
-          <section key={date} aria-label={date}>
-            <h2 className="mb-1 text-sm font-semibold text-muted-foreground">{date}</h2>
-            <ul className="space-y-2">
+      {status === "loading" && <DataState message="Loading transactions…" />}
+      {status === "error" && (
+        <DataState error message="Transactions could not be loaded.">
+          <Button onClick={() => setRefresh((v) => v + 1)}>Try again</Button>
+        </DataState>
+      )}
+      {status === "ready" && !filtered.length && (
+        <DataState
+          message={
+            transactions.length
+              ? "No transactions match these filters."
+              : "Your ledger starts with your first transaction."
+          }
+        >
+          <Button onClick={transactions.length ? reset : openEntry}>
+            {transactions.length ? "Clear filters" : "Add transaction"}
+          </Button>
+        </DataState>
+      )}
+      <div className="divide-y rounded-lg border bg-card px-4 empty:hidden sm:px-6">
+        {grouped.map(([date, txs], index) => (
+          <section key={`${index}-${date}`} className="py-3">
+            <h2 className="py-1 text-xs font-semibold text-muted-foreground">
+              {new Intl.DateTimeFormat("en-IN", {
+                weekday: "long",
+                day: "numeric",
+                month: "long",
+                year: "numeric",
+                timeZone: "UTC",
+              }).format(new Date(`${date}T00:00:00Z`))}
+            </h2>
+            <ul className="divide-y">
               {txs.map((t) => (
                 <li key={t.id}>
-                  <Link href={`/flow/detail/?id=${encodeURIComponent(t.id)}`} className="flex items-center justify-between gap-3 rounded-lg border bg-card p-3 hover:bg-accent">
-                    <span className="min-w-0"><span className="block truncate font-medium">{t.note || t.type}</span><span className="block text-xs text-muted-foreground">{t.type}{t.merchantName ? ` · ${t.merchantName}` : ""}</span></span>
-                    <span className="shrink-0 tabular-nums">{formatPaise(effectiveAmount(t))}</span>
-                  </Link>
+                  <TransactionRow
+                    transaction={t}
+                    amount={effectiveAmount(t)}
+                    onOpen={() => setSelected(t.id)}
+                    context={rowContext(t)}
+                  />
                 </li>
               ))}
             </ul>
           </section>
         ))}
       </div>
+      {selected && (
+        <ContextPanel side title="Transaction details" onClose={() => setSelected(null)}>
+          <TransactionInspector
+            id={selected}
+            context={selectedRecord ? rowContext(selectedRecord) : ""}
+            onDone={() => {
+              setSelected(null);
+              setRefresh((v) => v + 1);
+            }}
+          />
+        </ContextPanel>
+      )}
       {filtered.length > PAGE_SIZE ? (
         <div className="flex items-center justify-between text-sm">
-          <Button variant="outline" disabled={safePage <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>Previous</Button>
-          <span>Page {safePage} / {totalPages} · {filtered.length} total</span>
-          <Button variant="outline" disabled={safePage >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))}>Next</Button>
+          <Button
+            variant="outline"
+            disabled={safePage <= 1}
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+          >
+            Previous
+          </Button>
+          <span>
+            Page {safePage} / {totalPages} · {filtered.length} total
+          </span>
+          <Button
+            variant="outline"
+            disabled={safePage >= totalPages}
+            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+          >
+            Next
+          </Button>
         </div>
       ) : null}
     </section>

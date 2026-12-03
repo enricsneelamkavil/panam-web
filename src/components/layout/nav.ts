@@ -1,50 +1,58 @@
 import {
-  ArrowLeftRight,
-  CalendarClock,
   Home,
-  Landmark,
-  PieChart,
-  Plus,
-  RefreshCw,
-  Settings,
-  TrendingUp,
-  UserRound,
-  Users,
+  ArrowLeftRight,
   Wallet,
+  TrendingUp,
+  PieChart,
+  CreditCard,
+  CalendarClock,
+  Users,
+  Settings,
+  UserRound,
+  Tags,
+  Plug,
+  Archive,
+  Shield,
+  Landmark,
+  History,
+  Repeat,
+  CalendarDays,
+  Activity,
+  Plus,
   type LucideIcon,
 } from "lucide-react";
-
-export type NavItem = {
-  href: string;
-  label: string;
-  icon: LucideIcon;
-};
-
-/** The five iOS tabs (02 §2). "Add" is an action, not a persistent tab. */
-export const primaryNav: readonly NavItem[] = [
-  { href: "/today", label: "Today", icon: Home },
-  { href: "/flow", label: "Flow", icon: ArrowLeftRight },
-  { href: "/analyze", label: "Analyze", icon: PieChart },
-  { href: "/investments", label: "Investments", icon: TrendingUp },
-];
-
-export const addNavItem: NavItem = { href: "/flow/new", label: "Add", icon: Plus };
-
-/** Screens reachable from Today/Settings in iOS, surfaced in the desktop rail. */
-export const secondaryNav: readonly NavItem[] = [
+export type NavItem = { href: string; label: string; icon: LucideIcon };
+export const primaryNav: NavItem[] = [
+  { href: "/today", label: "Overview", icon: Home },
+  { href: "/flow", label: "Transactions", icon: ArrowLeftRight },
   { href: "/accounts", label: "Accounts", icon: Wallet },
-  { href: "/recurring", label: "Recurring", icon: RefreshCw },
-  { href: "/loans", label: "Loans", icon: Landmark },
-  { href: "/lending", label: "Lending", icon: Users },
-  { href: "/replay", label: "Replay", icon: CalendarClock },
-  { href: "/future", label: "Outlook", icon: CalendarClock },
-  { href: "/profile", label: "Profile", icon: UserRound },
-  { href: "/settings", label: "Settings", icon: Settings },
+  { href: "/investments", label: "Investments", icon: TrendingUp },
+  { href: "/analyze", label: "Insights", icon: PieChart },
 ];
-
+export const manageNav: NavItem[] = [
+  { href: "/cards", label: "Credit Cards", icon: CreditCard },
+  { href: "/recurring", label: "Commitments", icon: CalendarClock },
+  { href: "/lending", label: "People", icon: Users },
+];
+export const settingsNav: NavItem[] = [
+  { href: "/settings", label: "Preferences", icon: Settings },
+  { href: "/profile", label: "Profile", icon: UserRound },
+  { href: "/settings/categories", label: "Categories", icon: Tags },
+  { href: "/email/transactions", label: "Integrations", icon: Plug },
+  { href: "/backup", label: "Data & Backup", icon: Archive },
+  { href: "/settings/#security", label: "Application security", icon: Shield },
+];
+export const relatedNav: NavItem[] = [
+  { href: "/loans", label: "Loans", icon: Landmark },
+  { href: "/emi", label: "EMI", icon: Repeat },
+  { href: "/future", label: "Outlook", icon: CalendarDays },
+  { href: "/replay", label: "Monthly replay", icon: History },
+  { href: "/health", label: "Data health", icon: Activity },
+  { href: "/settings/merchants", label: "Merchants", icon: Tags },
+  { href: "/settings/upi-apps", label: "UPI apps", icon: Wallet },
+];
+export const addNavItem: NavItem = { href: "/flow/new", label: "Add transaction", icon: Plus };
 export function isActivePath(pathname: string, href: string) {
-  const clean = (value: string) => (value.length > 1 ? value.replace(/\/+$/, "") : value);
-  const current = clean(pathname);
-  const target = clean(href);
-  return current === target || current.startsWith(`${target}/`);
+  const path = pathname.replace(/\/+$/, "");
+  return path === href || path.startsWith(`${href}/`);
 }

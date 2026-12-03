@@ -6,10 +6,10 @@ import { useAppInit } from "@/state/app-init";import { useRepoContext } from "@/
 import { clearAppLockPassphrase,hasAppLockPassphrase,registerWebAuthn,setAppLockPassphrase,unlockWithPassphrase,unlockWithWebAuthn,webAuthnSupported } from "@/integrations/app-lock";
 
 export function AppLockController(){
- const app=useAppInit();const ctx=useRepoContext();const lock=useLockStore((s)=>s.lock);const unlock=useLockStore((s)=>s.unlock);const appLockReady=useLockStore((s)=>s.appLockReady);const setAppLockReady=useLockStore((s)=>s.setAppLockReady);const enabled=app.status==="ready"&&app.onboardingCompleted&&!app.restoring&&!!app.settings?.biometricLockEnabled&&appLockReady;const minutes=app.settings?.autoLockMinutes??5;
+ const app=useAppInit();const ctx=useRepoContext();const lock=useLockStore((s)=>s.lock);const appLockReady=useLockStore((s)=>s.appLockReady);const setAppLockReady=useLockStore((s)=>s.setAppLockReady);const enabled=app.status==="ready"&&app.onboardingCompleted&&!app.restoring&&!!app.settings?.biometricLockEnabled&&appLockReady;const minutes=app.settings?.autoLockMinutes??5;
  useEffect(()=>{if(!ctx||app.status!=="ready"||!app.settings?.biometricLockEnabled)return;let cancelled=false;void hasAppLockPassphrase(ctx).then((value)=>{if(!cancelled)setAppLockReady(value);}).catch(()=>{if(!cancelled)setAppLockReady(false);});return()=>{cancelled=true;};},[ctx,app.status,app.settings?.biometricLockEnabled]);
  useEffect(()=>{if(!enabled)return;let lastActivity=Date.now();const idle=()=>{if(Date.now()-lastActivity>=minutes*60_000)lock();};const activity=()=>{lastActivity=Date.now();};const hidden=()=>{if(document.visibilityState==="hidden"||document.hidden)lock();};const blur=()=>lock();if(minutes!==0){document.addEventListener("visibilitychange",hidden);window.addEventListener("blur",blur);for(const event of ["pointerdown","keydown","touchstart","mousemove"])window.addEventListener(event,activity,{passive:true});}document.addEventListener("visibilitychange",hidden);const timer=minutes===0?undefined:window.setInterval(idle,1000);return()=>{document.removeEventListener("visibilitychange",hidden);window.removeEventListener("blur",blur);for(const event of ["pointerdown","keydown","touchstart","mousemove"])window.removeEventListener(event,activity);if(timer!==undefined)window.clearInterval(timer);};},[enabled,minutes,lock]);
- useEffect(()=>{if(!enabled)queueMicrotask(unlock);},[enabled,unlock]);
+
  return null;
 }
 

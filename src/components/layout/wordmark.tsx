@@ -20,7 +20,7 @@ export function Wordmark({
     >
       <span
         aria-hidden="true"
-        className="grid size-8 shrink-0 place-items-center rounded-lg bg-teal-700 text-sm font-bold text-white"
+        className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary text-sm font-bold text-primary-foreground"
       >
         P
       </span>
