@@ -44,7 +44,7 @@ function draftFromText(rawText: string, context: SmartTransactionContext, _sourc
   const text = rawText.trim(); const confidenceNotes: string[] = []; const lower = text.toLowerCase();
   const amountMinor = receipt ? extractReceiptTotal(text) : extractAmount(text);
   if (amountMinor === undefined) confidenceNotes.push("Amount not extracted; enter manually.");
-  const suggestedType = suggestType(lower); const type = receipt && suggestedType !== "refund" ? "expense" : suggestedType; const localDate = extractLocalDate(text); if (!localDate) confidenceNotes.push("Date not extracted; choose date.");
+  const suggestedType = suggestType(lower); const type = receipt && suggestedType !== "refund" ? "expense" : suggestedType; const localDate = extractSmartLocalDate(text); if (!localDate) confidenceNotes.push("Date not extracted; choose date.");
   const merchantName = extractMerchant(text, receipt); const paymentMethod = suggestPaymentMethod(lower); const upiApp = suggestUpiApp(text, context.knownUPIApps ?? []);
   const accountId = suggestAccount(text, context.accounts, paymentMethod, merchantName, context.transactions); const categoryId = suggestCategory(text, merchantName, context, localDate, amountMinor, type);
   if (!merchantName) confidenceNotes.push("Merchant/description not extracted.");
@@ -64,7 +64,7 @@ function parseAmount(raw: string | undefined): number | undefined { if (!raw) re
 function suggestType(lower: string): TransactionType {
   if (/\b(refund|reversal|chargeback|charge back)\b/.test(lower)) return "refund"; if (/\b(salary|income|payment received|credited)\b/.test(lower)) return "income"; if (/\b(interest)\b/.test(lower)) return "interest"; if (/\b(dividend)\b/.test(lower)) return "dividend"; if (/\b(cash withdrawal|atm withdrawal|withdrew)\b/.test(lower)) return "cashWithdrawal"; if (/\b(tax|fee|charges)\b/.test(lower)) return "taxAndFee"; if (/\b(self transfer|own transfer|transfer to self)\b/.test(lower)) return "selfTransfer"; return "expense";
 }
-function extractLocalDate(text: string): LocalDate | undefined {
+export function extractSmartLocalDate(text: string): LocalDate | undefined {
   let match = text.match(/\b(\d{4})-(\d{2})-(\d{2})\b/); const year=match?.[1]; const month=match?.[2]; const day=match?.[3]; if (year && month && day && valid(year,month,day)) return `${year}-${month}-${day}`;
   match = text.match(/\b(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})\b/); const d=match?.[1]; const m=match?.[2]; const y=match?.[3]; if (d && m && y && valid(y,m,d)) return `${y}-${pad(m)}-${pad(d)}`;
   match = text.match(/\b(\d{1,2})\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{4})\b/i); const day2=match?.[1]; const monthName=match?.[2]; const year2=match?.[3]; const monthNumber=monthName ? MONTHS[monthName.toLowerCase()] : undefined; if (day2 && monthNumber && year2 && valid(year2,String(monthNumber),day2)) return `${year2}-${pad(String(monthNumber))}-${pad(day2)}`;
@@ -75,7 +75,7 @@ function pad(value: string): string { return value.padStart(2,"0"); }
 function extractMerchant(text: string, receipt: boolean): string | undefined {
   const named = text.match(/(?:merchant|payee|vendor|paid\s+to|payment\s+to)\s*[:\-]?\s*([^\n,]+)/i); if (named?.[1]) return cleanName(named[1]);
   const at = text.match(/\bat\s+([A-Za-z][A-Za-z0-9 &.'-]*?)(?=\s+(?:on|via|using|with|for)\b|$)/i); if (at?.[1]) return cleanName(at[1]);
-  if (receipt) { for (const line of text.split(/\r?\n/)) { const value=line.trim(); if (!value || TOTAL_LINE_RE.test(value) || AMOUNT_RE.test(value) || extractLocalDate(value) || /^(receipt|invoice|tax|gst|total|subtotal|thank)/i.test(value)) continue; return cleanName(value); } }
+  if (receipt) { for (const line of text.split(/\r?\n/)) { const value=line.trim(); if (!value || TOTAL_LINE_RE.test(value) || AMOUNT_RE.test(value) || extractSmartLocalDate(value) || /^(receipt|invoice|tax|gst|total|subtotal|thank)/i.test(value)) continue; return cleanName(value); } }
   return undefined;
 }
 function cleanName(value: string): string | undefined { const name=value.trim().replace(/\s+/g," "); return name.length>0 ? name.slice(0,100) : undefined; }

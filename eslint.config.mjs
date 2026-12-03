@@ -12,6 +12,7 @@ export default defineConfig([
     ".next/**",
     "out/**",
     "public/ocr/**",
+    "public/pdf.worker.min.mjs",
     "coverage/**",
     "playwright-report/**",
     "e2e-pw/harness-dist/**",
