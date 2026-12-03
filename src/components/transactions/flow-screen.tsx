@@ -28,6 +28,8 @@ export function FlowScreen({ searchMode = false }: { searchMode?: boolean }) {
   const [sort, setSort] = useState<"date-desc" | "date-asc" | "amount-desc" | "amount-asc">("date-desc");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  const [page, setPage] = useState(1);
+  const PAGE_SIZE = 200;
 
   useEffect(() => {
     if (!ctx) return;
@@ -61,11 +63,15 @@ export function FlowScreen({ searchMode = false }: { searchMode?: boolean }) {
     return sorted;
   }, [transactions, query, typeFilter, accountFilter, categoryFilter, merchantFilter, from, to, sort]);
 
+  // FP-FL-013: pagination; large lists are sliced; no synthetic events.
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pageSlice = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
   const grouped = useMemo(() => {
     const map = new Map<string, Transaction[]>();
-    for (const t of filtered) map.set(t.localDate, [...(map.get(t.localDate) ?? []), t]);
+    for (const t of pageSlice) map.set(t.localDate, [...(map.get(t.localDate) ?? []), t]);
     return [...map.entries()];
-  }, [filtered]);
+  }, [pageSlice]);
 
   return (
     <section className="mx-auto w-full max-w-3xl space-y-4">
@@ -122,6 +128,13 @@ export function FlowScreen({ searchMode = false }: { searchMode?: boolean }) {
           </section>
         ))}
       </div>
+      {filtered.length > PAGE_SIZE ? (
+        <div className="flex items-center justify-between text-sm">
+          <Button variant="outline" disabled={safePage <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>Previous</Button>
+          <span>Page {safePage} / {totalPages} · {filtered.length} total</span>
+          <Button variant="outline" disabled={safePage >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))}>Next</Button>
+        </div>
+      ) : null}
     </section>
   );
 }
