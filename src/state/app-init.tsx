@@ -123,6 +123,7 @@ export function AppInitProvider({
         // FP-MD-004: seed original 21 presets once when count=0; never overwrite.
         await seedPresetCategories(uow.ctx);
 
+        const runOnOpenIntegrations = !skipNextAutopayRef.current && !restoringRef.current;
         // FP-6 on-open autopay; no closed-tab/service-worker cron.
         // FP-12: skip one post-restore boot so restored paid occurrences cannot autopay twice.
         if (skipNextAutopayRef.current) {
@@ -133,8 +134,6 @@ export function AppInitProvider({
           } catch {
             /* autopay must not block app boot; no silent financial claim */
           }
-          // FP-14: existing preferences/jobRuns, on-open only; never silent success.
-          try { await processOnOpenIntegrations(uow.ctx); } catch { /* no block app boot; no silent success */ }
         }
 
         const persisted = await uow.settings.get();
@@ -149,6 +148,8 @@ export function AppInitProvider({
         setFirstLaunch(opened.value.migration.previousVersion === null);
         setOnboardingCompleted(completed);
         setStatus("ready");
+        // Optional Google/external work is detached after local readiness; no silent success.
+        if (runOnOpenIntegrations && !cancelled) void processOnOpenIntegrations(uow.ctx).catch(() => { /* no app crash; no silent success */ });
       } catch {
         if (!cancelled) {
           setStatus("error");

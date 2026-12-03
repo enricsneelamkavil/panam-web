@@ -65,7 +65,10 @@ const urls = new Set([
   "/icons/icon-maskable-512.png",
 ]);
 for (const file of files) {
-  urls.add(toUrl(file));
+  const url = toUrl(file);
+  // OCR/PDF engines are route-lazy and are not app-shell precache.
+  if (url.startsWith("/ocr/") || url === "/pdf.worker.min.mjs" || url === "/ocr-worker.min.js") continue;
+  urls.add(url);
 }
 
 let version = "panam-shell-v1";

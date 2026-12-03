@@ -26,6 +26,7 @@ const SERVICE_WORKER_REGISTRATION_ENABLED = true;
 
 function swSupported(): boolean {
   return (
+    process.env.NODE_ENV === "production" &&
     typeof window !== "undefined" &&
     "serviceWorker" in navigator &&
     (window.isSecureContext ||
@@ -59,7 +60,21 @@ export function ServiceWorkerProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (!supported) return;
+    if (!supported) {
+      // Development: remove only Panam's own service worker/caches; never touch IndexedDB.
+      if (process.env.NODE_ENV !== "production" && typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+        void navigator.serviceWorker.getRegistrations().then(async (registrations) => {
+          await Promise.all(registrations.filter((registration) => {
+            const worker = registration.active ?? registration.waiting ?? registration.installing;
+            return worker?.scriptURL.endsWith("/sw.js") ?? false;
+          }).map((registration) => registration.unregister()));
+          if (typeof caches !== "undefined") {
+            const keys = await caches.keys(); await Promise.all(keys.filter((key) => key.startsWith("panam-")).map((key) => caches.delete(key)));
+          }
+        }).catch(() => { /* development cleanup must not block app */ });
+      }
+      return;
+    }
     let cancelled = false;
     let registration: ServiceWorkerRegistration | null = null;
 
