@@ -17,7 +17,7 @@
  * Quota failures are recognised and reported as `import.quota-exceeded`.
  */
 
-import { err, ok, type AppError, type Result } from "@/lib/result";
+import { err, ok, validationError, type AppError, type Result } from "@/lib/result";
 
 import { ENTITY_STORES, EVENT_STORE, type PanamDatabase, type StoreName } from "../db/schema";
 import { rebuildEvents } from "../repositories/events";
@@ -87,6 +87,7 @@ export async function applyParsedBackup(
     });
   } catch (thrown) {
     // The transaction aborted: existing data is untouched.
+    if (isAppError(thrown)) return err(thrown);
     return err(isQuotaError(thrown) ? quotaFailure() : writeFailure(thrown));
   }
 }
@@ -117,6 +118,12 @@ export async function applyParsedBackupCore(
     await db.table(table).clear();
     cleared += 1;
     progress?.({ phase: "clear", table, done: cleared, total: clearTotal });
+  }
+
+  // FP-AC-003: restoring a backup must not create more than one cash account.
+  const cashCount = entities.accounts.filter((account) => account.type === "cash").length;
+  if (cashCount > 1) {
+    throw validationError("account.cash-exists", "Only one cash account is allowed.", "accounts");
   }
 
   let done = 0;
@@ -165,4 +172,15 @@ function writeFailure(thrown: unknown): AppError {
     code: "import.write-failed",
     message: `The backup could not be written (${detail}). Existing data was not changed.`,
   };
+}
+
+
+function isAppError(thrown: unknown): thrown is AppError {
+  return (
+    typeof thrown === "object" &&
+    thrown !== null &&
+    "kind" in thrown &&
+    "code" in thrown &&
+    "message" in thrown
+  );
 }

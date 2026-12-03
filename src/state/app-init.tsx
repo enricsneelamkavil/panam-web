@@ -29,6 +29,8 @@ export type AppInit = {
   readonly setRestoring: (restoring: boolean) => void;
   readonly reload: () => void;
   readonly completeOnboarding: () => Promise<Result<void>>;
+  /** Shared repository context once `status === "ready"`; `null` before/after. */
+  readonly repoContext: RepoContext | null;
 };
 
 export type AppInitProviderProps = {
@@ -57,6 +59,7 @@ export function AppInitProvider({
   const [firstLaunch, setFirstLaunch] = useState(false);
   const [onboardingCompleted, setOnboardingCompleted] = useState(false);
   const [restoring, setRestoringState] = useState(false);
+  const [repoContext, setRepoContext] = useState<RepoContext | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   const repoContextRef = useRef<RepoContext | null>(null);
@@ -97,6 +100,7 @@ export function AppInitProvider({
       openedDb = opened.value.db;
       const uow = unitOfWorkFor(opened.value.db, { deviceId });
       repoContextRef.current = uow.ctx;
+      setRepoContext(uow.ctx);
 
       try {
         const persisted = await uow.settings.get();
@@ -125,6 +129,7 @@ export function AppInitProvider({
       cancelled = true;
       if (openedDb) closeDatabase(openedDb);
       repoContextRef.current = null;
+      setRepoContext(null);
     };
   }, [attempt, databaseName, deviceId, openDatabaseFn]);
 
@@ -162,6 +167,7 @@ export function AppInitProvider({
       setRestoring,
       reload,
       completeOnboarding,
+      repoContext,
     }),
     [
       status,
@@ -173,6 +179,7 @@ export function AppInitProvider({
       setRestoring,
       reload,
       completeOnboarding,
+      repoContext,
     ],
   );
 

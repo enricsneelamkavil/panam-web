@@ -14,6 +14,7 @@
  */
 
 import type { Account, AccountType, Draft, UUID } from "@/domain/models/entities";
+import { validationError } from "@/lib/result";
 
 import type { RepoContext } from "./run";
 import { touched, withIdentity, write } from "./run";
@@ -49,12 +50,18 @@ export function accountsRepository(ctx: RepoContext): AccountsRepository {
 
     async create(draft) {
       const account = withIdentity<Account>(ctx, draft);
-      await write(ctx, () => db.accounts.put(account));
+      await write(ctx, async () => {
+        await assertSingleCash(db, account.type, account.id);
+        await db.accounts.put(account);
+      });
       return account;
     },
 
     async put(entity) {
-      await write(ctx, () => db.accounts.put(entity));
+      await write(ctx, async () => {
+        await assertSingleCash(db, entity.type, entity.id);
+        await db.accounts.put(entity);
+      });
     },
 
     async update(id, patch) {
@@ -62,6 +69,7 @@ export function accountsRepository(ctx: RepoContext): AccountsRepository {
         const existing = await db.accounts.get(id);
         if (!existing) return null;
         const next = touched(ctx, { ...existing, ...patch, id });
+        await assertSingleCash(db, next.type, id);
         await db.accounts.put(next);
         return next;
       });
@@ -110,4 +118,17 @@ export function accountsRepository(ctx: RepoContext): AccountsRepository {
       });
     },
   };
+}
+
+
+/**
+ * FP-AC-003: at most one cash account. Throws inside the transaction so the
+ * enclosing `UnitOfWork` aborts; nothing is persisted.
+ */
+async function assertSingleCash(db: RepoContext["db"], type: AccountType, selfId: UUID): Promise<void> {
+  if (type !== "cash") return;
+  const cashAccounts = await db.accounts.where("type").equals("cash").toArray();
+  if (cashAccounts.some((account) => account.id !== selfId)) {
+    throw validationError("account.cash-exists", "Only one cash account is allowed.", "type");
+  }
 }

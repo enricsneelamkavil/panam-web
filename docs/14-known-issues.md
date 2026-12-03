@@ -19,13 +19,26 @@ Not committed-green; offline-production E2E not green.
 4. `[mobile-safari] service-worker update removes obsolete caches and preserves IndexedDB data` — WebKit SW re-registration / cache-cleanup race.
    (Offline representative repository CRUD test passes on both browsers.)
 
+### Pre-existing smoke regression (FP-1.2)
+- `e2e/smoke.spec.ts` "light and dark theme persists across reload" fails on committed FP-1.2 WIP;
+  `panam-theme=dark` stored but `dark` class not applied after reload; tied to FP-1.2 hydration/service-worker
+  issues; not introduced by FP-2; not marking passing.
+
 ### Observed hydration error
 - `Minified React error #418` (hydration mismatch) observed in an ad-hoc Chromium probe on `/today`;
   also surfaces as `<html> intercepts pointer events`. Not fully diagnosed; deferred. See FP-1.2 above.
 
 ### Service worker
 - If the incomplete service worker interferes with normal app development, its registration can be
-  disabled temporarily **without deleting** `public/sw.js` / implementation. Currently left registered.
+  disabled temporarily **without deleting** `public/sw.js` / implementation. Currently **registration
+  is disabled** (`SERVICE_WORKER_REGISTRATION_ENABLED=false` in `src/state/service-worker.tsx`) to not
+  interfere with FP-2 functional work; implementation preserved; FP-1.2 not complete.
+
+## FP-2 Accounts — remaining dependencies
+- Transaction editing on account history links to `/flow/detail/?id=…`; FP-3 Transactions not yet built (placeholder). Account history listing + safe reference preservation work.
+- Fee-waiver progress uses existing domain `feeWaiverStatus`; card payment linkage/EMI are separate modules.
+- Editing `balanceMinor` updates the stored balance; event rebuild/`recalculateBalances` are separate integrity tools (not auto-applied); not a silent rewrite.
+- Only-one-cash enforced on account create/edit + restore; transaction balance updates do not change `type`.
 
 ## Deferred
 - **FP-1.3 app lock / privacy** — deferred; not started. `docs/08 D-05/D-06`, `FP-AS-012`, `FP-AS-022..FP-AS-027`, `docs/13-functional-feature-checklist.md`, `docs/11-web-product-acceptance-checklist.md`, `useLockStore`; no invented recovery; app lock is not encryption.

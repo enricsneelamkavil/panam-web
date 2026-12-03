@@ -59,7 +59,7 @@ export function toRupees(value: Paise): number {
  * Accepts an optional sign, currency symbol/prefix, Indian or western grouping
  * commas, and at most two decimal places. Rejects silent rounding.
  */
-export function parseRupees(input: string): Result<Paise> {
+export function parseRupees(input: string, options: { allowZero?: boolean } = {}): Result<Paise> {
   let text = input.trim();
 
   if (text === "") {
@@ -104,7 +104,7 @@ export function parseRupees(input: string): Result<Paise> {
   }
 
   const value = Number(total);
-  if (value <= 0 && !negative) {
+  if (value === 0 && !negative && !options.allowZero) {
     return err(validationError("amount.not-positive", "Enter an amount greater than zero."));
   }
 
