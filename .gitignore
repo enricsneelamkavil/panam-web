@@ -17,8 +17,7 @@ playwright/.cache/
 
 # environment (keep the example)
 .env
-.env.local
-.env.*.local
+.env.*
 !.env.example
 
 # editors / os
@@ -32,3 +31,6 @@ playwright/.cache/
 npm-debug.log*
 .turbo/
 *.tsbuildinfo
+
+# Vercel local project link/credentials
+.vercel/
