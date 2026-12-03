@@ -21,8 +21,8 @@ export type PWA = {
 
 const PWAContext = createContext<PWA | null>(null);
 
-/** Temporarily disabled during FP-2; implementation preserved. */
-const SERVICE_WORKER_REGISTRATION_ENABLED = false;
+/** FP-1.2 PWA registration enabled after runtime restoration; no background sync/cron. */
+const SERVICE_WORKER_REGISTRATION_ENABLED = true;
 
 function swSupported(): boolean {
   return (
@@ -65,8 +65,6 @@ export function ServiceWorkerProvider({ children }: { children: ReactNode }) {
 
     async function registerSW() {
       try {
-        // FP-1.2 incomplete; temporarily not interfering with functional dev.
-        // Registration is disabled (not deleted) until service-worker races are resolved.
         if (!SERVICE_WORKER_REGISTRATION_ENABLED) return;
         registration = await navigator.serviceWorker.register("/sw.js", {
           scope: "/",
