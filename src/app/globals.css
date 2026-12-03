@@ -137,6 +137,15 @@
     color-scheme: dark;
   }
 
+  .panam-google-sign-in-mount,
+  .panam-google-sign-in-mount iframe {
+    color-scheme: light;
+    background-color: transparent;
+    border: 0;
+    padding: 0;
+    box-shadow: none;
+  }
+
   body {
     @apply bg-background text-foreground antialiased;
     font-family: var(--font-sans);

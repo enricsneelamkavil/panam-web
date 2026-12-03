@@ -63,7 +63,7 @@ export function GoogleSignInButton({
 
   return (
     <>
-      <div ref={elementRef} />
+      <div ref={elementRef} className="panam-google-sign-in-mount" />
       {message ? (
         <p role="alert" className="text-xs">
           {message}
