@@ -34,6 +34,18 @@ Not committed-green; offline-production E2E not green.
   is disabled** (`SERVICE_WORKER_REGISTRATION_ENABLED=false` in `src/state/service-worker.tsx`) to not
   interfere with FP-2 functional work; implementation preserved; FP-1.2 not complete.
 
+## FP-5 Lending + Borrowing — remaining dependencies
+- **FP-5 implemented** (`/lending`, `/lending/detail`, `/lending/detail/entry/new`, `/lending/detail/entry/edit`, `/lending/detail/settle`; people CRUD + `personNetBalanceMinor` + `outstandingMinor`; four kinds; `recordLendingEntry`; `settleUpAtomic`; `removeLendingEntry`); `Partially functional`; not `Verified`; `424` unchanged. All 17 `FP-LN-*`.
+- **Sign:** `ledgerSign` positive=they owe you; `repaymentReceived`/`borrowed` −; `lent`/`repaymentMade` +. `lendingTransactionType` linked expense/income; **`isLendingRepayment`** settlements excluded; no double count. Existing `createLendingEntry` semantics preserved.
+- **FP-LN-010/011:** `recordLendingEntry` atomic one `linkedTransactionId`; no duplicate; `removeLendingEntry` reverse + delete linked; no double reverse; no shared; no silent orphan. `lendingEntriesRepository.remove` + `transactionsRepository.remove` existing safe cascade preserved. No `repairOrphans`.
+- **FP-LN-003 people delete:** `peopleRepository.remove` cascades entries + split allocations; nullifies `paidByPersonId`/`personId`; **linked transactions not silently reversed**; no silent invalidation. `scan...` read-only.
+- **FP-LN-012 split-derived read-only:** `sourceTransactionId`; read-only except amount/date/note; no independent kind/person; parent source truth; **no duplicate lending**; `transactionsRepository` split cascade preserves; split `lent` safe. FP-3 links + source navigation.
+- **Someone-else-paid + split:** FP-3 `paidByPersonId` no account + `borrowed` + split `lent` surfaced; derived read-only. 
+- **Settlement:** `settleUpAtomic` `settleUp`; full/partial; `repaymentReceived`/`repaymentMade`; `isLendingRepayment`; **FP-LN-015 no invented overpayment cap** original unknown; amount>0 only; no silent. `settlement history`. `settlement edit/reversal` via edit/delete; no separate invented.
+- **Category/note discrepancy:** `LendingEntry` no category field; linked `transaction.categoryId` separate; `transactionsRepository` no silent; `transaction note includes kind+person` original vs current note recorded; `lending note` not invented; no `repairOrphans`. `isLendingRepayment` source.
+- **FP-LN-016** `RecurringPayment.personId` reference only; no auto ledger; no FP-6. `isLendingRepayment` no ordinary income/expense; no `isCardPaymentSettlement` invented. No `overpayment cap`. No FP-6.
+- `people` name-only; no invented fields. 
+
 ## FP-4 Credit Cards + EMI — remaining dependencies
 - **FP-4 implemented** (`/cards`, `/cards/detail`, `/cards/detail/payment`, `/cards/detail/emi/new`, `/emi`, `/emi/detail`, `/emi/detail/edit`; reuses `/accounts` card management + `/flow/detail`); `Partially functional`; not `Verified`; `424` unchanged. All 33 `FP-CC-*` wired/partially.
 - **Card payment:** `planCardPayment` + `recordCardPayment` atomic; `CardPayment` restored via `reverseCardPayment`; settlement excluded; fee/extra separate; `Credit Card Bill`; source optional; no double count; reversal no double. `cardPaymentsRepository.update` exists but safe reversal uses `reverseCardPayment`. 

@@ -1,0 +1,54 @@
+"use client";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useMemo, useState } from "react";
+
+import { Button } from "@/components/ui/button";
+import type { Account, Person } from "@/domain/models/entities";
+import { formatPaise, parseRupees } from "@/domain/money";
+import { startOfLocalDayInstant, toLocalDate } from "@/domain/dates";
+import { personNetBalanceMinor, outstandingMinor } from "@/domain/services/lending";
+import { accountsRepository } from "@/data/repositories/accounts";
+import { peopleRepository } from "@/data/repositories/people";
+import { lendingEntriesRepository } from "@/data/repositories/lending";
+import { settleUpAtomic } from "@/data/repositories/lending-commands";
+import { parseRouteReference } from "@/lib/route-reference";
+import { useRepoContext } from "@/state/use-repo-context";
+
+const FIELDS = [{ key: "id", kind: "uuid", label: "person ID" }] as const;
+const inputClass = "w-full rounded-md border bg-background px-3 py-2 text-sm";
+
+export function SettleUp() { return <Suspense fallback={<p>Loading…</p>}><Inner /></Suspense>; }
+
+function Inner() {
+  const ctx = useRepoContext(); const router = useRouter(); const search = useSearchParams().toString(); const reference = useMemo(() => parseRouteReference(search, FIELDS), [search]); const id = reference.status === "ok" ? reference.values.id : null;
+  const [person, setPerson] = useState<Person | null>(null); const [net, setNet] = useState(0); const [accounts, setAccounts] = useState<Account[]>([]);
+  const [amount, setAmount] = useState(""); const [accountId, setAccountId] = useState(""); const [note, setNote] = useState("Settle up"); const [localDate, setLocalDate] = useState(""); const [error, setError] = useState<string | null>(null); const [confirm, setConfirm] = useState(false); const [saving, setSaving] = useState(false);
+
+  useEffect(() => { if (!ctx || !id) return; let cancelled = false; async function run() { const p = await peopleRepository(ctx!).get(id!); const entries = await lendingEntriesRepository(ctx!).listByPerson(id!); const accts = await accountsRepository(ctx!).list(); if (cancelled) return; setPerson(p); setNet(personNetBalanceMinor(entries)); setAccounts(accts); setAmount((outstandingMinor(entries) / 100).toString()); setLocalDate(toLocalDate(ctx!.now())); } void run().catch(() => undefined); return () => { cancelled = true; }; }, [ctx, id]);
+
+  if (reference.status !== "ok" || !id) return <p>Invalid reference.</p>; if (!person) return <p>Loading…</p>;
+  const direction = net > 0 ? "repaymentReceived" : "repaymentMade";
+
+  async function submit() {
+    if (!ctx || !id) return; setError(null); const amt = parseRupees(amount); if (!amt.ok) { setError(amt.error.message); return; }
+    if (!accountId) { setError("Select an account."); return; }
+    setSaving(true);
+    const result = await settleUpAtomic(ctx, { personId: id, netBalanceMinor: net, amountMinor: amt.value, occurredAt: startOfLocalDayInstant(localDate), localDate, note, accountId });
+    setSaving(false); if (!result.ok) { setError(result.error.message); return; } router.push(`/lending/detail/?id=${encodeURIComponent(id)}`);
+  }
+
+  return (
+    <section className="mx-auto w-full max-w-2xl space-y-4">
+      <h1 className="text-2xl font-semibold">Settle up — {person.name}</h1>
+      <p className="text-sm text-muted-foreground">net {formatPaise(net)}. Direction {direction}; `isLendingRepayment`; excluded from income/expense. Full or partial. **No invented overpayment cap** (original unknown).</p>
+      <Field label="Amount"><input className={inputClass} inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></Field>
+      <Field label="Account"><select className={inputClass} value={accountId} onChange={(e) => setAccountId(e.target.value)}><option value="">Select…</option>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></Field>
+      <Field label="Date"><input type="date" className={inputClass} value={localDate} onChange={(e) => setLocalDate(e.target.value)} /></Field>
+      <Field label="Note"><input className={inputClass} value={note} onChange={(e) => setNote(e.target.value)} /></Field>
+      {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+      <div className="flex gap-2">{!confirm ? <Button onClick={() => setConfirm(true)}>Continue</Button> : <><Button onClick={() => void submit()} disabled={saving}>Confirm settlement</Button><Button variant="outline" onClick={() => setConfirm(false)}>Cancel</Button></>}<Button asChild variant="outline"><Link href={`/lending/detail/?id=${encodeURIComponent(id)}`}>Cancel</Link></Button></div>
+    </section>
+  );
+}
+function Field({ label, children }: { label: string; children: React.ReactNode }) { return <div className="space-y-1"><label className="text-sm font-medium">{label}</label>{children}</div>; }

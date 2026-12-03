@@ -65,6 +65,14 @@ export function lendingEntriesRepository(ctx: RepoContext): LendingEntriesReposi
         const existing = await db.lendingEntries.get(id);
         if (!existing) return null;
         const next = touched(ctx, { ...existing, ...patch, id });
+        // FP-LN-012: split-derived lending is read-only except amount/date/note.
+        if (existing.sourceTransactionId) {
+          const keys = Object.keys(patch);
+          const allowed = new Set(["amountMinor", "occurredAt", "localDate", "note", "updatedAt"]);
+          for (const key of keys) {
+            if (!allowed.has(key)) throw new Error("split-derived lending entry is read-only except amount/date/note");
+          }
+        }
         await db.lendingEntries.put(next);
         await syncEvent(ctx, projectLendingEntry(next));
         return next;
@@ -75,6 +83,7 @@ export function lendingEntriesRepository(ctx: RepoContext): LendingEntriesReposi
       return write(ctx, async () => {
         const entry = await db.lendingEntries.get(id);
         if (!entry) return false;
+        if (entry.sourceTransactionId) throw new Error("split-derived lending entry is read-only; delete the source transaction instead");
 
         await db.splitAllocations
           .where("lendingEntryId")
