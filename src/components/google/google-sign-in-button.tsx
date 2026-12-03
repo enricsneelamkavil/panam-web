@@ -62,8 +62,8 @@ export function GoogleSignInButton({
   }
 
   return (
-    <div className="space-y-2">
-      <div ref={elementRef} />
+    <div className="space-y-2 border-0 bg-transparent p-0 shadow-none">
+      <div ref={elementRef} className="border-0 bg-transparent p-0 shadow-none" />
       {message ? (
         <p role="alert" className="text-xs">
           {message}
