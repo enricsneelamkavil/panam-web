@@ -1,664 +1,194 @@
-# 10 — Web Product Roadmap
+# 10 — Functional-First Implementation Roadmap
 
-**Depends on:** `08-decisions.md`, `09-web-architecture.md`
-**Ordering principle:** database → financial logic → tests → screens. Every phase ends with a green gate; no phase starts before its dependencies pass.
-**Scope note:** phases are ordered for Panam Web as an independent product. Phase gates mean _agreement with the approved decisions_ (`08-decisions.md`) _and the web product acceptance checklist_ (`11-web-product-acceptance-checklist.md`); no parity with any other application is required.
+**Depends on:** `08-decisions.md`, `09-web-architecture.md`, `13-functional-feature-checklist.md`
+**Ordering principle:** **functional parity before visual refinement.** Database → financial logic → tests → screens; every checkpoint ends green. No checkpoint starts before dependencies pass. No phase starts before its dependencies pass. No original iOS repository is required. No backend is introduced. No new dependencies. No application code is changed by this documentation checkpoint.
 
----
-
-## 0. Dependency graph
-
-```
-Phase 0  Foundations & decisions
-   │
-   ├──▶ Phase 1  Domain core  ◀──────────────┐
-   │        │                               │
-   │        ▼                               │
-   │    Phase 2  Persistence + backup       │
-   │        │                               │
-   │        ▼                               │
-   │    Phase 3  App shell + PWA + lock     │
-   │        │                               │
-   │        ├──▶ Phase 4  Accounts & transactions
-   │        │        │
-   │        │        ├──▶ Phase 5  Lending & settlements
-   │        │        │
-   │        │        ├──▶ Phase 6  Recurring / autopay / investments / EMI / loans
-   │        │        │        │
-   │        │        └────────┴──▶ Phase 7  Dashboards & analytics
-   │        │                              │
-   │        │                              ▼
-   │        └──▶ Phase 8  Import pipelines (email / PDF / demat / receipt / voice)
-   │                     │
-   │                     ▼
-   │                 Phase 9  Google integration (OAuth / Gmail / Drive)
-   │                     │
-   │                     ▼
-   │                 Phase 10 Automation & notifications
-   │                     │
-   └─────────────────────┴──▶ Phase 11 Hardening & launch
-                                  │
-                                  └──▶ Phase 12 (optional) Sync / chat / insurance
-```
-
-**Critical path:** 0 → 1 → 2 → 3 → 4 → 6 → 7 → 11.
-Phases 5, 8, 9, 10 can overlap with 6/7 once 4 is stable, but 9 depends on 8, and 10 depends on 6 + 9.
+**Active feature source:** `docs/13-functional-feature-checklist.md`. Historical infrastructure roadmap retained at `docs/archive/10-implementation-roadmap.md`; historical feature parity target retained at `docs/archive/11-feature-parity-checklist.md`. These are not active requirements. Known defects/risks: `docs/07-risks-and-issues.md`. Persistence sign-off: `docs/11-web-product-acceptance-checklist.md`. Performance: `docs/12-performance-report.md`.
 
 ---
 
-## 1. Global definition of done
+## 1. Product direction
 
-A phase is complete only when:
+Panam Web is an independent, local-first web application.
 
-1. All acceptance criteria are demonstrably met.
-2. Unit/integration tests for new domain logic pass in CI.
-3. No `any` added in `domain/` or `data/`.
-4. Boundary lint passes (no React/Dexie imports in `domain/`).
-5. The feature works offline (except explicitly network-dependent features).
-6. Keyboard-only and screen-reader smoke check passes.
-7. A short note is added to `/health` or docs if a known limitation remains.
-8. No feature from the product inventory (`archive/01-feature-inventory.md`) is silently missing; the feature checklist (`11-web-product-acceptance-checklist.md`) is updated.
+- Complete working functionality before visual design refinement.
+- Immediate objective: reproduce every currently implemented feature of the original Panam mobile application in Panam Web at granular level, wherever technically feasible. Source list: `docs/13-functional-feature-checklist.md`.
+- **Visual parity is not required.** Functional parity is required where technically feasible. Final visual direction comes after functional completion.
+- No new novel product features. No unimplemented mobile concepts. No unreachable original experimental features as requirements. No bug-for-bug known-defect reproduction. Panam D-09 corrections preserved; no `parityMode`.
+- Do not modify financial rules. Do not rewrite application logic. Do not introduce backend, sync, multi-user, insurance, server AI, or new dependencies in this checkpoint or without approved decision. Do not access/modify original iOS repository. Do not push. No new features in placeholder-only routes.
+- Temporary UI is simple, consistent, responsive, accessible, light/dark capable, modular, replaceable. See §4.
 
 ---
 
-## Phase 0 — Decisions, foundations, and guardrails
+## 2. Current baseline (verified `9b64221`)
 
-**Goal:** remove ambiguity and set up a repo that enforces the architecture before any feature code.
+| Area                 | Status                                                                                                                                                                                                                                                                                                                                                                        |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Commit               | `9b64221`.                                                                                                                                                                                                                                                                                                                                                                    |
+| Unit/integration     | **333 passing tests across 41 files**; typecheck + lint + production build green on pinned Node 24.15.0.                                                                                                                                                                                                                                                                      |
+| E2E                  | **22 passing Playwright tests** (Chromium + mobile Safari emulation) against production static export.                                                                                                                                                                                                                                                                        |
+| Build                | **57 static routes; 62 prerendered outputs**; no dynamic entity segments; static query-param detail routes.                                                                                                                                                                                                                                                                   |
+| Phase 0              | Scaffolding subset complete; roadmap items remote CI/Storybook etc. remain; not claiming full close.                                                                                                                                                                                                                                                                          |
+| Phase 1              | **Complete:** pure tested `src/domain/`; D-09 corrections X-1…X-10; no `any`.                                                                                                                                                                                                                                                                                                 |
+| Phase 2              | **Recovery checkpoint + Checkpoint 2A/2B/2B.1/2C/2D; NOT complete.** No standalone Phase 2 restart in this task; feature-level persistence gates carried forward.                                                                                                                                                                                                             |
+| User-facing screens  | Mostly `PlaceholderPage` / `ReferencePlaceholder`; no hardcoded financial values; **not counted as functional parity**.                                                                                                                                                                                                                                                       |
+| Persistence          | Dexie v1 + ordered migrations; `UnitOfWork`; transactional repositories/cascades; `events`; `scanOrphans`/`scanAmounts`/`scanEventsDrift`; `recalculateBalances`; `rebuildEvents`; settings; AES-GCM `secrets`; import queue; `jobRuns`; `syncLog` no-op; backup v1 + v1-compatible + v2; single-tx restore no rollback; storage helper. `repairOrphans` **not implemented**. |
+| Payment linkage      | `linked-payments.ts` atomic recurring/investment/EMI/loan commands; safe reversal; `unresolvedLegacyLinks`; `createTransaction:false`. Not wired into feature UI; not fully fenced for `transactionsRepository.update`, raw writes, `cardPayments`, lending.                                                                                                                  |
+| Integrations/offline | `src/integrations/`, `src/workers/` empty; no Gmail/Drive/PDF/OCR/speech/notification/Siri/background/AI; manifest only; service worker not yet implemented; no closed-tab promise.                                                                                                                                                                                           |
+| Original parity      | **Not started as user-facing feature completion.** Domain + persistence readiness does not count.                                                                                                                                                                                                                                                                             |
 
-**Depends on:** the approved decision log in `08-decisions.md` §6 (D-02, D-03, D-07, D-09, D-10, D-13 are settled as of 2026-12-01).
-
-**Deliverables**
-
-- Signed decision log (approved/rejected per D-xx).
-- Next.js + TypeScript strict scaffold with Tailwind, shadcn, ESLint, Prettier, Vitest, Playwright.
-- `tsconfig` strict flags (`noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`).
-- Import-boundary lint rules.
-- CI pipeline: typecheck, lint, unit, integration, build.
-- Design tokens: spacing, typography, colors, dark mode, tabular numerals.
-- Error/Result primitives, ID helpers, logger (local only).
-- Test fixtures directory with at least one synthetic backup and one email.
-- `browserslist` set to Safari ≥ 16.4, Chrome/Edge ≥ 110, Firefox ≥ 115 ESR, and the matching Playwright projects configured.
-
-**Acceptance criteria**
-
-- `npm run verify` (typecheck, lint, unit tests, static build) passes on the app shell.
-- A deliberate import of `dexie` inside `domain/` fails lint/CI.
-- Every decision in `08-decisions.md` §6 is either approved or explicitly deferred; D-11 (Gmail public launch) must be resolved before a public, verified Gmail import, not before development.
-
-**Verification**
-
-- CI run on a throwaway PR.
-- Manual: boundary rule, strict flags, Playwright smoke.
-
-**Status (2026-12-01): scaffolding subset complete, Phase 0 not fully closed.**
-
-Verified in this repository:
-
-- `npm run typecheck`, `npm run lint`, `npm run test`, `npm run build` all pass under Node 24.15.0.
-- Static export emits `out/`; Playwright smoke passes on Chromium and mobile Safari emulation.
-- Layer boundaries are enforced by ESLint (`domain/` restricted; UI cannot import Dexie).
-- Shell, theme tokens, manifest, 54 route placeholders, strict flags, `.env.example`, and README exist.
-- `lib/` primitives: `Result`/`AppError`, ID helpers, local-only logger, invariants, tabular-money utility.
-
-Still outstanding before Phase 0 can be marked complete:
-
-- CI provider configuration (no repository/remote exists yet).
-- Golden fixture stubs (`backup-v1`, sample email) — required by Phase 2.
-- Storybook or a component gallery for tokens.
-- Integration-test harness (`fake-indexeddb`) — belongs with Phase 2.
-
-**Implementation numbering note:** the product instruction called this scaffolding pass “Phase 1”, but the roadmap reserves Phase 1 for the domain core. The domain core has since been implemented and verified below. The next roadmap phase is **Phase 2 — Persistence, migrations, and backup codecs**.
-
-**Risks:** decision paralysis on D-10/D-13 (already resolved); scope creep into feature screens during scaffolding.
+**Current infrastructure conflicts preserved (not silently fixed):** 21-category seeding claimed but no current seeder; `repairOrphans` claimed but absent; `docs/11-web-product-acceptance-checklist.md` B-06 rollback vs current no-rollback restore; `docs/11-web-product-acceptance-checklist.md` W-19 EMI wording vs current `EMI not in outlook`; `cardTransactionId` X-10 vs current not assigned; `CardPayment` reversal differs from `linked-payments`; `people`/`lending` linked reversal not complete. See `docs/13-functional-feature-checklist.md` §3.1 and §5.
 
 ---
 
-## Phase 1 — Domain core (no UI, no database)
+## 3. Functional parity definition
 
-**Goal:** encode every financial rule from `05-business-logic.md` as pure, tested TypeScript.
+A feature is `Fully functional` only when:
 
-**Depends on:** Phase 0.
+1. Its granular acceptance criteria in `docs/13-functional-feature-checklist.md` are met in a real user-facing flow, not only a route shell.
+2. It uses actual persisted data through repositories + `UnitOfWork`; no hardcoded financial values; no screen-local accounting math; domain stays pure; no raw table writes from UI; no `any`.
+3. Correct financial result; integer paise; `Asia/Kolkata`; `balanceDelta`; `effectiveAmount`; exclusions; no refund income; no transfer/lending/card double count; no partial writes; no silent loss; no invented original behavior.
+4. Required unit + integration + E2E tests pass; `npm run verify` + `npm run test:e2e`; production static export; boundary lint; no `any` in `src/domain`/`src/data`.
+5. `Fully functional` + `Verified` distinction: `Fully functional` when implementation + acceptance; `Verified` when tests/evidence pass. No current feature at baseline is `Fully functional`/`Verified`.
+6. Unknown original behavior stays `Requires clarification`; known web-platform blocks stay `Blocked by platform limitation`; no new invented feature.
+7. `Domain ready`, `Persistence ready`, `UI placeholder`, `Partially functional` are not complete. A placeholder screen does not count. A tested domain function does not count as completed user-facing feature.
 
-**Deliverables**
-
-| Module                              | Contents                                                            |
-| ----------------------------------- | ------------------------------------------------------------------- |
-| `domain/money`                      | paise arithmetic, parsing/formatting, largest-remainder allocation  |
-| `domain/models`                     | all entity types and enums (from `09-web-architecture.md` §5)       |
-| `domain/dates`                      | period resolver, salary cycle, month arithmetic, local-date helpers |
-| `domain/services/balance`           | `balanceDelta`, apply/reverse, transfers                            |
-| `domain/services/aggregation`       | flow totals, category totals, uncategorized, trends                 |
-| `domain/services/split`             | allocations + lending-entry drafts                                  |
-| `domain/services/lending`           | ledger signs, net balance, settle-up drafts                         |
-| `domain/services/recurring`         | 12-month generation, pause/cancel/restart                           |
-| `domain/services/autopay`           | eligibility predicate, due selection (pure)                         |
-| `domain/services/emi` + `loan`      | installment generation, remaining amount                            |
-| `domain/services/investment`        | invested value, contribution                                        |
-| `domain/services/card`              | statement period, utilization, fee waiver                           |
-| `domain/import/refundMatcher`       | 30-day algorithm                                                    |
-| `domain/import/statementReconciler` | match rules ±1 day / exact paise / direction / last-4               |
-| `domain/events/projector`           | source → event mapping table                                        |
-| `domain/services/dues`              | upcoming dues, commitments, 12-month outlook                        |
-| `domain/services/replay`            | monthly replay + insights                                           |
-
-**Acceptance criteria**
-
-- Every rule in `05-business-logic.md` §2–§11, §15, §16 has at least one test.
-- Split allocation sums exactly to the total for 10,000 randomized cases (fast-check).
-- Balance invariants hold: applying then reversing any transaction is a no-op.
-- Flow invariants: transfers, adjustments, lending repayments, card settlements never enter income/expense.
-- Refund never exceeds its original debit.
-- Salary cycle handles month-end, first/last/custom, and the "today before salary day" rollover.
-- EMI/loan schedules generate `tenureMonths` rows for month-end start dates.
-- Domain coverage ≥ 85%; no `any`.
-
-**Verification**
-
-- `npm run test:coverage` with coverage report.
-- Golden test: a fixed dataset produces documented totals.
-- Property test report.
-
-**Risks**
-
-- Ambiguous rules (split rounding, refund tie-breaks). Mitigation: encode the documented assumption and flag it in `11-web-product-acceptance-checklist.md`.
-- The G-13 decision (fix vs preserve) changes expected outputs. Mitigation: encode the approved behaviour from `08-decisions.md` (D-09) and flag any deviation in `11-web-product-acceptance-checklist.md`.
-
-**Status (2026-12-02): Phase 1 complete; local verification green.**
-
-Implemented under `src/domain/`:
-
-- `money` (integer paise, parsing/formatting, largest-remainder allocation) and `dates` (civil dates,
-  Asia/Kolkata instants, salary cycle/monthly/custom periods).
-- `models/entities` + `models/enums` (all Phase 1 entity shapes and exclusion/sign mappings).
-- Services: `balance`, `aggregation`, `split`, `lending`, `schedule`, `recurring`, `autopay`, `emi`,
-  `loan`, `investment`, `card`, `dues`, `replay`.
-- Import: `refundMatcher`, `statementReconciler`.
-- Events: `projector`, using the verified Swift `MoneyEventSync` precedence. Card purchases project
-  as plain `expense`; the aspirational `creditCardPurchase`/`creditCardPayment` rows in `09-web-architecture.md` §8.1
-  are not used for transactions.
-- Test support: `testing/factories`, `testing/golden` (fixed December 2026 dataset with documented
-  totals), and the split property test.
-
-Rules resolved during implementation:
-
-- D-09 X-1…X-6 are implemented: corrected 7-day/net-worth history, loans in dues/commitments/outlook,
-  income recurring creates income, split effective amounts in burn/category totals, card trend sign,
-  and wallet included in liquid cash consistently.
-- Split allocation uses largest remainder with an exact integer sum; ties go to the earliest
-  participant after the user (X-7).
-- D-08 net worth is `bank + cash + wallet − card outstanding`; available balance excludes cards.
-
-Verified commands (Node 24.15.0, repository root):
-
-- `npx tsc --noEmit` — pass.
-- `npm run lint` — pass, no warnings.
-- `npm run test:coverage` — at Phase-1 close: 25 files, 213 tests. **Current full suite (re-verified after restructuring): 35 files, 281 tests, all pass; statements 96%, branches 87.57%, functions 98.14%, lines 97.96%; no `any`.**
-- `npm run build` — pass; static export generated 62 prerendered outputs, including all static
-  query-parameter detail routes and `/email/demat/match/`.
-- `npm run test:e2e` — 12/12 pass on Chromium and mobile-Safari emulation, including missing,
-  invalid, and valid query references against the exported `out/` directory.
-- Route conversion: all 24 former dynamic sentinel directories were removed. Detail pages validate
-  missing/malformed references in-app before any lookup and expose an optional repository lookup for
-  the unknown/deleted state.
-
-Recorded uncertainties (not invented into rules):
-
-- Settle-up overpayment is still unguarded; `05-business-logic.md` does not define a cap or overpayment rule.
-- EMI installments remain excluded from upcoming dues and the 12-month outlook, matching the
-  verified scope; they are included in month-end commitments.
-- Salary-cycle ends use `addMonths(start, 1)`, so a month-end start can clamp in the next month
-  (for example Feb 28 → Mar 28), matching the Swift `Calendar` call.
+**No original-app bug-for-bug parity.** Preserve original observation; use approved Panam corrections. **No mandatory iOS parity.** Original native-only features require web replacement or blocked status. **No silent dropped feature.**
 
 ---
 
-## Phase 2 — Persistence, migrations, and backup codecs
+## 4. Temporary UI standards (functional development)
 
-**Status (repository restructuring task):** a **recovery checkpoint** commit exists (`wip(data): Phase 2 persistence,
-migrations and backup codecs (recovery checkpoint)`); **Phase 2 is NOT marked complete**, and no Phase 2
-implementation is part of this task. See shipped status under `09-web-architecture.md` §6/§14 and verification
-results in this repository; acceptance criteria below remain authoritative for closing Phase 2.
+During functional development:
 
-**Goal:** a durable, versioned store that enforces relationships and can round-trip existing data.
-
-**Persistence sign-off (Checkpoint 2D, NOT Phase-2 complete):** `docs/11-web-product-acceptance-checklist.md`
-(persistence classification) + `docs/12-performance-report.md` + `docs/07-risks-and-issues.md`. **`scanOrphans`
-optimized; single-tx restore; storage-durability helper; mandatory feature gates deferred; no schema redesign.**
-
-**Depends on:** Phase 1.
-
-**Deliverables**
-
-- Dexie schema v1 (all tables/indexes from `09-web-architecture.md` §6).
-- Repositories with transactional commands and cascade semantics.
-- `UnitOfWork` abstraction used by every write.
-- `events` projection maintained on writes + `rebuildEvents()`.
-- Settings row read/write with defaults.
-- Secrets table + AES-GCM encryption service (D-05).
-- **v1 backup importer** with schema validation and the documented default map.
-- **v2 exporter** and **v1-compatible exporter**.
-- Import report (counts + lossy fields).
-- Integrity checks: orphan scan (**`scanOrphans` reads each table once; Checkpoint 2D**), duplicate IDs, balance recalculation diff. (**`repairOrphans()` documented-not-implemented; no auto repair.**)
-- Restore **single-transaction atomic + no rollback (Checkpoint 2B.1/2D); snapshot+rollback superseded**.
-- Dexie migration test harness.
-
-**Acceptance criteria**
-
-- Import `backup-v1-full.json` → every entity count matches; every supported field matches.
-- Export v1 → re-import → structural diff empty except documented defaults, and the diff report lists them.
-- Deleting a parent cascades exactly as `03-data-models.md` §4 specifies.
-- Killing the tab mid-import leaves no partial data (transaction rollback). (Checkpoint 2D actual-browser: single `rw`; **page-termination-before-commit test INCONCLUSIVE**; no OS-crash/power-loss claim.)
-- A corrupt backup is rejected with a field-level error, without touching existing data.
-- Rebuild events is idempotent.
-- Repository tests run against `fake-indexeddb`.
-- A benchmark with 50,000 synthetic transactions keeps indexed range queries and event projection within the budget in `09-web-architecture.md` §19.
-
-**Verification**
-
-- Integration suite + golden round-trip test.
-- Manual: import a real backup in the browser, compare totals against the source export.
-
-**Risks**
-
-- Real backups may contain unexpected field shapes. Mitigation: permissive Zod with `.passthrough()` on v1, strict on v2.
-- Quota limits with large histories. Mitigation: batched inserts, progress, quota detection.
+- Use existing shadcn/ui components, Tailwind CSS, Lucide icons; owned source; no new dependencies; no elaborate custom visual design; no unnecessary animations.
+- Preserve existing responsive application-shell conventions where practical; simple consistent layouts; no horizontal scrolling; touch targets; keyboard + screen reader; focus; ARIA; no serious axe issues; WCAG 2.2 AA target.
+- Support existing light/dark modes. No final visual redesign in functional checkpoints.
+- Forms, buttons, dialogs, tables, filters, lists, menus, confirmations are **functional**, not placeholders. No hardcoded financial dashboard values; use actual persisted financial data.
+- Provide loading, empty, error, success states where applicable. Use `Result`/`AppError`; display-safe messages; no silent failure. Preserve route-reference missing/invalid/unknown states.
+- Keep components modular and replaceable for future UI redesign. Business logic outside presentation; no accounting in components; no Dexie/raw DB in UI; repositories only; no Zustand entity collections.
+- Keep basic accessibility and responsive behavior. No visual parity requirement. Product owner final visual direction later.
+- Do not add charts beyond required functional output; simple temporary charts okay, no visual refinement. No novel feature disguised as UI polish.
 
 ---
 
-## Phase 3 — App shell, routing, PWA, and lock
+## 5. Bounded, dependency-aware modules
 
-**Goal:** a navigable, installable, offline shell with the correct information architecture.
+### Ordering changes vs original mobile structure
 
-**Depends on:** Phase 2.
+- **Master data** (categories, merchants, UPI, people/accounts prerequisites) is folded into Transactions/Accounts where needed but not treated as a novel module; original F-10 remains covered in `docs/13-functional-feature-checklist.md`.
+- **Credit cards and EMI** move immediately after Transactions because card payments + EMI need safe transaction linkage before UI; original F-12/F-13/F-17 remain covered.
+- **Lending** remains original order before Recurring; split-derived lending depends on safe transaction split + linked safe reversal. Recurring person reference is optional, not a prerequisite for basic recurring.
+- **Loans** original order before investments? User order says recurring → loans → investments. Loans don't require investments; keep order. D-09 dues integration happens after dues service exists but no financial rule change.
+- **Today/Flow/Analyze** require data producers (accounts, transactions, recurring, loans, investments, lending, card payments) and one aggregation engine; they are after core data modules. Flow can partly run after Transactions, but full parity after producers. Analyze/Replay/Future after dues.
+- **Monthly Replay + 12-month outlook** are Analyze submodules, not novel modules; original F-20/F-22 preserved.
+- **Settings/backup** after schema known, but backup round-trip can run in parallel once schema stable; restore must complete before PWA offline claims. Original F-34/F-35 covered.
+- **Smart features** before **External integrations**; no AI provider invented; no direct AI writes; human review; persisted candidates. External Gmail/Drive need Google approvals but can be built behind local interface with mocks.
+- **Final audit** last. Offline/PWA + no background promises in module 1, verified again final. No visual redesign before functional parity.
 
-**Deliverables**
+### Module table
 
-- Route groups and every route in `09-web-architecture.md` §4.1 (pages may be stubs initially).
-- Responsive shell: bottom tabs, rail, sidebar, top bar.
-- Command palette (desktop).
-- Theme + density + privacy-mode masking.
-- Service worker (Serwist), manifest, icons, offline fallback.
-- App lock: passphrase/WebAuthn gate, auto-lock timer, background relock.
-- Global error boundary + `not-found` + `error` routes.
-- Restore blocking state.
-- Empty states and loading skeletons.
-
-**Acceptance criteria**
-
-- Every route is reachable by URL and by navigation.
-- At 390/768/1440 px there is no horizontal scroll; navigation is usable with touch and keyboard.
-- With the network disabled, all routes load from cache and show correct empty states.
-- Lock engages on reload and after the configured idle time; unlock restores the exact route.
-- `manifest` passes installability checks; Lighthouse PWA installable.
-
-**Verification**
-
-- Playwright: route crawl, offline reload, install prompt check.
-- axe: zero serious issues on shell routes.
-
-**Risks:** service-worker caching of stale shells. Mitigation: versioned precache + update toast.
-
----
-
-## Phase 4 — Accounts and transactions
-
-**Goal:** the core money-in/money-out loop, including splits and transfers.
-
-**Depends on:** Phase 3.
-
-**Deliverables**
-
-- Accounts list/detail/create/edit; `safelyDelete`.
-- Transaction list with day grouping, search, filters, hide-daily-recurring.
-- Add/edit transaction for all 9 types.
-- Transfers (two distinct accounts).
-- Adjustments (signed, note required).
-- Splits (equal/by amount, locked rows, redistribution) + allocations + lending entries.
-- Multi-payment-method transactions.
-- "Someone else paid" → borrowed lending entry, no balance movement.
-- Refunds with optional link to original.
-- Payment-method/account compatibility rules.
-- Category, merchant, UPI-app screens.
-- Privacy masking everywhere.
-
-**Acceptance criteria**
-
-- Balance changes match `balanceDelta` for every type and account type.
-- Card balance sign is correct (positive = debt).
-- Split spend uses `effectiveAmount`; the account moves the full amount.
-- Transfers and adjustments never appear in flow totals.
-- Deleting a transaction reverses its balance effect and removes split-derived lending entries.
-- Editing reverses the old effect before applying the new one.
-- Validation blocks: zero/negative amount, same from/to account, adjustment without note, missing category.
-- Search finds by note/merchant/category and respects date filters.
-
-**Verification**
-
-- E2E journeys 1–3, 12 from `09-web-architecture.md` §17.3.
-- Unit tests already cover math; here verify wiring.
-
-**Risks:** split edit drift (original-app unknown). Mitigation: make the split parent the single source of truth and recompute allocations deterministically.
+|   # | Module                                                | Required features                                                                                                                                                                                                                                                                                                                                                                                                                                | Existing reusable implementations                                                                                                                                                                                                                                                                 | Required routes                                                                                                                                             | Required repository operations                                                                                                                                                          | Dependencies                                                                    | Financial integrity acceptance gates                                                                                                                          | Unit + E2E test requirements                                                                                  | Completion criteria                                                                                     |
+| --: | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+|   1 | **Application shell, onboarding and offline support** | Local profile; original Guest/Google choice replaced local-first + optional Google; app launch; restore blocking; 5-tab + Add; profile/settings; privacy masking; loading/empty/error/success; no silent; no fake data; app lock WebAuthn/passphrase + auto-lock + relock + UI gate not encryption; PWA/service worker offline; no background promise; no original deep-link assumption. See `docs/13-functional-feature-checklist.md` Module 1. | `AppShell`, nav, `ReferencePlaceholder`, `openDatabase`, settings defaults, `restoreParsed`, theme, `Result`, CSP D-23.                                                                                                                                                                           | `/login`, `/today`, `/flow`, `/flow/new`, `/analyze`, `/investments`, `/profile`, `/settings`, `/health`, `/backup`, app lock overlay, offline fallback.    | `settings.get/update`, `openDatabase`, `runMigrations`, restore, secrets read/write, no direct table writes.                                                                            | D-04/D-05/D-06/D-12/D-18/D-22/D-24/D-30/D-34.                                   | No data loss; restore blocking; no silent; no token leak; no partial; no false success; no hardcoded.                                                         | Unit state; E2E cold start/reload; offline; restore; lock; a11y; no fake; no silent.                          | Shell + onboarding + offline + lock functional; placeholders no longer claimed; known no background.    |
+|   2 | **Accounts**                                          | bank/cash/wallet/creditCard; one cash; create/edit/delete safe; signed integer paise; card positive debt; account history; card fields; last4 matching not display; no blind sum. See `docs/13-functional-feature-checklist.md` Module 2.                                                                                                                                                                                                        | `balanceDelta`, `applyTransaction`, `applyTransfer`, `netWorthBreakdown`, `totalNonCardBalance`, `creditCardDue`.                                                                                                                                                                                 | `/accounts`, `/accounts/new`, `/accounts/detail`, `/accounts/detail/edit`, `/cards/detail`, `/accounts/detail/edit`.                                        | `accounts.get/list/listByType/create/update/remove/put`; safe nullify; `transactions.listByAccount`; no raw UI.                                                                         | D-01/D-02/D-08; module 1.                                                       | apply→reverse no-op; no orphan; safe delete nullify + keep transactions; card sign; no net-worth inversion.                                                   | Unit; integration cascade; E2E CRUD; signs; no dangling; no silent.                                           | Account + card fields functional; safe delete; correct balances; no placeholder.                        |
+|   3 | **Transactions**                                      | 9 types; validation; required fields; signed adjustment; transfers; `balanceDelta`; `effectiveAmount`; exclusions; safe edit/delete; refunds + matching; splits equal/by amount + locked + exact largest remainder + lending; someone else paid; multi-method; payment compatibility; categories/merchants/UPI master data. See `docs/13-functional-feature-checklist.md` Module 3 + master data.                                                | `matchRefund`, `splitEqually`, `splitByAmounts`, `buildSplitPlan`, `allocate`, `lendingTransactionType`, `transactionEventType`, `projectTransaction`.                                                                                                                                            | `/flow`, `/flow/new`, `/flow/detail`, `/flow/search`, `/settings/categories*`, `/settings/merchants*`, `/settings/upi-apps*`.                               | `transactions.create/update/remove`; safe commands; `categories.*`; `people.*`; `lendingEntries.*`; `splitAllocations.*`; events sync; no raw bypass.                                   | D-01/D-02/D-09; accounts; categories; lending; payment gates §6.                | No money creation; no double count; no dangling; no partial; no silent repair; no desync; refund no double claim; split exact; no silent `paymentLinkStatus`. | Unit; property; integration safe linked edit/delete; E2E all types; split; refund; multi-method; master data. | Transaction + master data functional; safe linked payment gates in progress; no placeholder.            |
+|   4 | **Credit cards and EMI**                              | Card statement/due/utilization/fee waiver/spend; `CardPayment` bill/cash advance; optional source/fee/extra; settlement + real spend; safe reversal; `cardTransactionId`; `sourceTransactionId`; `feeTransactionId`; `Credit Card Bill`; EMI upfront; paid/unpaid; `isActive`; `tenureMonths`. See `docs/13-functional-feature-checklist.md` Module 4.                                                                                           | `statementPeriod`, `statementDueDate`, `outstandingDueDate`, `cardUtilization`, `feeYearSpendMinor`, `feeWaiverStatus`, `planCardPayment`, `planCardPaymentReversal`, `generateEmiInstallments`, `emiPaidCount`, `emiRemainingAmountMinor`, `markEmiInstallmentPaid`, `markEmiInstallmentUnpaid`. | `/cards/detail`, `/cards/detail/payment`, `/cards/detail/emi/new`, `/emi`, `/emi/detail`, `/emi/detail/edit`.                                               | `cardPayments.*`; `creditCardEmis.*`; `emiInstallments.*`; `transactions.*`; `recordEmiInstallmentPayment`; `reverseEmiInstallmentPayment`; safe card payment command required; no raw. | D-09 X-10; accounts; transactions; payment gates §6.                            | Card positive debt; no double count; settlement excluded; fee/extra real spend; no orphan; no shared; no double reversal; X-10 not fully verified; no silent. | Unit; golden card; integration atomic; E2E payment/EMI; no double; `cardTransactionId` scan.                  | Card + EMI functional; original `cardTransaction` defect not reproduced; X-10 clarified; safe reversal. |
+|   5 | **Lending and borrowing**                             | Person CRUD; per-person ledger; netBalance; four kinds; linked transaction; no linked transaction for split-derived; safe edit/delete; read-only split-derived except amount/date/note; settle full/partial; `isLendingRepayment`; overpayment unresolved; someone else paid link. See `docs/13-functional-feature-checklist.md` Module 5.                                                                                                       | `netBalance`, `ledgerSign`, `lendingTransactionType`, `settleUp`, `buildSplitPlan`.                                                                                                                                                                                                               | `/lending`, `/lending/detail`, `/lending/detail/entry/new`, `/lending/detail/entry/edit`, `/lending/detail/settle`.                                         | `people.*`; `lendingEntries.*`; `splitAllocations.*`; `transactions.*`; safe linked reversal command required; no raw.                                                                  | D-09; transactions; splits; payment gates §6.                                   | Positive=they owe you; no double count; no orphan; no silent reverse; no shared; no silent person delete invalidation; no invented overpayment cap.           | Unit + property; integration linked; E2E four kinds + settle + delete; no silent.                             | Lending functional; safe reversal; no silent; overpayment decision recorded.                            |
+|   6 | **Recurring payments**                                | Create/edit; fields; 5 cadences; subscription/necessary; active/paused/cancelled; 12-month; regenerate future unpaid; occurrences; mark paid/unpaid; actual/date; `isIncome` corrected; bounced; pause/cancel/restart/reactivate; daily reminder ineligible; filters; payment sheets; safe deletion. See `docs/13-functional-feature-checklist.md` Module 6.                                                                                     | `generateRecurringOccurrences`, `regenerateFutureUnpaid`, `markOccurrencePaid`, `pauseRecurringPayment`, `cancelRecurringPayment`, `restartRecurringPayment`, `reactivateRecurringPayment`, `isOverdueOrDueSoon`, `isReminderEligible`.                                                           | `/recurring`, `/recurring/new`, `/recurring/detail`, `/recurring/detail/edit`, `/recurring/detail/resume`, `/today/dues`, `/future`.                        | `recurringPayments.*`; `recurringOccurrences.*`; `transactions.*`; `recordRecurringPayment`; `reverseRecurringPayment`; safe regeneration; no raw.                                      | D-09 X-4; accounts/categories; payment gates §6.                                | One linked per paid; no duplicate; no double reverse; no silent; paid history; future unpaid only; `isIncome` income; no silent `no-transaction`.             | Unit; integration atomic; E2E lifecycle + occurrences; no duplicate; no orphan.                               | Recurring functional; no original latent `isIncome` bug; no background.                                 |
+|   7 | **Loans**                                             | List/create; fields; `isActive`; upfront monthly `tenureMonths`; interest informational; paid count/remaining; paid/unpaid; linked expense; safe reverse; deletion; payment account; D-09 dues/outlook. See `docs/13-functional-feature-checklist.md` Module 7.                                                                                                                                                                                  | `generateLoanInstallments`, `loanPaidCount`, `loanRemainingAmountMinor`, `markLoanInstallmentPaid`, `markLoanInstallmentUnpaid`, `firstUnpaidInstallment`.                                                                                                                                        | `/loans`, `/loans/new`, `/loans/detail`.                                                                                                                    | `loans.*`; `loanInstallments.*`; `transactions.*`; `recordLoanInstallmentPayment`; `reverseLoanInstallmentPayment`; no raw.                                                             | D-09; transactions; payment gates §6.                                           | No invented amortization; no original loan-dues gap; no double; no silent; no orphan; linked tx independent.                                                  | Unit; integration; E2E paid/unpaid + delete; dues.                                                            | Loans functional; corrected dues; safe reverse.                                                         |
+|   8 | **Investments**                                       | List grouped; 9 types; create/edit/delete; lumpsum/SIP; fields; active/paused; autopay; occurrences; 12-month; mark contributed/reverse; bounced; actual/date; `Investment` category; invested; currentValue; last valuation; no XIRR; `currentValue` only confirmed match; invested not from statement; remembered name. See `docs/13-functional-feature-checklist.md` Module 8.                                                                | `investedValueMinor`, `totalContributedMinor`, `investmentReturns`, `generateInvestmentOccurrences`, `markOccurrenceContributed`, `setInvestmentPaused`.                                                                                                                                          | `/investments`, `/investments/new`, `/investments/detail`, `/investments/detail/edit`, `/investments/detail/holding`, `/email/demat`, `/email/demat/match`. | `investments.*`; `investmentOccurrences.*`; `transactions.*`; `recordInvestmentContribution`; `reverseInvestmentContribution`; no raw.                                                  | D-09; transactions; categories; payment gates §6; demat later.                  | No fake returns; no invested current; no silent; no double; no orphan; no invented XIRR.                                                                      | Unit; golden; integration; E2E; backup fields.                                                                | Investments functional; valuation only confirmed; no silent.                                            |
+|   9 | **Today dashboard**                                   | Pinned non-card + card due; corrected 7-day; D-08; salary cycle/monthly/custom; income/expense/net; upcoming dues + mark paid + 12m; spending/top categories + breakdown + drill-down; links; 8 configurable sections; profile/settings; privacy; empty. See `docs/13-functional-feature-checklist.md` Module 9.                                                                                                                                 | `flowTotals`, `categoryTotals`, `uncategorizedTotal`, `sevenDayChange`, `totalNonCardBalance`, `creditCardDue`, `netWorthBreakdown`, `salaryPeriod`, `monthPeriod`, `customPeriod`, `upcomingDueItems`.                                                                                           | `/today`, `/today/categories`, `/today/dues`, `/settings/dashboard`, `/profile`, `/settings`.                                                               | read queries; `settings`; occurrences; `record*` payment commands; no screen-local writes.                                                                                              | D-08/D-09; all producers; periods; payment gates §6.                            | No hardcoded; no screen-local math; category sum + uncategorized = net; no double; no silent; no invented; corrected known defects.                           | Unit + golden; E2E; no hardcoded; no fake; no silent.                                                         | Today functional; no original inverted known defect; no silent.                                         |
+|  10 | **Flow**                                              | Day-grouped list; search tokens + source filters; result detail; category/day filters; hide daily recurring; add/edit; Categories & More; voice/receipt prefill; empty states; safe edit/delete; indexed pagination before large lists; no full scans. See `docs/13-functional-feature-checklist.md` Module 10.                                                                                                                                  | `project*`, `tokens`, `events`, periods, route refs.                                                                                                                                                                                                                                              | `/flow`, `/flow/search`, `/flow/new`, `/flow/detail`, `/flow?date=YYYY-MM-DD`, `/settings/categories*`, `/settings/merchants*`, `/settings/upi-apps*`.      | `transactions.*`; `events` rebuild/read; `rebuildEvents`; indexed ranges; `scanEventsDrift`; pagination later; no raw.                                                                  | transactions; events; master data; smart prefill; pagination gate §6.           | events derived only; no silent drift; no dangling; no double; no hardcoded; no silent.                                                                        | Unit; integration rebuild; E2E filters/search; no drift; pagination perf.                                     | Flow functional; no silent; pagination before scale.                                                    |
+|  11 | **Analyze**                                           | Ranges; liquid; burn; savings; safe spend; risk; trailing; projected; commitments; cumulative; daily; heat map + month nav + Flow handoff; net-worth; income/expense; category trend; key metrics; yearly; one engine; **Monthly Replay**; **12-month outlook**; empty. See `docs/13-functional-feature-checklist.md` Module 11 + submodules.                                                                                                    | `burnMetrics`, `dailySpend`, `monthlyIncomeExpense`, `historicalAccountBalance`, `historicalNetWorth`, `balanceHistory`, `buildMonthlyReplay`, `lastCompletedMonthStart`, `outlook12Months`, `unpaidCommitmentsThroughMonthEnd`.                                                                  | `/analyze`, `/replay`, `/future`, `/flow?date`, `/today/dues`.                                                                                              | read queries; source + `events`; `rebuildEvents`; `scanEventsDrift`; no screen-local.                                                                                                   | D-08/D-09; dues; transactions; recurring/investments/loans/cards.               | One aggregation engine; corrected known defects; no screen-local; no invented; no silent; original scope differences recorded.                                | Unit + golden; E2E; no hardcoded; no silent; EMI/loan clarification.                                          | Analyze + Replay + Future functional; no silent; original unknowns recorded.                            |
+|  12 | **Settings, backup and data management**              | Settings root; salary; dashboard; lock; reminders; autopay hour; auto backup; auto email; sender lists; UPI; `hideAutoRecurring`; privacy; palette; timezone/currency; AI `none`; secrets; PDF/OAuth/AI key; backup now; restore; v1 import + v1 export + v2; no silent; `events` rebuild; `/health`; schema migrations; no `repairOrphans`; original Drive separate; reset. See `docs/13-functional-feature-checklist.md` Module 12.            | `Settings`, `defaultSettings`, `settingsRepository`, `applyV1Lists`, v1/v2 codecs, `restoreParsed`, `runMigrations`, `rebuildEvents`, `scan*`, `secrets`.                                                                                                                                         | `/settings`, `/settings/dashboard`, `/settings/categories*`, `/settings/merchants*`, `/settings/upi-apps*`, `/profile`, `/backup`, `/health`.               | `settings.*`; `secrets.*`; backup restore; `rebuildEvents`; `scanOrphans`; `scanAmounts`; `scanEventsDrift`; `recalculateBalances`; `runMigrations`; no raw app writes.                 | D-05/D-06/D-07/D-21/D-22/D-23/D-24/D-28; payment gates §6.                      | All-or-nothing restore; no partial; no silent; no unknown keys; no dangling; no silent recalc; no rollback current; no `repairOrphans`; no secret backup.     | Unit round-trip; golden v1/v2; integration atomic; E2E restore; docs check.                                   | Settings/backup/data functional; no silent; known limits.                                               |
+|  13 | **Existing smart features**                           | Deterministic-first; `none` AI; optional provider separate; structured validation; human review; persisted candidates; refund matching; statement reconciliation; demat matching; Finance Chat original unreachable non-mandatory. See `docs/13-functional-feature-checklist.md` Module 13.                                                                                                                                                      | `matchRefund`, `reconcileStatement`, `candidateForLine`, `AiProvider`, `ImportCandidate`, `ImportBatch`.                                                                                                                                                                                          | `/flow/new?mode=...`, `/email/transactions`, `/email/statements`, `/email/demat/match`, `/chat` deferred placeholder.                                       | `importBatches.*`; `importCandidates.*`; `secrets`; `transactions.create`; no AI direct writes.                                                                                         | D-13/D-21/D-26; safe transaction; no provider invented.                         | No silent; no AI direct write; no invented; no loss; no secret leak; `none` works.                                                                            | Unit fixtures; no direct write; E2E review; no silent.                                                        | Smart features only where original implemented; no Finance Chat requirement.                            |
+|  14 | **Existing external integrations**                    | Google sign-in; `gmail.readonly`; `drive.appdata`; Gmail import; sender defaults; dedupe; `isGenuine`; candidate import/edit/bulk; account last4; statement PDF; passwords; scanned; matching; reconciliation; auto statement; notices; demat; receipt; voice; Drive backup; auto backup; auto email; notifications; Siri blocked; no background. See `docs/13-functional-feature-checklist.md` Module 14.                                       | Google GIS planned D-10; v1 codec; `StatementLineItem`; `matchRefund`; `reconcileStatement`; `SecretRecord`; `jobRuns`; `import*`.                                                                                                                                                                | `/email`, `/email/transactions`, `/email/statements`, `/email/demat`, `/email/demat/match`, `/backup`, `/settings`.                                         | `secrets`; `import*`; `jobRuns`; `transactions.create`; backup; no raw.                                                                                                                 | D-05/D-10/D-11/D-12/D-13/D-14/D-15/D-16/D-17/D-21; Google approval; no backend. | No silent; no duplicate; no direct write; no secret; no silent loss; no closed-tab; no invented original.                                                     | Unit fixtures; mocks; E2E; no silent; no token; no closed-tab.                                                | Original integrations where technically feasible; no Siri; no silent; no background.                    |
+|  15 | **Final functional parity audit**                     | Reconcile original F-01…F-35 + screens + native + data + rules + gaps; no silently missing; verify; a11y; performance; known limitations; no `parityMode`; no silent. See `docs/13-functional-feature-checklist.md` Module 15.                                                                                                                                                                                                                   | `docs/archive/*`, `docs/07-risks-and-issues.md`, `docs/11-web-product-acceptance-checklist.md`, `docs/12-performance-report.md`, tests.                                                                                                                                                           | all routes.                                                                                                                                                 | read-only audit; `rebuildEvents`; `scan*`; backup round-trip.                                                                                                                           | all.                                                                            | No regression; no silent; no `any`; invariants.                                                                                                               | `npm run verify`, `npm run test:e2e`, docs check, axe, bench, manual.                                         | No feature silently dropped; unknowns recorded; no visual parity requirement.                           |
 
 ---
 
-## Phase 5 — Lending and settlements
+## 6. Preserved Phase 2 engineering gates
 
-**Goal:** person ledger, split-derived entries, and settle-up.
+These requirements are **not** lost in reorganization. Carry into corresponding modules. Full detail `docs/13-functional-feature-checklist.md` §5 and `docs/11-web-product-acceptance-checklist.md` §Persistence sign-off. **Phase 2 not marked complete. No new schema in this checkpoint.**
 
-**Depends on:** Phase 4.
-
-**Deliverables**
-
-- Lending ledger grouped by person, net balance.
-- Person detail with history.
-- Add/edit entry for four kinds; linked transaction creation.
-- Settle up (full/partial) with `isLendingRepayment` transactions.
-- Split-derived entries read-only except amount/date/note.
-- Delete entry → reverse linked transaction.
-
-**Acceptance criteria**
-
-- `netBalance` sign correct (positive = they owe you); matches original semantics.
-- Settle up creates a repayment entry and an excluded-from-flow transaction.
-- Overpayment is either blocked or explicitly allowed with a warning (decision recorded).
-- Deleting a person cascades entries and their transactions without orphan balances.
-
-**Verification**
-
-- E2E journey 2.
-- Property test: ledger sum equals the sum of signed entries.
-
-**Risks:** the settle-up overpayment guard is undefined (original app did not confirm; `05-business-logic.md` §21). Mitigation: choose "block with override" and document; do not invent silently.
+1. **Validated atomic payment-state changes.** `record*`/`reverse*`, `transactions.create/remove`, one `rw`. Not enforced for `transactionsRepository.update`. CardPayments separate. No double; no partial.
+2. **Payment-to-transaction relationship enforcement.** Stored row authoritative; parent resolves; no dangling `linkedTransactionId`, `cardTransactionId`, `sourceTransactionId`, `feeTransactionId`, `refundedTransactionId`; no shared; no fabricated; no silent unpaid. Current not fully fenced.
+3. **Safe linked transaction editing.** Preserve related financial records. Current `transactionsRepository.update` on linked payment can desync `actualAmountMinor`; not blocked. Do not use raw update.
+4. **Safe transaction deletion.** Reverse once; un-pay/unlink; no silent unrelated invalidation; no shared reversal; current not fully fenced. `transactions.remove` clears matching occurrences + nullifies `cardPayments`; shared rejected only `reverse*`. Lending/person reversal not complete.
+5. **Distinguish intentional transaction-free payments from unresolved legacy links.** `createTransaction:false` -> `no-transaction`; `reversed-unlinked-legacy`; paid-without-link preserved + `unresolvedLegacyLinks`; no fabrication; **not persisted**; `paymentLinkStatus` + migration requires approval. Original app always creates transactions for original paid features; no-transaction is Panam infrastructure.
+6. **Controlled raw repository writes.** No app raw tables; no raw bypass; `put`/`bulkPut`, `transactions.put/update/remove`, occurrence raw, `cardPayments`, `applyParsedBackup`, `applyParsedBackupCore`, migrations `db.transaction` not fully restricted; restore/migration controlled internal; no silent.
+7. **Indexed pagination before large transaction-list implementation.** Cursor/keyset on `localDate`+`id`; no full scans in render; virtualize >200; indexed ranges; no scale claim without 50k test. `D-28`. Original no pagination; Panam performance gate.
+8. **Storage durability limitations.** No persistent guarantee; no eviction safe; no private-browsing safe; no OS-crash/power-loss; no server copy; no auto local backup; no `navigator.locks`; no version-CAS; no `BroadcastChannel`; no streaming backup; `persisted=false`; explicit `persist` no guarantee; quota not reserved; no auto request. Backups recommended.
+9. **Backup recovery limitations.** single-tx no rollback; restore replaces DB; no merge/undo; no silent; no partial; `verifyAfter` inside sync; external async not abortable; no `repairOrphans`; no rollback-to; no concurrent external lock; v1 lossy; no secret restore; no original not-backed-up restore; no real power-loss claim. Current `docs/11-web-product-acceptance-checklist.md` B-06 stale rollback wording conflicts; current source no rollback.
+10. **Page-termination-during-active-restore inconclusive.** No pre-commit proof; no OS-crash claim; reopen + integrity checked. Simulated abort != real browser termination. No concurrent-external full safety.
+11. **`repairOrphans` not implemented.** `scanOrphans` reads tables once; orphans reported read-only; no auto repair; no silent. Approval required.
+12. **Proposed-not-implemented approvals.** `repairOrphans`, `navigator.locks`, version-CAS, `BroadcastChannel`, streaming backup, `paymentLinkStatus`, `scanAmounts` negative `accounts.balanceMinor` reclassification, optional stricter restore, no-transaction persisted distinction, `cardTransactionId` semantics X-10. No silent change.
+13. **`scanAmounts` / `balanceDiffs`.** integer paise; non-finite; non-safe-integer; prohibited negatives; signed `adjustment` exempt only; negative `accounts.balanceMinor` currently flagged + `balanceDiffs`; legitimate overdraft/overpaid/signed net-lending not restored blockers; `balanceDiffs` informational; no silent recalc. Proposal not implemented.
+14. **Restore acceptance.** V2 strict; V1 permissive + report; no unknown keys V2; no dangling; no invalid money; structural inside; `verifyAfter` inside `rw`; sync/IDB only; no external async; `events` rebuilt; settings; no silent.
+15. **`events`.** derived; source authoritative; rebuild idempotent; no silent drift; `scanEventsDrift`; no raw silent.
+16. **Mandatory feature-level gates not completed.** No Phase 2 complete. No unresolved core persistence blocker for UI development readiness is not same as feature gates done. See `docs/11-web-product-acceptance-checklist.md` §Persistence sign-off. Do not mark Phase 2 complete without evidence.
 
 ---
 
-## Phase 6 — Recurring, autopay, investments, EMI, loans
+## 7. Checkpoint structure
 
-**Goal:** scheduled money, valuations, and installment schedules.
+Each checkpoint is small enough to review and commit independently. Future commits separate; this checkpoint commits docs only.
 
-**Depends on:** Phase 4.
+Every implementation checkpoint includes:
 
-**Deliverables**
+- feature IDs from `docs/13-functional-feature-checklist.md`;
+- original mobile behavior + Panam correction/limitation;
+- no application-logic rewrite beyond approved feature; no new novel feature; no visual redesign; no new dependency; no backend; no original iOS access; no financial rule change;
+- unit/integration tests; E2E for new route; no `any`; boundary lint; no silent; no `parityMode`;
+- `npm run verify` + `npm run test:e2e` on pinned Node 24.15.0; `node scripts/check-docs-references.mjs`; docs/acceptance update;
+- known limitation note `/health` or docs; no silently dropped;
+- commit; stop for review; no push.
 
-- Recurring list/detail/create/edit; pause/cancel/restart/reactivate.
-- Occurrence generation (12 months) and regeneration of future unpaid.
-- Mark paid / not paid / bounced.
-- Autopay processor + run-on-open scheduler with idempotency.
-- Investments list/detail/create/edit; lumpsum and SIP.
-- Contribution marking; invested value; valuation fields.
-- Credit-card EMIs and loans with upfront schedules; pay/unpay.
-- Upcoming dues + 12-month outlook data (UI in Phase 7).
+**Estimated checkpoint count:** **~64 total checkpoints** (1 documentation checkpoint + ~60 implementation + 3 cross-cutting infrastructure + final audit adjustments). Breakdown by module:
 
-**Acceptance criteria**
+| Module                                                 | Estimated checkpoints |
+| ------------------------------------------------------ | --------------------: |
+| This documentation checkpoint                          |                     1 |
+| 1 App shell/onboarding/offline/app lock                |                     3 |
+| 2 Accounts                                             |                     4 |
+| 3 Transactions + master data                           |                     6 |
+| 4 Credit cards + EMI                                   |                     5 |
+| 5 Lending                                              |                     4 |
+| 6 Recurring + autopay                                  |                     5 |
+| 7 Loans                                                |                     3 |
+| 8 Investments + demat handoff                          |                     4 |
+| 9 Today                                                |                     4 |
+| 10 Flow                                                |                     3 |
+| 11 Analyze + Replay + Future                           |                     6 |
+| 12 Settings/backup/data integrity + PWA offline verify |                     5 |
+| 13 Smart features                                      |                     3 |
+| 14 External integrations                               |                     6 |
+| 15 Final parity audit                                  |                     2 |
+| Cross-cutting safe-linked payment + integrity gates    |                     3 |
+| **Total estimated**                                    |               **~64** |
 
-- Generation creates exactly one occurrence per cadence step, to 12 months, skipping existing dates.
-- Pause/cancel removes only future unpaid occurrences; history remains.
-- Autopay pays due, unpaid, non-bounced, active, unpaused, autopay-enabled items at `expectedAmount`, dated to `dueDate`.
-- Running autopay twice in a day does not double-pay.
-- Marking paid creates exactly one linked transaction and applies balance.
-- Unpay reverses and deletes the linked transaction.
-- EMI/loan schedules have `tenureMonths` rows with correct month arithmetic.
-- Investment `investedValue = prior + Σ contributions` for recurring, `amount` for lumpsum.
-- `currentValue` is never derived from contributions.
-
-**Verification**
-
-- E2E journeys 5–7.
-- Deterministic clock injection for scheduler tests.
-
-**Risks:** timezone/date drift at midnight. Mitigation: all schedules use `LocalDate` + injected clock.
-
----
-
-## Phase 7 — Dashboards and analytics
-
-**Goal:** Today, Analyze, Replay, and Outlook with one aggregation engine.
-
-**Depends on:** Phases 4 and 6.
-
-**Deliverables**
-
-- Today: pinned balance, summary (salary cycle/monthly/custom), upcoming dues, top categories, accounts, lending, recurring, loans, replay cards.
-- Reorder/hide sections.
-- Analyze: ranges, key metrics, cumulative spend, heat map, net-worth trend, income vs expense, category trend, yearly projection.
-- Heat map → `/flow?date=…`.
-- Monthly Replay with insights.
-- 12-month outlook.
-- Canonical net worth per D-08, labelled.
-- Coverage/empty states for new users.
-
-**Acceptance criteria**
-
-- Every figure comes from `domain/services`, not component math.
-- Salary-cycle start/end matches the documented rule for all three modes.
-- Category totals + uncategorized == net expense (asserted in tests).
-- Split transactions use `effectiveAmount` consistently.
-- Historical charts use a single, documented reconstruction (D-09).
-- Heat map day filter lands on the correct day and clears after use.
-- Replay savings formula matches the documented definition (income − purchases − bills − investments) and is labelled approximate.
-
-**Verification**
-
-- Golden dataset with known totals, compared across Today/Analyze/Replay.
-- Visual regression at 3 breakpoints.
-
-**Risks:** performance on large histories. Mitigation: index-backed range queries, memoized aggregation, virtualization.
+**Recommended first implementation checkpoint after review:** `FP-1.1 — Application shell, local-profile onboarding, restore/lock state, accessibility baseline`. Build on existing shell; wire local profile + no-data placeholder removal only where no feature data required; do not implement feature logic; do not redesign; no new dependency; no backend; verify + E2E + docs check; commit; stop. (Offline service worker `FP-1.2` and app lock `FP-1.3` follow.)
 
 ---
 
-## Phase 8 — Import pipelines
+## 8. Verification and docs discipline
 
-**Goal:** bring external data in without leaving the device.
-
-**Depends on:** Phase 4 (candidates need the transaction form) and Phase 2 (persisted queue).
-
-**Deliverables**
-
-- Deterministic email parser (port of `DeterministicEmailParser`) + `isGenuineTransaction` heuristics.
-- Email fetch UI with sender terms, progress, dedupe, per-candidate review.
-- PDF pipeline (PDF.js worker), password prompt + Keychain-equivalent encrypted storage.
-- Statement extractor + reconciler → candidates.
-- Demat extractor + investment matching UI.
-- Receipt capture (camera/file) + OCR + editable review.
-- Voice entry (Web Speech) + parser + review.
-- AI provider interface; `none` default; optional server/BYOK.
-- Persisted import batches/candidates with resume + expiry.
-
-**Acceptance criteria**
-
-- A saved Gmail/statement candidate survives a reload and can be resumed.
-- Imported message IDs prevent duplicates and are pruned to a bounded set.
-- Password-protected PDFs prompt once and remember per card/sender.
-- Scanned PDFs fall back to OCR or a clear "no text" state.
-- AI output is schema-validated and cross-checked against source text; it never writes directly.
-- Every candidate path ends in the normal transaction editor.
-- No file is uploaded in the default configuration.
-
-**Verification**
-
-- Fixture suite: 20 emails, 6 statements, 4 demat PDFs, 5 receipts.
-- Manual: compare extracted transactions against the source documents for the same inputs.
-
-**Risks:** parser accuracy. Mitigation: deterministic-first + human review; AI is an enhancement, not a dependency.
+- Full gate: `npm run verify` + `npm run test:e2e` pinned Node 24.15.0; `npm ci` lockfile; no Node 25. `npm run verify` = typecheck → lint → coverage → static build.
+- `npm run test:coverage`; `npm run format` only on changed docs/code after review; no new deps. `npm run format:check`.
+- `node scripts/check-docs-references.mjs`; active docs in-repo references; no external iOS/migration-workspace refs; archive retained; no historical deletion.
+- `docs/11-web-product-acceptance-checklist.md` current; `docs/13-functional-feature-checklist.md` current; known defects + risks preserved; no silently dropped feature; no claim unfinished done; no Phase 2 complete.
+- Current baseline `9b64221`: `npm run verify` green; `npm run test:e2e` 22/22; docs references must recheck after edits. No user-facing feature claimed complete at baseline.
+- Original unknowns recorded; no invented behavior; no silent repair; no silent loss; no novel feature.
 
 ---
 
-## Phase 9 — Google integration
+## 9. Historical infrastructure phases
 
-**Goal:** connect Gmail and Drive with the token model, without a backend.
+Original phase infrastructure is **not** discarded; it is subsumed into modules and current baseline. Historical `docs/archive/10-implementation-roadmap.md` retained. Current status above supersedes active sequencing only.
 
-**Depends on:** Phase 8.
-
-**Deliverables**
-
-- GIS token client, connect/disconnect, expiry handling.
-- **Q-2 spike first:** with a Web OAuth client in the owner’s existing Google Cloud project, confirm whether `files.list(spaces=appDataFolder)` sees a legacy v1 `panam_backup.json`. Gate the rest of the phase on the result.
-- Gmail search/fetch/attachment with backoff.
-- Drive `appDataFolder` backup: upload, list, download, overwrite.
-- Auto-backup on open (scheduled in Phase 10).
-- Clear UX for scope denial, restricted-scope testing mode, and "reconnect".
-
-**Acceptance criteria**
-
-- Tokens never touch `localStorage`; a reload requires re-consent.
-- The Q-2 spike result is recorded. If cross-client access fails, the fallback (manual import + documented limitation in `11-web-product-acceptance-checklist.md`) is implemented before Drive UI work.
-- Backup produces a legacy v1-compatible file (v1 mode); no new iOS dependency. Legacy backup compatibility is retained.
-- Restore from Drive uses the same validated importer as local import.
-- 401/403/429 paths show actionable messages.
-- No Google call happens without an explicit user action or an enabled automation.
-
-**Verification**
-
-- Manual against a test Google account.
-- Mocked integration tests for error paths.
-
-**Risks:** restricted-scope verification and quota. Mitigation: testing mode + self-host client; document the constraint.
-
----
-
-## Phase 10 — Automation and notifications
-
-**Goal:** replicate the "runs when opened" jobs and honest reminders.
-
-**Depends on:** Phases 6 and 9.
-
-**Deliverables**
-
-- `runDueJobs` on start/visibility, with `jobRuns` compare-and-set.
-- Autopay, auto-backup, auto-email-fetch, statement check.
-- Settings for hours/toggles.
-- In-app reminders + Notification API while open.
-- Status panel: last run, result, next eligible time.
-
-**Acceptance criteria**
-
-- Each job runs at most once per local day after its hour.
-- Two tabs open simultaneously do not double-run (single-writer lock).
-- Missed days do not cause a burst of catch-up payments beyond one run.
-- The UI states clearly that closed-browser notifications are unavailable.
-
-**Verification**
-
-- Fake clock + two-tab Playwright test.
-- Manual: set hour to now, confirm one run, reload, confirm no second run.
-
-**Risks:** multi-tab races. Mitigation: Dexie transaction + `jobRuns` CAS; `BroadcastChannel` to notify tabs.
-
----
-
-## Phase 11 — Hardening and launch
-
-**Goal:** security, accessibility, performance, and release readiness.
-
-**Depends on:** Phases 3–10.
-
-**Deliverables**
-
-- CSP/HSTS/headers verified in production.
-- Secrets encryption audit.
-- Full a11y pass (keyboard, focus order, announcements, contrast).
-- Localization scaffolding (strings extracted, `en-IN` only).
-- Performance budget enforcement.
-- Full E2E suite + visual regression.
-- Backup/restore disaster drill.
-- Deployment runbook, rollback plan.
-- User-facing data-import guide (legacy v1 backup + v2 restore).
-- Feature checklist signed off.
-
-**Acceptance criteria**
-
-- Lighthouse: Performance ≥ 90, Accessibility ≥ 95, PWA installable.
-- Zero serious axe violations.
-- Bundle budgets met.
-- Restore-from-corrupt-file leaves data intact.
-- All `11-web-product-acceptance-checklist.md` rows are Done, Partial (with reason), or Deferred (approved).
-- D-11 is resolved if public Gmail import is in the launch scope; otherwise it stays a documented Testing-mode limitation.
-
-**Verification**
-
-- Production smoke on Vercel preview.
-- Load test with 20k transactions.
-- Cross-browser matrix (Chrome, Edge, Safari, Firefox).
-
----
-
-## Phase 12 (optional, separate approval) — Sync, chat, insurance
-
-**Goal:** capabilities deliberately outside v1.
-
-| Item             | Prerequisite                        | Notes                                            |
-| ---------------- | ----------------------------------- | ------------------------------------------------ |
-| Cloud sync       | Server + identity + conflict policy | `syncLog`, `deviceId`, `updatedAt` already exist |
-| Web Push         | Server + VAPID + subscriptions      | Enables closed-tab reminders                     |
-| Server-side AI   | Provider approval + cost model      | Enables scheduled parsing                        |
-| Finance chat     | AI provider                         | UI and read-only tools already scoped            |
-| Insurance module | New product spec                    | Do not invent during migration                   |
-
----
-
-## 2. Cross-phase workstreams
-
-These run continuously, not as phases:
-
-| Workstream                | Cadence                                   |
-| ------------------------- | ----------------------------------------- |
-| Feature checklist updates | Every PR that changes a feature           |
-| Golden fixtures           | Added with each parser/aggregation change |
-| Accessibility             | Each new screen                           |
-| Performance budget        | Each route added                          |
-| Decision log              | Any deviation from `08-decisions.md`      |
-
----
-
-## 3. Milestones
-
-| Milestone             | Phases | Demonstrable outcome                        |
-| --------------------- | ------ | ------------------------------------------- |
-| M1 — Logic proven     | 0–1    | Domain rules pass tests; no UI              |
-| M2 — Data durable     | 2      | Import/export round-trip; cascades          |
-| M3 — App navigable    | 3      | Installable shell, offline, lock            |
-| M4 — Daily driver     | 4–5    | Accounts, transactions, splits, lending     |
-| M5 — Full money model | 6      | Recurring, autopay, investments, EMI, loans |
-| M6 — Insight complete | 7      | Today, Analyze, Replay, Outlook             |
-| M7 — Data in          | 8      | Email/PDF/demat/receipt/voice import        |
-| M8 — Cloud bridge     | 9–10   | Google + scheduled-on-open jobs             |
-| M9 — Launch           | 11     | Hardened, accessible, deployed              |
-
----
-
-## 4. Indicative effort (relative, not a schedule)
-
-| Phase | Size | Notes                                |
-| ----- | ---- | ------------------------------------ |
-| 0     | S    | Decisions dominate                   |
-| 1     | L    | The highest-value, highest-risk work |
-| 2     | L    | Schema + codecs + integrity          |
-| 3     | M    | Shell and PWA                        |
-| 4     | L    | Forms and money semantics            |
-| 5     | M    | Builds on 4                          |
-| 6     | L    | Generators and scheduler             |
-| 7     | L    | Many charts and shared aggregation   |
-| 8     | XL   | Parsers, PDF, OCR, AI                |
-| 9     | M    | OAuth + Drive                        |
-| 10    | S–M  | Scheduler + notifications            |
-| 11    | M    | Hardening                            |
-
-`XL` in Phase 8 is the main schedule risk; it should start early in parallel once Phase 4 is stable.
-
----
-
-## 5. Phase gates (summary)
-
-| Gate | Must be true                              |
-| ---- | ----------------------------------------- |
-| G0   | Decisions approved; CI green              |
-| G1   | Domain coverage ≥ 85%; invariants pass    |
-| G2   | Backup round-trip; cascades; rollback     |
-| G3   | Offline shell; routes; lock; a11y smoke   |
-| G4   | Core CRUD + splits + transfers correct    |
-| G5   | Ledger + settlements correct              |
-| G6   | Schedules + autopay idempotent            |
-| G7   | One aggregation engine drives all reports |
-| G8   | Import survives reload; fixtures pass     |
-| G9   | Google connect; Drive round-trip          |
-| G10  | Jobs once per day per tab-set             |
-| G11  | Launch checklist complete                 |
+- **Phase 0** scaffolding: done subset; remote CI etc still outstanding; no claim full.
+- **Phase 1** domain core: complete tested; no `any`.
+- **Phase 2** persistence/migrations/backup: recovery checkpoint + 2A/2B/2B.1/2C/2D; **not complete**; no standalone restart; carry §6 gates. D-07 v1/v2; D-01; no `repairOrphans`.
+- **Original Phases 3+** infrastructure/product screens in old roadmap replaced by functional-parity modules §5; no novel Phase 12; no visual redesign; no new backend; no original parity mode; original F-28/F-35 etc preserved.
+- **D-09 corrections** not discarded. **Known defects/risks** not silently dropped. **D-32 remote CI deferred**; local gate authoritative. **D-30 no backend**. **D-26 insurance/FinanceChat out**. **D-11 Google verification open** for public launch. **D-24 sync not implemented**. **D-34 service worker in module 1**.

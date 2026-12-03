@@ -246,7 +246,7 @@ Positive = they owe you.
 
 `reverse(context:)` reverses both source and fee legs and restores card balance.
 
-**Known defect (original app):** `cardTransaction` is declared but never assigned. **Panam Web:** `cardTransactionId` handling is verified by tests; settlement `sourceTransactionId` and `feeTransactionId` are set (`src/data/repositories/cardPayments.ts`). See `07-risks-and-issues.md`.
+**Known defect (original app):** `cardTransaction` is declared but never assigned. **Panam Web:** settlement `sourceTransactionId` and `feeTransactionId` are set; current `cardPaymentsRepository` does not assign `cardTransactionId`, and X-10 is not fully verified; no silent orphan repair. See `07-risks-and-issues.md` and `13-functional-feature-checklist.md`.
 
 ### 6.5 EMIs on cards
 
@@ -678,7 +678,7 @@ All claims are **check-then-set**, not locks. The comments explicitly say this i
 ## 20. Migration and startup logic (original app; Panam Web equivalent in `03-data-models.md` §7 + `docs/09-web-architecture.md` §6.3)
 
 > Original-app startup migration order preserved below as known behaviour. **Panam Web** uses ordered Dexie
-> `.upgrade()` migrations + `meta.schemaVersion` + `rebuildEvents` + orphan repair; no SwiftData quirks are ported.
+> `.upgrade()` migrations + `meta.schemaVersion` + `rebuildEvents` + read-only `scanOrphans`; **no `repairOrphans`**; no SwiftData quirks are ported.
 
 On every launch, in order:
 

@@ -1,12 +1,16 @@
 # 11 — Web Product Acceptance Checklist
 
-**Replaces the active feature-parity checklist.** Panam Web is an independent, web-first, local-first product.
-Acceptance means: **works offline; correct financial results; accessible; no data loss; no original-app parity
-requirement.** The original feature-parity checklist is retained as historical evidence at
-`docs/archive/11-feature-parity-checklist.md` and is **not** an active requirement.
+**Replaces the original active feature-parity checklist with web acceptance.** Panam Web is an independent,
+web-first, local-first product. **Master granular feature checklist:** `docs/13-functional-feature-checklist.md`.
+**Product direction:** functional parity for currently implemented mobile features before visual refinement; no visual
+parity requirement; no novel product features; no bug-for-bug known-defect reproduction; original iOS not required.
+Acceptance means: **works offline; correct financial results; accessible; no data loss; no silent loss; no invented
+original behavior.** The original feature-parity checklist is retained as historical evidence at
+`docs/archive/11-feature-parity-checklist.md` and is **not** an active requirement; `docs/13-functional-feature-checklist.md` is active.
 
 **Sources (this repository):** `05-business-logic.md`, `03-data-models.md`, `08-decisions.md` (D-01…D-35),
-`09-web-architecture.md`, `10-implementation-roadmap.md`, `07-risks-and-issues.md`, and
+`09-web-architecture.md`, `10-implementation-roadmap.md`, `docs/13-functional-feature-checklist.md`,
+`07-risks-and-issues.md`, and
 `docs/archive/01-feature-inventory.md` (feature IDs F-01…F-35; original app naming retained there).
 
 **Use:** sign-off sheet. A row is only **Done** when the acceptance test in `10-implementation-roadmap.md`
@@ -59,7 +63,7 @@ A feature is not acceptable until all are true (see `10-implementation-roadmap.m
 | W-09 | Multi-method                      | Primary + raw list + typed details preserved; v2 keeps; legacy v1 export omits extras                                                                                                              |        |
 | W-10 | Refunds                           | Optional link to original; reduce expense + category; not income; 30-day matcher; no double-claim                                                                                                  |        |
 | W-11 | Lending ledger                    | Four kinds; signs; linked transaction; settle-up full/partial; `isLendingRepayment` excluded; orphan-safe; overpayment policy documented                                                           |        |
-| W-12 | Categories / merchants / UPI apps | CRUD; 21 presets; nullify on delete; derived views                                                                                                                                                 |        |
+| W-12 | Categories / merchants / UPI apps | CRUD; original 21 presets; **current Panam seeding not implemented / conflict**; nullify on delete; derived views                                                                                  |        |
 | W-13 | Accounts                          | bank/cash/wallet/card; signed `balanceMinor`; cards positive=owed; `safelyDelete`; no blind net-worth sum                                                                                          |        |
 | W-14 | Credit cards                      | Statement period; utilization; fee waiver; card payment settlement + fee/extra legs; EMI; no double-count                                                                                          |        |
 | W-15 | Recurring / subscriptions         | Cadence; 12-month generation; pause/cancel/restart; mark paid/unpaid/bounced; one linked transaction; `isIncome` corrected (D-09)                                                                  |        |
@@ -145,7 +149,7 @@ below are not core persistence blockers); **Phase 2 not marked complete; no Phas
 | B-03 | **v1 lossy fields known** (G-07): not carried on v1; not silently discarded — reported; v2 full fidelity                                                                                                                                                                                                                                          |        |
 | B-04 | **v2 strict full-fidelity:** `z.strictObject`; all entities + all fields + complete settings + `schemaVersion` + `deviceId`; integer paise; `id`; `localDate`; dangling FK rejected before write; deterministic sorted output; `events` rebuilt; round-trip golden test empty except documented defaults                                          |        |
 | B-05 | **v1-compatible export (legacy, D-07):** exactly legacy v1 mirror shape; rupees; seconds-precision UTC ISO; `backupID`; sorted keys; web-only extras omitted; **no new iOS source/runtime dependency**                                                                                                                                            |        |
-| B-06 | **Atomic restore:** snapshot → clear → import → validate → rollback on failure; corrupt file leaves data intact; rebuild `events`; no partial                                                                                                                                                                                                     |        |
+| B-06 | **Atomic restore:** parse-first → ONE all-store `rw` snapshot/replace + structural verify inside + `verifyAfter` inside; corrupt file leaves data intact; rebuild `events`; no partial; **no rollback currently**; no silent; see W-24 + §Persistence sign-off. _(Supersedes stale rollback wording.)_                                            |        |
 | B-07 | **No new iOS dependencies:** original iOS repo / migration workspace not required at runtime or build; legacy backup compatibility is JSON-format-only                                                                                                                                                                                            |        |
 | B-08 | Legacy fixtures retained: `src/data/backup/fixtures/backup-v1-full.json`, `backup-v1-minimal.json`                                                                                                                                                                                                                                                |        |
 
@@ -214,14 +218,14 @@ D-09 approved; no `parityMode`; no strict-original parity mode in v1.
 
 ## 7. Phase sign-off (summary)
 
-| Gate         | Must be true                                                                                   |
-| ------------ | ---------------------------------------------------------------------------------------------- |
-| Acceptance   | All listed rows Done / Partial (reason) / Deferred (approved) / Blocked (documented)           |
-| Financial    | `npm run test:coverage` green; invariants; D-01/D-02/D-08/D-09 hold                            |
-| Verification | `npm run verify` + `npm run test:e2e` green on pinned Node 24.15.0 (`npm ci` from lockfile)    |
-| Integrity    | `/health` scans clean on golden data; round-trip backup tests pass                             |
-| Docs         | Active docs reference only in-repo targets; archive retained; known defects + risks documented |
-| Scope        | No new features; no Phase 2 resumption in restructuring task; no original-app dependency       |
+| Gate         | Must be true                                                                                                                                                                           |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Acceptance   | All listed rows Done / Partial (reason) / Deferred (approved) / Blocked (documented)                                                                                                   |
+| Financial    | `npm run test:coverage` green; invariants; D-01/D-02/D-08/D-09 hold                                                                                                                    |
+| Verification | `npm run verify` + `npm run test:e2e` green on pinned Node 24.15.0 (`npm ci` from lockfile)                                                                                            |
+| Integrity    | `/health` scans clean on golden data; round-trip backup tests pass                                                                                                                     |
+| Docs         | Active docs reference only in-repo targets; archive retained; known defects + risks documented                                                                                         |
+| Scope        | No novel features; no Phase 2 standalone restart; no original-app dependency; functionality-first parity; preserve `docs/13-functional-feature-checklist.md`; carry §Persistence gates |
 
 ---
 

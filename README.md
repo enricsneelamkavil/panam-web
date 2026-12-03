@@ -9,6 +9,11 @@ contract** (see [Backup](#backup)); no new iOS dependency is introduced.
 This repository is the complete web app plus its product documentation. Active docs are web-first and
 self-contained in `docs/`; historical migration/audit material is preserved untouched in `docs/archive/`.
 
+**Product direction:** functional feature parity before visual refinement. Reproduce every currently implemented
+mobile feature at granular level where technically feasible; visual parity is not required; no novel product features.
+Master checklist: `docs/13-functional-feature-checklist.md`. Archived mobile audit is functional reference only;
+original iOS repository is not required.
+
 ## Current status
 
 - **Phase 0 — scaffolding:** done. Strict TS, lint, tests, static build, responsive shell, theme, PWA
@@ -22,8 +27,9 @@ self-contained in `docs/`; historical migration/audit material is preserved unto
   providing Dexie schema v1, ordered migrations, transactional repositories with cascades, `UnitOfWork`,
   derived `events` projection + `rebuildEvents`, integrity scans, encrypted `secrets`, and legacy **v1** +
   native **v2** backup codecs. **No Phase 2 implementation is part of the repository-restructuring task.**
-- **Screens:** route shell with 57 static routes; many screens are intentional placeholders pending later
-  phases. **No new features are added by this task.**
+- **Screens:** route shell with 57 static routes / 62 prerendered outputs; most screens are intentional
+  placeholders pending functional-parity checkpoints. **Placeholders are not completed features.** No novel feature
+  is added by documentation-only checkpoints.
 
 Authoritative status and acceptance: `docs/10-implementation-roadmap.md` (web product roadmap) and
 `docs/11-web-product-acceptance-checklist.md`. Known defects + outstanding data-integrity risks:
@@ -178,8 +184,10 @@ Active (this repo, web-first, references resolve in-repo):
 - `docs/07-risks-and-issues.md` — known defects, outstanding data-integrity risks, open questions
 - `docs/08-decisions.md` — architecture + product decisions D-01…D-35
 - `docs/09-web-architecture.md` — web architecture, routing, persistence, backup, security, testing, deployment
-- `docs/10-implementation-roadmap.md` — **web product roadmap**, phases, gates, milestones, current status
-- `docs/11-web-product-acceptance-checklist.md` — **web product acceptance checklist** (replaces active parity checklist)
+- `docs/10-implementation-roadmap.md` — **functional-first web product roadmap**, 15 bounded modules, gates, checkpoints
+- `docs/11-web-product-acceptance-checklist.md` — **web product acceptance checklist**
+- `docs/12-performance-report.md` — persistence performance + known limitations
+- `docs/13-functional-feature-checklist.md` — **master granular functional feature checklist**, original mobile behavior, current web status, acceptance, tests, platform limits
 
 Historical (retained, not required, not active requirements): `docs/archive/` — original migration audit set
 `01-feature-inventory`, `02-screen-navigation`, `03-data-models`, `04-local-storage-audit`, `05-business-logic`,
@@ -192,6 +200,7 @@ path outside this repository.
 
 ## Non-goals for this task
 
-No remote repository (none configured; nothing pushed). No modification of any original iOS repository or
-migration workspace. No application-logic rewrite. **No Phase 2 resumption.** No new features. No restoration
-of mandatory iOS parity. No deletion of historical documentation.
+No pushing; no remote changes. No modification of any original iOS repository or migration workspace. No
+application-logic rewrite in documentation-only checkpoints. **No Phase 2 standalone restart.** No novel product
+features; functionality-first parity for currently implemented mobile features per `docs/13-functional-feature-checklist.md`.
+No visual parity requirement. No restoration of known defects. No deletion of historical documentation.

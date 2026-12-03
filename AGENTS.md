@@ -2,23 +2,35 @@
 
 Standalone, local-first personal-finance web app. React 19 + Next.js 16 (App Router, static export),
 TypeScript strict, Dexie/IndexedDB, no backend in v1. **Independent product:** nothing at runtime or build
-time requires the original iOS repository or any migration workspace; **no Git remote**; no new features.
+time requires the original iOS repository or any migration workspace; **no pushing**; no remote
+changes; no novel product features.
 
 Read `README.md`, `docs/08-decisions.md` (D-01…D-35), `docs/09-web-architecture.md`,
 `docs/07-risks-and-issues.md`, and `docs/11-web-product-acceptance-checklist.md`. Product roadmap:
-`docs/10-implementation-roadmap.md`. Financial rules: `docs/05-business-logic.md`. Model:
-`docs/03-data-models.md`. Historical (not active requirements): `docs/archive/`.
+`docs/10-implementation-roadmap.md`. **Functional feature checklist:**
+`docs/13-functional-feature-checklist.md`. Financial rules: `docs/05-business-logic.md`. Model:
+`docs/03-data-models.md`. Persistence report: `docs/12-performance-report.md`. Historical (not active
+Panam Web requirements, but archived mobile source for functional reference): `docs/archive/`; original
+mobile audit in `docs/archive/01-feature-inventory.md`, `docs/archive/02-screen-navigation.md`,
+`docs/archive/03-data-models.md`, `docs/archive/04-local-storage-audit.md`,
+`docs/archive/05-business-logic.md`, `docs/archive/06-native-dependencies.md`,
+`docs/archive/07-migration-gaps.md`.
 
 ## Hard rules
 
 - **Do not rewrite application logic.** No behavior changes without an approved decision; document first.
-  No new features. **Do not resume Phase 2.** No Phase 2/3+ implementation in restructuring tasks.
+  No novel product features; no new features in documentation-only checkpoints. **Functionality-first parity:**
+  reproduce currently implemented mobile features from `docs/13-functional-feature-checklist.md` before visual
+  refinement; no visual parity requirement; no known-defect reproduction; no invented original behavior.
+  **Do not resume Phase 2** as a standalone restart. No Phase 2/3+ implementation in restructuring tasks;
+  carry forward unresolved persistence gates into feature checkpoints.
 - **Do not modify anything outside this repository.** Never touch the original iOS repository or migration
-  workspace. No external-repository documentation paths. No `git push`, no remote.
+  workspace. No external-repository documentation paths. No `git push`; no remote changes; do not access original iOS.
 - **Retain legacy backup compatibility without new iOS dependencies.** v1 legacy JSON import + v1-compatible
   export + v2 strict (D-07); format-only contract.
 - **Preserve financial rules, architecture decisions, known defects, and outstanding data-integrity risks.**
-  D-09 corrections are intentional; no `parityMode`; no mandatory iOS parity. Don't claim unfinished work done.
+  D-09 corrections are intentional; no `parityMode`; no bug-for-bug known-defect parity; no novel feature.
+  Original-app runtime/source not required; archived mobile audit is functional reference only. Don't claim unfinished work done.
 - **References in active docs must resolve inside this repository** (`docs/`, `src/`, `public/`, `e2e/`, root
   files; `docs/archive/…` for history). No external-repo paths.
 
@@ -54,20 +66,27 @@ Read `README.md`, `docs/08-decisions.md` (D-01…D-35), `docs/09-web-architectur
 ## Migrations / persistence
 
 Ordered `.upgrade()`; `meta.schemaVersion`; `SCHEMA_VERSIONS`; pure + tested (`migrations.test.ts`); no engine
-lightweight-migration reliance; `/health` orphan scan + `rebuildEvents` + `repairOrphans`; restore snapshot+rollback.
-No data-loss; no silent defaults without a report.
+lightweight-migration reliance; `/health` orphan scan + `scanOrphans` + `scanAmounts` + `scanEventsDrift` +
+`recalculateBalances` + `rebuildEvents`; **`repairOrphans` NOT implemented**; no silent repair. Restore
+single-transaction atomic `rw` + verify + abort; **no rollback** currently; no partial; no silent. No data-loss;
+no silent defaults without a report. Preserve `docs/11-web-product-acceptance-checklist.md` §Persistence sign-off
+and `docs/13-functional-feature-checklist.md` §5 gates; Phase 2 not complete.
 
 ## Docs discipline
 
-Active docs web-first + standalone; preserve known defects + risks + decisions; no mandatory iOS parity; no
-migration-workspace refs; **don't delete historical docs**; keep `docs/archive/` intact; keep acceptance checklist
-`docs/11-web-product-acceptance-checklist.md` current; verify in-repo reference resolution. (Verification reproducible via `npm run verify`.)
+Active docs web-first + standalone; preserve known defects + risks + decisions; no bug-for-bug mandatory iOS parity;
+no migration-workspace refs; **don't delete historical docs**; keep `docs/archive/` intact; keep acceptance checklist
+`docs/11-web-product-acceptance-checklist.md` current; keep `docs/13-functional-feature-checklist.md` current;
+verify in-repo reference resolution (`node scripts/check-docs-references.mjs`). (Verification reproducible via `npm run verify`.)
+**Temporary UI during functional development:** existing shadcn-compatible + Tailwind + Lucide; simple modular
+responsive accessible light/dark; no elaborate redesign; no unnecessary animations; no hardcoded financial values;
+loading/empty/error/success; business logic outside UI; final visual direction later.
 
 ## Tooling / verify (pinned)
 
 - **Node `24.15.0`** (`.nvmrc`; `nvm use`); range `^22.22.2 || ^24.15.0 || >=26.0.0`; **Node 25 rejected**;
   **npm 11** (`packageManager` `npm@11.18.0`; corepack ok).
-- **Install from lockfile:** `npm ci`. No new deps without approval; no remote.
+- **Install from lockfile:** `npm ci`. No new deps without approval; no remote changes.
 - **Gate:** `npm run verify` (typecheck → lint → test:coverage → build) + `npm run test:e2e`. Playwright once:
   `npx playwright install chromium webkit`. No `any` in `src/domain`/`src/data`. Prettier `npm run format`.
 - Work **only inside this repository**.
