@@ -34,6 +34,13 @@ Not committed-green; offline-production E2E not green.
   is disabled** (`SERVICE_WORKER_REGISTRATION_ENABLED=false` in `src/state/service-worker.tsx`) to not
   interfere with FP-2 functional work; implementation preserved; FP-1.2 not complete.
 
+## FP-10 Flow — remaining dependencies
+- **FP-10 implemented** `/flow`, `/flow/new`, `/flow/detail`, `/flow/search` + Categories/Merchants/UPI + add; `Partially functional`; not `Verified`; `424` unchanged. All 14 `FP-FL-*`.
+- Existing transaction CRUD preserved; day grouping Asia/Kolkata; MoneyEvent projection `rebuildEvents` `eventsRepository`; `MoneyEvent` not ordinary transaction; `no double count` source; `sourceType/sourceId` safe; search/filter/sort/category/day; `/flow?date=YYYY-MM-DD`; `hideAutoRecurringTransactions` daily-only where applicable; `no hide non-daily`; filtered empty; `Partially functional`. `no FP-11`. 
+- **FP-FL-010 voice** `/flow/new?mode=voice` + browser `Web Speech` + fallback + review no direct write `no invented parser` + `no new dependency`; `Partially functional`. **FP-FL-011 receipt** `/flow/new?mode=receipt` camera/file + no OCR currently + review no direct write `no fake OCR` + no new external; **not complete** `no backend`. 
+- **FP-FL-013** pagination/virtualization `>200` `no full scans` `Partially functional` `existing indexed ranges`; no performance hardening FP-11. no `repairOrphans`. 
+- Flow summaries `flowTotals`, `effectiveAmount`, transfers, refunds/reimbursements, split, lending exclusions, `isCardPaymentSettlement`, investment contributions, `isExcludedFromFlow`, `isLendingRepayment`, `isCardPaymentSettlement`, `refundedTransactionId`, `myPortionMinor`; no double; no synthetic events; approved corrections. no FP-11. `source`. no `no. 
+
 ## FP-9 Today dashboard — remaining dependencies
 - **FP-9 implemented** `/today`, `/today/dues`, `/today/categories`, `/settings/dashboard`; `Partially functional`; not `Verified`; `424` unchanged. All 29 `FP-TD-*`.
 - Real IndexedDB; no hardcoded; no screen-local financial math; existing domain `totalNonCardBalance` + `creditCardDue` + `netWorthBreakdown` D-08 + `sevenDayChange` + `salaryCycle/monthly/custom resolvePeriod` + `flowTotals` + `categoryTotals` + `uncategorizedTotal` + `burnMetrics`; `monthPeriod`. `totalNonCard` `bank+cash+wallet` `cardDue` separate; netWorth `bank+cash+wallet-card`. no blind sum. `salaryDay` `first/last/custom` settings. no FP-11.
