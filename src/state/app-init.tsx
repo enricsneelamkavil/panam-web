@@ -16,6 +16,7 @@ import type { RepoContext } from "@/data/repositories/run";
 import { runUnitOfWork, unitOfWorkFor } from "@/data/repositories/unit-of-work";
 import { seedPresetCategories } from "@/data/repositories/category-seeding";
 import { processOnOpenAutopay } from "@/data/repositories/autopay-scheduler";
+import { processOnOpenIntegrations } from "@/data/repositories/on-open-integrations";
 import { err, ok, toAppError, type AppError, type Result } from "@/lib/result";
 
 export type AppInitStatus = "loading" | "ready" | "error";
@@ -130,6 +131,8 @@ export function AppInitProvider({
           } catch {
             /* autopay must not block app boot; no silent financial claim */
           }
+          // FP-14: existing preferences/jobRuns, on-open only; never silent success.
+          try { await processOnOpenIntegrations(uow.ctx); } catch { /* no block app boot; no silent success */ }
         }
 
         const persisted = await uow.settings.get();
