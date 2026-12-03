@@ -33,6 +33,8 @@ export type AppInit = {
   /** Clear restoring, reload data, and skip one post-restore autopay run. */
   readonly completeRestoration: () => void;
   readonly reload: () => void;
+  /** Logout/return to local onboarding gate; never deletes local data or clears secrets. */
+  readonly logout: () => Promise<Result<void>>;
   readonly completeOnboarding: () => Promise<Result<void>>;
   /** Shared repository context once `status === "ready"`; `null` before/after. */
   readonly repoContext: RepoContext | null;
@@ -165,6 +167,11 @@ export function AppInitProvider({
     };
   }, [attempt, databaseName, deviceId, openDatabaseFn]);
 
+  const logout = useCallback(async (): Promise<Result<void>> => {
+    const ctx = repoContextRef.current; if(!ctx) return err(safeStorageError("app.not-initialized","Local storage is not ready."));
+    try { const next=await runUnitOfWork(ctx,(uow)=>uow.settings.update({onboardingCompleted:false})); setSettings(next); setOnboardingCompleted(false); return ok(undefined); } catch(thrown){return err(toAppError(thrown,{kind:"storage",code:"app.logout-failed",message:"Could not return to onboarding; local data unchanged."}));}
+  }, []);
+
   const completeOnboarding = useCallback(async (): Promise<Result<void>> => {
     const ctx = repoContextRef.current;
     if (!ctx) {
@@ -199,6 +206,7 @@ export function AppInitProvider({
       setRestoring,
       completeRestoration,
       reload,
+      logout,
       completeOnboarding,
       repoContext,
     }),
@@ -212,6 +220,7 @@ export function AppInitProvider({
       setRestoring,
       completeRestoration,
       reload,
+      logout,
       completeOnboarding,
       repoContext,
     ],
