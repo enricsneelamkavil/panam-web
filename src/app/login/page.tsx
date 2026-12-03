@@ -5,6 +5,7 @@ import { useEffect, useState, type FormEvent } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
+import { GoogleSignInButton } from "@/components/google/google-sign-in-button";
 import { useAppInit } from "@/state/app-init";
 
 export default function LoginPage() {
@@ -83,6 +84,16 @@ export default function LoginPage() {
               </p>
             </div>
 
+            <GoogleSignInButton
+              onSignedIn={async () => {
+                const result = await appInit.completeOnboarding();
+                if (!result.ok) {
+                  setErrorMessage(result.error.message);
+                  return;
+                }
+                router.replace("/today/");
+              }}
+            />
             {errorMessage ? (
               <p role="alert" className="text-sm text-destructive">
                 {errorMessage}
@@ -90,7 +101,7 @@ export default function LoginPage() {
             ) : null}
 
             <Button type="submit" className="w-full" disabled={submitting || appInit.restoring}>
-              {submitting ? "Saving…" : "Continue with local profile"}
+              {submitting ? "Saving…" : "Continue without an account"}
             </Button>
           </form>
         </CardContent>

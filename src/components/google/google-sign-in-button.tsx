@@ -1,0 +1,7 @@
+"use client";
+import { useEffect,useRef,useState } from "react";
+import type { GoogleIdentity } from "@/integrations/google-identity";
+import { hasGoogleIdentityConfiguration,renderGoogleIdentityButton } from "@/integrations/google-identity";
+import { useRepoContext } from "@/state/use-repo-context";
+
+export function GoogleSignInButton({onSignedIn}:{onSignedIn:(identity:GoogleIdentity)=>void|Promise<void>}){const ctx=useRepoContext();const ref=useRef<HTMLDivElement>(null);const[message,setMessage]=useState<string|null>(null);const configured=hasGoogleIdentityConfiguration();useEffect(()=>{let cancelled=false;if(!ctx||!ref.current||!configured)return;const element=ref.current;void renderGoogleIdentityButton(ctx,element,async(identity)=>{if(!cancelled)await onSignedIn(identity);},(error)=>{if(!cancelled)setMessage(error);});return()=>{cancelled=true;};},[ctx,configured,onSignedIn]);if(!configured)return<p className="text-xs text-muted-foreground">Google sign-in unavailable; missing `NEXT_PUBLIC_GOOGLE_CLIENT_ID`. Continue without an account.</p>;return<div className="space-y-2"><div ref={ref} /><button type="button" className="rounded border px-3 py-1 text-sm" onClick={()=>void renderGoogleIdentityButton(ctx!,ref.current!,async(i)=>onSignedIn(i),(e)=>setMessage(e))} disabled={!ctx}>Sign in with Google</button>{message?<p role="alert" className="text-xs">{message}</p>:null}<p className="text-xs text-muted-foreground">Basic identity only; local profile, not trusted session/cloud auth; no Drive/Gmail scope; no token persisted.</p></div>;}

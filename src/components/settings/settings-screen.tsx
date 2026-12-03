@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useState } from "react";
 
+import { GoogleIdentityPanel } from "@/components/google/google-identity-panel";
 import { AppLockSettings } from "@/components/layout/app-lock";
 import { ThemeToggle } from "@/components/layout/theme-toggle";
 import type { Settings, SettingsPatch } from "@/domain/models/supporting";
@@ -37,6 +38,6 @@ export function SettingsScreen() {
 }
 
 function clamp(n: number, min: number, max: number) { return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.trunc(n))) : min; }
-function Card({ title, children }: { title: string; children: React.ReactNode }) { return <section className="space-y-3 rounded-lg border p-3"><h2 className="font-semibold">{title}</h2>{children}</section>; }
+function Card({ title, children }: { title: string; children: React.ReactNode }) { return <section className="space-y-3 rounded-lg border p-3"><h2 className="font-semibold">{title}</h2>{children}<GoogleIdentityPanel /></section>; }
 function Check({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) { return <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />{label}</label>; }
 function TextArea({ label, value, onSave }: { label: string; value: string; onSave: (v: string) => void }) { const [draft, setDraft] = useState(value); return <label className="block text-sm">{label}<textarea className={`${inputClass} mt-1`} value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={() => { if (draft !== value) onSave(draft); }} /></label>; }
