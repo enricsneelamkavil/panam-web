@@ -34,8 +34,17 @@ Not committed-green; offline-production E2E not green.
   is disabled** (`SERVICE_WORKER_REGISTRATION_ENABLED=false` in `src/state/service-worker.tsx`) to not
   interfere with FP-2 functional work; implementation preserved; FP-1.2 not complete.
 
+## FP-3 Transactions + Master Data — remaining dependencies
+- **FP-3 implemented** (`/flow`, `/flow/new`, `/flow/detail`, `/flow/search`, categories/merchants/UPI screens); not all original exhaustive acceptance/tests complete; `Partially functional`; `424` count unchanged.
+- **FP-MD-004 resolved per product instruction + archived `CategorySeeder`:** seed original 21 once count=0; no duplicate/overwrite; no novel categories. `FP-ST-038`/docs stale conflicts preserved.
+- **No double-claim refund** enforced at repository + UI. **Someone else paid** no account move + `borrowed` lending. **Split** `buildSplitPlan` + atomic `SplitAllocation`/`lent`; **split-derived lending read-only rule** not surfaced in Lending UI (FP-5 not started); no Lending module.
+- **Multi-method**: `paymentMethod` + `paymentMethodsRaw` + `additionalPaymentMethods` preserved; not silently discarded; v1 legacy may lose raw multi-method; v2 preserves. Not claiming full per-method account reconciliation beyond existing repository `applyBalance`.
+- **Account balance editing** no longer silently patches `balanceMinor`: FP-3 wraps account edit balance changes in signed `adjustment` + `rebuildEvents`. Opening balance on create sets `balanceMinor`. `recalculateBalances` is read-only diagnostic.
+- **Linked payments**: repository safe deletion preserved; no silent invalidation; no `repairOrphans`; FP-4+ modules not built.
+- **Merchants**: derived; no separate merchant table; `merchantName` empty clears; no silent unknown. **UPI**: known list `settings.knownUPIApps`; freeform `upiApp`; CRUD known + transactions; no silent reset. **Categories**: CRUD + nullify + usage; Lucide; `colorIndex`/`categoryColorPaletteOrder` preserved; `groupName`.
+
 ## FP-2 Accounts — remaining dependencies
-- Transaction editing on account history links to `/flow/detail/?id=…`; FP-3 Transactions not yet built (placeholder). Account history listing + safe reference preservation work.
+- Account history links to `/flow/detail/?id=…`; FP-3 Transactions + Master Data implemented. Account history listing + safe reference preservation work.
 - Fee-waiver progress uses existing domain `feeWaiverStatus`; card payment linkage/EMI are separate modules.
 - Editing `balanceMinor` updates the stored balance; event rebuild/`recalculateBalances` are separate integrity tools (not auto-applied); not a silent rewrite.
 - Only-one-cash enforced on account create/edit + restore; transaction balance updates do not change `type`.

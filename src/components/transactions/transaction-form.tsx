@@ -1,0 +1,688 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from "react";
+
+import { Button } from "@/components/ui/button";
+import type {
+  Account,
+  Category,
+  Draft,
+  PaymentMethod,
+  Transaction,
+  TransactionType,
+  UUID,
+} from "@/domain/models/entities";
+import { isExpenseLike, isExcludedFromFlow, isTransferLike } from "@/domain/models/enums";
+import { formatPaise, parseRupees, type Paise } from "@/domain/money";
+import { startOfLocalDayInstant } from "@/domain/dates";
+import { matchRefund } from "@/domain/import/refundMatcher";
+import { buildSplitPlan, splitEqually } from "@/domain/services/split";
+import {
+  PAYMENT_METHODS,
+  PAYMENT_METHOD_LABEL,
+  compatibleAccounts,
+} from "@/domain/services/payment-method";
+import { accountsRepository } from "@/data/repositories/accounts";
+import { categoriesRepository } from "@/data/repositories/categories";
+import { peopleRepository } from "@/data/repositories/people";
+import { runUnitOfWork, type UnitOfWork } from "@/data/repositories/unit-of-work";
+import { knownListFromNewlines } from "@/domain/services/master-data";
+import { settingsRepository } from "@/data/repositories/settings";
+import { toAppError } from "@/lib/result";
+import { useRepoContext } from "@/state/use-repo-context";
+import { CategoryIcon } from "@/components/master-data/category-icon";
+
+const TYPE_LABEL: Record<TransactionType, string> = {
+  income: "Income",
+  expense: "Expense",
+  selfTransfer: "Self transfer",
+  refund: "Refund",
+  cashWithdrawal: "Cash withdrawal",
+  interest: "Interest",
+  dividend: "Dividend",
+  taxAndFee: "Tax and fee",
+  adjustment: "Adjustment",
+};
+
+const TYPES: readonly TransactionType[] = [
+  "expense",
+  "income",
+  "selfTransfer",
+  "refund",
+  "cashWithdrawal",
+  "interest",
+  "dividend",
+  "taxAndFee",
+  "adjustment",
+];
+
+type SplitMode = "none" | "equal" | "amount";
+type SplitRow = { personId: string; name: string; amount: string; locked: boolean };
+
+const inputClass =
+  "w-full rounded-md border bg-background px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring";
+
+export function TransactionForm({
+  mode,
+  transaction,
+  backHref = "/flow/",
+}: {
+  mode: "create" | "edit";
+  transaction?: Transaction;
+  backHref?: string;
+}) {
+  const ctx = useRepoContext();
+  const router = useRouter();
+
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [people, setPeople] = useState<{ id: string; name: string }[]>([]);
+  const [knownUPIApps, setKnownUPIApps] = useState<string[]>([]);
+
+  const [type, setType] = useState<TransactionType>(transaction?.type ?? "expense");
+  const [amount, setAmount] = useState(() =>
+    transaction ? (Math.abs(transaction.amountMinor) / 100).toString() : "",
+  );
+  const [localDate, setLocalDate] = useState(transaction?.localDate ?? "");
+  const [note, setNote] = useState(transaction?.note ?? "");
+  const [accountId, setAccountId] = useState(transaction?.accountId ?? "");
+  const [toAccountId, setToAccountId] = useState(transaction?.toAccountId ?? "");
+  const [categoryId, setCategoryId] = useState(transaction?.categoryId ?? "");
+  const [merchantName, setMerchantName] = useState(transaction?.merchantName ?? "");
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod | "">(transaction?.paymentMethod ?? "");
+  const [upiApp, setUpiApp] = useState(transaction?.upiApp ?? "");
+  const [refundedTransactionId, setRefundedTransactionId] = useState(transaction?.refundedTransactionId ?? "");
+  const [paidByPersonId, setPaidByPersonId] = useState(transaction?.paidByPersonId ?? "");
+  const [paidByName, setPaidByName] = useState("");
+  const [someoneElsePaid, setSomeoneElsePaid] = useState(Boolean(transaction?.paidByPersonId));
+  // preserve multi-method + raw fields on edit; no silent discard
+  const [paymentMethodsRaw, setPaymentMethodsRaw] = useState(transaction?.paymentMethodsRaw ?? "");
+  const [additionalPaymentMethods] = useState(transaction?.additionalPaymentMethods ?? []);
+  const [isLendingRepayment] = useState(transaction?.isLendingRepayment ?? false);
+  const [isCardPaymentSettlement] = useState(transaction?.isCardPaymentSettlement ?? false);
+
+  const [splitMode, setSplitMode] = useState<SplitMode>(transaction?.isSplit ? "amount" : "none");
+  const [myPortion, setMyPortion] = useState(() =>
+    transaction?.myPortionMinor !== undefined ? (transaction.myPortionMinor / 100).toString() : "",
+  );
+  const [splitRows, setSplitRows] = useState<SplitRow[]>([
+    { personId: "", name: "", amount: "", locked: false },
+  ]);
+
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!ctx) return;
+    let cancelled = false;
+    async function load() {
+      const repoAccounts = accountsRepository(ctx!);
+      const [a, c, , p, s] = await Promise.all([
+        repoAccounts.list(),
+        categoriesRepository(ctx!).list(),
+        ctx!.db ? Promise.resolve([] as Transaction[]) : Promise.resolve([] as Transaction[]),
+        peopleRepository(ctx!).list(),
+        settingsRepository(ctx!).get(),
+      ]);
+      // load transactions for refund matching + account history
+      const { transactionsRepository } = await import("@/data/repositories/transactions");
+      const allTx = await transactionsRepository(ctx!).list();
+      if (cancelled) return;
+      setAccounts(a);
+      setCategories(c);
+      setTransactions(allTx.filter((x) => x.id !== transaction?.id));
+      setPeople(p.map((x) => ({ id: x.id, name: x.name })));
+      setKnownUPIApps(knownListFromNewlines(s.knownUPIApps));
+    }
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [ctx, transaction?.id]);
+
+  const isTransfer = isTransferLike(type);
+  const isAdjustment = type === "adjustment";
+  const isRefund = type === "refund";
+  const requiresCategory = !isTransfer && !isAdjustment;
+  const availableAccounts = useMemo(() => {
+    const list = someoneElsePaid ? [] : accounts;
+    if (!paymentMethod) return list;
+    return compatibleAccounts(paymentMethod, list);
+  }, [accounts, paymentMethod, someoneElsePaid]);
+
+  const claimed = useMemo(
+    () => new Set(transactions.map((t) => t.refundedTransactionId).filter(Boolean) as string[]),
+    [transactions],
+  );
+  const refundCandidates = useMemo(
+    () =>
+      transactions.filter(
+        (t) =>
+          isExpenseLike(t.type) &&
+          !isExcludedFromFlow(t) &&
+          !claimed.has(t.id) &&
+          t.id !== refundedTransactionId,
+      ),
+    [transactions, claimed, refundedTransactionId],
+  );
+
+  async function findOriginal() {
+    const parsedAmount = parseRupees(amount, { allowZero: false });
+    if (!parsedAmount.ok) return;
+    const { matchRefund: match } = await import("@/domain/import/refundMatcher");
+    const result = match(
+      {
+        amountMinor: parsedAmount.value,
+        type: "income",
+        localDate,
+        ...(merchantName ? { merchantName } : {}),
+        ...(note ? { note } : {}),
+      },
+      transactions,
+    );
+    if (result.matched) {
+      setType("refund");
+      setRefundedTransactionId(result.matched.id);
+      if (result.candidate.categoryId && !categoryId) setCategoryId(result.candidate.categoryId);
+    }
+  }
+
+  async function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    setError(null);
+    if (!ctx) {
+      setError("Local storage is not ready. Try again.");
+      return;
+    }
+
+    const parsed = parseRupees(amount === "" ? "" : amount, { allowZero: isAdjustment });
+    if (!parsed.ok) {
+      setError(parsed.error.message);
+      return;
+    }
+    let amountMinor: Paise = parsed.value;
+    if (isAdjustment) {
+      // signed adjustment; re-apply sign from input (parseRupees handles '-')
+      amountMinor = parsed.value;
+    }
+    if (!isAdjustment && amountMinor <= 0) {
+      setError("Enter an amount greater than zero.");
+      return;
+    }
+
+    if (!localDate || !/^\d{4}-\d{2}-\d{2}$/.test(localDate)) {
+      setError("Enter a valid date.");
+      return;
+    }
+    if (isAdjustment && note.trim().length === 0) {
+      setError("Adjustments require a note.");
+      return;
+    }
+
+    const usePaidBy = !isTransfer && !isAdjustment && someoneElsePaid;
+    if (!isTransfer && !isAdjustment && !someoneElsePaid && accountId.trim().length === 0) {
+      setError("Select an account.");
+      return;
+    }
+    if (requiresCategory && categoryId.trim().length === 0) {
+      setError("Select a category.");
+      return;
+    }
+    if (isTransfer) {
+      if (accountId.trim().length === 0 || toAccountId.trim().length === 0) {
+        setError("Transfers require two distinct accounts.");
+        return;
+      }
+      if (accountId === toAccountId) {
+        setError("Transfer destination must differ from the source account.");
+        return;
+      }
+    }
+    if (isRefund && refundedTransactionId) {
+      if (refundedTransactionId === transaction?.id) {
+        setError("A refund cannot reference itself.");
+        return;
+      }
+      if (claimed.has(refundedTransactionId)) {
+        setError("This original transaction is already claimed by another refund.");
+        return;
+      }
+    }
+
+    // split validation
+    let myPortionMinor: Paise | undefined;
+    const shares: { personId: UUID; amountMinor: Paise }[] = [];
+    if (type === "expense" && splitMode !== "none") {
+      // split participants require person ids; create people inline
+      // (people are persisted; no Lending module screens are added here)
+      // resolve/create people first inside UoW below
+      if (splitMode === "equal") {
+        myPortionMinor = undefined; // computed below
+      } else {
+        const pMy = parseRupees(myPortion === "" ? "0" : myPortion, { allowZero: true });
+        if (!pMy.ok) {
+          setError(pMy.error.message);
+          return;
+        }
+        myPortionMinor = pMy.value;
+        for (const row of splitRows) {
+          if (!row.name.trim() && !row.personId) continue;
+          const p = parseRupees(row.amount === "" ? "0" : row.amount, { allowZero: true });
+          if (!p.ok) {
+            setError(p.error.message);
+            return;
+          }
+          shares.push({ personId: row.personId || row.name.trim(), amountMinor: p.value });
+        }
+      }
+    }
+
+    setSaving(true);
+    try {
+      await runUnitOfWork(ctx, async (uow) => {
+        // Someone else paid: no account move; create borrowed lending.
+        const effectiveAccountId = usePaidBy ? undefined : accountId || undefined;
+
+        // resolve/create people for split + paidBy
+        const personCache = new Map(people.map((p) => [p.id, p.name]));
+        async function resolvePerson(ref: string, name?: string): Promise<UUID> {
+          if (ref && (await uow.people.get(ref))) return ref;
+          const existing = [...personCache.entries()].find(([, n]) => n.toLowerCase() === (name ?? ref).toLowerCase());
+          if (existing) return existing[0];
+          const created = await uow.people.create({ name: (name ?? ref).trim() || "Person" });
+          personCache.set(created.id, created.name);
+          return created.id;
+        }
+
+        let paidPersonId = paidByPersonId || undefined;
+        if (usePaidBy) {
+          paidPersonId = paidByPersonId || (await resolvePerson("", paidByName.trim() || "Person"));
+        }
+
+        // split participants
+        let splitParticipantIds: UUID[] = [];
+        if (type === "expense" && splitMode !== "none") {
+          const activeRows = splitRows.filter((r) => r.personId || r.name.trim());
+          if (activeRows.length === 0) throw new Error("Split mode requires at least one participant.");
+          splitParticipantIds = await Promise.all(
+            activeRows.map((r) => resolvePerson(r.personId, r.name)),
+          );
+        }
+
+        const draftBase = {
+          amountMinor,
+          occurredAt: startOfLocalDayInstant(localDate),
+          localDate,
+          note: note.trim(),
+          type,
+          accountId: effectiveAccountId,
+          toAccountId: isTransfer ? toAccountId || undefined : undefined,
+          categoryId: requiresCategory ? categoryId : undefined,
+          merchantName: merchantName.trim() === "" ? undefined : merchantName.trim(),
+          paymentMethod: paymentMethod === "" ? undefined : paymentMethod,
+          upiApp: upiApp.trim() === "" ? undefined : upiApp.trim(),
+          paidByPersonId: paidPersonId,
+          refundedTransactionId: isRefund && refundedTransactionId ? refundedTransactionId : undefined,
+          paymentMethodsRaw: paymentMethodsRaw.trim() === "" ? undefined : paymentMethodsRaw,
+          additionalPaymentMethods: additionalPaymentMethods.length ? additionalPaymentMethods : undefined,
+          isSplit: type === "expense" && splitMode !== "none",
+          myPortionMinor: undefined,
+          isLendingRepayment,
+          isCardPaymentSettlement,
+        } as unknown as Draft<Transaction>;
+
+        let saved: Transaction;
+        if (mode === "create") {
+          saved = await uow.transactions.create(draftBase);
+        } else if (transaction) {
+          const updated = await uow.transactions.update(transaction.id, draftBase);
+          if (!updated) throw new Error("transaction not found");
+          saved = updated;
+        } else {
+          throw new Error("transaction not found");
+        }
+
+        // Split persistence + replan (FP-TX-025..033).
+        if (saved.isSplit) {
+          await rebuildSplit(uow, saved, {
+            totalMinor: saved.amountMinor,
+            note: saved.note,
+            occurredAt: saved.occurredAt,
+            localDate: saved.localDate,
+            participantIds: splitParticipantIds,
+            explicitShares:
+              splitMode === "amount"
+                ? shares.map((s, i) => ({ personId: splitParticipantIds[i] ?? s.personId, amountMinor: s.amountMinor }))
+                : undefined,
+            myPortionMinor,
+          } as { totalMinor: Paise; note: string; occurredAt: number; localDate: string; participantIds: UUID[]; explicitShares?: { personId: UUID; amountMinor: Paise }[]; myPortionMinor?: Paise });
+        } else {
+          // clear split-derived rows safely if editing a split into non-split
+          const allocs = await uow.splitAllocations.listByTransaction(saved.id);
+          for (const a of allocs) await uow.splitAllocations.remove(a.id);
+          await uow.transactions.update(saved.id, { isSplit: false } as Partial<Transaction>);
+        }
+
+        // Someone else paid: create exactly one borrowed lending entry; no account balance move.
+        if (usePaidBy && paidPersonId) {
+          await uow.lendingEntries.create({
+            amountMinor: saved.amountMinor,
+            occurredAt: saved.occurredAt,
+            localDate: saved.localDate,
+            note: saved.note || "Someone else paid",
+            kind: "borrowed",
+            personId: paidPersonId,
+            linkedTransactionId: saved.id,
+          });
+        }
+
+        await uow.rebuildEvents();
+      });
+      router.push("/flow/");
+    } catch (thrown) {
+      const appError = toAppError(thrown, {
+        kind: "storage",
+        code: "storage.unavailable",
+        message: "The transaction could not be saved. Your local data has not been changed.",
+      });
+      setError(appError.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section className="mx-auto w-full max-w-2xl space-y-6">
+      <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">
+        {mode === "create" ? "Add transaction" : "Edit transaction"}
+      </h1>
+
+      <form onSubmit={onSubmit} className="space-y-4" noValidate>
+        <Field label="Type" htmlFor="type">
+          <select id="type" className={inputClass} value={type} onChange={(e) => setType(e.target.value as TransactionType)}>
+            {TYPES.map((t) => (
+              <option key={t} value={t}>{TYPE_LABEL[t]}</option>
+            ))}
+          </select>
+        </Field>
+
+        <Field label={isAdjustment ? "Amount (signed)" : "Amount"} htmlFor="amount" required>
+          <input id="amount" inputMode="decimal" className={inputClass} value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" required />
+          <p className="text-xs text-muted-foreground">
+            {isAdjustment ? "Signed integer paise; negative reduces balance." : "Integer paise; positive amount."}
+          </p>
+        </Field>
+
+        <Field label="Date" htmlFor="date" required>
+          <input id="date" type="date" className={inputClass} value={localDate} onChange={(e) => setLocalDate(e.target.value)} required />
+        </Field>
+
+        {isTransfer ? (
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Field label="From account" htmlFor="accountId" required>
+              <select id="accountId" className={inputClass} value={accountId} onChange={(e) => setAccountId(e.target.value)} required>
+                <option value="">Select…</option>
+                {accounts.map((a) => (<option key={a.id} value={a.id}>{a.name}</option>))}
+              </select>
+            </Field>
+            <Field label="To account" htmlFor="toAccountId" required>
+              <select id="toAccountId" className={inputClass} value={toAccountId} onChange={(e) => setToAccountId(e.target.value)} required>
+                <option value="">Select…</option>
+                {accounts.filter((a) => a.id !== accountId).map((a) => (<option key={a.id} value={a.id}>{a.name}</option>))}
+              </select>
+            </Field>
+          </div>
+        ) : !isAdjustment ? (
+          <>
+            {!someoneElsePaid ? (
+              <Field label="Account" htmlFor="accountId" required>
+                <select id="accountId" className={inputClass} value={accountId} onChange={(e) => setAccountId(e.target.value)} required={!someoneElsePaid}>
+                  <option value="">Select…</option>
+                  {availableAccounts.map((a) => (<option key={a.id} value={a.id}>{a.name}</option>))}
+                </select>
+                {accounts.length === 0 ? <p className="text-xs text-muted-foreground">Add an account first.</p> : null}
+              </Field>
+            ) : (
+              <Field label="Who paid?" htmlFor="paidBy">
+                <select id="paidBy" className={inputClass} value={paidByPersonId} onChange={(e) => setPaidByPersonId(e.target.value)}>
+                  <option value="">Select or type new…</option>
+                  {people.map((p) => (<option key={p.id} value={p.id}>{p.name}</option>))}
+                </select>
+                <input className={`${inputClass} mt-2`} value={paidByName} onChange={(e) => setPaidByName(e.target.value)} placeholder="New person name" />
+              </Field>
+            )}
+
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={someoneElsePaid} onChange={(e) => setSomeoneElsePaid(e.target.checked)} />
+              Someone else paid (no account move; creates borrowed lending)
+            </label>
+
+            <Field label="Payment method" htmlFor="paymentMethod">
+              <select id="paymentMethod" className={inputClass} value={paymentMethod} onChange={(e) => { setPaymentMethod(e.target.value as PaymentMethod | ""); setAccountId(""); }}>
+                <option value="">Unspecified</option>
+                {PAYMENT_METHODS.map((m) => (<option key={m} value={m}>{PAYMENT_METHOD_LABEL[m]}</option>))}
+              </select>
+            </Field>
+          </>
+        ) : (
+          <Field label="Account" htmlFor="accountId" required>
+            <select id="accountId" className={inputClass} value={accountId} onChange={(e) => setAccountId(e.target.value)} required>
+              <option value="">Select…</option>
+              {accounts.map((a) => (<option key={a.id} value={a.id}>{a.name}</option>))}
+            </select>
+          </Field>
+        )}
+
+        {requiresCategory ? (
+          <Field label="Category" htmlFor="categoryId" required>
+            <select id="categoryId" className={inputClass} value={categoryId} onChange={(e) => setCategoryId(e.target.value)} required>
+              <option value="">Select…</option>
+              {categories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+            {/* icon shown for selected */}
+            {categoryId ? <span className="inline-flex items-center gap-1 text-xs text-muted-foreground"><CategoryIcon name={categories.find((c) => c.id === categoryId)?.icon ?? "Circle"} /> selected</span> : null}
+          </Field>
+        ) : null}
+
+        {!isTransfer && !isAdjustment ? (
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Field label="Merchant (optional)" htmlFor="merchantName">
+              <input id="merchantName" className={inputClass} value={merchantName} onChange={(e) => setMerchantName(e.target.value)} list="merchant-list" />
+              <datalist id="merchant-list">
+                {derivedMerchantOptions(transactions).map((m) => (<option key={m} value={m} />))}
+              </datalist>
+            </Field>
+            {(paymentMethod === "upi" || upiApp || knownUPIApps.length) ? (
+              <Field label="UPI app (optional/freeform)" htmlFor="upiApp">
+                <input id="upiApp" className={inputClass} value={upiApp} onChange={(e) => setUpiApp(e.target.value)} list="upi-list" />
+                <datalist id="upi-list">{knownUPIApps.map((u) => (<option key={u} value={u} />))}</datalist>
+              </Field>
+            ) : null}
+          </div>
+        ) : null}
+
+        {isRefund ? (
+          <Field label="Original transaction (optional)" htmlFor="refund">
+            <select id="refund" className={inputClass} value={refundedTransactionId} onChange={(e) => { const id = e.target.value; setRefundedTransactionId(id); if (id) { const orig = transactions.find((t) => t.id === id); if (orig?.categoryId && !categoryId) setCategoryId(orig.categoryId); } }}>
+              <option value="">None</option>
+              {refundCandidates.map((t) => (<option key={t.id} value={t.id}>{t.localDate} · {t.note || t.type} · {formatPaise(t.amountMinor)}</option>))}
+            </select>
+            <Button type="button" size="sm" variant="outline" onClick={() => void findOriginal()}>Find original (auto-match)</Button>
+          </Field>
+        ) : null}
+
+        <Field label={isAdjustment ? "Note (required)" : "Note"} htmlFor="note" required={isAdjustment}>
+          <textarea id="note" className={inputClass} value={note} onChange={(e) => setNote(e.target.value)} rows={3} required={isAdjustment} />
+        </Field>
+
+        {/* Split */}
+        {type === "expense" ? (
+          <fieldset className="space-y-3 rounded-lg border p-4">
+            <legend className="px-1 text-sm font-medium">Split expense</legend>
+            <select className={inputClass} value={splitMode} onChange={(e) => setSplitMode(e.target.value as SplitMode)}>
+              <option value="none">Not split</option>
+              <option value="equal">Split equally (user + participants)</option>
+              <option value="amount">Split by explicit amounts</option>
+            </select>
+            {splitMode !== "none" ? (
+              <>
+                <p className="text-xs text-muted-foreground">
+                  Parent account charged full total; your spend uses `effectiveAmount`. Shares must sum to total. Participants create one `lent` entry each (not the Lending module UI).
+                </p>
+                {splitMode === "amount" ? (
+                  <Field label="My portion" htmlFor="myPortion">
+                    <input id="myPortion" inputMode="decimal" className={inputClass} value={myPortion} onChange={(e) => setMyPortion(e.target.value)} placeholder="0.00" />
+                  </Field>
+                ) : null}
+                {splitRows.map((row, i) => (
+                  <div key={i} className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <select className={inputClass} value={row.personId} onChange={(e) => updateSplitRow(setSplitRows, i, { personId: e.target.value })}>
+                      <option value="">New / existing…</option>
+                      {people.map((p) => (<option key={p.id} value={p.id}>{p.name}</option>))}
+                    </select>
+                    <input className={inputClass} value={row.name} onChange={(e) => updateSplitRow(setSplitRows, i, { name: e.target.value })} placeholder="Person name" />
+                    {splitMode === "amount" ? (
+                      <div className="flex gap-2">
+                        <input inputMode="decimal" className={inputClass} value={row.amount} onChange={(e) => updateSplitRow(setSplitRows, i, { amount: e.target.value })} placeholder="0.00" />
+                        <Button type="button" size="sm" variant="outline" onClick={() => updateSplitRow(setSplitRows, i, { locked: !row.locked })}>{row.locked ? "Locked" : "Lock"}</Button>
+                      </div>
+                    ) : null}
+                  </div>
+                ))}
+                <Button type="button" size="sm" variant="outline" onClick={() => setSplitRows((r) => [...r, { personId: "", name: "", amount: "", locked: false }])}>Add participant</Button>
+                {splitMode === "amount" ? <Button type="button" size="sm" variant="outline" onClick={() => redistribute(setSplitRows, myPortion, amount)}>Redistribute unlocked</Button> : null}
+              </>
+            ) : null}
+          </fieldset>
+        ) : null}
+
+        {/* Multi-method preserve */}
+        <fieldset className="space-y-3 rounded-lg border p-4">
+          <legend className="px-1 text-sm font-medium">Payment-method raw fields (preserved)</legend>
+          <Field label="paymentMethodsRaw (newline list)" htmlFor="pmraw">
+            <textarea id="pmraw" className={inputClass} value={paymentMethodsRaw} onChange={(e) => setPaymentMethodsRaw(e.target.value)} rows={2} />
+          </Field>
+          <p className="text-xs text-muted-foreground">
+            `additionalPaymentMethods` preserved on edit ({additionalPaymentMethods.length}). v1 legacy may lose multi-method raw fields; v2 preserves.
+          </p>
+        </fieldset>
+
+        {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+
+        <div className="flex flex-wrap gap-3">
+          <Button type="submit" disabled={saving}>{saving ? "Saving…" : mode === "create" ? "Add transaction" : "Save changes"}</Button>
+          <Button asChild variant="outline"><Link href={backHref}>Cancel</Link></Button>
+        </div>
+      </form>
+    </section>
+  );
+}
+
+function Field({ label, htmlFor, required, children }: { label: string; htmlFor: string; required?: boolean; children: ReactNode }) {
+  return (
+    <div className="space-y-1">
+      <label htmlFor={htmlFor} className="text-sm font-medium">{label}{required ? <span className="text-destructive"> *</span> : null}</label>
+      {children}
+    </div>
+  );
+}
+
+function derivedMerchantOptions(txs: readonly Transaction[]): string[] {
+  return [...new Set(txs.map((t) => t.merchantName?.trim()).filter((m): m is string => Boolean(m)))].sort();
+}
+
+function updateSplitRow(setSplitRows: Dispatch<SetStateAction<SplitRow[]>>, index: number, patch: Partial<SplitRow>) {
+  setSplitRows((rows) => rows.map((r, i) => (i === index ? { ...r, ...patch } : r)));
+}
+
+function redistribute(setSplitRows: Dispatch<SetStateAction<SplitRow[]>>, myPortionStr: string, totalStr: string) {
+  const total = parseRupees(totalStr === "" ? "0" : totalStr, { allowZero: true });
+  const mine = parseRupees(myPortionStr === "" ? "0" : myPortionStr, { allowZero: true });
+  if (!total.ok || !mine.ok) return;
+  setSplitRows((rows) => {
+    const active = rows.filter((r) => r.personId || r.name.trim());
+    if (active.length === 0) return rows;
+    const lockedSum = active.filter((r) => r.locked).reduce((sum, r) => sum + (parseRupees(r.amount === "" ? "0" : r.amount, { allowZero: true }).ok ? (parseRupees(r.amount === "" ? "0" : r.amount, { allowZero: true }) as { ok: true; value: number }).value : 0), 0);
+    const remaining = Math.max(total.value - mine.value - lockedSum, 0);
+    const unlocked = active.filter((r) => !r.locked);
+    // equal distribute remaining across unlocked
+    return rows.map((r) => {
+      if (!(r.personId || r.name.trim()) || r.locked) return r;
+      const idx = unlocked.indexOf(r);
+      const share = Math.floor(remaining / unlocked.length) + (idx < remaining % unlocked.length ? 1 : 0);
+      return { ...r, amount: (share / 100).toString() };
+    });
+  });
+}
+
+async function rebuildSplit(
+  uow: UnitOfWork,
+  tx: Transaction,
+  input: {
+    totalMinor: Paise;
+    note: string;
+    occurredAt: number;
+    localDate: string;
+    participantIds: UUID[];
+    explicitShares?: { personId: UUID; amountMinor: Paise }[];
+    myPortionMinor?: Paise;
+  },
+): Promise<void> {
+  // remove existing allocations + split-derived lending safely
+  const existing = await uow.splitAllocations.listByTransaction(tx.id);
+  for (const a of existing) await uow.splitAllocations.remove(a.id);
+
+  let myPortionMinor = input.myPortionMinor;
+  let shares = input.explicitShares;
+
+  if (!shares) {
+    // equal across user + participants
+    const equal = splitEqually(input.totalMinor, input.participantIds);
+    myPortionMinor = input.totalMinor - equal.reduce((s, x) => s + x.amountMinor, 0);
+    shares = equal;
+  }
+  if (myPortionMinor === undefined) {
+    myPortionMinor = input.totalMinor - (shares ?? []).reduce((s, x) => s + x.amountMinor, 0);
+  }
+
+  const plan = buildSplitPlan({
+    totalMinor: input.totalMinor,
+    myPortionMinor,
+    shares: shares ?? [],
+    transactionId: tx.id,
+    occurredAt: input.occurredAt,
+    localDate: input.localDate,
+    note: input.note,
+  });
+  if (!plan.ok) throw new Error(plan.error.message);
+
+  await uow.transactions.update(tx.id, { myPortionMinor: plan.value.myPortionMinor, isSplit: true });
+
+  for (const share of plan.value.shares) {
+    const allocation = await uow.splitAllocations.create({
+      amountMinor: share.amountMinor,
+      personId: share.personId,
+      transactionId: tx.id,
+    });
+    const entry = await uow.lendingEntries.create({
+      amountMinor: share.amountMinor,
+      occurredAt: input.occurredAt,
+      localDate: input.localDate,
+      note: input.note,
+      kind: "lent",
+      personId: share.personId,
+      sourceTransactionId: tx.id,
+    });
+    await uow.splitAllocations.update(allocation.id, { lendingEntryId: entry.id });
+  }
+}
+
+// `matchRefund` re-exported usage marker
+export { matchRefund };

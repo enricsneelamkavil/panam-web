@@ -13,6 +13,7 @@ import {
   type AccountDraftInput,
 } from "@/domain/services/account-validation";
 import { runUnitOfWork } from "@/data/repositories/unit-of-work";
+import { startOfLocalDayInstant, toLocalDate } from "@/domain/dates";
 import { toAppError, type AppError } from "@/lib/result";
 import { useRepoContext } from "@/state/use-repo-context";
 
@@ -161,7 +162,28 @@ export function AccountForm({
         } else if (account) {
           // Editing an existing account: for a card, replace card fields;
           // clear optional fields that were removed.
-          await uow.accounts.update(account.id, buildUpdatePatch(validated.value));
+          const patch = buildUpdatePatch(validated.value);
+          // Balance editing is NOT silent direct patching: record a signed
+          // `adjustment` transaction for the delta to keep balance + history consistent.
+          const desiredBalance = validated.value.balanceMinor;
+          const currentBalance = account.balanceMinor;
+          delete patch.balanceMinor;
+          await uow.accounts.update(account.id, patch);
+          if (desiredBalance !== currentBalance) {
+            const localDate = toLocalDate(Date.now());
+            await uow.transactions.create({
+              amountMinor: desiredBalance - currentBalance,
+              occurredAt: startOfLocalDayInstant(localDate),
+              localDate,
+              note: "Account balance adjustment",
+              type: "adjustment",
+              accountId: account.id,
+              isSplit: false,
+              isLendingRepayment: false,
+              isCardPaymentSettlement: false,
+            });
+          }
+          await uow.rebuildEvents();
         }
       });
       router.push("/accounts/");
@@ -422,7 +444,6 @@ function buildUpdatePatch(draft: import("@/domain/models/entities").Draft<Accoun
   const patch: Partial<Account> = {
     name: draft.name,
     type: draft.type,
-    balanceMinor: draft.balanceMinor,
   };
   // Replace optional card fields: clear ones no longer provided.
   const optionalKeys = [

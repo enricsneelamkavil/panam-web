@@ -58,6 +58,8 @@ export function transactionsRepository(ctx: RepoContext): TransactionsRepository
 
   /** Applies both legs (transfer-like) or the single account leg. */
   async function applyBalance(tx: Transaction, sign: 1 | -1): Promise<void> {
+    // Someone else paid: no account move; still user spend (`docs/05` §3.4).
+    if (tx.paidByPersonId) return;
     const sourceId = tx.accountId;
     if (!sourceId) return;
     const source = await db.accounts.get(sourceId);
@@ -115,6 +117,16 @@ export function transactionsRepository(ctx: RepoContext): TransactionsRepository
     // reference itself, and a transfer cannot target its own source account.
     if (tx.refundedTransactionId && tx.refundedTransactionId === tx.id) {
       throw new Error("transaction cannot reference itself as the original");
+    }
+    // No double-claim: an original expense cannot be claimed by two refunds.
+    if (tx.refundedTransactionId) {
+      const claimedBy = await db.transactions
+        .where("refundedTransactionId")
+        .equals(tx.refundedTransactionId)
+        .toArray();
+      if (claimedBy.some((refund) => refund.id !== tx.id)) {
+        throw new Error("original transaction is already claimed by another refund");
+      }
     }
     if (
       isTransferLike(tx.type) &&

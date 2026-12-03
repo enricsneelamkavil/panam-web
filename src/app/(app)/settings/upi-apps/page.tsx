@@ -1,16 +1,4 @@
 import type { Metadata } from "next";
-
-import { PlaceholderPage } from "@/components/placeholder-page";
-
+import { UpiAppsScreen } from "@/components/master-data/upi-apps-screen";
 export const metadata: Metadata = { title: "UPI apps" };
-
-export default function Page() {
-  return (
-    <PlaceholderPage
-      title="UPI apps"
-      route="/settings/upi-apps"
-      phase="Phase 4"
-      description="Spend grouped by UPI app."
-    />
-  );
-}
+export default function Page() { return <UpiAppsScreen />; }

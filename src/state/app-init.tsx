@@ -14,6 +14,7 @@ import type { Settings } from "@/domain/models/supporting";
 import { closeDatabase, openDatabase, type OpenedDatabase } from "@/data/db/open";
 import type { RepoContext } from "@/data/repositories/run";
 import { runUnitOfWork, unitOfWorkFor } from "@/data/repositories/unit-of-work";
+import { seedPresetCategories } from "@/data/repositories/category-seeding";
 import { err, ok, toAppError, type AppError, type Result } from "@/lib/result";
 
 export type AppInitStatus = "loading" | "ready" | "error";
@@ -103,6 +104,9 @@ export function AppInitProvider({
       setRepoContext(uow.ctx);
 
       try {
+        // FP-MD-004: seed original 21 presets once when count=0; never overwrite.
+        await seedPresetCategories(uow.ctx);
+
         const persisted = await uow.settings.get();
         const completed = persisted.onboardingCompleted === true;
 

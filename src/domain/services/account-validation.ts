@@ -55,14 +55,6 @@ function checkDay(value: number | undefined, field: string): Result<number | und
   return ok(value);
 }
 
-function checkPaise(value: Paise | undefined, field: string): Result<Paise | undefined> {
-  if (value === undefined) return ok(undefined);
-  if (!isPaise(value)) {
-    return err(validationError(`account.${field}.invalid`, `${field} must be a whole amount.`, field));
-  }
-  return ok(value);
-}
-
 function checkPaiseNonNeg(value: Paise | undefined, field: string): Result<Paise | undefined> {
   if (value === undefined) return ok(undefined);
   if (!isPaise(value) || value < 0) {
