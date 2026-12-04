@@ -1,6 +1,8 @@
 # Deploy Panam Web on Vercel
 
-Panam Web currently deploys as a **statically exported local-first app**: no Vercel backend, Supabase, synchronization, or additional modules have been introduced. Existing IndexedDB data stays in each browser. Optional Google is not required for build or app startup. Continue using the **existing Vercel deployment URL**; **no custom domain**, no product renaming/rebranding. Revised Phase-1 goals for live integrations, real cloud authentication, cloud database, and cross-device synchronization retaining offline functionality do **not** authorize cloud infrastructure; preserve this working static-export deployment until a new architecture is explicitly approved.
+For the isolated B1 cloud-auth preview, follow [B1 backend setup](backend-b1-setup.md). The production static deployment keeps the configuration below until a cloud cutover is approved.
+
+Panam Web currently deploys as a **statically exported local-first app**: no Vercel backend, Supabase, synchronization, or additional modules have been introduced. Existing IndexedDB data stays in each browser. Optional Google is not required for build or app startup. Continue using the **existing Vercel deployment URL**; **no custom domain**, no product renaming/rebranding. The approved Neon direction is documented in [the backend plan](backend-implementation-plan.md).
 
 ## Exact Vercel project configuration
 

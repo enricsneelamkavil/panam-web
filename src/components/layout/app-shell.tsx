@@ -9,6 +9,7 @@ import { ContextPanel } from "@/components/ui/context-panel";
 import { TransactionForm } from "@/components/transactions/transaction-form";
 import { TransactionWorkspace } from "@/components/transactions/transaction-workspace";
 import { cn } from "@/lib/utils";
+import { cloudAuthEnabled } from "@/lib/cloud-session";
 import { useAppInit } from "@/state/app-init";
 import { usePWA } from "@/state/service-worker";
 import { Wordmark } from "./wordmark";
@@ -100,7 +101,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       .sort((a, b) => b.href.length - a.href.length)[0] ?? null;
 
   const onboardingRedirect =
-    appInit.status === "ready" && !appInit.onboardingCompleted && !appInit.restoring;
+    !cloudAuthEnabled && appInit.status === "ready" && !appInit.onboardingCompleted && !appInit.restoring;
 
   useEffect(() => {
     if (onboardingRedirect) {

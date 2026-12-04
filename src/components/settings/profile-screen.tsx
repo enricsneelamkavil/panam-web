@@ -1,5 +1,8 @@
 "use client";
 import Link from "next/link";
+import { Suspense } from "react";
+import { cloudAuthEnabled } from "@/lib/cloud-session";
+import { CloudIdentityPanel } from "@/components/google/cloud-identity-panel";
 import { useRouter } from "next/navigation";
 import { GoogleIdentityPanel } from "@/components/google/google-identity-panel";
 import { PageHeader } from "../ui/finance";
@@ -14,7 +17,9 @@ export function ProfileScreen() {
     <section className="w-full max-w-3xl space-y-4">
       <PageHeader title="Personal profile" context="On this device" />
       <p className="text-sm text-muted-foreground">
-        Your local workspace is available with or without a Google profile.
+        {cloudAuthEnabled
+          ? "Financial records are stored on this device."
+          : "Your local workspace is available with or without a Google profile."}
       </p>
       {app.status === "loading" ? <p>Loading…</p> : null}
       {app.status === "error" ? <p role="alert">Profile could not be loaded.</p> : null}
@@ -36,17 +41,22 @@ export function ProfileScreen() {
         <Button asChild variant="outline">
           <Link href="/backup">Backup</Link>
         </Button>
-        <Button
-          variant="outline"
-          onClick={() => void app.logout().then(() => router.replace("/login/"))}
-        >
-          Return to sign-in
-        </Button>
+        {!cloudAuthEnabled && (
+          <Button
+            variant="outline"
+            onClick={() => void app.logout().then(() => router.replace("/login/"))}
+          >
+            Return to sign-in
+          </Button>
+        )}
       </div>
-      <p className="text-xs text-muted-foreground">
-        Returning to sign-in keeps your financial records on this device.
-      </p>
-      <GoogleIdentityPanel />
+      {cloudAuthEnabled ? (
+        <Suspense fallback={null}>
+          <CloudIdentityPanel />
+        </Suspense>
+      ) : (
+        <GoogleIdentityPanel />
+      )}
     </section>
   );
 }

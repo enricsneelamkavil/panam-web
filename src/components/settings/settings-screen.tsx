@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useState, useEffect } from "react";
 
 import { PageHeader } from "../ui/finance";
+import { cloudAuthEnabled } from "@/lib/cloud-session";
 import { GoogleIdentityPanel } from "@/components/google/google-identity-panel";
 import { AppLockSettings } from "@/components/layout/app-lock";
 import { ThemeToggle } from "@/components/layout/theme-toggle";
@@ -332,7 +333,7 @@ export function SettingsScreen() {
                 title="Personal profile"
                 hint="Manage the profile on this device."
               />
-              <GoogleIdentityPanel />
+              {!cloudAuthEnabled && <GoogleIdentityPanel />}
             </>
           )}
         </div>

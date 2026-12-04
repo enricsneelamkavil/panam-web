@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type FormEvent } from "react";
+import { Suspense, useEffect, useState, type FormEvent } from "react";
 
 import { ThemeToggle } from "@/components/layout/theme-toggle";
 import { Button } from "@/components/ui/button";
@@ -9,7 +9,20 @@ import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/
 import { GoogleSignInButton } from "@/components/google/google-sign-in-button";
 import { useAppInit } from "@/state/app-init";
 
+import { CloudLogin } from "@/components/google/cloud-login";
+import { cloudAuthEnabled } from "@/lib/cloud-session";
+
 export default function LoginPage() {
+  return cloudAuthEnabled ? (
+    <Suspense fallback={<p role="status">Opening sign-in…</p>}>
+      <CloudLogin />
+    </Suspense>
+  ) : (
+    <LocalLogin />
+  );
+}
+
+function LocalLogin() {
   const router = useRouter();
   const appInit = useAppInit();
   const [submitting, setSubmitting] = useState(false);

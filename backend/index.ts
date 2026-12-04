@@ -1,0 +1,226 @@
+import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { z } from "zod";
+
+import {
+  currentOwner,
+  HttpError,
+  newRecoveryCode,
+  rateLimit,
+  recoverGuest,
+  setupAuth,
+} from "./auth";
+import { pool, withOwner } from "./db";
+import { backendEnvironment, type BackendEnvironment } from "./env";
+import { checkGmail, finishGoogle, startGoogle } from "./google";
+
+const apiHeaders = {
+  "Cache-Control": "private, no-store",
+  "Referrer-Policy": "no-referrer",
+  "X-Content-Type-Options": "nosniff",
+};
+const recoverySchema = z.object({ code: z.string().regex(/^[A-Za-z0-9_-]{43}$/) });
+
+function json(value: unknown, status = 200) {
+  return Response.json(value, { status, headers: apiHeaders });
+}
+
+function redirect(env: BackendEnvironment, path: string) {
+  return new Response(null, {
+    status: 303,
+    headers: { ...apiHeaders, Location: env.APP_ORIGIN + path },
+  });
+}
+
+export function createApi(env: BackendEnvironment) {
+  const authDb = pool(env.AUTH_DATABASE_URL);
+  const appDb = pool(env.PANAM_DATABASE_URL);
+  const vaultDb = pool(env.VAULT_DATABASE_URL);
+  const auth = setupAuth(env, authDb);
+  const storage = new S3Client({
+    endpoint: env.AWS_ENDPOINT_URL_S3,
+    region: env.AWS_REGION,
+    forcePathStyle: true,
+    credentials: { accessKeyId: env.AWS_ACCESS_KEY_ID, secretAccessKey: env.AWS_SECRET_ACCESS_KEY },
+  });
+
+  async function authRequest(request: Request, path: string, body?: Record<string, unknown>) {
+    const headers = new Headers();
+    const cookie = request.headers.get("cookie");
+    if (cookie) headers.set("Cookie", cookie);
+    if (request.method === "POST") headers.set("Origin", env.APP_ORIGIN);
+    if (body) headers.set("Content-Type", "application/json");
+    const target = env.APP_ORIGIN + path + new URL(request.url).search;
+    const response = await auth.handler(
+      new Request(target, {
+        method: request.method,
+        headers,
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      }),
+    );
+    const outgoing = new Headers(apiHeaders);
+    for (const value of response.headers.getSetCookie()) outgoing.append("Set-Cookie", value);
+    const location = response.headers.get("location");
+    if (!response.ok && !location)
+      return json({ error: "Authentication could not be completed." }, response.status);
+    if (location) outgoing.set("Location", location);
+    if (path === "/api/auth/sign-in/social") {
+      const result = z.object({ url: z.url() }).parse(await response.json());
+      return Response.json(result, { headers: outgoing });
+    }
+    return new Response(null, { status: location ? response.status : 204, headers: outgoing });
+  }
+
+  async function route(request: Request) {
+    const method = request.method;
+    const url = new URL(request.url);
+    const path = url.pathname.replace(/\/$/, "");
+    if (method === "POST" && request.headers.get("origin") !== env.APP_ORIGIN) {
+      throw new HttpError(403, "Request origin is invalid.");
+    }
+    if (method === "GET" && path === "/api/health") return json({ service: "panam-b1" });
+    if (method === "POST" && path === "/api/auth/sign-out") return authRequest(request, path, {});
+
+    const headers = new Headers();
+    const cookie = request.headers.get("cookie");
+    if (cookie) headers.set("Cookie", cookie);
+    const session = await auth.api.getSession({ headers, query: { disableRefresh: true } });
+
+    if (method === "POST" && path === "/api/auth/sign-in/anonymous") {
+      if (session) throw new HttpError(409, "Sign out before creating another identity.");
+      await rateLimit(authDb, "guest-signup", 100);
+      return authRequest(request, path, {});
+    }
+    if (method === "POST" && path === "/api/auth/sign-in/social") {
+      if (session) throw new HttpError(409, "Link Google from your guest profile.");
+      await rateLimit(authDb, "google-signin", 100);
+      return authRequest(request, path, {
+        provider: "google",
+        callbackURL: `${env.APP_ORIGIN}/login/`,
+        disableRedirect: true,
+      });
+    }
+    if (method === "GET" && path === "/api/auth/callback/google") {
+      if (session) return redirect(env, "/login/?auth=failed");
+      return authRequest(request, path);
+    }
+
+    const protectedRoutes = new Set([
+      "GET /api/session",
+      "POST /api/guest/recovery-code",
+      "POST /api/guest/recover",
+      "POST /api/google/link",
+      "POST /api/google/gmail",
+      "GET /api/integrations/google/callback",
+      "POST /api/google/gmail/check",
+    ]);
+    const objectId =
+      method === "GET" ? path.match(/^\/api\/objects\/([a-f0-9-]+)$/i)?.[1] : undefined;
+    if (!objectId && !protectedRoutes.has(`${method} ${path}`))
+      throw new HttpError(404, "Endpoint not found.");
+    if (!session) throw new HttpError(401, "Sign in to continue.");
+
+    if (method === "GET" && path === "/api/session")
+      return json(await currentOwner(authDb, session));
+    if (method === "POST" && path === "/api/guest/recovery-code") {
+      await rateLimit(authDb, `guest-issue:${session.user.id}`, 5);
+      return json({ code: await newRecoveryCode(authDb, env, session) });
+    }
+    if (method === "POST" && path === "/api/guest/recover") {
+      const reader = request.body?.getReader();
+      if (!reader) throw new HttpError(400, "Enter a valid recovery code.");
+      let body = "";
+      const decoder = new TextDecoder();
+      try {
+        for (;;) {
+          const chunk = await reader.read();
+          if (chunk.done) break;
+          body += decoder.decode(chunk.value, { stream: true });
+          if (body.length > 256) throw new HttpError(413, "Request is too large.");
+        }
+        body += decoder.decode();
+        const parsed = recoverySchema.parse(JSON.parse(body));
+        return json({ code: await recoverGuest(authDb, env, session, parsed.code) });
+      } catch (error) {
+        if (error instanceof SyntaxError || error instanceof z.ZodError)
+          throw new HttpError(400, "Enter a valid recovery code.");
+        throw error;
+      } finally {
+        await reader.cancel();
+      }
+    }
+    if (method === "POST" && (path === "/api/google/link" || path === "/api/google/gmail")) {
+      await rateLimit(authDb, `google-consent:${session.user.id}`, 12);
+      return json({
+        url: await startGoogle(authDb, env, session, path.endsWith("/link") ? "link" : "gmail"),
+      });
+    }
+    if (method === "GET" && path === "/api/integrations/google/callback") {
+      try {
+        const result = await finishGoogle(authDb, vaultDb, env, session, url.searchParams);
+        if (result === "linked") {
+          const signedOut = await authRequest(
+            new Request(request.url, { method: "POST", headers }),
+            "/api/auth/sign-out",
+            {},
+          );
+          const response = redirect(env, "/login/?auth=linked");
+          for (const value of signedOut.headers.getSetCookie())
+            response.headers.append("Set-Cookie", value);
+          return response;
+        }
+        return redirect(env, "/profile/?auth=gmail-connected");
+      } catch (error) {
+        const code =
+          error instanceof HttpError && error.status === 409
+            ? "conflict"
+            : error instanceof HttpError && error.status === 403
+              ? "consent"
+              : "failed";
+        return redirect(env, `/profile/?auth=${code}`);
+      }
+    }
+    if (method === "POST" && path === "/api/google/gmail/check") {
+      await rateLimit(authDb, `gmail-check:${session.user.id}`, 12);
+      return json({ connected: await checkGmail(authDb, vaultDb, env, session) });
+    }
+    const validObject = z.uuid().safeParse(objectId);
+    if (!validObject.success) throw new HttpError(404, "Object not found.");
+    const { ownerId } = await currentOwner(authDb, session);
+    const row = await withOwner(appDb, ownerId, async (client) => {
+      const { rows } = await client.query<{ object_key: string }>(
+        "SELECT object_key FROM panam.objects WHERE id = $1 AND status = 'ready'",
+        [validObject.data],
+      );
+      return rows[0];
+    });
+    if (!row) throw new HttpError(404, "Object not found.");
+    const command = new GetObjectCommand({ Bucket: env.PANAM_PRIVATE_BUCKET, Key: row.object_key });
+    return json({ url: await getSignedUrl(storage, command, { expiresIn: 60 }) });
+  }
+
+  return {
+    async fetch(request: Request) {
+      try {
+        return await route(request);
+      } catch (error) {
+        if (error instanceof HttpError) return json({ error: error.message }, error.status);
+        return json({ error: "The service could not complete this request." }, 503);
+      }
+    },
+    async close() {
+      await Promise.all([appDb.end(), authDb.end(), vaultDb.end()]);
+      storage.destroy();
+    },
+  };
+}
+
+let api: ReturnType<typeof createApi> | undefined;
+const panamFunction = {
+  fetch(request: Request) {
+    api ??= createApi(backendEnvironment(process.env));
+    return api.fetch(request);
+  },
+};
+
+export default panamFunction;

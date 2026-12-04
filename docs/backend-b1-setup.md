@@ -1,0 +1,69 @@
+# B1 backend setup
+
+B1 adds a Neon Function with cookie-based Google and guest sign-in, recovery, private object download authorization, and same-account Gmail consent and token refresh. The static cloud-auth build uses the existing login and profile routes. PostgreSQL has versioned ledger, identity, operational and RLS migrations. B1 exposes no ledger upload, synchronization or email fetching endpoint.
+
+The isolated Free Neon project used for verification is `panam-b1-synthetic` (`snowy-water-81475825`, Singapore). Its test database is `panam_b1_dev`. The existing Panam deployment and browser data are outside this environment.
+
+## Prepare Neon
+
+1. In the Neon Console, select **panam-b1-synthetic** and its isolated default branch. Verify the database in **Connect** is `panam_b1_dev`. For a fresh rehearsal, create a separate Free project in Singapore with an empty `panam_b1_*` database. Leave Managed Better Auth and Data API disabled.
+2. Use Node 24.15.0 and run `npm ci`. In a private shell set `PANAM_B1_DATABASE=panam_b1_dev`, `DATABASE_URL_UNPOOLED` to the direct operator URL, and `B1_POOLED_OPERATOR_URL` to the pooled operator URL for the same database. Retrieve those URLs from **Connect** with pooling off/on. Apply migrations and create the three scoped login roles only on a fresh B1 database. The project above already has both. In the shared checkout, the scoped credentials are in the ignored file `backend/.env.b1.roles`.
+
+   ```sh
+   node backend/migrate.mjs
+   node backend/create-runtime-roles.mjs backend/.env.b1.roles
+   ```
+
+   The role script writes its credentials to an ignored, mode-0600 file. The migration runner records versions and checksums and re-running it verifies the migration history. The Function uses only the three runtime roles. The app can read authorized object metadata, auth can manage identity/session records, and the vault can access owner-scoped grants and ciphertext.
+
+## Configure Google and the Vercel preview
+
+1. Choose a stable HTTPS Vercel **preview** alias. Keep the existing production Vercel URL and configuration in place while validating B1. In Google Cloud **APIs & Services → Library**, enable Gmail API. In **Google Auth Platform → Branding**, set Panam and owner contact details. In **Audience**, use External/Testing for the owner pilot and add the test Google account. In **Data Access**, declare `openid`, `email`, `profile` and `https://www.googleapis.com/auth/gmail.readonly`. Test grants with Gmail access can expire after seven days. [Google web-server OAuth](https://developers.google.com/identity/protocols/oauth2/web-server) · [Gmail scopes](https://developers.google.com/workspace/gmail/api/auth/scopes)
+2. In **Google Auth Platform → Clients → Create client**, select **Web application**. Add both redirect URIs using the exact preview origin. These are server callbacks. The client secret goes only to the Function.
+
+   ```text
+   https://<stable-preview-alias>.vercel.app/api/auth/callback/google
+   https://<stable-preview-alias>.vercel.app/api/integrations/google/callback
+   ```
+
+3. Start with [the server environment template](../backend/.env.example). Put the three role URLs, separate random auth/recovery/vault keys, client ID and secret in an ignored `backend/.env.b1`. Use `node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64url"))'` privately to generate each key separately. Replace the isolated probe's synthetic Google values and origin at deployment. Run from the repository root with the isolated project ID.
+
+   ```sh
+   neon deploy --config backend/neon.ts --env backend/.env.b1 --no-env-pull --project-id <isolated-project-id>
+   ```
+
+   The config creates or uses the **private** `panam-private` bucket. Verify it under the branch's **Object storage** tab. The deploy output gives the Function URL. Use its origin in the Vercel rewrite generator. [Neon Function deploy](https://neon.com/docs/compute/functions/deploy) · [Neon private buckets](https://neon.com/docs/storage/buckets)
+4. Generate the preview rewrite file, review it and use it as the preview deployment's `vercel.json`. Use a preview-only checkout/configuration. Keep the existing **Other** preset, Node 24, `npm run build` and `out` output. In Vercel **Project → Settings → Environment Variables**, set `NEXT_PUBLIC_PANAM_CLOUD_AUTH=true` for the B1 preview only and redeploy. Keep all backend credentials in Neon. The rewrite is for `/api/:path*` and disables proxy caching. [Vercel rewrites](https://vercel.com/docs/rewrites)
+
+   ```sh
+   node backend/vercel-config.mjs https://<assigned-neon-function-host> > /tmp/panam-b1-vercel.json
+   ```
+
+5. At the preview alias, confirm `/api/health` works and signed-out `/api/session` returns 401. Confirm guest sign-in creates a Secure, HttpOnly, host-only SameSite=Lax cookie on the Vercel origin. The login should survive reload and logout should revoke server access. Exercise **Profile → Create recovery code** in two fresh browser contexts, using synthetic data only. Link Google from the guest profile, sign in again with the linked Google identity and confirm the same owner/workspace. Try a Google identity already present on the test project to confirm the link is refused. From the linked profile, try a different Google account for Gmail, then authorize the signed-in account and use **Check Gmail access**. Verify callback paths with the deployment's trailing-slash behavior, that mutating requests reject another Origin, and that no provider credentials appear in responses.
+
+## Environment
+
+| Name | Scope |
+| --- | --- |
+| `NEXT_PUBLIC_PANAM_CLOUD_AUTH` | Public build flag. Enable on the B1 preview. The default static deploy keeps legacy sign-in. |
+| `APP_ORIGIN`, `BETTER_AUTH_URL` | Exact preview HTTPS origin without a trailing slash. Public value used by server configuration. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google client ID public by nature, loaded only by the server. Client secret server-only. |
+| `PANAM_DATABASE_URL`, `AUTH_DATABASE_URL`, `VAULT_DATABASE_URL` | Server-only pooled URLs for `panam_b1_app`, `panam_b1_auth`, `panam_b1_vault`. The Function ignores Neon's injected operator-capable database URL. |
+| `BETTER_AUTH_SECRET`, `GUEST_RECOVERY_HMAC_KEY` | Separate server-only secrets. Generate independently. |
+| `VAULT_KEYS_JSON`, `VAULT_ACTIVE_KEY_ID` | Server-only key map and its active key ID. Each encoded key is 32 random bytes in base64url. An example shape is `{"b1-v1":"<base64url-key>"}`, with active ID `b1-v1`. Keep old versions for decrypting earlier ciphertext. |
+| `AWS_ENDPOINT_URL_S3`, `AWS_REGION`, `PANAM_PRIVATE_BUCKET` | Function-only storage configuration. Neon injects endpoint and region. Use `panam-private` as the bucket name. |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Server-only storage credentials injected for the branch. |
+| `DATABASE_URL_UNPOOLED`, `B1_POOLED_OPERATOR_URL`, `PANAM_B1_DATABASE` | Operator shell only. Use for migrations and one-time role creation. Keep operator URLs outside Function and Vercel env. |
+
+B1 prompts before attaching the legacy IndexedDB workspace to the first authenticated owner on that browser. The binding lives in a separate local metadata database. Different owners use separate local database names. Logout closes the workspace without deleting its records. Local JSON restore stays available. The B1 preview pauses on-open jobs. An already-open workspace can continue offline, while a new browser load needs online session validation. The preview pause and access check do not implement offline enrollment or sync.
+
+Guest linking uses a signed Google code exchange tied to the current guest session and upgrades the existing auth identity in place. It revokes guest sessions and the recovery code in the same transaction as the link. Signing in again with Google opens the same Panam owner. Gmail consent uses a separate purpose-bound exchange under that owner, independently of login. The server encrypts its refresh token and returns only grant status during the check.
+
+## Verification status
+
+- The scoped schema migrations ran on local PostgreSQL 17 and on the isolated Neon database. The Neon pooled role checks and live Function HTTPS checks covered health, guest sign-in, cookie attributes, protected session access, foreign Origin rejection, blocked provider-token routes and logout. An owner-authorized presigned download returned the synthetic PNG while unsigned and cross-owner requests were denied.
+- Chromium served the static export through a temporary local proxy to the live Neon Function. Guest login, logout, recovery and account switching preserved the original IndexedDB workspace and kept the second owner in a separate database. TypeScript, focused lint, onboarding and v1/v2 backup tests passed. The static export built with webpack and generated the precache manifest. Turbopack could not bind its build-worker port in this environment.
+- Focused local tests use real PostgreSQL with separate nonprivileged roles. Google responses are synthetic, including a signed OIDC callback for the upgraded account. The tests cover guest recovery and replay rejection, Google linking and collisions, same-account Gmail grants, token refresh handling, row isolation, transaction-local context and ledger rollback.
+- Live browser forwarding through Vercel and real Google sign-in/Gmail consent still require the preview configuration and owner Google client above. The deployed Function uses a synthetic origin and OAuth values until they are configured. No production deployment or financial data upload is part of this check.
+
+The implementation and remaining milestone gates are documented in [the backend plan](backend-implementation-plan.md).

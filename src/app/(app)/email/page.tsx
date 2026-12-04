@@ -1,3 +1,4 @@
+import { cloudAuthEnabled } from "@/lib/cloud-session";
 import Link from "next/link";
 import { PageHeader } from "@/components/ui/finance";
 import { UpstoxPanel } from "@/components/google/upstox-panel";
@@ -31,7 +32,7 @@ export default function Page() {
           </Link>
         ))}
       </div>
-      <UpstoxPanel />
+      {!cloudAuthEnabled && <UpstoxPanel />}
     </section>
   );
 }

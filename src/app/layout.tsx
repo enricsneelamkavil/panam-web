@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
-import { AppInitProvider } from "@/state/app-init";
+import { LocalAppProvider } from "@/state/cloud-workspace";
 import { ServiceWorkerProvider } from "@/state/service-worker";
 
 const themeScript = `
@@ -46,7 +46,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       </head>
       <body className="overflow-x-hidden">
         <ServiceWorkerProvider>
-          <AppInitProvider>{children}</AppInitProvider>
+          <LocalAppProvider>{children}</LocalAppProvider>
         </ServiceWorkerProvider>
       </body>
     </html>

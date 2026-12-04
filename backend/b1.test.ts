@@ -1,0 +1,347 @@
+import { generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
+import {
+  LoginTicket,
+  OAuth2Client,
+  type VerifyIdTokenOptions,
+  type GetTokenOptions,
+  type Credentials,
+} from "google-auth-library";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+
+import { pool, transaction, withOwner } from "./db";
+import { backendEnvironment } from "./env";
+import { createApi } from "./index";
+
+const database = process.env.PANAM_B1_TEST_DATABASE;
+const origin = "https://panam-b1.invalid";
+const testKey = randomBytes(32).toString("base64url");
+
+describe.skipIf(!database)("B1 with isolated PostgreSQL", () => {
+  function role(name: string) {
+    const url = new URL(database!);
+    url.username = name;
+    url.password = "";
+    if (!url.pathname.startsWith("/panam_b1_") || url.hostname !== "127.0.0.1") {
+      throw new Error("These tests require a local panam_b1_* database.");
+    }
+    return url.toString();
+  }
+
+  let api: ReturnType<typeof createApi>;
+  let app: ReturnType<typeof pool>;
+  let ledger: ReturnType<typeof pool>;
+  let identityDb: ReturnType<typeof pool>;
+  const syntheticGoogleSubject = () => `b1-${randomUUID()}`;
+
+  beforeAll(() => {
+    const env = backendEnvironment({
+      APP_ORIGIN: origin,
+      BETTER_AUTH_URL: origin,
+      BETTER_AUTH_SECRET: testKey,
+      PANAM_DATABASE_URL: role("panam_b1_app"),
+      AUTH_DATABASE_URL: role("panam_b1_auth"),
+      VAULT_DATABASE_URL: role("panam_b1_vault"),
+      GUEST_RECOVERY_HMAC_KEY: testKey,
+      VAULT_KEYS_JSON: JSON.stringify({ v1: testKey }),
+      VAULT_ACTIVE_KEY_ID: "v1",
+      GOOGLE_CLIENT_ID: "b1-synthetic",
+      GOOGLE_CLIENT_SECRET: "b1-synthetic",
+      AWS_ENDPOINT_URL_S3: "https://storage.invalid",
+      AWS_REGION: "ap-southeast-1",
+      AWS_ACCESS_KEY_ID: "synthetic",
+      AWS_SECRET_ACCESS_KEY: "synthetic",
+      PANAM_PRIVATE_BUCKET: "panam-private",
+    });
+    api = createApi(env);
+    app = pool(env.PANAM_DATABASE_URL);
+    identityDb = pool(env.AUTH_DATABASE_URL);
+    ledger = pool(role("panam_b1_test_writer"));
+  });
+  afterEach(() => vi.restoreAllMocks());
+  afterAll(async () => {
+    if (api) await Promise.all([api.close(), app.end(), ledger.end(), identityDb.end()]);
+  });
+
+  function call(path: string, cookie?: string, body?: object, requestOrigin = origin) {
+    return api.fetch(
+      new Request(`https://function.invalid${path}`, {
+        method: body ? "POST" : "GET",
+        headers: {
+          ...(cookie ? { cookie } : {}),
+          ...(body ? { origin: requestOrigin, "content-type": "application/json" } : {}),
+        },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      }),
+    );
+  }
+
+  async function guest() {
+    const response = await call("/api/auth/sign-in/anonymous", undefined, {});
+    expect(response.status).toBe(204);
+    const cookie = response.headers
+      .getSetCookie()
+      .find((value) => value.startsWith("__Secure-") && value.includes("session_token="));
+    expect(cookie).toMatch(/HttpOnly/i);
+    expect(cookie).toMatch(/SameSite=Lax/i);
+    expect(cookie).not.toMatch(/Domain=/i);
+    const pair = cookie!.split(";")[0]!;
+    expect(await response.text()).toBe("");
+    return pair;
+  }
+
+  async function owner(cookie: string) {
+    const response = await call("/api/session", cookie);
+    expect(response.status).toBe(200);
+    return (await response.json()) as { ownerId: string; guest: boolean };
+  }
+
+  async function simulateConsent(
+    cookie: string,
+    purpose: "link" | "gmail",
+    subject: string,
+    scope?: string,
+  ) {
+    const response = await call(`/api/google/${purpose}`, cookie, {});
+    expect(response.status).toBe(200);
+    const authorization = new URL((await response.json()).url);
+    expect(authorization.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(authorization.searchParams.get("redirect_uri")).toBe(
+      `${origin}/api/integrations/google/callback`,
+    );
+    expect(authorization.searchParams.get("access_type")).toBe(
+      purpose === "gmail" ? "offline" : null,
+    );
+    const nonce = authorization.searchParams.get("nonce")!;
+    const oauth: {
+      getToken(options: GetTokenOptions): Promise<{ tokens: Credentials }>;
+      verifyIdToken(options: VerifyIdTokenOptions): Promise<LoginTicket>;
+    } = OAuth2Client.prototype;
+    vi.spyOn(oauth, "getToken").mockResolvedValue({
+      tokens: {
+        id_token: "mock",
+        ...(scope ? { scope } : {}),
+        refresh_token: "synthetic-provider-refresh",
+      },
+    });
+    vi.spyOn(oauth, "verifyIdToken").mockResolvedValue(
+      new LoginTicket("mock", {
+        iss: "https://accounts.google.com",
+        sub: subject,
+        aud: "b1-synthetic",
+        iat: 1,
+        exp: 2,
+        nonce,
+        email: `${subject}@example.invalid`,
+        name: "Synthetic B1",
+        email_verified: true,
+      }),
+    );
+    return `/api/integrations/google/callback?state=${authorization.searchParams.get("state")}&code=mock-code`;
+  }
+
+  it("issues cookie-only sessions, rejects foreign origins, blocks raw auth methods and revokes on logout", async () => {
+    expect((await call("/api/session")).status).toBe(401);
+    expect(
+      (await call("/api/auth/sign-in/anonymous", undefined, {}, "https://bystander.invalid"))
+        .status,
+    ).toBe(403);
+    const cookie = await guest();
+    expect((await owner(cookie)).guest).toBe(true);
+    expect((await call("/api/auth/get-access-token", cookie, {})).status).toBe(404);
+    expect((await call("/api/auth/get-session", cookie)).status).toBe(404);
+    expect((await call("/api/auth/sign-out", cookie, {})).status).toBe(204);
+    expect((await call("/api/session", cookie)).status).toBe(401);
+    const signIn = await call("/api/auth/sign-in/social", undefined, {});
+    expect(signIn.status).toBe(200);
+    expect(Object.keys(await signIn.clone().json())).toEqual(["url"]);
+    const redirect = new URL((await signIn.json()).url);
+    expect(redirect.searchParams.get("redirect_uri")).toBe(`${origin}/api/auth/callback/google`);
+  });
+
+  it("recovers a guest atomically with a one-time code and revokes the previous identity", async () => {
+    const original = await guest();
+    const { ownerId } = await owner(original);
+    const { code } = await (await call("/api/guest/recovery-code", original, {})).json();
+    const replacement = await guest();
+    const recovered = await call("/api/guest/recover", replacement, { code });
+    expect(recovered.status).toBe(200);
+    expect((await recovered.json()).code).not.toBe(code);
+    expect((await owner(replacement)).ownerId).toBe(ownerId);
+    expect((await call("/api/session", original)).status).toBe(401);
+    expect((await call("/api/guest/recover", await guest(), { code })).status).toBe(400);
+  });
+
+  it("links Google in place and preserves both ledgers on a provider collision", async () => {
+    const cookie = await guest();
+    const original = await owner(cookie);
+    const subject = syntheticGoogleSubject();
+    const callback = await simulateConsent(cookie, "link", subject);
+    expect((await call(callback, await guest())).headers.get("location")).toContain("auth=failed");
+    const result = await call(callback, cookie);
+    expect(result.headers.get("location")).toContain("auth=linked");
+    expect((await call("/api/session", cookie)).status).toBe(401);
+    const binding = await identityDb.query(
+      `SELECT i.owner_id, u."isAnonymous"
+      FROM public.account a JOIN panam.owner_identities i ON i.auth_user_id = a."userId"
+      JOIN public."user" u ON u.id = a."userId" WHERE a."accountId" = $1`,
+      [subject],
+    );
+    expect(binding.rows).toEqual([{ owner_id: original.ownerId, isAnonymous: false }]);
+    // Verify Better Auth can sign back in as the upgraded identity using a
+    // signed synthetic OIDC response and the original state cookie.
+    const signIn = await call("/api/auth/sign-in/social", undefined, {});
+    const authorization = new URL((await signIn.json()).url);
+    const stateCookie = signIn.headers
+      .getSetCookie()
+      .map((value) => value.split(";")[0])
+      .join("; ");
+    const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const kid = randomUUID();
+    const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+    const now = Math.floor(Date.now() / 1000);
+    const unsigned = [
+      encode({ alg: "RS256", kid }),
+      encode({
+        iss: "https://accounts.google.com",
+        aud: "b1-synthetic",
+        sub: subject,
+        iat: now,
+        exp: now + 300,
+        nonce: authorization.searchParams.get("nonce"),
+        email: `${subject}@example.invalid`,
+        email_verified: true,
+        name: "Synthetic B1",
+      }),
+    ].join(".");
+    const token = `${unsigned}.${sign("sha256", Buffer.from(unsigned), keys.privateKey).toString("base64url")}`;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = input instanceof Request ? input.url : input.toString();
+      if (url === "https://oauth2.googleapis.com/token") {
+        return Response.json({
+          id_token: token,
+          access_token: "synthetic-login-access",
+          refresh_token: "synthetic-login-refresh",
+          expires_in: 3600,
+          token_type: "Bearer",
+        });
+      }
+      if (url === "https://www.googleapis.com/oauth2/v3/certs") {
+        return Response.json({
+          keys: [{ ...keys.publicKey.export({ format: "jwk" }), kid, alg: "RS256" }],
+        });
+      }
+      throw new Error("Unexpected test network request.");
+    });
+    const login = await call(
+      `/api/auth/callback/google?state=${authorization.searchParams.get("state")}&code=mock`,
+      stateCookie,
+    );
+    expect(login.headers.get("location")).toBe(`${origin}/login/`);
+    const linkedCookie = login.headers
+      .getSetCookie()
+      .find((value) => value.includes("session_token="))!
+      .split(";")[0]!;
+    expect(await owner(linkedCookie)).toEqual({ ownerId: original.ownerId, guest: false });
+    const stored = await identityDb.query(
+      'SELECT "accessToken", "refreshToken", "idToken" FROM public.account WHERE "accountId" = $1',
+      [subject],
+    );
+    expect(stored.rows).toEqual([{ accessToken: null, refreshToken: null, idToken: null }]);
+    vi.mocked(globalThis.fetch).mockRestore();
+    const other = await guest();
+    const otherOwner = await owner(other);
+    const collision = await simulateConsent(other, "link", subject);
+    expect((await call(collision, other)).headers.get("location")).toContain("auth=conflict");
+    expect(await owner(other)).toEqual(otherOwner);
+  });
+
+  it("accepts only same-account Gmail and keeps refresh tokens server-side", async () => {
+    const cookie = await guest();
+    const subject = syntheticGoogleSubject();
+    const { ownerId } = await owner(cookie);
+    // Simulate an already authenticated Google user without Google's network.
+    await identityDb.query(
+      `UPDATE public."user" SET "isAnonymous" = false
+      WHERE id = (SELECT auth_user_id FROM panam.owner_identities WHERE owner_id = $1)`,
+      [ownerId],
+    );
+    await identityDb.query(
+      `INSERT INTO public.account (id, "accountId", "providerId", "userId")
+      SELECT $2, $3, 'google', auth_user_id FROM panam.owner_identities WHERE owner_id = $1`,
+      [ownerId, randomUUID(), subject],
+    );
+    const scope = "https://www.googleapis.com/auth/gmail.readonly";
+    const mismatch = await simulateConsent(cookie, "gmail", syntheticGoogleSubject(), scope);
+    expect((await call(mismatch, cookie)).headers.get("location")).toContain("auth=consent");
+    const callback = await simulateConsent(cookie, "gmail", subject, scope);
+    expect((await call(callback, cookie)).headers.get("location")).toContain(
+      "auth=gmail-connected",
+    );
+    expect((await call(callback, cookie)).headers.get("location")).toContain("auth=failed");
+    const refresh = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(Response.json({ access_token: "synthetic-access" }));
+    expect(await (await call("/api/google/gmail/check", cookie, {})).json()).toEqual({
+      connected: true,
+    });
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("enforces object ownership, discards transaction context, and rolls back ledger writes", async () => {
+    const first = await guest();
+    const second = await guest();
+    const { ownerId } = await owner(first);
+    const otherId = (await owner(second)).ownerId;
+    const objectId = randomUUID();
+    await withOwner(ledger, ownerId, (client) =>
+      client.query(
+        `INSERT INTO panam.objects
+      (owner_id, id, object_key, sha256, byte_length, mime_type, purpose, status)
+      VALUES ($1, $2, $3, $4, 10, 'image/png', 'artwork', 'ready')`,
+        [ownerId, objectId, `${ownerId}/synthetic.png`, Buffer.alloc(32)],
+      ),
+    );
+    expect((await call(`/api/objects/${objectId}`, second)).status).toBe(404);
+    const signed = await call(`/api/objects/${objectId}`, first);
+    expect(signed.status).toBe(200);
+    expect(new URL((await signed.json()).url).searchParams.get("X-Amz-Expires")).toBe("60");
+    const connection = await app.connect();
+    try {
+      await connection.query("BEGIN");
+      await connection.query("SELECT set_config('panam.owner_id', $1, true)", [ownerId]);
+      expect((await connection.query("SELECT id FROM panam.objects")).rowCount).toBe(1);
+      await connection.query("ROLLBACK");
+      expect((await connection.query("SELECT id FROM panam.objects")).rowCount).toBe(0);
+    } finally {
+      connection.release();
+    }
+    await expect(
+      withOwner(ledger, ownerId, (client) =>
+        client.query(
+          "INSERT INTO panam.people (owner_id, id, created_at_ms, updated_at_ms, device_id, name) VALUES ($1, 'test-person', 1, 1, 'b1', 'Synthetic')",
+          [otherId],
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "42501" });
+
+    await expect(
+      withOwner(ledger, ownerId, async (client) => {
+        await client.query(
+          "INSERT INTO panam.people (owner_id, id, created_at_ms, updated_at_ms, device_id, name) VALUES ($1, 'test-person', 1, 1, 'b1', 'Synthetic')",
+          [ownerId],
+        );
+        await client.query(
+          `INSERT INTO panam.transactions (
+        owner_id, id, created_at_ms, updated_at_ms, device_id, amount_minor, occurred_at_ms,
+        local_date, note, type, account_id, is_split, is_lending_repayment, is_card_payment_settlement
+      ) VALUES ($1, 'invalid-fk', 1, 1, 'b1', 1, 1, '1970-01-01', '', 'expense', 'missing', false, false, false)`,
+          [ownerId],
+        );
+      }),
+    ).rejects.toMatchObject({ code: "23503" });
+    await transaction(ledger, async (client) => {
+      await client.query("SELECT set_config('panam.owner_id', $1, true)", [ownerId]);
+      expect((await client.query("SELECT id FROM panam.people")).rowCount).toBe(0);
+    });
+  });
+});

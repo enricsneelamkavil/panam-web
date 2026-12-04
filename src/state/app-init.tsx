@@ -46,6 +46,7 @@ export type AppInitProviderProps = {
   readonly openDatabaseFn?: typeof openDatabase;
   readonly databaseName?: string;
   readonly deviceId?: string;
+  readonly pauseOnOpenJobs?: boolean;
 };
 
 const AppInitContext = createContext<AppInit | null>(null);
@@ -59,6 +60,7 @@ export function AppInitProvider({
   openDatabaseFn,
   databaseName,
   deviceId = "web",
+  pauseOnOpenJobs = false,
 }: AppInitProviderProps) {
   const [status, setStatus] = useState<AppInitStatus>("loading");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -123,12 +125,13 @@ export function AppInitProvider({
         // FP-MD-004: seed original 21 presets once when count=0; never overwrite.
         await seedPresetCategories(uow.ctx);
 
-        const runOnOpenIntegrations = !skipNextAutopayRef.current && !restoringRef.current;
+        const runOnOpenIntegrations =
+          !pauseOnOpenJobs && !skipNextAutopayRef.current && !restoringRef.current;
         // FP-6 on-open autopay; no closed-tab/service-worker cron.
         // FP-12: skip one post-restore boot so restored paid occurrences cannot autopay twice.
         if (skipNextAutopayRef.current) {
           skipNextAutopayRef.current = false;
-        } else if (!restoringRef.current) {
+        } else if (runOnOpenIntegrations) {
           try {
             await processOnOpenAutopay(uow.ctx);
           } catch {
@@ -166,7 +169,7 @@ export function AppInitProvider({
       repoContextRef.current = null;
       setRepoContext(null);
     };
-  }, [attempt, databaseName, deviceId, openDatabaseFn]);
+  }, [attempt, databaseName, deviceId, pauseOnOpenJobs, openDatabaseFn]);
 
   const logout = useCallback(async (): Promise<Result<void>> => {
     const ctx = repoContextRef.current; if(!ctx) return err(safeStorageError("app.not-initialized","Local storage is not ready."));

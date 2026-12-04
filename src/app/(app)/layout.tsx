@@ -1,5 +1,10 @@
+import { WorkspaceGate } from "@/state/cloud-workspace";
 import { AppShell } from "@/components/layout/app-shell";
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
-  return <AppShell>{children}</AppShell>;
+  return (
+    <WorkspaceGate>
+      <AppShell>{children}</AppShell>
+    </WorkspaceGate>
+  );
 }

@@ -1,3 +1,4 @@
+import { cloudAuthEnabled } from "@/lib/cloud-session";
 import type { Metadata } from "next";
 import { DriveBackupPanel } from "@/components/google/drive-backup-panel";
 import { BackupScreen } from "@/components/backup/backup-screen";
@@ -6,7 +7,7 @@ export default function Page() {
   return (
     <>
       <BackupScreen />
-      <DriveBackupPanel />
+      {!cloudAuthEnabled && <DriveBackupPanel />}
     </>
   );
 }

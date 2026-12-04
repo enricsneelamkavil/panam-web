@@ -1,0 +1,292 @@
+import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
+import { CodeChallengeMethod, OAuth2Client } from "google-auth-library";
+import type { Pool, PoolClient } from "pg";
+import { z } from "zod";
+
+import { currentOwner, HttpError, lockIdentity, type Session } from "./auth";
+import { transaction, withOwner } from "./db";
+import type { BackendEnvironment } from "./env";
+
+const GMAIL = "https://www.googleapis.com/auth/gmail.readonly";
+type Purpose = "link" | "gmail";
+
+function googleClient(env: BackendEnvironment) {
+  return new OAuth2Client({
+    clientId: env.GOOGLE_CLIENT_ID,
+    clientSecret: env.GOOGLE_CLIENT_SECRET,
+    redirectUri: `${env.APP_ORIGIN}/api/integrations/google/callback`,
+  });
+}
+
+function digest(value: string) {
+  return createHash("sha256").update(value).digest();
+}
+
+async function linkedSubject(db: Pool | PoolClient, userId: string) {
+  const result = await db.query<{ accountId: string }>(
+    'SELECT "accountId" FROM public.account WHERE "userId" = $1 AND "providerId" = \'google\' LIMIT 2',
+    [userId],
+  );
+  if (result.rowCount !== 1)
+    throw new HttpError(409, "Sign in with the Google account you want to connect.");
+  return result.rows[0]!.accountId;
+}
+
+export async function startGoogle(
+  authDb: Pool,
+  env: BackendEnvironment,
+  session: Session,
+  purpose: Purpose,
+) {
+  const { guest } = await currentOwner(authDb, session);
+  if (guest !== (purpose === "link"))
+    throw new HttpError(409, "This Google action is unavailable for your session.");
+  if (purpose === "gmail") await linkedSubject(authDb, session.user.id);
+  const state = randomBytes(32).toString("base64url");
+  const verifier = randomBytes(48).toString("base64url");
+  const nonce = randomBytes(32).toString("base64url");
+  await transaction(authDb, async (client) => {
+    await client.query("DELETE FROM panam.google_oauth_states WHERE expires_at <= now()");
+    await client.query(
+      `INSERT INTO panam.google_oauth_states VALUES ($1, $2, $3, $4, $5, $6, now() + interval '10 minutes')`,
+      [digest(state), session.user.id, session.session.id, purpose, verifier, nonce],
+    );
+  });
+  const client = googleClient(env);
+  const url = new URL(
+    client.generateAuthUrl({
+      scope:
+        purpose === "gmail"
+          ? ["openid", "email", "profile", GMAIL]
+          : ["openid", "email", "profile"],
+      state,
+      code_challenge: digest(verifier).toString("base64url"),
+      code_challenge_method: CodeChallengeMethod.S256,
+      ...(purpose === "gmail"
+        ? {
+            access_type: "offline",
+            prompt: "consent",
+            include_granted_scopes: true,
+            login_hint: session.user.email,
+          }
+        : { prompt: "select_account" }),
+    }),
+  );
+  url.searchParams.set("nonce", nonce);
+  return url.toString();
+}
+
+export async function finishGoogle(
+  authDb: Pool,
+  vaultDb: Pool,
+  env: BackendEnvironment,
+  session: Session,
+  params: URLSearchParams,
+) {
+  const state = params.get("state");
+  const code = params.get("code");
+  if (!state || !code || state.length > 100 || code.length > 4096)
+    throw new HttpError(400, "Google authorization was cancelled or expired.");
+  const { rows } = await authDb.query<{ purpose: Purpose; verifier: string; nonce: string }>(
+    `DELETE FROM panam.google_oauth_states
+      WHERE digest = $1 AND auth_user_id = $2 AND session_id = $3 AND expires_at > now()
+      RETURNING purpose, verifier, nonce`,
+    [digest(state), session.user.id, session.session.id],
+  );
+  const consent = rows[0];
+  if (!consent) throw new HttpError(400, "Google authorization was cancelled or expired.");
+  const google = googleClient(env);
+  const { tokens } = await google.getToken({ code, codeVerifier: consent.verifier });
+  if (!tokens.id_token) throw new HttpError(400, "Google identity could not be verified.");
+  const identity = (
+    await google.verifyIdToken({ idToken: tokens.id_token, audience: env.GOOGLE_CLIENT_ID })
+  ).getPayload();
+  if (
+    !identity ||
+    identity.nonce !== consent.nonce ||
+    !identity.sub ||
+    !identity.email ||
+    !identity.email_verified
+  ) {
+    throw new HttpError(400, "Google identity could not be verified.");
+  }
+
+  if (consent.purpose === "link") {
+    const { ownerId } = await currentOwner(authDb, session);
+    await transaction(authDb, async (client) => {
+      if (!(await lockIdentity(client, session)))
+        throw new HttpError(409, "The guest is already linked.");
+      // The provider account and guest upgrade commit together. No financial
+      // rows or owner mappings move. A provider collision aborts the upgrade.
+      const account = await client.query(
+        `INSERT INTO public.account (id, "userId", "providerId", "accountId") VALUES ($1, $2, 'google', $3)
+         ON CONFLICT ("providerId", "accountId") DO NOTHING`,
+        [randomUUID(), session.user.id, identity.sub],
+      );
+      if (!account.rowCount)
+        throw new HttpError(409, "That Google account already has a Panam identity.");
+      await client.query(
+        'UPDATE public."user" SET email = $2, name = $3, "emailVerified" = true, "isAnonymous" = false, "updatedAt" = now() WHERE id = $1',
+        [session.user.id, identity.email, identity.name ?? "Panam user"],
+      );
+      await client.query("DELETE FROM panam.guest_recovery WHERE owner_id = $1", [ownerId]);
+      await client.query(
+        "INSERT INTO panam.identity_audit (owner_id, event) VALUES ($1, 'google_linked')",
+        [ownerId],
+      );
+      await client.query('DELETE FROM public.session WHERE "userId" = $1', [session.user.id]);
+    });
+    return "linked";
+  }
+
+  const { ownerId, guest } = await currentOwner(authDb, session);
+  if (guest || (await linkedSubject(authDb, session.user.id)) !== identity.sub) {
+    throw new HttpError(403, "Use the same Google account you use to sign in.");
+  }
+  const scope =
+    tokens.scope ??
+    (tokens.access_token && (await google.getTokenInfo(tokens.access_token)).scopes.join(" "));
+  const scopes = scope ? scope.split(/\s+/) : [];
+  if (!scopes.includes(GMAIL)) throw new HttpError(403, "Gmail read access was not granted.");
+  await withOwner(vaultDb, ownerId, async (client) => {
+    const { rows: integrations } = await client.query<{ id: string }>(
+      `INSERT INTO panam.integrations (owner_id, provider, subject, scopes, status)
+       VALUES ($1, 'gmail', $2, $3, 'connected')
+       ON CONFLICT (owner_id, provider) DO UPDATE SET
+         scopes = excluded.scopes, status = 'connected', updated_at = now()
+       WHERE panam.integrations.subject = excluded.subject RETURNING id`,
+      [ownerId, identity.sub, scopes],
+    );
+    const integration = integrations[0];
+    if (!integration) throw new HttpError(409, "Gmail is bound to a different Google identity.");
+    const saved = await vaultRow(client, integration.id);
+    if (tokens.refresh_token) {
+      await saveToken(
+        client,
+        env,
+        ownerId,
+        integration.id,
+        saved?.id ?? randomUUID(),
+        tokens.refresh_token,
+      );
+    } else if (!saved) {
+      throw new HttpError(
+        409,
+        "Google did not return offline access. Reconnect Gmail and grant consent.",
+      );
+    }
+  });
+  return "gmail-connected";
+}
+
+type VaultRow = { id: string; key_id: string; nonce: Buffer; tag: Buffer; ciphertext: Buffer };
+
+function vaultKey(env: BackendEnvironment, keyId: string) {
+  if (!Object.hasOwn(env.keys, keyId)) throw new Error("Vault key unavailable.");
+  return Buffer.from(env.keys[keyId]!, "base64url");
+}
+
+function metadata(ownerId: string, integrationId: string, id: string, keyId: string) {
+  return Buffer.from(JSON.stringify([ownerId, integrationId, id, "google_refresh", keyId]));
+}
+
+async function vaultRow(client: PoolClient, integrationId: string) {
+  const { rows } = await client.query<VaultRow>(
+    "SELECT id, key_id, nonce, tag, ciphertext FROM panam.vault_secrets WHERE integration_id = $1 AND purpose = 'google_refresh' FOR UPDATE",
+    [integrationId],
+  );
+  return rows[0];
+}
+
+async function saveToken(
+  client: PoolClient,
+  env: BackendEnvironment,
+  ownerId: string,
+  integrationId: string,
+  id: string,
+  token: string,
+) {
+  const keyId = env.VAULT_ACTIVE_KEY_ID;
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", vaultKey(env, keyId), nonce);
+  cipher.setAAD(metadata(ownerId, integrationId, id, keyId));
+  const ciphertext = Buffer.concat([cipher.update(token, "utf8"), cipher.final()]);
+  await client.query(
+    `INSERT INTO panam.vault_secrets (owner_id, id, integration_id, purpose, key_id, nonce, tag, ciphertext)
+     VALUES ($1, $2, $3, 'google_refresh', $4, $5, $6, $7)
+     ON CONFLICT (owner_id, id) DO UPDATE SET key_id = excluded.key_id, nonce = excluded.nonce,
+       tag = excluded.tag, ciphertext = excluded.ciphertext`,
+    [ownerId, id, integrationId, keyId, nonce, cipher.getAuthTag(), ciphertext],
+  );
+}
+
+const refreshResponse = z.object({
+  access_token: z.string().min(1).optional(),
+  refresh_token: z.string().min(1).optional(),
+  error: z.string().optional(),
+});
+
+/** Server-only. Callers must never serialize the returned provider token. */
+export async function refreshGmailToken(
+  vaultDb: Pool,
+  env: BackendEnvironment,
+  ownerId: string,
+  subject: string,
+) {
+  return withOwner(vaultDb, ownerId, async (client) => {
+    const { rows } = await client.query<{ id: string }>(
+      "SELECT id FROM panam.integrations WHERE provider = 'gmail' AND subject = $1 AND status = 'connected' FOR UPDATE",
+      [subject],
+    );
+    const integration = rows[0];
+    if (!integration) return null;
+    const row = await vaultRow(client, integration.id);
+    if (!row) return null;
+    const decipher = createDecipheriv("aes-256-gcm", vaultKey(env, row.key_id), row.nonce);
+    decipher.setAAD(metadata(ownerId, integration.id, row.id, row.key_id));
+    decipher.setAuthTag(row.tag);
+    const original = Buffer.concat([decipher.update(row.ciphertext), decipher.final()]).toString(
+      "utf8",
+    );
+    const response = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      signal: AbortSignal.timeout(8_000),
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "refresh_token",
+        refresh_token: original,
+        client_id: env.GOOGLE_CLIENT_ID,
+        client_secret: env.GOOGLE_CLIENT_SECRET,
+      }),
+    });
+    const data = refreshResponse.parse(await response.json());
+    if (!response.ok) {
+      if (data.error !== "invalid_grant") throw new Error("Google refresh failed.");
+      await client.query(
+        "UPDATE panam.integrations SET status = 'reauthorization_required', updated_at = now() WHERE id = $1",
+        [integration.id],
+      );
+      return null;
+    }
+    if (!data.access_token) throw new Error("Google refresh did not return an access token.");
+    if (data.refresh_token || row.key_id !== env.VAULT_ACTIVE_KEY_ID) {
+      await saveToken(client, env, ownerId, integration.id, row.id, data.refresh_token ?? original);
+    }
+    return data.access_token;
+  });
+}
+
+export async function checkGmail(
+  authDb: Pool,
+  vaultDb: Pool,
+  env: BackendEnvironment,
+  session: Session,
+) {
+  const { ownerId, guest } = await currentOwner(authDb, session);
+  return (
+    !guest &&
+    Boolean(
+      await refreshGmailToken(vaultDb, env, ownerId, await linkedSubject(authDb, session.user.id)),
+    )
+  );
+}
