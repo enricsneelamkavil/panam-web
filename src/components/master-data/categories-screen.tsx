@@ -6,11 +6,11 @@ import { useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import type { Category } from "@/domain/models/entities";
-import { CATEGORY_ICONS } from "@/domain/services/category-seeding";
 import { categoriesRepository, type CategoryUsage } from "@/data/repositories/categories";
 import { runUnitOfWork } from "@/data/repositories/unit-of-work";
 import { useRepoContext } from "@/state/use-repo-context";
 import { CategoryIcon } from "./category-icon";
+import { CategoryIconPicker } from "./category-icon-picker";
 
 const inputClass = "w-full rounded-md border bg-background px-3 py-2 text-sm";
 
@@ -21,7 +21,6 @@ export function CategoriesScreen() {
   const [name, setName] = useState("");
   const [icon, setIcon] = useState("Circle");
   const [groupName, setGroupName] = useState("");
-  const [iconQuery, setIconQuery] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
   const [usage, setUsage] = useState<Record<string, CategoryUsage>>({});
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
@@ -59,10 +58,7 @@ export function CategoriesScreen() {
     return [...map.entries()].sort(([a], [b]) => a.localeCompare(b));
   }, [categories]);
 
-  const filteredIcons = useMemo(
-    () => CATEGORY_ICONS.filter((i) => i.toLowerCase().includes(iconQuery.toLowerCase())),
-    [iconQuery],
-  );
+
 
   async function createCategory() {
     if (!ctx) return;
@@ -119,28 +115,12 @@ export function CategoriesScreen() {
             onChange={(e) => setGroupName(e.target.value)}
             placeholder="Group (optional)"
           />
-          <input
-            className={inputClass}
-            value={iconQuery}
-            onChange={(e) => setIconQuery(e.target.value)}
-            placeholder="Search icons"
-            aria-label="Search icons"
+          <CategoryIconPicker
+            value={icon}
+            onChange={setIcon}
+            colorIndex={categories.length}
+            label="Category icon"
           />
-          <div className="grid max-h-40 grid-cols-8 gap-1 overflow-auto">
-            {filteredIcons.map((i) => (
-              <button
-                key={i}
-                type="button"
-                title={i}
-                aria-label={i}
-                aria-pressed={icon === i}
-                className={`rounded border p-1 ${icon === i ? "bg-accent" : ""}`}
-                onClick={() => setIcon(i)}
-              >
-                <CategoryIcon name={i} />
-              </button>
-            ))}
-          </div>
           <Button type="button" onClick={() => void createCategory()}>
             Add category
           </Button>

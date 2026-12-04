@@ -7,7 +7,7 @@ import { Suspense, useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import type { Category } from "@/domain/models/entities";
-import { CATEGORY_ICONS } from "@/domain/services/category-seeding";
+import { CategoryIconPicker } from "./category-icon-picker";
 import { categoriesRepository, type CategoryUsage } from "@/data/repositories/categories";
 import { runUnitOfWork } from "@/data/repositories/unit-of-work";
 import { parseRouteReference } from "@/lib/route-reference";
@@ -125,20 +125,7 @@ function Inner() {
           onChange={(e) => setColorIndex(Number(e.target.value) || 0)}
         />
       </label>
-      <div className="grid max-h-40 grid-cols-8 gap-1 overflow-auto">
-        {CATEGORY_ICONS.map((i) => (
-          <button
-            key={i}
-            type="button"
-            title={i}
-            aria-label={i}
-            className={`rounded border p-1 ${icon === i ? "bg-accent" : ""}`}
-            onClick={() => setIcon(i)}
-          >
-            <CategoryIcon name={i} />
-          </button>
-        ))}
-      </div>
+      <CategoryIconPicker value={icon} onChange={setIcon} colorIndex={colorIndex} label="Category icon" />
       <div className="flex gap-2">
         <Button onClick={() => void save()}>Save</Button>
         <Button asChild variant="outline">
