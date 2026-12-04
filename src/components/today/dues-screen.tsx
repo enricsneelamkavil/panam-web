@@ -92,11 +92,11 @@ export function DuesScreen() {
   );
 }
 function List({ title, items }: { title: string; items: DueItem[] }) {
-  const groups: [string, DueItem[]][] = [];
+  const groups = new Map<string, DueItem[]>();
   for (const item of items) {
-    const last = groups.at(-1);
-    if (last?.[0] === item.dueDate) last[1].push(item);
-    else groups.push([item.dueDate, [item]]);
+    const dueItems = groups.get(item.dueDate) ?? [];
+    dueItems.push(item);
+    groups.set(item.dueDate, dueItems);
   }
 
   return (
@@ -106,8 +106,8 @@ function List({ title, items }: { title: string; items: DueItem[] }) {
         <p className="text-sm text-muted-foreground">None.</p>
       ) : (
         <div className="divide-y rounded-lg border bg-card px-4 empty:hidden sm:px-6">
-          {groups.map(([date, dueItems], index) => (
-            <section key={`${index}-${date}`} className="py-3">
+          {[...groups].map(([date, dueItems]) => (
+            <section key={date} className="py-3">
               <h3 className="py-1 text-xs font-semibold text-muted-foreground">
                 {new Intl.DateTimeFormat("en-IN", {
                   weekday: "long",
