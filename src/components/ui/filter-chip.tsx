@@ -9,12 +9,16 @@ export function ChipPopover({
   children,
   triggerContent,
   id,
+  iconOnly = false,
+  inline = false,
 }: {
   label: string;
   selection?: string | undefined;
   children: (close: () => void) => ReactNode;
   triggerContent?: ReactNode;
   id?: string | undefined;
+  iconOnly?: boolean;
+  inline?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [alignRight, setAlignRight] = useState(false);
@@ -40,7 +44,11 @@ export function ChipPopover({
         if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
       }}
       onKeyDown={(event) => {
-        if (event.key === "Escape") close();
+        if (open && event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          close();
+        }
       }}
     >
       <button
@@ -55,7 +63,11 @@ export function ChipPopover({
           );
           setOpen(!open);
         }}
-        className="inline-flex h-9 max-w-full items-center gap-2 rounded-md border bg-card px-3 text-sm font-medium hover:bg-muted"
+        className={
+          iconOnly
+            ? "inline-flex size-9 items-center justify-center rounded-md hover:bg-muted"
+            : "inline-flex h-9 max-w-full items-center gap-2 rounded-md border bg-card px-3 text-sm font-medium hover:bg-muted"
+        }
       >
         {triggerContent ?? (
           <span className="truncate">
@@ -63,11 +75,11 @@ export function ChipPopover({
             {selection && `: ${selection}`}
           </span>
         )}
-        <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
+        {!iconOnly && <ChevronDown className="size-4 shrink-0 text-muted-foreground" />}
       </button>
       {open && (
         <div
-          className={`absolute z-20 mt-1 max-h-72 w-56 max-w-[90vw] overflow-auto rounded-md border bg-card p-1 shadow-md ${alignRight ? "right-0" : "left-0"}`}
+          className={`z-20 mt-1 max-h-72 overflow-auto rounded-md border bg-card p-1 shadow-md ${inline ? "" : `absolute max-w-[90vw] ${iconOnly ? "right-0 w-32" : `w-56 ${alignRight ? "right-0" : "left-0"}`}`}`}
         >
           {children(close)}
         </div>

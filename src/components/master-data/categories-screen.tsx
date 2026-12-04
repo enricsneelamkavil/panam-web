@@ -1,202 +1,153 @@
 "use client";
 
-import { PageHeader } from "../ui/finance";
+import { Ellipsis, Plus } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { ChipPopover } from "@/components/ui/filter-chip";
+import { DataState, PageHeader } from "@/components/ui/finance";
+import { categoriesRepository } from "@/data/repositories/categories";
 import type { Category } from "@/domain/models/entities";
-import { categoriesRepository, type CategoryUsage } from "@/data/repositories/categories";
-import { runUnitOfWork } from "@/data/repositories/unit-of-work";
 import { useRepoContext } from "@/state/use-repo-context";
-import { CategoryIcon } from "./category-icon";
-import { CategoryIconPicker } from "./category-icon-picker";
 
-const inputClass = "w-full rounded-md border bg-background px-3 py-2 text-sm";
+import { CategoryDeleteDialog, CategoryEditor } from "./category-dialogs";
+import { CategoryIcon } from "./category-icon";
 
 export function CategoriesScreen() {
   const ctx = useRepoContext();
   const [categories, setCategories] = useState<Category[]>([]);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
-  const [name, setName] = useState("");
-  const [icon, setIcon] = useState("Circle");
-  const [groupName, setGroupName] = useState("");
-  const [reloadKey, setReloadKey] = useState(0);
-  const [usage, setUsage] = useState<Record<string, CategoryUsage>>({});
-  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<
+    { action: "add" } | { action: "edit" | "delete"; category: Category } | null
+  >(null);
 
   useEffect(() => {
     if (!ctx) return;
     let cancelled = false;
-    async function run() {
-      try {
-        const list = await categoriesRepository(ctx!).list();
-        const usageEntries = await Promise.all(
-          list.map(async (c) => [c.id, await categoriesRepository(ctx!).usage(c.id)] as const),
-        );
-        if (cancelled) return;
-        setCategories(list);
-        setUsage(Object.fromEntries(usageEntries));
-        setStatus("ready");
-      } catch {
-        if (!cancelled) setStatus("error");
-      }
-    }
-    void run();
+    void categoriesRepository(ctx)
+      .list()
+      .then(
+        (items) => {
+          if (cancelled) return;
+          setCategories(items);
+          setStatus("ready");
+        },
+        () => {
+          if (!cancelled) setStatus("error");
+        },
+      );
     return () => {
       cancelled = true;
     };
-  }, [ctx, reloadKey]);
+  }, [ctx]);
 
-  const grouped = useMemo(() => {
-    const map = new Map<string, Category[]>();
-    for (const c of categories) {
-      const key = c.groupName?.trim() || "Ungrouped";
-      map.set(key, [...(map.get(key) ?? []), c]);
-    }
-    return [...map.entries()].sort(([a], [b]) => a.localeCompare(b));
-  }, [categories]);
-
-
-
-  async function createCategory() {
-    if (!ctx) return;
-    if (name.trim().length === 0) {
-      setError("Category name is required.");
-      return;
-    }
-    setError(null);
-    try {
-      await runUnitOfWork(ctx, (uow) =>
-        uow.categories.create({
-          name: name.trim(),
-          icon,
-          isPreset: false,
-          colorIndex: categories.length,
-          ...(groupName.trim() ? { groupName: groupName.trim() } : {}),
-        }),
-      );
-      setName("");
-      setGroupName("");
-      setReloadKey((k) => k + 1);
-    } catch {
-      setError("Category could not be saved.");
-    }
-  }
-
-  async function removeCategory(id: string) {
-    if (!ctx) return;
-    try {
-      await runUnitOfWork(ctx, (uow) => uow.categories.remove(id));
-      setConfirmDelete(null);
-      setReloadKey((k) => k + 1);
-    } catch {
-      setError("Category could not be deleted.");
-    }
+  const grouped = new Map<string, Category[]>();
+  for (const category of categories) {
+    const group = category.groupName?.trim() || "Ungrouped";
+    const items = grouped.get(group) ?? [];
+    items.push(category);
+    grouped.set(group, items);
   }
 
   return (
-    <section className="w-full max-w-3xl space-y-6">
-      <PageHeader title="Categories" context="Workspace settings" />
+    <section className="w-full max-w-5xl space-y-6">
+      <PageHeader title="Categories" context="Workspace settings">
+        <Button disabled={status !== "ready"} onClick={() => setDialog({ action: "add" })}>
+          <Plus aria-hidden="true" /> Add category
+        </Button>
+      </PageHeader>
+      {status === "loading" && <DataState message="Loading categories…" />}
+      {status === "error" && <DataState error message="Categories could not be loaded." />}
+      {status === "ready" && !categories.length && <DataState message="No categories yet." />}
 
-      <details className="report-fold">
-        <summary>Add category</summary>
-        <div className="mt-3 space-y-3">
-          <input
-            className={inputClass}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Category name"
-          />
-          <input
-            className={inputClass}
-            value={groupName}
-            onChange={(e) => setGroupName(e.target.value)}
-            placeholder="Group (optional)"
-          />
-          <CategoryIconPicker
-            value={icon}
-            onChange={setIcon}
-            colorIndex={categories.length}
-            label="Category icon"
-          />
-          <Button type="button" onClick={() => void createCategory()}>
-            Add category
-          </Button>
-        </div>
-      </details>
-
-      {error ? (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      ) : null}
-      {status === "loading" ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
-      {status === "error" ? (
-        <p role="alert" className="text-sm text-destructive">
-          Categories could not be loaded.
-        </p>
-      ) : null}
-      {status === "ready" && categories.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No categories yet.</p>
-      ) : null}
-
-      {grouped.map(([group, items]) => (
-        <section key={group} aria-label={group}>
-          <h2 className="mb-2 text-sm font-semibold tracking-wide text-muted-foreground uppercase">
-            {group}
-          </h2>
-          <ul className="divide-y rounded-lg border bg-card">
-            {items.map((c) => {
-              const u = usage[c.id];
-              const inUse = u
-                ? u.transactions + u.recurringPayments + u.cardPayments + u.events
-                : 0;
-              return (
-                <li key={c.id} className="flex flex-wrap items-center justify-between gap-3 p-3">
+      {[...grouped.entries()]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([group, items]) => (
+          <section key={group} aria-label={group}>
+            <h2 className="mb-2 text-sm font-semibold text-muted-foreground">{group}</h2>
+            <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {items.map((category) => (
+                <li
+                  key={category.id}
+                  className="flex min-w-0 items-center rounded-lg border bg-card hover:bg-muted/60"
+                >
                   <Link
-                    href={`/settings/categories/detail/?id=${encodeURIComponent(c.id)}`}
-                    className="flex min-w-0 items-center gap-2 hover:underline"
+                    href={`/settings/categories/detail/?id=${encodeURIComponent(category.id)}`}
+                    className="flex min-h-14 min-w-0 flex-1 items-center gap-3 rounded-l-lg px-3 py-2"
                   >
-                    <CategoryIcon name={c.icon} />
-                    <span className="truncate font-medium">{c.name}</span>
-                    {c.isPreset ? (
-                      <span className="text-xs text-muted-foreground">preset</span>
-                    ) : null}
+                    <CategoryIcon
+                      name={category.icon}
+                      colorIndex={category.colorIndex}
+                      className="size-5 shrink-0"
+                    />
+                    <span className="min-w-0 text-sm font-medium break-words">{category.name}</span>
                   </Link>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs text-muted-foreground">
-                      {inUse} use{inUse === 1 ? "" : "s"}
-                    </span>
-                    {confirmDelete === c.id ? (
-                      <>
-                        <span className="text-xs">
-                          Remove this category from {inUse} references?
-                        </span>
-                        <Button
-                          size="sm"
-                          variant="destructive"
-                          onClick={() => void removeCategory(c.id)}
-                        >
-                          Confirm
-                        </Button>
-                        <Button size="sm" variant="outline" onClick={() => setConfirmDelete(null)}>
-                          Cancel
-                        </Button>
-                      </>
-                    ) : (
-                      <Button size="sm" variant="outline" onClick={() => setConfirmDelete(c.id)}>
-                        Delete
-                      </Button>
-                    )}
+                  <div className="mr-1 shrink-0">
+                    <ChipPopover
+                      iconOnly
+                      label={`Actions for ${category.name}`}
+                      triggerContent={<Ellipsis className="size-4" aria-hidden="true" />}
+                    >
+                      {(close) => (
+                        <>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            className="w-full justify-start"
+                            onClick={() => {
+                              close();
+                              setDialog({ action: "edit", category });
+                            }}
+                          >
+                            Edit
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            className="w-full justify-start text-destructive"
+                            onClick={() => {
+                              close();
+                              setDialog({ action: "delete", category });
+                            }}
+                          >
+                            Delete
+                          </Button>
+                        </>
+                      )}
+                    </ChipPopover>
                   </div>
                 </li>
-              );
-            })}
-          </ul>
-        </section>
-      ))}
+              ))}
+            </ul>
+          </section>
+        ))}
+
+      {dialog && dialog.action !== "delete" && (
+        <CategoryEditor
+          {...(dialog.action === "edit" ? { category: dialog.category } : {})}
+          categories={categories}
+          onClose={() => setDialog(null)}
+          onSaved={(saved) => {
+            setCategories((items) =>
+              dialog.action === "add"
+                ? [...items, saved]
+                : items.map((item) => (item.id === saved.id ? saved : item)),
+            );
+            setDialog(null);
+          }}
+        />
+      )}
+      {dialog?.action === "delete" && (
+        <CategoryDeleteDialog
+          category={dialog.category}
+          onClose={() => setDialog(null)}
+          onDeleted={() => {
+            setCategories((items) => items.filter((item) => item.id !== dialog.category.id));
+            setDialog(null);
+          }}
+        />
+      )}
     </section>
   );
 }

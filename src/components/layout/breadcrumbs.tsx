@@ -6,7 +6,6 @@ import { Suspense, useEffect, useMemo, useState } from "react";
 import { ChevronRight, Home } from "lucide-react";
 
 import { accountsRepository } from "@/data/repositories/accounts";
-import { categoriesRepository } from "@/data/repositories/categories";
 import { lendingEntriesRepository } from "@/data/repositories/lending";
 import { creditCardEmisRepository, loansRepository } from "@/data/repositories/loans";
 import { peopleRepository } from "@/data/repositories/people";
@@ -222,7 +221,7 @@ function baseTrail(pathname: string, search: URLSearchParams): Crumb[] {
       return makeTrail(
         SETTINGS,
         { label: "Categories", href: "/settings/categories/" },
-        { label: "Edit category" },
+        { label: "Category details" },
       );
     case "/settings/merchants":
       return makeTrail(SETTINGS, { label: "Merchants" });
@@ -356,10 +355,6 @@ async function resolveDynamicTrail(
   if (path === "/lending/detail") {
     const item = await peopleRepository(ctx).get(id);
     return replaceAt(base, base.length - 1, { label: item?.name || "Person" });
-  }
-  if (path === "/settings/categories/detail") {
-    await categoriesRepository(ctx).get(id);
-    return base;
   }
 
   return null;

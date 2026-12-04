@@ -6,7 +6,7 @@ import { settingsRepository } from "@/data/repositories/settings";
 import { addDays, addMonths, startOfMonth, endOfMonth, toLocalDate } from "@/domain/dates";
 import { ChipPopover, FilterChip } from "../ui/filter-chip";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import type { Account, Category, Transaction, TransactionType } from "@/domain/models/entities";
@@ -23,11 +23,22 @@ import { categoriesRepository } from "@/data/repositories/categories";
 import { transactionsRepository } from "@/data/repositories/transactions";
 import { useRepoContext } from "@/state/use-repo-context";
 
-export function FlowScreen({ searchMode = false }: { searchMode?: boolean }) {
+export function FlowScreen({
+  searchMode = false,
+  categoryScope,
+  renderHeader,
+}: {
+  searchMode?: boolean;
+  categoryScope?: Category;
+  renderHeader?: (transactions: readonly Transaction[] | null) => ReactNode;
+}) {
   const ctx = useRepoContext();
   const searchParams = useSearchParams();
   const initialDate = searchParams.get("date");
-  const initialCategory = searchParams.get("categoryId") ?? searchParams.get("category");
+  const scopeId = categoryScope?.id;
+  const initialCategory = scopeId
+    ? null
+    : (searchParams.get("categoryId") ?? searchParams.get("category"));
   const initialType = searchParams.get("type");
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -90,7 +101,9 @@ export function FlowScreen({ searchMode = false }: { searchMode?: boolean }) {
         settingsRepository(ctx!).get(),
       ]);
       if (cancelled) return;
-      setTransactions(txs);
+      setTransactions(
+        scopeId ? txs.filter((transaction) => transaction.categoryId === scopeId) : txs,
+      );
       setAccounts(a);
       setCategories(c);
       setLogos(settings.upiLogos ?? {});
@@ -102,7 +115,7 @@ export function FlowScreen({ searchMode = false }: { searchMode?: boolean }) {
     return () => {
       cancelled = true;
     };
-  }, [ctx, revision, refresh]);
+  }, [ctx, revision, refresh, scopeId]);
 
   const filtered = useMemo(() => {
     let list = transactions;
@@ -177,7 +190,7 @@ export function FlowScreen({ searchMode = false }: { searchMode?: boolean }) {
       ...(t.additionalPaymentMethods ?? []).map((m) =>
         [accountName(m.accountId), m.upiApp, m.method, m.detail].filter(Boolean).join(" / "),
       ),
-      categories.find((c) => c.id === t.categoryId)?.name,
+      (categoryScope ?? categories.find((c) => c.id === t.categoryId))?.name,
     ]
       .filter(Boolean)
       .join(" · ");
@@ -194,17 +207,21 @@ export function FlowScreen({ searchMode = false }: { searchMode?: boolean }) {
   const selectedRecord = selected ? transactions.find((t) => t.id === selected) : undefined;
   return (
     <section className="max-w-5xl space-y-5">
-      <PageHeader
-        title={searchMode ? "Search transactions" : "Transactions"}
-        context="Activity ledger"
-      >
-        <span className="text-sm text-muted-foreground">
-          {status === "ready" ? `${filtered.length} records` : ""}
-        </span>
-      </PageHeader>
+      {renderHeader ? (
+        renderHeader(status === "ready" ? transactions : null)
+      ) : (
+        <PageHeader
+          title={searchMode ? "Search transactions" : "Transactions"}
+          context="Activity ledger"
+        >
+          <span className="text-sm text-muted-foreground">
+            {status === "ready" ? `${filtered.length} records` : ""}
+          </span>
+        </PageHeader>
+      )}
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2" onChange={() => setPage(1)}>
-          <div className="flex h-9 w-64 max-w-full items-center gap-2 rounded-md border bg-card pl-3 pr-2 text-muted-foreground has-[:focus-visible]:text-foreground">
+          <div className="flex h-9 w-64 max-w-full items-center gap-2 rounded-md border bg-card pr-2 pl-3 text-muted-foreground has-[:focus-visible]:text-foreground">
             <Search size={16} />
             <input
               aria-label="Search transactions"
@@ -250,19 +267,21 @@ export function FlowScreen({ searchMode = false }: { searchMode?: boolean }) {
               setPage(1);
             }}
           />
-          <FilterChip
-            label="Category"
-            value={categoryFilter}
-            options={[
-              ["all", "All categories"],
-              ["uncategorized", "Uncategorized"],
-              ...categories.map((c) => [c.id, c.name] as const),
-            ]}
-            onChange={(v) => {
-              setCategoryFilter(v);
-              setPage(1);
-            }}
-          />
+          {!scopeId && (
+            <FilterChip
+              label="Category"
+              value={categoryFilter}
+              options={[
+                ["all", "All categories"],
+                ["uncategorized", "Uncategorized"],
+                ...categories.map((c) => [c.id, c.name] as const),
+              ]}
+              onChange={(v) => {
+                setCategoryFilter(v);
+                setPage(1);
+              }}
+            />
+          )}
           <ChipPopover
             label="Date range"
             selection={
@@ -352,12 +371,16 @@ export function FlowScreen({ searchMode = false }: { searchMode?: boolean }) {
           message={
             transactions.length
               ? "No transactions match these filters."
-              : "Your ledger starts with your first transaction."
+              : scopeId
+                ? "No transactions in this category."
+                : "Your ledger starts with your first transaction."
           }
         >
-          <Button onClick={transactions.length ? reset : openEntry}>
-            {transactions.length ? "Clear filters" : "Add transaction"}
-          </Button>
+          {(transactions.length > 0 || !scopeId) && (
+            <Button onClick={transactions.length ? reset : openEntry}>
+              {transactions.length ? "Clear filters" : "Add transaction"}
+            </Button>
+          )}
         </DataState>
       )}
       <div className="divide-y rounded-lg border bg-card px-4 empty:hidden sm:px-6">
@@ -377,7 +400,7 @@ export function FlowScreen({ searchMode = false }: { searchMode?: boolean }) {
             <ul className="divide-y">
               {txs.map((t) => {
                 const account = accounts.find((a) => a.id === t.accountId);
-                const category = categories.find((c) => c.id === t.categoryId);
+                const category = categoryScope ?? categories.find((c) => c.id === t.categoryId);
                 return (
                   <li key={t.id}>
                     <TransactionRow

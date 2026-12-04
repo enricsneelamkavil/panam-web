@@ -1,159 +1,134 @@
 "use client";
 
-import { PageHeader } from "../ui/finance";
-import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 
+import { FlowScreen } from "@/components/transactions/flow-screen";
 import { Button } from "@/components/ui/button";
+import { DataState, FinancialMetric } from "@/components/ui/finance";
+import { useDisplayAmount } from "@/components/ui/use-display-amount";
+import { categoriesRepository } from "@/data/repositories/categories";
 import type { Category } from "@/domain/models/entities";
-import { CategoryIconPicker } from "./category-icon-picker";
-import { categoriesRepository, type CategoryUsage } from "@/data/repositories/categories";
-import { runUnitOfWork } from "@/data/repositories/unit-of-work";
+import { flowTotals } from "@/domain/services/aggregation";
 import { parseRouteReference } from "@/lib/route-reference";
 import { useRepoContext } from "@/state/use-repo-context";
+
+import { CategoryDeleteDialog, CategoryEditor } from "./category-dialogs";
 import { CategoryIcon } from "./category-icon";
 
 const FIELDS = [{ key: "id", kind: "uuid", label: "category ID" }] as const;
-const inputClass = "w-full rounded-md border bg-background px-3 py-2 text-sm";
 
 export function CategoryDetail() {
   return (
-    <Suspense fallback={<p className="text-sm">Loading…</p>}>
-      <Inner />
+    <Suspense fallback={<DataState message="Loading category…" />}>
+      <CategoryReference />
     </Suspense>
   );
 }
 
-function Inner() {
+function CategoryReference() {
+  const reference = parseRouteReference(useSearchParams().toString(), FIELDS);
+  if (reference.status === "missing") return <DataState error message="Missing category ID." />;
+  if (reference.status === "invalid" || !reference.values.id) return <DataState error message="Invalid category ID." />;
+  return <CategoryWorkspace key={reference.values.id} id={reference.values.id} />;
+}
+
+function CategoryWorkspace({ id }: { id: string }) {
   const ctx = useRepoContext();
   const router = useRouter();
-  const search = useSearchParams().toString();
-  const reference = useMemo(() => parseRouteReference(search, FIELDS), [search]);
-  const id = reference.status === "ok" ? reference.values.id : null;
-
-  const [category, setCategory] = useState<Category | null>(null);
-  const [usage, setUsage] = useState<CategoryUsage | null>(null);
-  const [name, setName] = useState("");
-  const [icon, setIcon] = useState("Circle");
-  const [groupName, setGroupName] = useState("");
-  const [colorIndex, setColorIndex] = useState(0);
-  const [status, setStatus] = useState<"loading" | "ready" | "not-found" | "error">("loading");
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const displayAmount = useDisplayAmount();
+  const [categories, setCategories] = useState<Category[]>();
+  const [error, setError] = useState(false);
+  const [action, setAction] = useState<"edit" | "delete" | null>(null);
 
   useEffect(() => {
-    if (!ctx || !id) return;
+    if (!ctx) return;
     let cancelled = false;
-    async function run() {
-      const repo = categoriesRepository(ctx!);
-      const found = await repo.get(id!);
-      if (cancelled) return;
-      if (!found) {
-        setStatus("not-found");
-        return;
-      }
-      const u = await repo.usage(id!);
-      if (cancelled) return;
-      setCategory(found);
-      setName(found.name);
-      setIcon(found.icon);
-      setGroupName(found.groupName ?? "");
-      setColorIndex(found.colorIndex);
-      setUsage(u);
-      setStatus("ready");
-    }
-    void run().catch(() => {
-      if (!cancelled) setStatus("error");
-    });
+    void categoriesRepository(ctx)
+      .list()
+      .then(
+        (items) => {
+          if (!cancelled) setCategories(items);
+        },
+        () => {
+          if (!cancelled) setError(true);
+        },
+      );
     return () => {
       cancelled = true;
     };
-  }, [ctx, id]);
+  }, [ctx]);
 
-  if (reference.status === "missing") return <p>Missing category ID.</p>;
-  if (reference.status === "invalid") return <p>Invalid category ID.</p>;
-  if (status === "not-found") return <p>Category not found.</p>;
-  if (status === "error") return <p>Category could not be loaded.</p>;
-  if (!category || !id) return <p>Loading…</p>;
-
-  const inUse = usage
-    ? usage.transactions + usage.recurringPayments + usage.cardPayments + usage.events
-    : 0;
-
-  async function save() {
-    if (!ctx || !id) return;
-    await runUnitOfWork(ctx, (uow) =>
-      uow.categories.update(id, {
-        name: name.trim(),
-        icon,
-        colorIndex,
-        ...(groupName.trim() ? { groupName: groupName.trim() } : { groupName: "" }),
-      }),
-    );
-    router.push("/settings/categories/");
-  }
-
-  async function remove() {
-    if (!ctx || !id) return;
-    await runUnitOfWork(ctx, (uow) => uow.categories.remove(id));
-    router.push("/settings/categories/");
-  }
+  if (error) return <DataState error message="Category could not be loaded." />;
+  if (!categories) return <DataState message="Loading category…" />;
+  const category = categories.find((item) => item.id === id);
+  if (!category) return <DataState error message="Category not found." />;
 
   return (
-    <section className="w-full max-w-2xl space-y-4">
-      <PageHeader title="Edit category" context="Workspace settings">
-        <CategoryIcon name={icon} className="size-6" />
-      </PageHeader>
-      <label className="block space-y-1">
-        <span className="text-sm font-medium">Name</span>
-        <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} />
-      </label>
-      <label className="block space-y-1">
-        <span className="text-sm font-medium">Group</span>
-        <input
-          className={inputClass}
-          value={groupName}
-          onChange={(e) => setGroupName(e.target.value)}
-        />
-      </label>
-      <label className="block space-y-1">
-        <span className="text-sm font-medium">Color index</span>
-        <input
-          type="number"
-          className={inputClass}
-          value={colorIndex}
-          onChange={(e) => setColorIndex(Number(e.target.value) || 0)}
-        />
-      </label>
-      <CategoryIconPicker value={icon} onChange={setIcon} colorIndex={colorIndex} label="Category icon" />
-      <div className="flex gap-2">
-        <Button onClick={() => void save()}>Save</Button>
-        <Button asChild variant="outline">
-          <Link href="/settings/categories/">Cancel</Link>
-        </Button>
-      </div>
-      <div className="rounded border p-3 text-sm">
-        <p>
-          In use: {inUse} (transactions {usage?.transactions ?? 0}, recurring{" "}
-          {usage?.recurringPayments ?? 0}, card {usage?.cardPayments ?? 0}, events{" "}
-          {usage?.events ?? 0}).
-        </p>
-        <p className="text-muted-foreground">Deleting nullifies references; no silent loss.</p>
-        {confirmDelete ? (
-          <div className="mt-2 flex gap-2">
-            <Button variant="destructive" onClick={() => void remove()}>
-              Confirm delete
-            </Button>
-            <Button variant="outline" onClick={() => setConfirmDelete(false)}>
-              Cancel
-            </Button>
-          </div>
-        ) : (
-          <Button className="mt-2" variant="destructive" onClick={() => setConfirmDelete(true)}>
-            Delete
-          </Button>
+    <>
+      <FlowScreen
+        categoryScope={category}
+        renderHeader={(transactions) => (
+          <header className="space-y-5 rounded-lg border bg-card p-4 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="grid size-11 shrink-0 place-items-center rounded-md bg-muted">
+                  <CategoryIcon
+                    name={category.icon}
+                    colorIndex={category.colorIndex}
+                    className="size-6"
+                  />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-medium break-words text-muted-foreground">
+                    {category.groupName?.trim() || "Ungrouped"}
+                  </p>
+                  <h1 className="text-2xl font-semibold break-words">{category.name}</h1>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" onClick={() => setAction("edit")}>
+                  Edit
+                </Button>
+                <Button
+                  variant="outline"
+                  className="text-destructive"
+                  onClick={() => setAction("delete")}
+                >
+                  Delete
+                </Button>
+              </div>
+            </div>
+            {transactions && (
+              <dl className="flex flex-wrap gap-x-8 gap-y-3">
+                <FinancialMetric
+                  label="Net spending · all time"
+                  value={displayAmount(flowTotals(transactions).netExpenseMinor)}
+                />
+                <FinancialMetric label="Transactions" value={String(transactions.length)} />
+              </dl>
+            )}
+          </header>
         )}
-      </div>
-    </section>
+      />
+      {action === "edit" && (
+        <CategoryEditor
+          category={category}
+          categories={categories}
+          onClose={() => setAction(null)}
+          onSaved={(saved) => {
+            setCategories((items) => items?.map((item) => (item.id === saved.id ? saved : item)));
+            setAction(null);
+          }}
+        />
+      )}
+      {action === "delete" && (
+        <CategoryDeleteDialog
+          category={category}
+          onClose={() => setAction(null)}
+          onDeleted={() => router.push("/settings/categories/")}
+        />
+      )}
+    </>
   );
 }
