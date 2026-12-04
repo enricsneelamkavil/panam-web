@@ -11,8 +11,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { Account, Category, Transaction, TransactionType } from "@/domain/models/entities";
 import { effectiveAmount } from "@/domain/models/enums";
-import Link from "next/link";
-import { Search, Maximize2 } from "lucide-react";
+import { Search } from "lucide-react";
 import { controlClass as inputClass, PageHeader, DataState } from "@/components/ui/finance";
 import { ContextPanel } from "@/components/ui/context-panel";
 import { TransactionInspector } from "./transaction-detail";
@@ -192,18 +191,6 @@ export function FlowScreen({ searchMode = false }: { searchMode?: boolean }) {
     ["Last month", startOfMonth(previous), endOfMonth(previous)],
   ] as const;
   const chip = `${inputClass} max-w-full !py-1.5`;
-  const searchLink = new URLSearchParams(
-    Object.entries({
-      query,
-      type: typeFilter,
-      accountId: accountFilter,
-      categoryId: categoryFilter,
-      merchant: merchantFilter,
-      from,
-      to,
-      sort,
-    }),
-  );
   const selectedRecord = selected ? transactions.find((t) => t.id === selected) : undefined;
   return (
     <section className="max-w-5xl space-y-5">
@@ -217,11 +204,11 @@ export function FlowScreen({ searchMode = false }: { searchMode?: boolean }) {
       </PageHeader>
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2" onChange={() => setPage(1)}>
-          <div className="flex h-9 w-64 max-w-full items-center gap-2 rounded-md border bg-card px-3">
-            <Search size={16} className="text-muted-foreground" />
+          <div className="flex h-9 w-64 max-w-full items-center gap-2 rounded-md border bg-card pl-3 pr-2 text-muted-foreground has-[:focus-visible]:text-foreground">
+            <Search size={16} />
             <input
               aria-label="Search transactions"
-              className="min-w-0 flex-1 py-2 text-sm"
+              className="min-w-0 flex-1 py-2 text-sm text-foreground focus:shadow-none focus:ring-0 focus:outline-none"
               value={query}
               onChange={(e) => {
                 setQuery(e.target.value);
@@ -229,16 +216,6 @@ export function FlowScreen({ searchMode = false }: { searchMode?: boolean }) {
               }}
               placeholder="Search notes, merchants or UPI"
             />
-            {!searchMode && (
-              <Link
-                href={`/flow/search/?${searchLink}`}
-                aria-label="Expand transaction search"
-                title="Expand search"
-                className="rounded text-muted-foreground hover:text-primary"
-              >
-                <Maximize2 size={15} />
-              </Link>
-            )}
           </div>
           <FilterChip
             label="Type"
