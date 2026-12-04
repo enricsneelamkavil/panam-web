@@ -3,9 +3,9 @@ import Link from "next/link";
 import { NotificationPanel } from "@/components/notifications/notification-panel";
 import { useEffect, useMemo, useState } from "react";
 
-import { SlidersHorizontal, Eye, EyeOff } from "lucide-react";
+import { SlidersHorizontal, Eye, EyeOff, CalendarClock } from "lucide-react";
 import { PageHeader, FinancialMetric, DataState, controlClass } from "@/components/ui/finance";
-import { TransactionRow } from "@/components/transactions/transaction-row";
+import { ActivityRow, TransactionRow } from "@/components/transactions/transaction-row";
 import { useTransactionWorkspace } from "@/components/transactions/transaction-workspace";
 import { Button } from "@/components/ui/button";
 import type {
@@ -613,11 +613,17 @@ function renderSection(
 function DuesList({ dues, hidden, today }: { dues: DueItem[]; hidden: boolean; today: string }) {
   if (dues.length === 0) return <p className="text-sm text-muted-foreground">No upcoming dues.</p>;
   return (
-    <ul className="space-y-1">
+    <ul className="mt-2 divide-y">
       {dues.slice(0, 8).map((d) => (
-        <li key={`${d.source}:${d.sourceId}`} className="text-sm">
-          {d.dueDate} · {d.name} · {money(d.amountMinor, hidden)} · {d.source}
-          {d.dueDate < today ? " · overdue" : ""}
+        <li key={`${d.source}:${d.sourceId}`}>
+          <ActivityRow
+            icon={CalendarClock}
+            title={d.name}
+            context={[d.source, d.dueDate, d.dueDate < today ? "overdue" : ""]
+              .filter(Boolean)
+              .join(" · ")}
+            amount={money(d.amountMinor, hidden)}
+          />
         </li>
       ))}
     </ul>

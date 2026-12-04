@@ -1,15 +1,76 @@
 import Link from "next/link";
+import type { ReactNode } from "react";
 import {
   ArrowDownLeft,
   ArrowUpRight,
   ArrowLeftRight,
   Undo2,
   SlidersHorizontal,
+  type LucideIcon,
 } from "lucide-react";
 import type { Transaction } from "@/domain/models/entities";
 import { isIncomeLike, isTransferLike, isExpenseLike } from "@/domain/models/enums";
 import { formatPaise } from "@/domain/money";
 import { TYPE_LABEL } from "./type-label";
+
+const activityRowClass = "flex min-w-0 items-center gap-3 py-3 hover:bg-muted/60 sm:px-2";
+
+export function ActivityRow({
+  href,
+  onOpen,
+  icon: Icon,
+  iconClassName = "bg-muted text-muted-foreground",
+  title,
+  context,
+  amount,
+  amountClassName = "",
+}: {
+  href?: string;
+  onOpen?: (() => void) | undefined;
+  icon: LucideIcon;
+  iconClassName?: string;
+  title: string;
+  context: string;
+  amount: ReactNode;
+  amountClassName?: string;
+}) {
+  const content = (
+    <>
+      <span className={`grid size-9 shrink-0 place-items-center rounded-md ${iconClassName}`}>
+        <Icon size={17} />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-medium break-words" title={title}>
+          {title}
+        </span>
+        <span className="block text-xs break-words text-muted-foreground">{context}</span>
+      </span>
+      <span
+        className={`money max-w-full shrink-0 text-right text-sm font-semibold whitespace-nowrap ${amountClassName}`}
+      >
+        {amount}
+      </span>
+    </>
+  );
+
+  if (!href) return <div className={activityRowClass}>{content}</div>;
+
+  return (
+    <Link
+      href={href}
+      onClick={(e) => {
+        if (onOpen && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
+          e.preventDefault();
+          onOpen();
+        }
+      }}
+      className={activityRowClass}
+    >
+      {content}
+    </Link>
+  );
+}
+
 export function TransactionRow({
   transaction: t,
   context,
@@ -35,38 +96,20 @@ export function TransactionRow({
             ? ArrowUpRight
             : SlidersHorizontal;
   const sign = incoming ? "+" : isExpenseLike(t.type) ? "−" : "";
+  const title = t.merchantName || t.note || TYPE_LABEL[t.type];
+
   return (
-    <Link
+    <ActivityRow
       href={`/flow/detail/?id=${encodeURIComponent(t.id)}`}
-      onClick={(e) => {
-        if (onOpen && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
-          e.preventDefault();
-          onOpen();
-        }
-      }}
-      className="flex min-w-0 items-center gap-3 py-3 hover:bg-muted/60 sm:px-2"
-    >
-      <span
-        className={`grid size-9 shrink-0 place-items-center rounded-md ${incoming ? "bg-accent text-accent-foreground" : "bg-muted text-muted-foreground"}`}
-      >
-        <Icon size={17} />
-      </span>
-      <span className="min-w-0 flex-1">
-        <span
-          className="block text-sm font-medium break-words"
-          title={t.merchantName || t.note || TYPE_LABEL[t.type]}
-        >
-          {t.merchantName || t.note || TYPE_LABEL[t.type]}
-        </span>
-        <span className="block text-xs break-words text-muted-foreground">
-          {[TYPE_LABEL[t.type], context].filter(Boolean).join(" · ")}
-        </span>
-      </span>
-      <span
-        className={`money max-w-full shrink-0 text-right text-sm font-semibold whitespace-nowrap ${incoming ? "text-primary" : ""}`}
-      >
-        {hidden ? "••••" : sign + formatPaise(amount)}
-      </span>
-    </Link>
+      onOpen={onOpen}
+      icon={Icon}
+      iconClassName={
+        incoming ? "bg-accent text-accent-foreground" : "bg-muted text-muted-foreground"
+      }
+      title={title}
+      context={[TYPE_LABEL[t.type], context].filter(Boolean).join(" · ")}
+      amount={hidden ? "••••" : sign + formatPaise(amount)}
+      amountClassName={incoming ? "text-primary" : ""}
+    />
   );
 }

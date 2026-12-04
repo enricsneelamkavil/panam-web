@@ -3,6 +3,8 @@ import { PageHeader } from "../ui/finance";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { ActivityRow } from "@/components/transactions/transaction-row";
+import { CalendarClock } from "lucide-react";
 import { formatPaise } from "@/domain/money";
 import { toLocalDate } from "@/domain/dates";
 import {
@@ -90,19 +92,46 @@ export function DuesScreen() {
   );
 }
 function List({ title, items }: { title: string; items: DueItem[] }) {
+  const groups: [string, DueItem[]][] = [];
+  for (const item of items) {
+    const last = groups.at(-1);
+    if (last?.[0] === item.dueDate) last[1].push(item);
+    else groups.push([item.dueDate, [item]]);
+  }
+
   return (
-    <section>
+    <section className="space-y-2">
       <h2 className="font-semibold">{title}</h2>
       {items.length === 0 ? (
         <p className="text-sm text-muted-foreground">None.</p>
       ) : (
-        <ul className="space-y-1">
-          {items.map((d) => (
-            <li key={`${d.source}:${d.sourceId}`} className="text-sm">
-              {d.dueDate} · {d.name} · {formatPaise(d.amountMinor)} · {d.source}
-            </li>
+        <div className="divide-y rounded-lg border bg-card px-4 empty:hidden sm:px-6">
+          {groups.map(([date, dueItems], index) => (
+            <section key={`${index}-${date}`} className="py-3">
+              <h3 className="py-1 text-xs font-semibold text-muted-foreground">
+                {new Intl.DateTimeFormat("en-IN", {
+                  weekday: "long",
+                  day: "numeric",
+                  month: "long",
+                  year: "numeric",
+                  timeZone: "UTC",
+                }).format(new Date(`${date}T00:00:00Z`))}
+              </h3>
+              <ul className="divide-y">
+                {dueItems.map((d) => (
+                  <li key={`${d.source}:${d.sourceId}`}>
+                    <ActivityRow
+                      icon={CalendarClock}
+                      title={d.name}
+                      context={d.source}
+                      amount={formatPaise(d.amountMinor)}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </section>
           ))}
-        </ul>
+        </div>
       )}
     </section>
   );
