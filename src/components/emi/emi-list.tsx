@@ -1,4 +1,7 @@
 "use client";
+import { RecordLine, listClass } from "../ui/workspace";
+import { PageHeader, DataState } from "../ui/finance";
+import { CommitmentNav } from "../commitments/commitment-nav";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -18,19 +21,54 @@ export function EmiList() {
     let cancelled = false;
     async function run() {
       const list = await creditCardEmisRepository(ctx!).list();
-      const inst = await Promise.all(list.map((e) => emiInstallmentsRepository(ctx!).listByParent(e.id)));
+      const inst = await Promise.all(
+        list.map((e) => emiInstallmentsRepository(ctx!).listByParent(e.id)),
+      );
       if (cancelled) return;
-      setEmis(list); setInstallments(inst.flat()); setStatus("ready");
+      setEmis(list);
+      setInstallments(inst.flat());
+      setStatus("ready");
     }
-    void run().catch(() => { if (!cancelled) setStatus("error"); });
-    return () => { cancelled = true; };
+    void run().catch(() => {
+      if (!cancelled) setStatus("error");
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [ctx]);
   return (
-    <section className="mx-auto w-full max-w-3xl space-y-4">
-      <div className="flex items-center justify-between"><h1 className="text-2xl font-semibold">EMI</h1><Button asChild><Link href="/cards/detail/emi/new/">New EMI</Link></Button></div>
-      {status === "loading" ? <p>Loading…</p> : null}{status === "error" ? <p role="alert">EMI could not be loaded.</p> : null}
-      {status === "ready" && emis.length === 0 ? <p className="text-sm text-muted-foreground">No EMIs.</p> : null}
-      <ul className="space-y-2">{emis.map((e) => { const inst = installments.filter((i) => i.parentId === e.id); return <li key={e.id} className="rounded border p-3"><Link className="font-medium underline" href={`/emi/detail/?id=${encodeURIComponent(e.id)}`}>{e.name}</Link><p className="text-sm text-muted-foreground">monthly {formatPaise(e.monthlyAmountMinor)} · tenure {e.tenureMonths} · paid {emiPaidCount(inst)} · remaining {formatPaise(emiRemainingAmountMinor(e, inst))} · {e.isActive ? "active" : "inactive"}</p></li>; })}</ul>
+    <section className="mx-auto max-w-5xl space-y-5">
+      <PageHeader title="EMIs" context="Commitments">
+        <Button asChild>
+          <Link href="/cards/detail/emi/new/">New EMI</Link>
+        </Button>
+      </PageHeader>
+      <CommitmentNav current="EMIs" />
+      {status !== "ready" ? (
+        <DataState
+          error={status === "error"}
+          message={status === "error" ? "Schedules could not be loaded." : "Loading schedules…"}
+        />
+      ) : !emis.length ? (
+        <DataState message="Add an EMI to track installments and repayments." />
+      ) : (
+        <ul className={listClass}>
+          {emis.map((item) => {
+            const schedule = installments.filter((i) => i.parentId === item.id);
+            return (
+              <li key={item.id}>
+                <RecordLine
+                  href={`/emi/detail/?id=${item.id}`}
+                  title={item.name}
+                  description={`${formatPaise(item.monthlyAmountMinor)} monthly · ${emiPaidCount(schedule)} of ${item.tenureMonths} paid · ${item.isActive ? "Active" : "Inactive"}`}
+                  amount={formatPaise(emiRemainingAmountMinor(item, schedule))}
+                  caption="Remaining"
+                />
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </section>
   );
 }

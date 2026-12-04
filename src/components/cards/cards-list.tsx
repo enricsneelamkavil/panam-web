@@ -1,21 +1,99 @@
 "use client";
-import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Button } from "@/components/ui/button";
+import { FinancialMetric, PageHeader, DataState } from "@/components/ui/finance";
+import { BalanceBand, RecordLine, FormPanel, listClass } from "@/components/ui/workspace";
+import { AccountForm } from "../accounts/account-form";
 import type { Account } from "@/domain/models/entities";
 import { formatPaise } from "@/domain/money";
 import { accountsRepository } from "@/data/repositories/accounts";
 import { creditCardDue } from "@/domain/services/aggregation";
+import { cardUtilization, outstandingDueDate } from "@/domain/services/card";
+import { toLocalDate } from "@/domain/dates";
 import { useRepoContext } from "@/state/use-repo-context";
 
 export function CardsList() {
-  const ctx = useRepoContext(); const [cards, setCards] = useState<Account[]>([]); const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
-  useEffect(() => { if (!ctx) return; let cancelled = false; accountsRepository(ctx).listByType("creditCard").then((c) => { if (!cancelled) { setCards(c); setStatus("ready"); } }).catch(() => { if (!cancelled) setStatus("error"); }); return () => { cancelled = true; }; }, [ctx]);
-  return <section className="mx-auto w-full max-w-3xl space-y-4">
-    <div className="flex items-center justify-between"><h1 className="text-2xl font-semibold">Credit cards</h1><Button asChild variant="outline"><Link href="/accounts/new/">Add credit card</Link></Button></div>
-    {status === "loading" ? <p>Loading…</p> : null}{status === "error" ? <p role="alert">Cards could not be loaded.</p> : null}
-    {status === "ready" && cards.length === 0 ? <p className="text-sm text-muted-foreground">No credit cards. Add a credit-card account.</p> : null}
-    <p className="text-sm text-muted-foreground">Total card debt {formatPaise(creditCardDue(cards))}.</p>
-    <ul className="space-y-2">{cards.map((c) => <li key={c.id} className="rounded border p-3"><Link className="font-medium underline" href={`/cards/detail/?id=${encodeURIComponent(c.id)}`}>{c.name}</Link><p className="text-sm text-muted-foreground">outstanding {formatPaise(c.balanceMinor)}{c.creditLimitMinor !== undefined ? ` · limit ${formatPaise(c.creditLimitMinor)}` : ""}</p></li>)}</ul>
-  </section>;
+  const ctx = useRepoContext();
+  const [accounts, setAccounts] = useState<Account[] | null>(null);
+  const [error, setError] = useState(false);
+  const [today, setToday] = useState("");
+  const [version, refresh] = useState(0);
+  useEffect(() => {
+    if (!ctx) return;
+    let active = true;
+    accountsRepository(ctx)
+      .list()
+      .then((rows) => {
+        if (active) {
+          setAccounts(rows);
+          if (ctx) setToday(toLocalDate(ctx.now()));
+        }
+      })
+      .catch(() => {
+        if (active) setError(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [ctx, version]);
+  const cards = accounts?.filter((a) => a.type === "creditCard") ?? [];
+  return (
+    <section className="mx-auto max-w-5xl space-y-5">
+      <PageHeader title="Credit cards" context="Statements & repayments">
+        {accounts && (
+          <FormPanel label="Add credit card" onChange={() => refresh((v) => v + 1)}>
+            {(actions) => (
+              <AccountForm
+                mode="create"
+                initialType="creditCard"
+                hasOtherCash={accounts.some((a) => a.type === "cash")}
+                {...actions}
+              />
+            )}
+          </FormPanel>
+        )}
+      </PageHeader>
+      {error ? (
+        <DataState error message="Could not load your cards." />
+      ) : !accounts ? (
+        <DataState message="Loading cards…" />
+      ) : (
+        <>
+          <BalanceBand>
+            <FinancialMetric
+              large
+              label="Total card debt"
+              value={formatPaise(creditCardDue(cards))}
+            />
+            <FinancialMetric label="Credit accounts" value={String(cards.length)} />
+          </BalanceBand>
+          <h2 className="font-semibold">Your cards</h2>
+          {!cards.length && (
+            <DataState message="Add a credit card to track its balance, statement dates and repayments." />
+          )}
+          <ul className={listClass}>
+            {cards.map((c) => {
+              const utilization = cardUtilization(c);
+              const due = outstandingDueDate(c, today);
+              return (
+                <li key={c.id}>
+                  <RecordLine
+                    href={`/cards/detail/?id=${c.id}`}
+                    title={c.name}
+                    description={[
+                      due ? `Due ${due}` : "No due date",
+                      utilization === null
+                        ? "Limit not set"
+                        : `${Math.round(utilization * 100)}% utilized`,
+                    ].join(" · ")}
+                    amount={formatPaise(c.balanceMinor)}
+                    caption="Outstanding"
+                  />
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
+    </section>
+  );
 }

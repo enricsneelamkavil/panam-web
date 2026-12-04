@@ -5,8 +5,18 @@ import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 
+import { FinancialMetric, PageHeader } from "@/components/ui/finance";
+import { BalanceBand, FormPanel, listClass } from "@/components/ui/workspace";
+import { CardPaymentForm } from "./card-payment";
+import { TransactionRow } from "../transactions/transaction-row";
 import { Button } from "@/components/ui/button";
-import type { Account, CardPayment, CreditCardEMI, EMIInstallment, Transaction } from "@/domain/models/entities";
+import type {
+  Account,
+  CardPayment,
+  CreditCardEMI,
+  EMIInstallment,
+  Transaction,
+} from "@/domain/models/entities";
 import { formatPaise } from "@/domain/money";
 import { addDays, addMonths, toLocalDate } from "@/domain/dates";
 import { categoryTotals, creditCardDue, flowTotals } from "@/domain/services/aggregation";
@@ -31,7 +41,11 @@ import { useRepoContext } from "@/state/use-repo-context";
 const FIELDS = [{ key: "id", kind: "uuid", label: "card ID" }] as const;
 
 export function CardDetail() {
-  return <Suspense fallback={<p className="text-sm">Loading…</p>}><Inner /></Suspense>;
+  return (
+    <Suspense fallback={<p className="text-sm">Loading…</p>}>
+      <Inner />
+    </Suspense>
+  );
 }
 
 function Inner() {
@@ -40,6 +54,8 @@ function Inner() {
   const reference = useMemo(() => parseRouteReference(search, FIELDS), [search]);
   const id = reference.status === "ok" ? reference.values.id : null;
 
+  const [view, setView] = useState("Payments");
+  const [transactionPeriod, setTransactionPeriod] = useState("All");
   const [card, setCard] = useState<Account | null>(null);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [cardPayments, setCardPayments] = useState<CardPayment[]>([]);
@@ -58,7 +74,10 @@ function Inner() {
       const accountsRepo = accountsRepository(ctx!);
       const found = await accountsRepo.get(id!);
       if (cancelled) return;
-      if (!found || found.type !== "creditCard") { setStatus("not-found"); return; }
+      if (!found || found.type !== "creditCard") {
+        setStatus("not-found");
+        return;
+      }
       const [allTx, payments, emiList, cats, accounts] = await Promise.all([
         transactionsRepository(ctx!).list(),
         cardPaymentsRepository(ctx!).listByCard(id!),
@@ -68,16 +87,27 @@ function Inner() {
       ]);
       const cardTx = allTx.filter((t) => t.accountId === id || t.toAccountId === id);
       const cardEmis = emiList.filter((e) => e.accountId === id);
-      const installmentLists = await Promise.all(cardEmis.map((e) => emiInstallmentsRepository(ctx!).listByParent(e.id)));
+      const installmentLists = await Promise.all(
+        cardEmis.map((e) => emiInstallmentsRepository(ctx!).listByParent(e.id)),
+      );
       if (cancelled) return;
-      setCard(found); setTransactions(cardTx); setCardPayments(payments); setEmis(cardEmis); setInstallments(installmentLists.flat()); setToday(toLocalDate(ctx!.now()));
-      setCategoryNames(Object.fromEntries(cats.map((c) => [c.id, c.name]))); setAllCards(accounts.filter((a) => a.type === "creditCard")); setStatus("ready");
+      setCard(found);
+      setTransactions(cardTx);
+      setCardPayments(payments);
+      setEmis(cardEmis);
+      setInstallments(installmentLists.flat());
+      setToday(toLocalDate(ctx!.now()));
+      setCategoryNames(Object.fromEntries(cats.map((c) => [c.id, c.name])));
+      setAllCards(accounts.filter((a) => a.type === "creditCard"));
+      setStatus("ready");
     }
-    void run().catch(() => { if (!cancelled) setStatus("error"); });
-    return () => { cancelled = true; };
+    void run().catch(() => {
+      if (!cancelled) setStatus("error");
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [ctx, id, reloadKey]);
-
-  
 
   if (reference.status === "missing") return <p>Missing card ID.</p>;
   if (reference.status === "invalid") return <p>Invalid card ID.</p>;
@@ -92,12 +122,16 @@ function Inner() {
   const outstandingDue = outstandingDueDate(account, today);
   const util = cardUtilization(account);
   const band = util === null ? null : utilizationBand(util);
-  const availableCredit = account.creditLimitMinor !== undefined ? Math.max(account.creditLimitMinor - Math.max(account.balanceMinor, 0), 0) : null;
+  const availableCredit =
+    account.creditLimitMinor !== undefined
+      ? Math.max(account.creditLimitMinor - Math.max(account.balanceMinor, 0), 0)
+      : null;
   const waiver = feeWaiverStatus(account, transactions, cardPayments, today);
   const totalCardDebt = creditCardDue(allCards);
 
   function totalsFor(p: { start: string; end: string } | null) {
-    if (!p) return { flow: flowTotals(transactions), cats: [] as ReturnType<typeof categoryTotals> };
+    if (!p)
+      return { flow: flowTotals(transactions), cats: [] as ReturnType<typeof categoryTotals> };
     const inPeriod = transactions.filter((t) => t.localDate >= p.start && t.localDate <= p.end);
     const periodObj = { start: p.start, endExclusive: addDays(p.end, 1) };
     return { flow: flowTotals(inPeriod, periodObj), cats: categoryTotals(inPeriod, periodObj) };
@@ -105,94 +139,312 @@ function Inner() {
 
   const current = totalsFor(period);
   const previous = totalsFor(prevPeriod);
-  const billed = period ? transactions.filter((t) => t.localDate >= period.start && t.localDate <= period.end) : [];
+  const billed = period
+    ? transactions.filter((t) => t.localDate >= period.start && t.localDate <= period.end)
+    : [];
   const unbilled = period ? transactions.filter((t) => t.localDate > period.end) : transactions;
   const sortedTx = [...transactions].sort((a, b) => b.occurredAt - a.occurredAt);
 
+  const shown =
+    transactionPeriod === "All"
+      ? sortedTx
+      : [...(transactionPeriod === "Billed" ? billed : unbilled)].sort(
+          (a, b) => b.occurredAt - a.occurredAt,
+        );
   return (
     <section className="mx-auto w-full max-w-3xl space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div><h1 className="text-2xl font-semibold tracking-tight">{account.name}</h1><p className="text-sm text-muted-foreground">Credit card{account.network ? ` · ${account.network}` : ""}</p></div>
+      <PageHeader
+        title={account.name}
+        context={`Credit card${account.network ? " · " + account.network : ""}`}
+      >
         <div className="flex flex-wrap gap-2">
-          <Button asChild variant="outline"><Link href={`/accounts/detail/edit/?id=${encodeURIComponent(account.id)}`}>Edit card</Link></Button>
-          <Button asChild><Link href={`/cards/detail/payment/?id=${encodeURIComponent(account.id)}`}>Record payment</Link></Button>
-          <Button asChild variant="outline"><Link href={`/cards/detail/emi/new/?id=${encodeURIComponent(account.id)}`}>New EMI</Link></Button>
+          <Button asChild variant="outline">
+            <Link href={`/accounts/detail/edit/?id=${account.id}`}>Edit card</Link>
+          </Button>
+          <FormPanel label="Record payment" onChange={() => setReloadKey((k) => k + 1)}>
+            {(actions) => <CardPaymentForm {...actions} />}
+          </FormPanel>
         </div>
-      </div>
-
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <Metric label="Outstanding" value={formatPaise(account.balanceMinor)} hint="Positive = amount owed." />
-        <Metric label="Available credit" value={availableCredit === null ? "—" : formatPaise(availableCredit)} />
-        <Metric label="Credit limit" value={account.creditLimitMinor === undefined ? "—" : formatPaise(account.creditLimitMinor)} />
-        <Metric label="Utilization" value={util === null ? "—" : `${Math.round(util * 100)}%`} {...(band ? { hint: band } : {})} />
-        <Metric label="Card debt total" value={formatPaise(totalCardDebt)} />
-        <Metric label="Annual fee" value={account.annualFeeMinor === undefined ? "—" : formatPaise(account.annualFeeMinor)} hint="No auto-charge." />
-      </div>
-
-      <section className="rounded-lg border p-4 text-sm space-y-2">
-        <h2 className="font-semibold">Statement</h2>
-        {period ? <p>Period {period.start} → {period.end}. Billed {formatPaise(current.flow.netExpenseMinor)}. Unbilled {formatPaise(flowTotals(unbilled).netExpenseMinor)}.</p> : <p>Set statement day to generate cycles.</p>}
-        <p>Statement day {account.statementDay ?? "—"}; due day {account.dueDay ?? "—"}. {dueDate ? `Next statement due ${dueDate}.` : ""} {outstandingDue ? `Outstanding due ${outstandingDue}.` : ""} {isOutstandingOverdue(account, today) ? <strong>Overdue.</strong> : null}</p>
-        <p>Current billed {billed.length} tx; previous period net {formatPaise(previous.flow.netExpenseMinor)}.</p>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Totals title="Current category totals" totals={current.cats} names={categoryNames} />
-          <Totals title="Previous category totals" totals={previous.cats} names={categoryNames} />
-        </div>
-      </section>
-
-      {waiver ? <section className="rounded-lg border p-4 text-sm"><h2 className="mb-1 font-semibold">Fee-waiver progress</h2><p>{formatPaise(waiver.spendMinor)} / {formatPaise(waiver.targetMinor)} ({Math.round(waiver.progress * 100)}%); remaining {formatPaise(waiver.remainingMinor)}; {waiver.daysLeft} days left. Fee-year start {account.feeYearStartDate ?? "—"}.</p></section> : null}
-
-      <section className="space-y-2">
-        <h2 className="text-lg font-semibold">Card payments</h2>
-        <Button asChild size="sm" variant="outline"><Link href={`/cards/detail/payment/?id=${encodeURIComponent(account.id)}`}>Add payment</Link></Button>
-        {cardPayments.length === 0 ? <p className="text-sm text-muted-foreground">No card payments.</p> : (
-          <ul className="space-y-2">{[...cardPayments].sort((a, b) => b.date.localeCompare(a.date)).map((p) => (
-            <li key={p.id} className="rounded border p-3 text-sm">
-              <p className="font-medium">{p.type} · {p.date} · {formatPaise(p.amountMinor)}</p>
-              <p className="text-muted-foreground">{p.note}{p.feeAmountMinor ? ` · fee ${formatPaise(p.feeAmountMinor)}` : ""}{p.extraUnloggedAmountMinor ? ` · extra ${formatPaise(p.extraUnloggedAmountMinor)}` : ""}</p>
-              <div className="mt-1 flex flex-wrap gap-2 text-xs">
-                {p.sourceTransactionId ? <Link className="underline" href={`/flow/detail/?id=${encodeURIComponent(p.sourceTransactionId)}`}>source tx</Link> : null}
-                {p.feeTransactionId ? <Link className="underline" href={`/flow/detail/?id=${encodeURIComponent(p.feeTransactionId)}`}>fee tx</Link> : null}
-                {p.sourceAccountId ? <span>source account</span> : <span>no source account</span>}
-                {/* payment reversal route */}
-                <CardPaymentReverse paymentId={p.id} ctx={ctx} onDone={() => setReloadKey((k) => k + 1)} />
-              </div>
-            </li>
-          ))}</ul>
+      </PageHeader>
+      <BalanceBand>
+        <FinancialMetric large label="Outstanding" value={formatPaise(account.balanceMinor)} />
+        <FinancialMetric
+          label="Available credit"
+          value={availableCredit === null ? "—" : formatPaise(availableCredit)}
+        />
+        <FinancialMetric
+          label={band ? `Utilization · ${band}` : "Utilization"}
+          value={util === null ? "—" : `${Math.round(util * 100)}%`}
+        />
+        <FinancialMetric label="Outstanding due" value={outstandingDue ?? "—"} />
+      </BalanceBand>
+      <section className="space-y-2 rounded-lg border p-4 text-sm">
+        <h2 className="font-semibold">Statement cycle</h2>
+        {period ? (
+          <p>
+            Period {period.start} → {period.end}. Billed {formatPaise(current.flow.netExpenseMinor)}
+            . Unbilled {formatPaise(flowTotals(unbilled).netExpenseMinor)}.
+          </p>
+        ) : (
+          <p>Set statement day to generate cycles.</p>
         )}
+        <p>
+          Statement day {account.statementDay ?? "—"}; due day {account.dueDay ?? "—"}.{" "}
+          {dueDate ? `Next statement due ${dueDate}.` : ""}{" "}
+          {outstandingDue ? `Outstanding due ${outstandingDue}.` : ""}{" "}
+          {isOutstandingOverdue(account, today) ? <strong>Overdue.</strong> : null}
+        </p>
+        <p>
+          Current billed {billed.length} tx; previous period net{" "}
+          {formatPaise(previous.flow.netExpenseMinor)}.
+        </p>
+        <details>
+          <summary className="cursor-pointer text-primary">Category breakdown</summary>
+          <div className="mt-3 grid gap-4 sm:grid-cols-2">
+            <Totals title="Current category totals" totals={current.cats} names={categoryNames} />
+            <Totals title="Previous category totals" totals={previous.cats} names={categoryNames} />
+          </div>
+        </details>
       </section>
 
-      <section className="space-y-2">
-        <h2 className="text-lg font-semibold">EMIs</h2>
-        {emis.length === 0 ? <p className="text-sm text-muted-foreground">No EMIs.</p> : <ul className="space-y-2">{emis.map((e) => {
-          const inst = installments.filter((i) => i.parentId === e.id);
-          return <li key={e.id} className="rounded border p-3 text-sm"><Link className="font-medium underline" href={`/emi/detail/?id=${encodeURIComponent(e.id)}`}>{e.name}</Link><p>principal {formatPaise(e.principalAmountMinor)} · monthly {formatPaise(e.monthlyAmountMinor)} · tenure {e.tenureMonths} · paid {emiPaidCount(inst)} · remaining {formatPaise(emiRemainingAmountMinor(e, inst))} · {e.isActive ? "active" : "inactive"}</p></li>;
-        })}</ul>}
-      </section>
+      <div className="flex flex-wrap gap-1 border-b pb-3" aria-label="Card activity">
+        {["Payments", "Transactions", "EMIs", "Fees & limits"].map((tab) => (
+          <Button
+            key={tab}
+            size="sm"
+            variant={view === tab ? "secondary" : "ghost"}
+            aria-pressed={view === tab}
+            onClick={() => setView(tab)}
+          >
+            {tab}
+          </Button>
+        ))}
+      </div>
+      {view === "Fees & limits" && (
+        <>
+          <BalanceBand>
+            <FinancialMetric
+              label="Credit limit"
+              value={
+                account.creditLimitMinor === undefined ? "—" : formatPaise(account.creditLimitMinor)
+              }
+            />
+            <FinancialMetric
+              label="Annual fee"
+              value={
+                account.annualFeeMinor === undefined ? "—" : formatPaise(account.annualFeeMinor)
+              }
+            />
+            <FinancialMetric label="Debt across cards" value={formatPaise(totalCardDebt)} />
+          </BalanceBand>
+          {waiver ? (
+            <section className="rounded-lg border p-4 text-sm">
+              <h2 className="mb-1 font-semibold">Fee-waiver progress</h2>
+              <p>
+                {formatPaise(waiver.spendMinor)} / {formatPaise(waiver.targetMinor)} (
+                {Math.round(waiver.progress * 100)}%); remaining{" "}
+                {formatPaise(waiver.remainingMinor)}; {waiver.daysLeft} days left. Fee period starts{" "}
+                {account.feeYearStartDate ?? "—"}.
+              </p>
+            </section>
+          ) : null}
+        </>
+      )}
+      {view === "Payments" && (
+        <section className="space-y-2">
+          <h2 className="text-lg font-semibold">Payment history</h2>
 
-      <section className="space-y-2">
-        <h2 className="text-lg font-semibold">Transactions</h2>
-        {sortedTx.length === 0 ? <p className="text-sm text-muted-foreground">No card transactions.</p> : <ul className="space-y-2">{sortedTx.map((t) => <li key={t.id} className="rounded border p-3 text-sm"><Link href={`/flow/detail/?id=${encodeURIComponent(t.id)}`}>{t.localDate} · {t.type} · {t.note || "—"} · {formatPaise(t.amountMinor)}</Link></li>)}</ul>}
-      </section>
+          {cardPayments.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No card payments.</p>
+          ) : (
+            <ul className="space-y-2">
+              {[...cardPayments]
+                .sort((a, b) => b.date.localeCompare(a.date))
+                .map((p) => (
+                  <li key={p.id} className="rounded border p-3 text-sm">
+                    <p className="font-medium">
+                      {p.type === "billPayment" ? "Bill payment" : "Cash advance"} · {p.date} ·{" "}
+                      {formatPaise(p.amountMinor)}
+                    </p>
+                    <p className="text-muted-foreground">
+                      {p.note}
+                      {p.feeAmountMinor ? ` · fee ${formatPaise(p.feeAmountMinor)}` : ""}
+                      {p.extraUnloggedAmountMinor
+                        ? ` · extra ${formatPaise(p.extraUnloggedAmountMinor)}`
+                        : ""}
+                    </p>
+                    <div className="mt-1 flex flex-wrap gap-2 text-xs">
+                      {p.sourceTransactionId ? (
+                        <Link
+                          className="underline"
+                          href={`/flow/detail/?id=${encodeURIComponent(p.sourceTransactionId)}`}
+                        >
+                          Source transaction
+                        </Link>
+                      ) : null}
+                      {p.feeTransactionId ? (
+                        <Link
+                          className="underline"
+                          href={`/flow/detail/?id=${encodeURIComponent(p.feeTransactionId)}`}
+                        >
+                          Fee transaction
+                        </Link>
+                      ) : null}
+                      {p.sourceAccountId ? (
+                        <span>Source account</span>
+                      ) : (
+                        <span>No source account</span>
+                      )}
+                      {/* Reverse payment */}
+                      <CardPaymentReverse
+                        paymentId={p.id}
+                        ctx={ctx}
+                        onDone={() => setReloadKey((k) => k + 1)}
+                      />
+                    </div>
+                  </li>
+                ))}
+            </ul>
+          )}
+        </section>
+      )}
+      {view === "EMIs" && (
+        <section className="space-y-2">
+          <div className="flex justify-between">
+            <h2 className="font-semibold">Associated EMIs</h2>
+            <Button asChild size="sm">
+              <Link href={`/cards/detail/emi/new/?id=${account.id}`}>New EMI</Link>
+            </Button>
+          </div>
+          {emis.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No EMIs.</p>
+          ) : (
+            <ul className="space-y-2">
+              {emis.map((e) => {
+                const inst = installments.filter((i) => i.parentId === e.id);
+                return (
+                  <li key={e.id} className="rounded border p-3 text-sm">
+                    <Link
+                      className="font-medium underline"
+                      href={`/emi/detail/?id=${encodeURIComponent(e.id)}`}
+                    >
+                      {e.name}
+                    </Link>
+                    <p>
+                      principal {formatPaise(e.principalAmountMinor)} · monthly{" "}
+                      {formatPaise(e.monthlyAmountMinor)} · tenure {e.tenureMonths} · paid{" "}
+                      {emiPaidCount(inst)} · remaining{" "}
+                      {formatPaise(emiRemainingAmountMinor(e, inst))} ·{" "}
+                      {e.isActive ? "active" : "inactive"}
+                    </p>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+      )}
+      {view === "Transactions" && (
+        <section className="space-y-3">
+          <label className="flex items-center gap-3 text-sm">
+            Statement activity
+            <select
+              className="rounded-md border bg-card p-2"
+              value={transactionPeriod}
+              onChange={(e) => setTransactionPeriod(e.target.value)}
+            >
+              {(period ? ["All", "Billed", "Unbilled"] : ["All"]).map((label) => (
+                <option key={label}>{label}</option>
+              ))}
+            </select>
+          </label>
+          {shown.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No transactions in this period.</p>
+          ) : (
+            <ul className={listClass}>
+              {shown.map((t) => (
+                <li key={t.id} className="px-2">
+                  <TransactionRow transaction={t} amount={t.amountMinor} context={t.localDate} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
     </section>
   );
 }
 
-function Metric({ label, value, hint }: { label: string; value: string; hint?: string }) {
-  return <div className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">{label}</p><p className="font-medium tabular-nums">{value}</p>{hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}</div>;
+function Totals({
+  title,
+  totals,
+  names,
+}: {
+  title: string;
+  totals: { categoryId: string | null; totalMinor: number }[];
+  names: Record<string, string>;
+}) {
+  return (
+    <div>
+      <h3 className="font-medium">{title}</h3>
+      {totals.length === 0 ? (
+        <p className="text-muted-foreground">None</p>
+      ) : (
+        <ul>
+          {totals.map((t) => (
+            <li key={t.categoryId ?? "null"}>
+              {t.categoryId ? (names[t.categoryId] ?? t.categoryId) : "Uncategorized"}:{" "}
+              {formatPaise(t.totalMinor)}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
 }
 
-function Totals({ title, totals, names }: { title: string; totals: { categoryId: string | null; totalMinor: number }[]; names: Record<string, string> }) {
-  return <div><h3 className="font-medium">{title}</h3>{totals.length === 0 ? <p className="text-muted-foreground">None</p> : <ul>{totals.map((t) => <li key={t.categoryId ?? "null"}>{(t.categoryId ? names[t.categoryId] ?? t.categoryId : "Uncategorized")}: {formatPaise(t.totalMinor)}</li>)}</ul>}</div>;
-}
-
-function CardPaymentReverse({ paymentId, ctx, onDone }: { paymentId: string; ctx: import("@/data/repositories/run").RepoContext | null; onDone: () => void }) {
+function CardPaymentReverse({
+  paymentId,
+  ctx,
+  onDone,
+}: {
+  paymentId: string;
+  ctx: import("@/data/repositories/run").RepoContext | null;
+  onDone: () => void;
+}) {
   const [confirm, setConfirm] = useState(false);
+  const [error, setError] = useState(false);
   async function reverse() {
     if (!ctx) return;
-    const { reverseCardPayment } = await import("@/data/repositories/card-payment-commands");
-    await reverseCardPayment(ctx, paymentId);
-    setConfirm(false); onDone();
+    setError(false);
+    try {
+      const { reverseCardPayment } = await import("@/data/repositories/card-payment-commands");
+      const result = await reverseCardPayment(ctx, paymentId);
+      if (!result.ok) {
+        setError(true);
+        return;
+      }
+      setConfirm(false);
+      onDone();
+    } catch {
+      setError(true);
+    }
   }
-  return confirm ? <span className="inline-flex gap-1"><button className="underline" onClick={() => void reverse()}>Confirm reverse</button><button onClick={() => setConfirm(false)}>Cancel</button></span> : <button className="underline" onClick={() => setConfirm(true)}>Reverse payment</button>;
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1">
+      {error && <span role="alert">Could not reverse this payment.</span>}
+      {confirm ? (
+        <>
+          <button className="underline" onClick={() => void reverse()}>
+            Confirm reverse
+          </button>
+          <button onClick={() => setConfirm(false)}>Cancel</button>
+        </>
+      ) : (
+        <button className="underline" onClick={() => setConfirm(true)}>
+          Reverse payment
+        </button>
+      )}
+    </span>
+  );
 }

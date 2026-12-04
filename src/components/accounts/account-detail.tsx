@@ -24,6 +24,9 @@ import { runUnitOfWork } from "@/data/repositories/unit-of-work";
 import { parseRouteReference } from "@/lib/route-reference";
 import { useRepoContext } from "@/state/use-repo-context";
 
+import { FormPanel } from "@/components/ui/workspace";
+import { AccountEdit } from "./account-edit";
+import { TransactionRow } from "@/components/transactions/transaction-row";
 import { ACCOUNT_TYPE_LABEL, CARD_NETWORK_LABEL } from "./account-types";
 
 const FIELDS = [{ key: "id", kind: "uuid", label: "account ID" }] as const;
@@ -40,6 +43,7 @@ export function AccountDetail() {
   const [cardPayments, setCardPayments] = useState<CardPayment[]>([]);
   const [status, setStatus] = useState<"loading" | "ready" | "not-found" | "error">("loading");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
@@ -95,7 +99,12 @@ export function AccountDetail() {
     return <ReferencePanel title="Missing reference" message="This link needs an account ID." />;
   }
   if (reference.status === "invalid") {
-    return <ReferencePanel title="Invalid reference" message="The account ID in this link is not valid." />;
+    return (
+      <ReferencePanel
+        title="Invalid reference"
+        message="The account ID in this link is not valid."
+      />
+    );
   }
   if (status === "not-found") {
     return <ReferencePanel title="Record not found" message="This account no longer exists." />;
@@ -103,8 +112,17 @@ export function AccountDetail() {
   if (status === "error") {
     return (
       <section className="mx-auto w-full max-w-3xl space-y-4">
-        <p role="alert" className="text-sm text-muted-foreground">{errorMessage}</p>
-        <Button type="button" variant="outline" onClick={() => { setStatus("loading"); setReloadKey((k) => k + 1); }}>
+        <p role="alert" className="text-sm text-muted-foreground">
+          {errorMessage}
+        </p>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => {
+            setStatus("loading");
+            setReloadKey((k) => k + 1);
+          }}
+        >
           Try again
         </Button>
       </section>
@@ -121,11 +139,12 @@ export function AccountDetail() {
   async function onDelete() {
     if (!ctx || !account) return;
     setDeleting(true);
+    setDeleteError("");
     try {
       await runUnitOfWork(ctx, (uow) => uow.accounts.remove(account.id));
       router.push("/accounts/");
     } catch {
-      setErrorMessage("The account could not be deleted. Your local data has not been changed.");
+      setDeleteError("The account could not be deleted. Your local data has not been changed.");
       setConfirmDelete(false);
     } finally {
       setDeleting(false);
@@ -135,7 +154,8 @@ export function AccountDetail() {
   const period = isCard && today ? statementPeriod(account, today) : null;
   const due = isCard && today ? outstandingDueDate(account, today) : null;
   const utilization = isCard ? cardUtilization(account) : null;
-  const waiver = isCard && today ? feeWaiverStatus(account, transactions, cardPayments, today) : null;
+  const waiver =
+    isCard && today ? feeWaiverStatus(account, transactions, cardPayments, today) : null;
 
   return (
     <section className="mx-auto w-full max-w-3xl space-y-6">
@@ -146,12 +166,17 @@ export function AccountDetail() {
           </p>
           <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">{account.name}</h1>
           <p className="text-lg font-medium tabular-nums">{formatPaise(account.balanceMinor)}</p>
-          {isCard ? <p className="text-xs text-muted-foreground">Positive = amount owed.</p> : null}
+          {isCard ? <p className="text-xs text-muted-foreground">A positive balance is money owed.</p> : null}
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button asChild variant="outline">
-            <Link href={`/accounts/detail/edit/?id=${encodeURIComponent(account.id)}`}>Edit</Link>
-          </Button>
+          <FormPanel secondary label="Edit account" onChange={() => setReloadKey((k) => k + 1)}>
+            {(actions) => <AccountEdit {...actions} />}
+          </FormPanel>
+          {isCard && (
+            <Button asChild>
+              <Link href={`/cards/detail/?id=${account.id}`}>Card statement</Link>
+            </Button>
+          )}
           <Button asChild variant="outline">
             <Link href="/accounts/">Back</Link>
           </Button>
@@ -159,7 +184,9 @@ export function AccountDetail() {
       </div>
 
       {errorMessage ? (
-        <p role="alert" className="text-sm text-destructive">{errorMessage}</p>
+        <p role="alert" className="text-sm text-destructive">
+          {errorMessage}
+        </p>
       ) : null}
 
       {isCard ? (
@@ -174,25 +201,42 @@ export function AccountDetail() {
             {utilization !== null ? (
               <Row label="Utilization" value={`${Math.round(utilization * 100)}%`} />
             ) : null}
-            {account.network ? <Row label="Network" value={CARD_NETWORK_LABEL[account.network] ?? account.network} /> : null}
-            {account.statementDay !== undefined ? <Row label="Statement day" value={String(account.statementDay)} /> : null}
-            {account.dueDay !== undefined ? <Row label="Due day" value={String(account.dueDay)} /> : null}
-            {period ? <Row label="Statement period" value={`${period.start} → ${period.end}`} /> : null}
-            {due ? <Row label="Next due" value={due} /> : null}
-            {account.annualFeeMinor !== undefined ? <Row label="Annual fee" value={formatPaise(account.annualFeeMinor)} /> : null}
-            {account.feeWaiverSpendTargetMinor !== undefined ? (
-              <Row label="Fee-waiver target" value={formatPaise(account.feeWaiverSpendTargetMinor)} />
+            {account.network ? (
+              <Row label="Network" value={CARD_NETWORK_LABEL[account.network] ?? account.network} />
             ) : null}
-            {account.feeYearStartDate ? <Row label="Fee-year start" value={account.feeYearStartDate} /> : null}
-            {account.statementFetchDay !== undefined ? <Row label="Statement-fetch day" value={String(account.statementFetchDay)} /> : null}
+            {account.statementDay !== undefined ? (
+              <Row label="Statement day" value={String(account.statementDay)} />
+            ) : null}
+            {account.dueDay !== undefined ? (
+              <Row label="Due day" value={String(account.dueDay)} />
+            ) : null}
+            {period ? (
+              <Row label="Statement period" value={`${period.start} → ${period.end}`} />
+            ) : null}
+            {due ? <Row label="Next due" value={due} /> : null}
+            {account.annualFeeMinor !== undefined ? (
+              <Row label="Annual fee" value={formatPaise(account.annualFeeMinor)} />
+            ) : null}
+            {account.feeWaiverSpendTargetMinor !== undefined ? (
+              <Row
+                label="Fee-waiver target"
+                value={formatPaise(account.feeWaiverSpendTargetMinor)}
+              />
+            ) : null}
+            {account.feeYearStartDate ? (
+              <Row label="Fee period starts" value={account.feeYearStartDate} />
+            ) : null}
+            {account.statementFetchDay !== undefined ? (
+              <Row label="Statement download day" value={String(account.statementFetchDay)} />
+            ) : null}
             {/* Last-four digits are matching-only; intentionally not displayed (FP-AC-020). */}
             {waiver ? (
               <div className="rounded-md border bg-muted p-3">
                 <p className="font-medium">Fee-waiver progress</p>
                 <p className="text-muted-foreground">
                   {formatPaise(waiver.spendMinor)} / {formatPaise(waiver.targetMinor)} (
-                  {Math.round(waiver.progress * 100)}%); remaining {formatPaise(waiver.remainingMinor)};{" "}
-                  {waiver.daysLeft} day(s) left.
+                  {Math.round(waiver.progress * 100)}%); remaining{" "}
+                  {formatPaise(waiver.remainingMinor)}; {waiver.daysLeft} day(s) left.
                 </p>
               </div>
             ) : null}
@@ -205,57 +249,62 @@ export function AccountDetail() {
         {sortedTransactions.length === 0 ? (
           <p className="text-sm text-muted-foreground">No transactions for this account.</p>
         ) : (
-          <ul className="space-y-2">
+          <ul className="divide-y rounded-lg border bg-card px-3">
             {sortedTransactions.map((tx) => (
               <li key={tx.id}>
-                <Link
-                  href={`/flow/detail/?id=${encodeURIComponent(tx.id)}`}
-                  className="flex items-center justify-between gap-3 rounded-lg border bg-card p-3 hover:bg-accent"
-                >
-                  <span className="min-w-0">
-                    <span className="block truncate text-sm font-medium">{tx.note || tx.type}</span>
-                    <span className="block text-xs text-muted-foreground">
-                      {tx.localDate} · {tx.type}
-                    </span>
-                  </span>
-                  <span className="shrink-0 text-sm font-medium tabular-nums">
-                    {formatPaise(effectiveAmount(tx))}
-                  </span>
-                </Link>
+                <TransactionRow
+                  transaction={tx}
+                  amount={effectiveAmount(tx)}
+                  context={tx.localDate}
+                />
               </li>
             ))}
           </ul>
         )}
         <p className="mt-2 text-xs text-muted-foreground">
-          Transaction editing opens in Flow; account references are preserved.
+          Select a transaction to see its details.
         </p>
       </section>
 
-      <Card className="border-destructive/40">
-        <CardHeader>
-          <CardTitle className="text-base">Delete account</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3 text-sm">
-          <p className="text-muted-foreground">
-            Deleting removes the account and nullifies references; transactions are kept. No balance is
-            silently lost. This cannot be undone; backup is recommended.
-          </p>
-          {confirmDelete ? (
-            <div className="flex flex-wrap gap-2">
-              <Button type="button" variant="destructive" disabled={deleting} onClick={() => void onDelete()}>
-                {deleting ? "Deleting…" : "Confirm delete"}
+      <details className="border-t py-3">
+        <summary className="cursor-pointer text-sm text-muted-foreground">Delete account</summary>
+        <Card className="mt-3">
+          <CardHeader>
+            <CardTitle className="text-base">Delete account</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3 text-sm">
+            <p className="text-muted-foreground">
+              Transactions stay in your history, but their link to this account is removed.
+              Deleting the account cannot be undone.
+            </p>
+            {deleteError && <p role="alert">{deleteError}</p>}
+            {confirmDelete ? (
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant="destructive"
+                  disabled={deleting}
+                  onClick={() => void onDelete()}
+                >
+                  {deleting ? "Deleting…" : "Confirm delete"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={deleting}
+                  onClick={() => setConfirmDelete(false)}
+                >
+                  Cancel
+                </Button>
+              </div>
+            ) : (
+              <Button type="button" variant="destructive" onClick={() => setConfirmDelete(true)}>
+                Delete account
               </Button>
-              <Button type="button" variant="outline" disabled={deleting} onClick={() => setConfirmDelete(false)}>
-                Cancel
-              </Button>
-            </div>
-          ) : (
-            <Button type="button" variant="destructive" onClick={() => setConfirmDelete(true)}>
-              Delete account
-            </Button>
-          )}
-        </CardContent>
-      </Card>
+            )}
+          </CardContent>
+        </Card>
+      </details>
     </section>
   );
 }

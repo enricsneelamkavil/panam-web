@@ -14,7 +14,7 @@ import { AccountForm } from "./account-form";
 
 const FIELDS = [{ key: "id", kind: "uuid", label: "account ID" }] as const;
 
-export function AccountEdit() {
+export function AccountEdit(actions: Partial<import("@/components/ui/workspace").PanelActions>) {
   const ctx = useRepoContext();
   const searchParams = useSearchParams();
   const search = searchParams.toString();
@@ -56,13 +56,20 @@ export function AccountEdit() {
     return <ReferencePanel title="Missing reference" message="This link needs an account ID." />;
   }
   if (reference.status === "invalid") {
-    return <ReferencePanel title="Invalid reference" message="The account ID in this link is not valid." />;
+    return (
+      <ReferencePanel
+        title="Invalid reference"
+        message="The account ID in this link is not valid."
+      />
+    );
   }
   if (status === "not-found") {
     return <ReferencePanel title="Record not found" message="This account no longer exists." />;
   }
   if (status === "error") {
-    return <ReferencePanel title="Could not load account" message="Accounts could not be loaded." />;
+    return (
+      <ReferencePanel title="Could not load account" message="Accounts could not be loaded." />
+    );
   }
   if (status === "loading" || !account) {
     return (
@@ -76,6 +83,7 @@ export function AccountEdit() {
 
   return (
     <AccountForm
+      {...actions}
       mode="edit"
       account={account}
       hasOtherCash={hasOtherCash}

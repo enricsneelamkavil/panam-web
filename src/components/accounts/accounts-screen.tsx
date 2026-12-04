@@ -1,10 +1,12 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { PageHeader, FinancialMetric, DataState } from "@/components/ui/finance";
+import { BalanceBand, RecordLine, FormPanel, listClass } from "@/components/ui/workspace";
+import { AccountForm } from "./account-form";
+import { netWorthBreakdown } from "@/domain/services/aggregation";
 import type { Account, AccountType } from "@/domain/models/entities";
 import { formatPaise } from "@/domain/money";
 import { accountsRepository } from "@/data/repositories/accounts";
@@ -43,7 +45,6 @@ export function AccountsScreen() {
     };
   }, [ctx, reloadKey]);
 
-
   const grouped = useMemo(() => {
     const filtered =
       filter === "all" ? accounts : accounts.filter((account) => account.type === filter);
@@ -55,37 +56,42 @@ export function AccountsScreen() {
     })).filter((group) => group.items.length > 0);
   }, [accounts, filter]);
 
+  const balance = netWorthBreakdown(accounts);
+  const refresh = () => setReloadKey((k) => k + 1);
   return (
-    <section className="mx-auto w-full max-w-3xl space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="space-y-1">
-          <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">Accounts</h1>
-          <p className="text-sm text-muted-foreground">
-            Bank, cash, wallet, and credit-card accounts.
-          </p>
-        </div>
-        <Button asChild>
-          <Link href="/accounts/new/">Add account</Link>
-        </Button>
-      </div>
-
-      {status === "loading" ? (
-        <p role="status" aria-busy="true" className="text-sm text-muted-foreground">
-          Loading accounts…
-        </p>
-      ) : null}
-
-      {status === "error" ? (
-        <div role="alert" className="space-y-3 rounded-md border bg-muted p-4 text-sm">
-          <p>{errorMessage}</p>
-          <Button type="button" variant="outline" onClick={() => { setStatus("loading"); setReloadKey((k) => k + 1); }}>
-            Try again
-          </Button>
-        </div>
-      ) : null}
-
-      {status === "ready" ? (
+    <section className="mx-auto max-w-5xl space-y-5">
+      <PageHeader title="Accounts" context="Cash & credit">
+        {status === "ready" && (
+          <FormPanel label="Add account" onChange={refresh}>
+            {(actions) => (
+              <AccountForm
+                mode="create"
+                hasOtherCash={accounts.some((a) => a.type === "cash")}
+                {...actions}
+              />
+            )}
+          </FormPanel>
+        )}
+      </PageHeader>
+      {status === "loading" && <DataState message="Loading accounts…" />}
+      {status === "error" && (
+        <DataState message={errorMessage ?? "Could not load accounts."} error>
+          <Button onClick={refresh}>Try again</Button>
+        </DataState>
+      )}
+      {status === "ready" && (
         <>
+          <BalanceBand>
+            <FinancialMetric
+              large
+              label="Available · bank, cash & wallets"
+              value={formatPaise(balance.availableMinor)}
+            />
+            <FinancialMetric
+              label="Card outstanding"
+              value={formatPaise(balance.cardOutstandingMinor)}
+            />
+          </BalanceBand>
           {accounts.length > 1 ? (
             <div className="flex flex-wrap gap-2" aria-label="Filter accounts by type">
               <FilterButton active={filter === "all"} onClick={() => setFilter("all")}>
@@ -100,17 +106,7 @@ export function AccountsScreen() {
           ) : null}
 
           {accounts.length === 0 ? (
-            <Card>
-              <CardHeader>
-                <CardTitle>No accounts yet</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-3 text-sm text-muted-foreground">
-                <p>Add a bank, cash, wallet, or credit-card account to get started.</p>
-                <Button asChild>
-                  <Link href="/accounts/new/">Add account</Link>
-                </Button>
-              </CardContent>
-            </Card>
+            <DataState message="Add your first account and its opening balance to start tracking money here." />
           ) : grouped.length === 0 ? (
             <p className="text-sm text-muted-foreground">No accounts match this filter.</p>
           ) : (
@@ -120,23 +116,16 @@ export function AccountsScreen() {
                   <h2 className="mb-2 text-sm font-semibold tracking-wide text-muted-foreground uppercase">
                     {ACCOUNT_TYPE_LABEL[group.type]}
                   </h2>
-                  <ul className="space-y-2">
+                  <ul className={listClass}>
                     {group.items.map((account) => (
                       <li key={account.id}>
-                        <Link
-                          href={`/accounts/detail/?id=${encodeURIComponent(account.id)}`}
-                          className="flex items-center justify-between gap-3 rounded-lg border bg-card p-4 hover:bg-accent"
-                        >
-                          <span className="min-w-0">
-                            <span className="block truncate font-medium">{account.name}</span>
-                            <span className="block text-xs text-muted-foreground">
-                              {ACCOUNT_TYPE_LABEL[account.type]}
-                            </span>
-                          </span>
-                          <span className="shrink-0 font-medium tabular-nums">
-                            {formatPaise(account.balanceMinor)}
-                          </span>
-                        </Link>
+                        <RecordLine
+                          href={`/accounts/detail/?id=${account.id}`}
+                          title={account.name}
+                          description={ACCOUNT_TYPE_LABEL[account.type]}
+                          amount={formatPaise(account.balanceMinor)}
+                          caption={account.type === "creditCard" ? "Outstanding" : "Balance"}
+                        />
                       </li>
                     ))}
                   </ul>
@@ -145,8 +134,7 @@ export function AccountsScreen() {
             </div>
           )}
         </>
-      ) : null}
-
+      )}
     </section>
   );
 }
@@ -161,7 +149,13 @@ function FilterButton({
   children: ReactNode;
 }) {
   return (
-    <Button type="button" size="sm" variant={active ? "default" : "outline"} onClick={onClick}>
+    <Button
+      type="button"
+      size="sm"
+      aria-pressed={active}
+      variant={active ? "default" : "outline"}
+      onClick={onClick}
+    >
       {children}
     </Button>
   );

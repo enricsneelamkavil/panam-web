@@ -42,6 +42,9 @@ export function AccountForm({
   mode,
   account,
   hasOtherCash,
+  initialType = "bank",
+  onSaved,
+  onCancel,
   backHref = "/accounts/",
 }: {
   mode: Mode;
@@ -49,12 +52,15 @@ export function AccountForm({
   /** Another cash account already exists (excluding the one being edited). */
   hasOtherCash: boolean;
   backHref?: string;
+  initialType?: AccountType;
+  onSaved?: () => void;
+  onCancel?: () => void;
 }) {
   const ctx = useRepoContext();
   const router = useRouter();
 
   const [name, setName] = useState(account?.name ?? "");
-  const [type, setType] = useState<AccountType>(account?.type ?? "bank");
+  const [type, setType] = useState<AccountType>(account?.type ?? initialType);
   const [balance, setBalance] = useState(() => paiseToInput(account?.balanceMinor ?? 0));
   const [creditLimit, setCreditLimit] = useState(() => paiseToInput(account?.creditLimitMinor));
   const [statementDay, setStatementDay] = useState(() =>
@@ -123,7 +129,7 @@ export function AccountForm({
     }
     const statementFetchNum = parseOptionalDay(statementFetchDay);
     if (statementFetchNum !== undefined && statementFetchNum === null) {
-      setError("Statement-fetch day must be a whole number 1–31.");
+      setError("Statement download day must be a whole number 1–31.");
       return;
     }
 
@@ -186,7 +192,8 @@ export function AccountForm({
           await uow.rebuildEvents();
         }
       });
-      router.push("/accounts/");
+      if (onSaved) onSaved();
+      else router.push("/accounts/");
     } catch (thrown) {
       const appError: AppError = toAppError(thrown, {
         kind: "storage",
@@ -201,11 +208,13 @@ export function AccountForm({
 
   return (
     <section className="mx-auto w-full max-w-2xl space-y-6">
-      <div className="space-y-1">
-        <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">
-          {mode === "create" ? "Add account" : "Edit account"}
-        </h1>
-      </div>
+      {!onSaved && (
+        <div className="space-y-1">
+          <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">
+            {mode === "create" ? "Add account" : "Edit account"}
+          </h1>
+        </div>
+      )}
 
       <form onSubmit={onSubmit} className="space-y-4" noValidate>
         <Field label="Account name" htmlFor="name" required>
@@ -238,10 +247,7 @@ export function AccountForm({
           ) : null}
         </Field>
 
-        <Field
-          label={mode === "create" ? "Opening balance" : "Current balance"}
-          htmlFor="balance"
-        >
+        <Field label={mode === "create" ? "Opening balance" : "Current balance"} htmlFor="balance">
           <input
             id="balance"
             inputMode="decimal"
@@ -252,19 +258,22 @@ export function AccountForm({
           />
           <p className="text-xs text-muted-foreground">
             {isCard
-              ? "Integer amount in rupees. Positive = amount owed (debt)."
-              : "Integer amount in rupees."}
+              ? "Enter rupees. A positive balance is money owed."
+              : "Enter the balance in rupees."}
           </p>
           {mode === "edit" && account ? (
             <p className="text-xs text-muted-foreground">
-              Current: {formatPaise(account.balanceMinor)}
+              Current: {formatPaise(account.balanceMinor)}. Changing this records a balance
+              adjustment.
             </p>
           ) : null}
         </Field>
 
         {isCard ? (
-          <fieldset className="space-y-4 rounded-lg border p-4">
-            <legend className="px-1 text-sm font-medium">Credit-card details</legend>
+          <details className="space-y-4 border-y py-3">
+            <summary className="cursor-pointer text-sm font-medium">
+              Credit limit, statement dates & fees
+            </summary>
 
             <Field label="Credit limit (optional)" htmlFor="creditLimit">
               <input
@@ -342,7 +351,7 @@ export function AccountForm({
               />
             </Field>
 
-            <Field label="Fee-year start date (optional)" htmlFor="feeYearStart">
+            <Field label="Fee period start date (optional)" htmlFor="feeYearStart">
               <input
                 id="feeYearStart"
                 type="date"
@@ -367,7 +376,7 @@ export function AccountForm({
                   Used only for statement matching; never displayed.
                 </p>
               </Field>
-              <Field label="Statement-fetch day (1–31, optional)" htmlFor="statementFetchDay">
+              <Field label="Statement download day (1–31, optional)" htmlFor="statementFetchDay">
                 <input
                   id="statementFetchDay"
                   inputMode="numeric"
@@ -378,7 +387,7 @@ export function AccountForm({
                 />
               </Field>
             </div>
-          </fieldset>
+          </details>
         ) : null}
 
         {error ? (
@@ -391,9 +400,15 @@ export function AccountForm({
           <Button type="submit" disabled={saving}>
             {saving ? "Saving…" : mode === "create" ? "Add account" : "Save changes"}
           </Button>
-          <Button asChild type="button" variant="outline">
-            <Link href={backHref}>Cancel</Link>
-          </Button>
+          {onCancel ? (
+            <Button variant="outline" type="button" onClick={onCancel}>
+              Cancel
+            </Button>
+          ) : (
+            <Button asChild type="button" variant="outline">
+              <Link href={backHref}>Cancel</Link>
+            </Button>
+          )}
         </div>
       </form>
     </section>
@@ -433,14 +448,18 @@ function parseOptionalDay(value: string): number | null | undefined {
   return n;
 }
 
-function parseOptionalMoney(value: string): { ok: true; value: number | null } | { ok: false; error: AppError } {
+function parseOptionalMoney(
+  value: string,
+): { ok: true; value: number | null } | { ok: false; error: AppError } {
   if (value.trim() === "") return { ok: true, value: null };
   const parsed = parseRupees(value, { allowZero: true });
   if (!parsed.ok) return { ok: false, error: parsed.error };
   return { ok: true, value: parsed.value };
 }
 
-function buildUpdatePatch(draft: import("@/domain/models/entities").Draft<Account>): Partial<Account> {
+function buildUpdatePatch(
+  draft: import("@/domain/models/entities").Draft<Account>,
+): Partial<Account> {
   const patch: Partial<Account> = {
     name: draft.name,
     type: draft.type,
