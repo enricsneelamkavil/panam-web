@@ -1,7 +1,9 @@
 # AGENTS.md — Panam Web
 
 Standalone, local-first personal-finance web app. React 19 + Next.js 16 (App Router, static export),
-TypeScript strict, Dexie/IndexedDB, no backend in v1. **Independent product:** nothing at runtime or build
+TypeScript strict, Dexie/IndexedDB. The current deployment is local-first. Neon PostgreSQL is approved
+for the cloud-connected architecture with IndexedDB retained for offline use. **Independent product:**
+nothing at runtime or build
 time requires the original iOS repository or any migration workspace; **no pushing**; no remote
 changes; no novel product features.
 
@@ -29,7 +31,8 @@ cross-device synchronization while retaining offline functionality; 5) remaining
 the Yours application + broader personal management platform are deferred; do not audit, access or integrate
 Yours during Phase 1. **Functionality first; minimal verification during implementation; comprehensive testing +
 refinement at the end.** Preserve existing financial functionality + data; keep original iOS untouched; do not
-introduce cloud infrastructure until its architecture is explicitly approved. No custom domain; continue using
+provision or migrate cloud infrastructure without explicit execution authorization. The approved B0 direction
+is documented in `docs/backend-implementation-plan.md`. No custom domain; continue using
 the existing Vercel deployment URL; no product renaming/rebranding; preserve working static-export deployment.
 
 - **Stop FP-1.2 debugging.** Preserve onboarding regression fix (`38cacf9`); preserve current PWA
@@ -53,6 +56,13 @@ the existing Vercel deployment URL; no product renaming/rebranding; preserve wor
   **Do not weaken tests or falsely mark failing tests passing.** Maintain `docs/13-functional-feature-checklist.md` `424` count.
 - **Track known issues + deferred work in one concise document:** `docs/14-known-issues.md`.
 - No access/modify original iOS; no push; no remote changes.
+
+## Approved backend direction (B0)
+
+- Follow `docs/backend-implementation-plan.md` for B1–B5. B0 is documentation-only. Provisioning, application implementation, production migrations and real financial data uploads require separate authorization.
+- Neon PostgreSQL becomes authoritative after verified cutover. Preserve IndexedDB offline support, existing domain logic, repositories, UnitOfWork, route structure and financial invariants. Plan migration, reconciliation, independent backups and tested rollback before cutover.
+- Require Google or an authenticated guest. Verify guest linking/recovery and same-subject Google Gmail consent. Enforce server-side session validation, ownership, RLS, private object storage and server-only encrypted integration secrets.
+- Sync durable commands and ordered revisions with atomic financial effects, explicit conflicts and propagated deletions. Never replace the ledger with whole-database last-write-wins. Keep spending within verified free-tier limits.
 
 ## Hard rules
 
@@ -97,7 +107,7 @@ the existing Vercel deployment URL; no product renaming/rebranding; preserve wor
   unpaid; 12-month generation; EMI/loan upfront `tenureMonths`; `currentValue` only from confirmed match.
 - **D-09 six corrections** + X-1…X-10; canonical net worth D-08; single history reconstruction; no `parityMode`.
 - **D-29** static query-param detail routes; no dynamic entity segments; validate before lookup; not-found states.
-- **D-30** static export, client-only, no backend in current v1; future cloud infrastructure requires explicit architecture approval.
+- **D-30 / B0:** preserve the current static export and Vercel origin. The approved Neon direction adds an authenticated server API while retaining static export where practical. Use the B0 deployment proof before changing the build profile.
 - **Routing/screens:** every new page under `src/app/` needs **Playwright E2E** coverage.
 - Known original-app defects + outstanding risks documented (`docs/07-risks-and-issues.md`); never silently dropped.
 
