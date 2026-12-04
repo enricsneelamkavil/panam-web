@@ -33,13 +33,20 @@ The isolated Free Neon project used for verification is `panam-b1-synthetic` (`s
    ```
 
    The config creates or uses the **private** `panam-private` bucket. Verify it under the branch's **Object storage** tab. The deploy output gives the Function URL. Use its origin in the Vercel rewrite generator. [Neon Function deploy](https://neon.com/docs/compute/functions/deploy) · [Neon private buckets](https://neon.com/docs/storage/buckets)
-4. Generate the preview rewrite file, review it and use it as the preview deployment's `vercel.json`. Use a preview-only checkout/configuration. Keep the existing **Other** preset, Node 24, `npm run build` and `out` output. In Vercel **Project → Settings → Environment Variables**, set `NEXT_PUBLIC_PANAM_CLOUD_AUTH=true` for the B1 preview only and redeploy. Keep all backend credentials in Neon. The rewrite is for `/api/:path*` and disables proxy caching. [Vercel rewrites](https://vercel.com/docs/rewrites)
+4. For the Preview, package the static export with an explicit Vercel Build Output routing manifest. The API route runs before page redirects and static-file lookup. Keep the production `vercel.json` in place. Use a clean directory for the prebuilt artifact. It needs the static files, routing manifest and Vercel project link. [Vercel Build Output routing](https://vercel.com/docs/build-output-api/configuration) · [Vercel preview deploy](https://vercel.com/docs/cli/deploy)
 
    ```sh
-   node backend/vercel-config.mjs https://<assigned-neon-function-host> > /tmp/panam-b1-vercel.json
+   NEXT_PUBLIC_PANAM_CLOUD_AUTH=true npm run build
+   preview_dir=$(mktemp -d)
+   mkdir -p "$preview_dir/.vercel/output/static"
+   cp -R out/. "$preview_dir/.vercel/output/static/"
+   node backend/vercel-config.mjs https://<assigned-neon-function-host> \
+     > "$preview_dir/.vercel/output/config.json"
+   npx vercel link --project panam --scope <vercel-team-slug> --cwd "$preview_dir"
+   npx vercel deploy --prebuilt --environment preview --scope <vercel-team-slug> --cwd "$preview_dir"
    ```
 
-5. At the preview alias, confirm `/api/health` works and signed-out `/api/session` returns 401. Confirm guest sign-in creates a Secure, HttpOnly, host-only SameSite=Lax cookie on the Vercel origin. The login should survive reload and logout should revoke server access. Exercise **Profile → Create recovery code** in two fresh browser contexts, using synthetic data only. Link Google from the guest profile, sign in again with the linked Google identity and confirm the same owner/workspace. Try a Google identity already present on the test project to confirm the link is refused. From the linked profile, try a different Google account for Gmail, then authorize the signed-in account and use **Check Gmail access**. Verify callback paths with the deployment's trailing-slash behavior, that mutating requests reject another Origin, and that no provider credentials appear in responses.
+5. In a browser signed in to Vercel with access to the protected Preview, confirm `/api/health` works and signed-out `/api/session` returns 401. Confirm guest sign-in creates a Secure, HttpOnly, host-only SameSite=Lax cookie on the Vercel origin. The login should survive reload and logout should revoke server access. Exercise **Profile → Create recovery code** in two fresh browser contexts, using synthetic data only. Link Google from the guest profile, sign in again with the linked Google identity and confirm the same owner/workspace. Try a Google identity already present on the test project to confirm the link is refused. From the linked profile, try a different Google account for Gmail, then authorize the signed-in account and use **Check Gmail access**. Verify callback paths with the deployment's trailing-slash behavior, that mutating requests reject another Origin, and that no provider credentials appear in responses.
 
 ## Environment
 
