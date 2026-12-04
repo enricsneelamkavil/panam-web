@@ -1,3 +1,4 @@
+import { ChevronDown } from "lucide-react";
 import type { ReactNode } from "react";
 
 export const controlClass =
@@ -61,5 +62,17 @@ export function DataState({
       <p>{message}</p>
       {children}
     </div>
+  );
+}
+
+export function Accordion({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <details className="group rounded-md border bg-card px-4">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 py-3 text-sm font-medium [&::-webkit-details-marker]:hidden">
+        {title}
+        <ChevronDown className="size-4 text-muted-foreground group-open:rotate-180" />
+      </summary>
+      <div className="border-t py-4">{children}</div>
+    </details>
   );
 }

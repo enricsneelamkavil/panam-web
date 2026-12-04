@@ -1,10 +1,19 @@
 "use client";
+import { monthLabel } from "../reports/report-controls";
+import { lastCompletedMonthStart } from "@/domain/services/replay";
+import { FilterChip } from "../ui/filter-chip";
 import Link from "next/link";
 import { NotificationPanel } from "@/components/notifications/notification-panel";
 import { useEffect, useMemo, useState } from "react";
 
 import { SlidersHorizontal, Eye, EyeOff, CalendarClock } from "lucide-react";
-import { PageHeader, FinancialMetric, DataState, controlClass } from "@/components/ui/finance";
+import {
+  Accordion,
+  PageHeader,
+  FinancialMetric,
+  DataState,
+  controlClass,
+} from "@/components/ui/finance";
 import { ActivityRow, TransactionRow } from "@/components/transactions/transaction-row";
 import { CategoryIcon, categoryColor } from "@/components/master-data/category-icon";
 import { useTransactionWorkspace } from "@/components/transactions/transaction-workspace";
@@ -324,16 +333,16 @@ export function TodayScreen() {
         )}
       >
         <div className="flex flex-wrap gap-2">
-          <select
-            aria-label="Overview period"
-            className={controlClass}
+          <FilterChip
+            label="Period"
             value={periodMode}
-            onChange={(e) => setPeriodMode(e.target.value as typeof periodMode)}
-          >
-            <option value="salaryCycle">Salary cycle</option>
-            <option value="monthly">Monthly</option>
-            <option value="custom">Custom period</option>
-          </select>
+            options={[
+              ["salaryCycle", "Salary cycle"],
+              ["monthly", "Monthly"],
+              ["custom", "Custom period"],
+            ]}
+            onChange={setPeriodMode}
+          />
           <Button
             size="icon"
             variant="outline"
@@ -379,7 +388,19 @@ export function TodayScreen() {
             return (
               <div key={key}>
                 <section className="space-y-3 py-5">
-                  <h2 className="font-semibold tracking-tight">{section.title}</h2>
+                  <header className="flex items-center justify-between gap-3">
+                    <h2 className="font-semibold tracking-tight">{section.title}</h2>
+                    {key === "spending" && (
+                      <Link className="text-sm text-primary" href="/today/categories/">
+                        Categories →
+                      </Link>
+                    )}
+                    {key === "replay" && (
+                      <Link className="text-sm text-primary" href="/replay/">
+                        Open report →
+                      </Link>
+                    )}
+                  </header>
                   {renderSection(key as SectionKey, data, totals, hidden, today)}
                 </section>
                 {index === Math.min(1, visibleSections.length - 1) && (
@@ -393,35 +414,39 @@ export function TodayScreen() {
         <aside className="min-w-0 space-y-5">
           <div className="hidden xl:block">{recentActivity}</div>
           <section className="space-y-2 rounded-lg border p-4">
-            <h2 className="font-semibold">Investments</h2>
-            <p className="text-sm">
-              Invested{" "}
-              {money(
-                data.investments.reduce(
-                  (s, i) =>
-                    s +
-                    investedValueMinor(
-                      i,
-                      data.investmentOccurrences.filter((o) => o.parentId === i.id),
-                    ),
-                  0,
-                ),
-                hidden,
-              )}
-            </p>
-            <Button size="sm" variant="outline" asChild>
-              <Link href="/investments/">View</Link>
-            </Button>
+            <header className="flex items-center justify-between">
+              <h2 className="font-semibold">Investments</h2>
+              <Link href="/investments/" className="text-sm text-primary">
+                Portfolio →
+              </Link>
+            </header>
+            <dl>
+              <FinancialMetric
+                large
+                label="Total invested"
+                value={money(
+                  data.investments.reduce(
+                    (s, i) =>
+                      s +
+                      investedValueMinor(
+                        i,
+                        data.investmentOccurrences.filter((o) => o.parentId === i.id),
+                      ),
+                    0,
+                  ),
+                  hidden,
+                )}
+              />
+            </dl>
           </section>
           {data.accounts.length === 0 && data.transactions.length === 0 ? (
             <p className="text-sm text-muted-foreground">
               No data yet. Add an account and transaction.
             </p>
           ) : null}
-          <details className="border-t py-3">
-            <summary className="cursor-pointer text-sm font-medium">Reminders</summary>
+          <Accordion title="Reminders">
             <NotificationPanel dues={totals.dues} today={today} />
-          </details>
+          </Accordion>
         </aside>
       </div>
     </section>
@@ -446,14 +471,6 @@ function stableCategoryKey(categoryId: string | null): string {
   return categoryId ?? "uncategorized";
 }
 
-function stableCategoryColor(categoryId: string): string {
-  let hash = 0;
-  for (let index = 0; index < categoryId.length; index += 1) {
-    hash = (hash * 31 + categoryId.charCodeAt(index)) >>> 0;
-  }
-  return categoryColor(hash);
-}
-
 function formatPercent(value: number): string {
   return `${(Math.round(value * 10) / 10).toFixed(1)}%`;
 }
@@ -470,14 +487,17 @@ function SpendingByCategory({
   const [expanded, setExpanded] = useState(false);
   const sortedCategories = [...totals.cats].sort((a, b) => b.totalMinor - a.totalMinor);
   const totalSpending = totals.flow.netExpenseMinor;
+  const categoryById = new Map(data.categories.map((category) => [category.id, category]));
+  const chartColorFor = (key: string) => categoryColor(categoryById.get(key)?.colorIndex ?? 6);
   const visibleCategories = expanded ? sortedCategories : sortedCategories.slice(0, 5);
   const m = (value: number) => money(value, hidden);
 
   return (
     <div className="space-y-3 text-sm">
-      <p>
-        Spend {m(totalSpending)} · Uncategorized {m(totals.uncat)}
-      </p>
+      <dl className="grid grid-cols-2 gap-4">
+        <FinancialMetric label="Period spending" value={m(totalSpending)} />
+        <FinancialMetric label="Uncategorized" value={m(totals.uncat)} />
+      </dl>
       <div
         className="flex h-3 w-full overflow-hidden rounded-full border bg-muted"
         role="img"
@@ -491,27 +511,25 @@ function SpendingByCategory({
             <span
               key={key}
               className="h-full shrink-0"
-              style={{ width: `${width}%`, backgroundColor: stableCategoryColor(key) }}
+              style={{ width: `${width}%`, backgroundColor: chartColorFor(key) }}
               title={`${categoryName(data, category.categoryId)} ${formatPercent(percentage)}`}
             />
           );
         })}
       </div>
-      <ul className="divide-y rounded-lg border bg-card px-4 empty:hidden sm:px-6">
+      <ul className="divide-y empty:hidden">
         {visibleCategories.map((category) => {
           const key = stableCategoryKey(category.categoryId);
           const percentage = totalSpending > 0 ? (category.totalMinor / totalSpending) * 100 : 0;
-          const chartColor = stableCategoryColor(key);
-          const categoryRecord = category.categoryId
-            ? data.categories.find((item) => item.id === category.categoryId)
-            : undefined;
+          const chartColor = chartColorFor(key);
+          const categoryRecord = categoryById.get(key);
           return (
-            <li key={key}>
+            <li key={key} className="[&>a]:py-2">
               <ActivityRow
-                href={`/flow/?categoryId=${encodeURIComponent(category.categoryId ?? "")}`}
+                href={`/flow/?categoryId=${encodeURIComponent(category.categoryId ?? "uncategorized")}`}
                 iconNode={
                   <CategoryIcon
-                    name={categoryRecord?.icon ?? "Circle"}
+                    name={categoryRecord?.icon ?? "Tags"}
                     className="size-4"
                     {...(categoryRecord ? { colorIndex: categoryRecord.colorIndex } : {})}
                   />
@@ -543,9 +561,6 @@ function SpendingByCategory({
             {expanded ? "View less" : "View more"}
           </Button>
         ) : null}
-        <Button size="sm" variant="outline" asChild>
-          <Link href="/today/categories/">Categories</Link>
-        </Button>
       </div>
     </div>
   );
@@ -591,22 +606,25 @@ function renderSection(
               />
             </dl>
           </div>
-          <details className="space-y-2 text-sm text-muted-foreground">
-            <summary className="cursor-pointer">Balance details & seven-day comparison</summary>
-            <p>
-              Non-card balance {m(totals.totalNonCard)} · Card due {m(totals.cardDue)}
-            </p>
-            <p>Refunds this period {m(totals.flow.refundMinor)}</p>
-            <p>
-              Today {m(totals.seven.currentMinor)} · Seven days ago {m(totals.seven.pastMinor)} (
-              {hidden
-                ? "••••"
-                : totals.seven.changePercent === null
-                  ? "—"
-                  : totals.seven.changePercent.toFixed(2) + "%"}
-              )
-            </p>
-          </details>
+          <Accordion title="Balance details & seven-day comparison">
+            <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+              <FinancialMetric label="Non-card balance" value={m(totals.totalNonCard)} />
+              <FinancialMetric label="Card due" value={m(totals.cardDue)} />
+              <FinancialMetric label="Period refunds" value={m(totals.flow.refundMinor)} />
+              <FinancialMetric label="Today" value={m(totals.seven.currentMinor)} />
+              <FinancialMetric label="Seven days ago" value={m(totals.seven.pastMinor)} />
+              <FinancialMetric
+                label="Seven-day change"
+                value={
+                  hidden
+                    ? "••••"
+                    : totals.seven.changePercent === null
+                      ? "—"
+                      : `${totals.seven.changePercent > 0 ? "+" : ""}${totals.seven.changePercent.toFixed(2)}%`
+                }
+              />
+            </dl>
+          </Accordion>
         </div>
       );
     case "dues":
@@ -632,15 +650,19 @@ function renderSection(
           </Button>
         </div>
       );
-    case "replay":
+    case "replay": {
+      const month = lastCompletedMonthStart(today);
+      const reportFlow = flowTotals(data.transactions, monthPeriod(month));
       return (
         <div className="space-y-1 text-sm">
-          <p>Monthly replay.</p>
-          <Button size="sm" variant="outline" asChild>
-            <Link href="/replay/">Replay</Link>
-          </Button>
+          <p className="text-lg font-semibold">{monthLabel(month)}</p>
+          <dl className="mt-3 grid grid-cols-2 gap-4">
+            <FinancialMetric label="Income" value={m(reportFlow.incomeMinor)} />
+            <FinancialMetric label="Net expense" value={m(reportFlow.netExpenseMinor)} />
+          </dl>
         </div>
       );
+    }
   }
 }
 

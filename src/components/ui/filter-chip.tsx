@@ -1,0 +1,106 @@
+"use client";
+
+import { Check, ChevronDown } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+
+export function ChipPopover({
+  label,
+  selection,
+  children,
+}: {
+  label: string;
+  selection?: string | undefined;
+  children: (close: () => void) => ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const [alignRight, setAlignRight] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const close = () => {
+    setOpen(false);
+    trigger.current?.focus();
+  };
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [open]);
+  return (
+    <div
+      ref={root}
+      className="relative max-w-full"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") close();
+      }}
+    >
+      <button
+        type="button"
+        ref={trigger}
+        aria-expanded={open}
+        onClick={() => {
+          setAlignRight(
+            (trigger.current?.getBoundingClientRect().left ?? 0) + 240 > window.innerWidth,
+          );
+          setOpen(!open);
+        }}
+        className="inline-flex h-9 max-w-full items-center gap-2 rounded-md border bg-card px-3 text-sm font-medium hover:bg-muted"
+      >
+        <span className="truncate">
+          {label}
+          {selection && `: ${selection}`}
+        </span>
+        <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
+      </button>
+      {open && (
+        <div
+          className={`absolute z-20 mt-1 max-h-72 w-56 max-w-[90vw] overflow-auto rounded-md border bg-card p-1 shadow-md ${alignRight ? "right-0" : "left-0"}`}
+        >
+          {children(close)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function FilterChip<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: readonly (readonly [T, string])[];
+  onChange: (value: T) => void;
+}) {
+  return (
+    <ChipPopover
+      label={label}
+      selection={value === "all" ? undefined : options.find(([id]) => id === value)?.[1]}
+    >
+      {(close) =>
+        options.map(([id, text]) => (
+          <button
+            type="button"
+            key={id}
+            aria-pressed={value === id}
+            className="flex w-full items-center justify-between gap-2 rounded px-3 py-2 text-left text-sm hover:bg-muted focus-visible:bg-muted"
+            onClick={() => {
+              onChange(id);
+              close();
+            }}
+          >
+            {text}
+            {value === id && <Check className="size-4 shrink-0" />}
+          </button>
+        ))
+      }
+    </ChipPopover>
+  );
+}

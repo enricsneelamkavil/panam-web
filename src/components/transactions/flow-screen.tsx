@@ -4,14 +4,15 @@ import { PaymentIdentity } from "../ui/payment-identity";
 import { CategoryIcon } from "../master-data/category-icon";
 import { settingsRepository } from "@/data/repositories/settings";
 import { addDays, addMonths, startOfMonth, endOfMonth, toLocalDate } from "@/domain/dates";
-import Link from "next/link";
+import { ChipPopover, FilterChip } from "../ui/filter-chip";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import type { Account, Category, Transaction, TransactionType } from "@/domain/models/entities";
 import { effectiveAmount } from "@/domain/models/enums";
-import { Search } from "lucide-react";
+import Link from "next/link";
+import { Search, Maximize2 } from "lucide-react";
 import { controlClass as inputClass, PageHeader, DataState } from "@/components/ui/finance";
 import { ContextPanel } from "@/components/ui/context-panel";
 import { TransactionInspector } from "./transaction-detail";
@@ -44,9 +45,12 @@ export function FlowScreen({ searchMode = false }: { searchMode?: boolean }) {
   const [merchantFilter, setMerchantFilter] = useState(
     () => searchParams.get("merchantName") ?? searchParams.get("merchant") ?? "",
   );
-  const [sort, setSort] = useState<"date-desc" | "date-asc" | "amount-desc" | "amount-asc">(
-    "date-desc",
-  );
+  const [sort, setSort] = useState<"date-desc" | "date-asc" | "amount-desc" | "amount-asc">(() => {
+    const value = searchParams.get("sort");
+    return value === "date-asc" || value === "amount-desc" || value === "amount-asc"
+      ? value
+      : "date-desc";
+  });
   const [from, setFrom] = useState(() => searchParams.get("from") ?? initialDate ?? "");
   const [to, setTo] = useState(() => searchParams.get("to") ?? initialDate ?? "");
   const [page, setPage] = useState(1);
@@ -188,6 +192,18 @@ export function FlowScreen({ searchMode = false }: { searchMode?: boolean }) {
     ["Last month", startOfMonth(previous), endOfMonth(previous)],
   ] as const;
   const chip = `${inputClass} max-w-full !py-1.5`;
+  const searchLink = new URLSearchParams(
+    Object.entries({
+      query,
+      type: typeFilter,
+      accountId: accountFilter,
+      categoryId: categoryFilter,
+      merchant: merchantFilter,
+      from,
+      to,
+      sort,
+    }),
+  );
   const selectedRecord = selected ? transactions.find((t) => t.id === selected) : undefined;
   return (
     <section className="max-w-5xl space-y-5">
@@ -201,7 +217,7 @@ export function FlowScreen({ searchMode = false }: { searchMode?: boolean }) {
       </PageHeader>
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2" onChange={() => setPage(1)}>
-          <label className="flex min-w-44 flex-1 items-center gap-2 rounded-md border bg-card px-3">
+          <div className="flex h-9 w-64 max-w-full items-center gap-2 rounded-md border bg-card px-3">
             <Search size={16} className="text-muted-foreground" />
             <input
               aria-label="Search transactions"
@@ -213,122 +229,135 @@ export function FlowScreen({ searchMode = false }: { searchMode?: boolean }) {
               }}
               placeholder="Search notes, merchants or UPI"
             />
-          </label>
-          <select
-            aria-label="Type"
-            className={chip}
+            {!searchMode && (
+              <Link
+                href={`/flow/search/?${searchLink}`}
+                aria-label="Expand transaction search"
+                title="Expand search"
+                className="rounded text-muted-foreground hover:text-primary"
+              >
+                <Maximize2 size={15} />
+              </Link>
+            )}
+          </div>
+          <FilterChip
+            label="Type"
             value={typeFilter}
-            onChange={(e) => setTypeFilter(e.target.value as TransactionType | "all")}
-          >
-            <option value="all">All types</option>
-            {(
-              [
-                "income",
-                "expense",
-                "selfTransfer",
-                "refund",
-                "cashWithdrawal",
-                "interest",
-                "dividend",
-                "taxAndFee",
-                "adjustment",
-              ] as const
-            ).map((t) => (
-              <option key={t} value={t}>
-                {TYPE_LABEL[t]}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Account"
-            className={chip}
+            options={[
+              ["all", "All types"],
+              ...(
+                [
+                  "income",
+                  "expense",
+                  "selfTransfer",
+                  "refund",
+                  "cashWithdrawal",
+                  "interest",
+                  "dividend",
+                  "taxAndFee",
+                  "adjustment",
+                ] as const
+              ).map((t) => [t, TYPE_LABEL[t]] as const),
+            ]}
+            onChange={(v) => {
+              setTypeFilter(v);
+              setPage(1);
+            }}
+          />
+          <FilterChip
+            label="Account"
             value={accountFilter}
-            onChange={(e) => setAccountFilter(e.target.value)}
-          >
-            <option value="all">All accounts</option>
-            {accounts.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Category"
-            className={chip}
+            options={[["all", "All accounts"], ...accounts.map((a) => [a.id, a.name] as const)]}
+            onChange={(v) => {
+              setAccountFilter(v);
+              setPage(1);
+            }}
+          />
+          <FilterChip
+            label="Category"
             value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value)}
+            options={[
+              ["all", "All categories"],
+              ["uncategorized", "Uncategorized"],
+              ...categories.map((c) => [c.id, c.name] as const),
+            ]}
+            onChange={(v) => {
+              setCategoryFilter(v);
+              setPage(1);
+            }}
+          />
+          <ChipPopover
+            label="Date range"
+            selection={
+              presets.find(([, a, b]) => a === from && b === to)?.[0] ??
+              (from || to ? `${from || "Start"} – ${to || "End"}` : undefined)
+            }
           >
-            <option value="all">All categories</option>
-            <option value="uncategorized">Uncategorized</option>
-            {categories.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-          <details className="relative">
-            <summary className={`${chip} cursor-pointer`}>
-              {presets.find(([, a, b]) => a === from && b === to)?.[0] ??
-                (from || to ? `${from || "Start"} – ${to || "End"}` : "Date of transaction")}
-            </summary>
-            <div className="absolute right-0 z-10 mt-1 grid w-56 gap-2 rounded-md border bg-card p-3 shadow-sm">
-              <div className="flex flex-wrap gap-1">
-                {presets.map(([label, a, b]) => (
-                  <Button
-                    type="button"
-                    key={label}
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      setFrom(a);
-                      setTo(b);
-                      setPage(1);
-                    }}
-                  >
-                    {label}
-                  </Button>
-                ))}
+            {(close) => (
+              <div className="grid gap-2 p-2">
+                <div className="flex flex-wrap gap-1">
+                  {presets.map(([label, a, b]) => (
+                    <Button
+                      type="button"
+                      key={label}
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setFrom(a);
+                        setTo(b);
+                        close();
+                        setPage(1);
+                      }}
+                    >
+                      {label}
+                    </Button>
+                  ))}
+                </div>
+                <label className="grid gap-1 text-xs">
+                  From
+                  <input
+                    type="date"
+                    className={chip}
+                    value={from}
+                    max={to || undefined}
+                    onChange={(e) => setFrom(e.target.value)}
+                    aria-label="From"
+                  />
+                </label>
+                <label className="grid gap-1 text-xs">
+                  To
+                  <input
+                    type="date"
+                    className={chip}
+                    value={to}
+                    min={from || undefined}
+                    onChange={(e) => setTo(e.target.value)}
+                    aria-label="To"
+                  />
+                </label>
               </div>
-              <input
-                type="date"
-                className={chip}
-                value={from}
-                max={to || undefined}
-                onChange={(e) => setFrom(e.target.value)}
-                aria-label="From"
-              />
-              <input
-                type="date"
-                className={chip}
-                value={to}
-                min={from || undefined}
-                onChange={(e) => setTo(e.target.value)}
-                aria-label="To"
-              />
-            </div>
-          </details>
-          <select
-            aria-label="Sort"
-            className={chip}
+            )}
+          </ChipPopover>
+          <FilterChip
+            label="Sort by"
             value={sort}
-            onChange={(e) => setSort(e.target.value as typeof sort)}
-          >
-            <option value="date-desc">Newest</option>
-            <option value="date-asc">Oldest</option>
-            <option value="amount-desc">Amount high</option>
-            <option value="amount-asc">Amount low</option>
-          </select>
+            options={[
+              ["date-desc", "Newest"],
+              ["date-asc", "Oldest"],
+              ["amount-desc", "Amount high"],
+              ["amount-asc", "Amount low"],
+            ]}
+            onChange={(v) => {
+              setSort(v);
+              setPage(1);
+            }}
+          />
           {merchantFilter && (
             <Button size="sm" variant="outline" onClick={() => setMerchantFilter("")}>
               {merchantFilter} ×
             </Button>
           )}
         </div>
-        {!searchMode && (
-          <Link className="text-xs text-muted-foreground underline" href="/flow/search/">
-            Full-page search
-          </Link>
-        )}
         {(query || filterCount > 0) && (
           <button onClick={reset} className="text-sm text-primary underline">
             Clear search and filters

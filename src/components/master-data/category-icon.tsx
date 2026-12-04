@@ -7,6 +7,21 @@ import { CircleIcon as HugeCircleIcon } from "@hugeicons/core-free-icons";
 import { HUGEICONS_PREFIX, HUGEICONS_REGISTRY } from "./category-icon-registry";
 
 const LUCIDE_ICON_NAMES = new Set<string>(iconNames);
+// Imported backups may retain SF Symbol identifiers. Translate only at render time.
+const symbolAliases: Readonly<Record<string, IconName>> = {
+  "fork.knife": "utensils",
+  "cup.and.saucer": "coffee",
+  creditcard: "credit-card",
+  "chart.line.uptrend.xyaxis": "trending-up",
+  fuelpump: "fuel",
+  bolt: "zap",
+  "person.2": "users",
+  "cross.case": "briefcase-medical",
+  tshirt: "shirt",
+  airplane: "plane",
+  "arrow.left.arrow.right": "arrow-left-right",
+  "dollarsign.circle": "circle-dollar-sign",
+};
 const CATEGORY_COLORS = [
   "var(--chart-1)",
   "var(--chart-2)",
@@ -58,7 +73,11 @@ export function CategoryIcon({
   }
 
   const storedName = iconName.startsWith("lucide:") ? iconName.slice("lucide:".length) : iconName;
-  const lucideName = storedName.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
+  const normalized = storedName.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
+  const unfilled = normalized.replace(/\.fill$/, "");
+  const lucideName = LUCIDE_ICON_NAMES.has(normalized)
+    ? normalized
+    : (symbolAliases[unfilled] ?? unfilled);
   if (!LUCIDE_ICON_NAMES.has(lucideName)) {
     return <Circle className={iconClassName} style={style} aria-hidden="true" />;
   }

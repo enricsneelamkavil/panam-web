@@ -1,5 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
+import { Repeat, Landmark, CreditCard, TrendingUp } from "lucide-react";
+import { ActivityRow } from "../transactions/transaction-row";
 import { Button } from "@/components/ui/button";
 import type { DueItem } from "@/domain/services/dues";
 import { remindersFromDueList } from "@/domain/services/reminders";
@@ -7,6 +9,18 @@ import { formatPaise } from "@/domain/money";
 import { jobRunsRepository } from "@/data/repositories/job-runs";
 import { useAppInit } from "@/state/app-init";
 import { useRepoContext } from "@/state/use-repo-context";
+const paymentTypes = {
+  recurring: [Repeat, "Recurring payment"],
+  loan: [Landmark, "Loan payment"],
+  emi: [CreditCard, "Card installment"],
+  investment: [TrendingUp, "Investment"],
+} as const;
+const dueDate = new Intl.DateTimeFormat("en-IN", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  timeZone: "UTC",
+});
 export function NotificationPanel({ dues, today }: { dues: readonly DueItem[]; today: string }) {
   const app = useAppInit();
   const ctx = useRepoContext();
@@ -18,7 +32,10 @@ export function NotificationPanel({ dues, today }: { dues: readonly DueItem[]; t
     if (!ctx || !settings?.dailyReminderEnabled) return;
     try {
       const claimed = await jobRunsRepository(ctx).claimOnce("dailyReminder", today);
-      if (!claimed) return;
+      if (!claimed) {
+        setMessage("Today’s reminders have already been checked.");
+        return;
+      }
       let permission = "denied";
       if ("Notification" in window) {
         permission = window.Notification.permission;
@@ -34,40 +51,47 @@ export function NotificationPanel({ dues, today }: { dues: readonly DueItem[]; t
       }
       await jobRunsRepository(ctx).succeed("dailyReminder", today, Date.now());
       setMessage(
-        `Daily reminder shown ${reminders.length}; no push/closed-tab; notification permission ${permission}.`,
+        permission === "granted"
+          ? "Daily reminders checked."
+          : "Daily reminders checked. Browser notifications are off.",
       );
     } catch {
-      setMessage("Reminder failed; no silent success; no push.");
+      setMessage("Could not show reminders. Try again.");
     }
   }
   return (
-    <section className="rounded-lg border p-3 text-sm">
-      <h2 className="font-semibold">Reminders / notifications</h2>
-      <p className="text-xs">
-        Daily reminders are {daily ? "on" : "off"}. Reminders run while Panam is open.
-      </p>
+    <section className="text-sm">
       {reminders.length === 0 ? (
         <p>No reminders.</p>
       ) : (
-        <ul className="mt-2 space-y-1">
+        <ul className="divide-y">
           {reminders.slice(0, 10).map((r) => (
             <li key={r.id}>
-              {r.title} · {r.source} · {r.dueDate} ·{" "}
-              {settings?.amountsHidden ? "••••" : formatPaise(r.amountMinor)}
-              {r.overdue ? " · overdue" : ""}
+              <ActivityRow
+                title={r.title}
+                icon={paymentTypes[r.source][0]}
+                context={`${paymentTypes[r.source][1]} · ${r.overdue ? "Overdue" : "Due"} ${dueDate.format(new Date(`${r.dueDate}T00:00:00Z`))}`}
+                amount={settings?.amountsHidden ? "••••" : formatPaise(r.amountMinor)}
+              />
             </li>
           ))}
         </ul>
       )}
-      <Button
-        className="mt-2"
-        size="sm"
-        variant="outline"
-        disabled={!ctx || !daily}
-        onClick={() => void notifyDaily()}
-      >
-        Run daily reminder while open
-      </Button>
+      <div className="mt-3 border-t pt-3">
+        <h3 className="font-medium">Reminder settings</h3>
+        <p className="text-xs text-muted-foreground">
+          Daily reminders are {daily ? "on" : "off"} while Panam is open.
+        </p>
+        <Button
+          className="mt-2"
+          size="sm"
+          variant="outline"
+          disabled={!ctx || !daily}
+          onClick={() => void notifyDaily()}
+        >
+          Check daily reminders
+        </Button>
+      </div>
       {message ? (
         <p role="status" className="mt-1">
           {message}
