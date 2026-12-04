@@ -11,8 +11,8 @@ export default function Page() {
     <ReferencePlaceholder
       title="Email holding match"
       route="/investments/detail/holding/"
-      phase="Phase 6"
-      description="Choose the holding an emailed update belongs to."
+      phase="Not available yet"
+      description="Matching email updates to a holding is not available yet."
       fields={fields}
       backHref="/email/demat/"
       backLabel="Back to Demat statements"

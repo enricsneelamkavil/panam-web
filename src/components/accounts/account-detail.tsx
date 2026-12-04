@@ -166,7 +166,9 @@ export function AccountDetail() {
           </p>
           <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">{account.name}</h1>
           <p className="text-lg font-medium tabular-nums">{formatPaise(account.balanceMinor)}</p>
-          {isCard ? <p className="text-xs text-muted-foreground">A positive balance is money owed.</p> : null}
+          {isCard ? (
+            <p className="text-xs text-muted-foreground">A positive balance is money owed.</p>
+          ) : null}
         </div>
         <div className="flex flex-wrap gap-2">
           <FormPanel secondary label="Edit account" onChange={() => setReloadKey((k) => k + 1)}>
@@ -274,8 +276,8 @@ export function AccountDetail() {
           </CardHeader>
           <CardContent className="space-y-3 text-sm">
             <p className="text-muted-foreground">
-              Transactions stay in your history, but their link to this account is removed.
-              Deleting the account cannot be undone.
+              Transactions stay in your history, but their link to this account is removed. Deleting
+              the account cannot be undone.
             </p>
             {deleteError && <p role="alert">{deleteError}</p>}
             {confirmDelete ? (

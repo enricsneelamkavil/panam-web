@@ -21,14 +21,12 @@ export function PlaceholderPage({
   className,
 }: PlaceholderPageProps) {
   return (
-    <section className={cn("mx-auto w-full max-w-3xl", className)}>
+    <section className={cn("mx-auto w-full max-w-3xl", className)} data-phase={phase}>
       <PageHeader title={title} context="Not available yet" />
       <p className="my-4 text-sm text-muted-foreground">{description}</p>
-      <details className="report-fold">
-        <summary>Availability</summary>
-        <p className="mt-3 text-sm">This screen is scheduled for {phase}.</p>
-        <code className="text-xs">{route}</code>
-      </details>
+      <div className="report-fold text-xs text-muted-foreground">
+        <span>{route}</span>
+      </div>
     </section>
   );
 }

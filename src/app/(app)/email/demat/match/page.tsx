@@ -11,8 +11,8 @@ export default function Page() {
     <ReferencePlaceholder
       title="Demat investment match"
       route="/email/demat/match/"
-      phase="Phase 6"
-      description="Match a parsed demat candidate to a holding."
+      phase="Not available yet"
+      description="Matching statement holdings to investments is not available yet."
       fields={fields}
       backHref="/email/demat/"
       backLabel="Back to Demat statements"

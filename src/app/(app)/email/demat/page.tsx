@@ -9,8 +9,8 @@ export default function Page() {
     <PlaceholderPage
       title="Demat statements"
       route="/email/demat"
-      phase="Phase 8"
-      description="Extract holdings from demat statements."
+      phase="Not available yet"
+      description="Importing holdings from demat statements is not available yet."
     />
   );
 }

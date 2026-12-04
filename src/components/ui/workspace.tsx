@@ -26,13 +26,13 @@ export function RecordLine({
   caption?: string;
 }) {
   return (
-    <Link href={href} className="flex min-w-0 items-center gap-3 px-4 py-3 hover:bg-accent/50">
+    <Link href={href} className="flex min-w-0 items-center gap-3 px-4 py-3 hover:bg-muted">
       <span className="min-w-0 flex-1">
         <span className="block text-sm font-semibold break-words">{title}</span>
         <span className="block text-xs text-muted-foreground">{description}</span>
       </span>
       <span className="text-right">
-        <span className="money block text-sm font-semibold">{amount}</span>
+        <span className="money block text-sm font-semibold break-words">{amount}</span>
         {caption && <span className="block text-xs text-muted-foreground">{caption}</span>}
       </span>
       <ChevronRight size={14} className="shrink-0 text-muted-foreground" />

@@ -124,6 +124,8 @@ export function AnalyzeScreen() {
   const [view, setView] = useState("Spending");
   const ctx = useRepoContext();
   const app = useAppInit();
+  const amountsHidden = app.settings?.amountsHidden ?? false;
+  const amount = (value: number): string => (amountsHidden ? "••••" : formatPaise(value));
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [cardPayments, setCardPayments] = useState<CardPayment[]>([]);
@@ -386,19 +388,12 @@ export function AnalyzeScreen() {
         {accounts.find((a) => a.id === accountFilter)?.name ?? "All accounts"}
       </p>
       <BalanceBand>
-        <Metric large label="Earned" value={formatPaise(metrics.flow.incomeMinor)} />
-        <Metric
-          large
-          label="Spent after refunds"
-          value={formatPaise(metrics.flow.netExpenseMinor)}
-        />
-        <Metric
-          label="Previous period spend"
-          value={formatPaise(metrics.prevFlow.netExpenseMinor)}
-        />
+        <Metric large label="Earned" value={amount(metrics.flow.incomeMinor)} />
+        <Metric large label="Spent after refunds" value={amount(metrics.flow.netExpenseMinor)} />
+        <Metric label="Previous period spending" value={amount(metrics.prevFlow.netExpenseMinor)} />
         <Metric
           label="Net cash flow"
-          value={formatPaise(metrics.flow.incomeMinor - metrics.flow.netExpenseMinor)}
+          value={amount(metrics.flow.incomeMinor - metrics.flow.netExpenseMinor)}
         />
       </BalanceBand>
       {!inPeriod.length && (
@@ -411,19 +406,15 @@ export function AnalyzeScreen() {
       />
       {view === "Balances & planning" && (
         <>
-          <h2 className="font-semibold">How much can I safely spend?</h2>
+          <h2 className="font-semibold">Safe to spend</h2>
           <BalanceBand>
-            <Metric
-              large
-              label="Safe to spend"
-              value={formatPaise(metrics.burn.safeToSpendMinor)}
-            />
-            <Metric label="Liquid cash" value={formatPaise(metrics.liquid)} />
+            <Metric large label="Safe to spend" value={amount(metrics.burn.safeToSpendMinor)} />
+            <Metric label="Liquid cash" value={amount(metrics.liquid)} />
             <Metric
               label="Unpaid by month-end · all accounts"
-              value={formatPaise(metrics.commitments)}
+              value={amount(metrics.commitments)}
             />
-            <Metric label="Current net worth" value={formatPaise(metrics.net.netWorthMinor)} />
+            <Metric label="Current net worth" value={amount(metrics.net.netWorthMinor)} />
           </BalanceBand>
           <details className="report-fold">
             <summary>Spending pace & projections</summary>
@@ -431,26 +422,30 @@ export function AnalyzeScreen() {
               <Metric
                 label="Savings rate"
                 value={
-                  metrics.burn.savingsRate === null
-                    ? "—"
-                    : `${(metrics.burn.savingsRate * 100).toFixed(1)}%`
+                  amountsHidden
+                    ? "••••"
+                    : metrics.burn.savingsRate === null
+                      ? "—"
+                      : `${(metrics.burn.savingsRate * 100).toFixed(1)}%`
                 }
               />
-              <Metric label="Monthly burn" value={formatPaise(metrics.burn.monthlyBurnMinor)} />
+              <Metric label="Monthly burn" value={amount(metrics.burn.monthlyBurnMinor)} />
               <Metric
                 label="Projected month spend"
-                value={formatPaise(metrics.burn.projectedMonthSpendMinor)}
+                value={amount(metrics.burn.projectedMonthSpendMinor)}
               />
               <Metric
                 label="Yearly projection"
-                value={formatPaise(metrics.burn.yearlyProjectionMinor)}
+                value={amount(metrics.burn.yearlyProjectionMinor)}
               />
               <Metric
                 label="Trailing 3-month avg"
                 value={
-                  metrics.burn.trailingThreeMonthAverageMinor === null
-                    ? "—"
-                    : formatPaise(metrics.burn.trailingThreeMonthAverageMinor)
+                  amountsHidden
+                    ? "••••"
+                    : metrics.burn.trailingThreeMonthAverageMinor === null
+                      ? "—"
+                      : amount(metrics.burn.trailingThreeMonthAverageMinor)
                 }
               />
               <Metric label="Risk" value={metrics.burn.risk} />
@@ -462,7 +457,7 @@ export function AnalyzeScreen() {
         {view === "Spending" && (
           <>
             <Chart title="Spending by day">
-              <ResponsiveContainer width="100%" height={180}>
+              <ResponsiveContainer width="100%" height={180} minWidth={0}>
                 <BarChart
                   data={metrics.daily}
                   onClick={(state) => {
@@ -470,7 +465,7 @@ export function AnalyzeScreen() {
                     setSelectedDay(typeof label === "string" ? label : "");
                   }}
                 >
-                  <CartesianGrid stroke="var(--border)" vertical={false} strokeDasharray="3 3" />
+                  <CartesianGrid stroke="var(--border)" vertical={false} />
                   <XAxis
                     dataKey="date"
                     minTickGap={20}
@@ -480,58 +475,74 @@ export function AnalyzeScreen() {
                   <YAxis {...rupeeAxis} />
                   <Tooltip
                     contentStyle={{ background: "var(--card)", borderColor: "var(--border)" }}
-                    formatter={(v) => formatPaise(Number(v))}
+                    formatter={(v) => amount(Number(v))}
                   />
                   <Bar
                     isAnimationActive={false}
                     name="Spending"
-                    fill="var(--primary)"
+                    fill="var(--chart-1)"
                     dataKey="amountMinor"
                   />
                 </BarChart>
               </ResponsiveContainer>
               {selectedDay ? (
                 <p className="mt-2 text-xs">
-                  Selected {selectedDay}: {formatPaise(selectedDayAmount)} ·{" "}
-                  <Link className="underline" href={`/flow?date=${selectedDay}`}>
+                  Selected {selectedDay}: {amount(selectedDayAmount)} ·{" "}
+                  <Link className="underline" href={`/flow/?date=${selectedDay}`}>
                     View transactions
                   </Link>
                 </p>
               ) : null}
             </Chart>
             <CalendarHeatMap
-              title="Spending calendar"
+              hidden={amountsHidden}
+              accountFilter={accountFilter}
+              title={`Spending calendar · ${monthKey(heatPeriod.start)}`}
               period={heatPeriod}
               spend={heatSpend}
-              onPrev={() => setHeatMonth(monthKey(addMonths(heatPeriod.start, -1)))}
-              onNext={() => setHeatMonth(monthKey(addMonths(heatPeriod.start, 1)))}
-              onToday={() => setHeatMonth(monthKey(effectiveAnchor))}
+              onPrev={() => {
+                setHeatMonth(monthKey(addMonths(heatPeriod.start, -1)));
+                setSelectedDay("");
+              }}
+              onNext={() => {
+                setHeatMonth(monthKey(addMonths(heatPeriod.start, 1)));
+                setSelectedDay("");
+              }}
+              onToday={() => {
+                setHeatMonth(monthKey(effectiveAnchor));
+                setSelectedDay("");
+              }}
             />
-            <Chart title="Cumulative spend this month vs last month">
-              <ResponsiveContainer width="100%" height={180}>
+            <Chart title="Cumulative spending · current month vs previous">
+              <ResponsiveContainer width="100%" height={180} minWidth={0}>
                 <LineChart
                   data={cumulativeSpendThisMonthVsLastMonth(scopedTransactions, effectiveAnchor)}
                 >
-                  <CartesianGrid stroke="var(--border)" vertical={false} strokeDasharray="3 3" />
+                  <CartesianGrid stroke="var(--border)" vertical={false} />
                   <XAxis tick={axisTick} dataKey="day" />
-                  <YAxis {...rupeeAxis} />
+                  <YAxis
+                    {...rupeeAxis}
+                    tickFormatter={(value: number) =>
+                      amountsHidden ? "••••" : compactRupees.format(value / 100)
+                    }
+                  />
                   <Tooltip
                     contentStyle={{ background: "var(--card)", borderColor: "var(--border)" }}
-                    formatter={(v) => formatPaise(Number(v))}
+                    formatter={(v) => amount(Number(v))}
                   />
                   <Legend iconType="plainline" />
                   <Line
                     isAnimationActive={false}
                     dot={false}
-                    name="This month"
-                    stroke="var(--primary)"
+                    name="Current month"
+                    stroke="var(--chart-1)"
                     strokeWidth={2}
                     dataKey="currentMinor"
                   />
                   <Line
                     isAnimationActive={false}
                     dot={false}
-                    name="Last month"
+                    name="Previous period"
                     stroke="var(--muted-foreground)"
                     strokeWidth={2}
                     dataKey="previousMinor"
@@ -544,9 +555,9 @@ export function AnalyzeScreen() {
         {view === "Balances & planning" && (
           <Chart title="Net worth over the period">
             <p className="mb-3 text-sm text-muted-foreground">
-              {formatPaise(metrics.historicalStart)} → {formatPaise(metrics.historicalEnd)}
+              {amount(metrics.historicalStart)} → {amount(metrics.historicalEnd)}
             </p>
-            <ResponsiveContainer width="100%" height={180}>
+            <ResponsiveContainer width="100%" height={180} minWidth={0}>
               <LineChart
                 data={balanceHistory(
                   scopedAccounts,
@@ -557,7 +568,7 @@ export function AnalyzeScreen() {
                   1,
                 )}
               >
-                <CartesianGrid stroke="var(--border)" vertical={false} strokeDasharray="3 3" />
+                <CartesianGrid stroke="var(--border)" vertical={false} />
                 <XAxis
                   dataKey="date"
                   minTickGap={20}
@@ -567,13 +578,13 @@ export function AnalyzeScreen() {
                 <YAxis {...rupeeAxis} />
                 <Tooltip
                   contentStyle={{ background: "var(--card)", borderColor: "var(--border)" }}
-                  formatter={(v) => formatPaise(Number(v))}
+                  formatter={(v) => amount(Number(v))}
                 />
                 <Line
                   isAnimationActive={false}
                   dot={false}
                   name="Net worth"
-                  stroke="var(--primary)"
+                  stroke="var(--chart-1)"
                   strokeWidth={2}
                   dataKey="netWorthMinor"
                 />
@@ -583,21 +594,26 @@ export function AnalyzeScreen() {
         )}
         {view === "Spending" && (
           <Chart title="Income and spending · trailing year">
-            <ResponsiveContainer width="100%" height={180}>
+            <ResponsiveContainer width="100%" height={180} minWidth={0}>
               <LineChart data={metrics.monthly}>
-                <CartesianGrid stroke="var(--border)" vertical={false} strokeDasharray="3 3" />
+                <CartesianGrid stroke="var(--border)" vertical={false} />
                 <XAxis dataKey="month" tick={axisTick} minTickGap={24} />
-                <YAxis {...rupeeAxis} />
+                <YAxis
+                  {...rupeeAxis}
+                  tickFormatter={(value: number) =>
+                    amountsHidden ? "••••" : compactRupees.format(value / 100)
+                  }
+                />
                 <Tooltip
                   contentStyle={{ background: "var(--card)", borderColor: "var(--border)" }}
-                  formatter={(v) => formatPaise(Number(v))}
+                  formatter={(v) => amount(Number(v))}
                 />
                 <Legend iconType="plainline" />
                 <Line
                   isAnimationActive={false}
                   dot={false}
                   name="Income"
-                  stroke="var(--primary)"
+                  stroke="var(--chart-1)"
                   strokeWidth={2}
                   dataKey="incomeMinor"
                 />
@@ -616,10 +632,11 @@ export function AnalyzeScreen() {
         {view === "Breakdowns" && (
           <>
             <BalanceBand>
-              <Metric label="Refunds" value={formatPaise(metrics.flow.refundMinor)} />
-              <Metric label="Uncategorized spending" value={formatPaise(metrics.uncat)} />
+              <Metric label="Refunds" value={amount(metrics.flow.refundMinor)} />
+              <Metric label="Uncategorized spending" value={amount(metrics.uncat)} />
             </BalanceBand>
             <ListChart
+              amount={amount}
               title="Spending by category"
               rows={metrics.cats.map((c) => ({
                 name: c.categoryId
@@ -630,14 +647,19 @@ export function AnalyzeScreen() {
               }))}
             />
             <ListChart
-              title="Merchant breakdown"
+              amount={amount}
+              title="Top merchants"
               rows={metrics.merchants
                 .slice(0, 10)
                 .map((m) => ({ name: m.name, amountMinor: m.spendMinor }))}
             />
-            <ListChart title="UPI breakdown" rows={upi.slice(0, 10)} />
-            <ListChart title="Payment-method breakdown" rows={methods.slice(0, 10)} />
-            <ListChart title="Account analysis" rows={accountSpend.slice(0, 10)} />
+            <ListChart amount={amount} title="UPI apps" rows={upi.slice(0, 10)} />
+            <ListChart amount={amount} title="Payment methods" rows={methods.slice(0, 10)} />
+            <ListChart
+              amount={amount}
+              title="Spending by account"
+              rows={accountSpend.slice(0, 10)}
+            />
           </>
         )}
       </div>
@@ -662,9 +684,11 @@ function Chart({ title, children }: { title: string; children: React.ReactNode }
   );
 }
 function ListChart({
+  amount = formatPaise,
   title,
   rows,
 }: {
+  amount?: (value: number) => string;
   title: string;
   rows: { name: string; amountMinor: number; href?: string }[];
 }) {
@@ -677,7 +701,7 @@ function ListChart({
         <ul className="space-y-1">
           {rows.map((r) => (
             <li key={r.name} className="flex justify-between gap-2">
-              <span className="truncate">
+              <span className="break-words">
                 {r.href ? (
                   <Link className="underline" href={r.href}>
                     {r.name}
@@ -686,7 +710,7 @@ function ListChart({
                   r.name
                 )}
               </span>
-              <span className="tabular-nums">{formatPaise(r.amountMinor)}</span>
+              <span className="money shrink-0 text-right break-words">{amount(r.amountMinor)}</span>
             </li>
           ))}
         </ul>
@@ -702,6 +726,8 @@ function CalendarHeatMap({
   onPrev,
   onNext,
   onToday,
+  hidden = false,
+  accountFilter = "all",
 }: {
   title: string;
   period: Period;
@@ -709,6 +735,8 @@ function CalendarHeatMap({
   onPrev: () => void;
   onNext: () => void;
   onToday: () => void;
+  hidden?: boolean;
+  accountFilter?: string;
 }) {
   const dayCount = daysBetweenInclusive(period.start, addDays(period.endExclusive, -1));
   const days = Array.from({ length: dayCount }, (_, i) => addDays(period.start, i));
@@ -736,16 +764,16 @@ function CalendarHeatMap({
           <span key={`blank-${i}`} />
         ))}
         {days.map((d) => {
-          const amount = spend.get(d) ?? 0;
+          const amountMinor = spend.get(d) ?? 0;
           return (
             <Link
               key={d}
-              href={`/flow?date=${d}`}
-              className={`rounded-md p-2 text-center hover:underline ${amount ? "bg-primary/15" : "bg-muted"}`}
-              title={`${d} ${formatPaise(amount)}`}
+              href={`/flow/?date=${d}${accountFilter === "all" ? "" : `&accountId=${encodeURIComponent(accountFilter)}`}`}
+              className={`rounded-md p-2 text-center hover:underline ${amountMinor ? "bg-chart-1/15" : "bg-muted"}`}
+              title={`${d} ${hidden ? "••••" : formatPaise(amountMinor)}`}
             >
               <span className="block text-muted-foreground">{d.slice(8)}</span>
-              <span className="sr-only">{formatPaise(amount)}</span>
+              <span className="sr-only">{hidden ? "••••" : formatPaise(amountMinor)}</span>
             </Link>
           );
         })}

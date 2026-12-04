@@ -93,7 +93,9 @@ export function TransactionForm({
       ? (transaction.amountMinor / 100).toString()
       : "",
   );
-  const [localDate, setLocalDate] = useState(transaction?.localDate || toLocalDate(Date.now()));
+  const [localDate, setLocalDate] = useState(
+    () => transaction?.localDate || toLocalDate(Date.now()),
+  );
   const [note, setNote] = useState(transaction?.note ?? "");
   const [accountId, setAccountId] = useState(transaction?.accountId ?? "");
   const [toAccountId, setToAccountId] = useState(transaction?.toAccountId ?? "");

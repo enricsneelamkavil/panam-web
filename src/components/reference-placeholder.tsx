@@ -4,9 +4,10 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 
+import { PageHeader } from "./ui/finance";
 import { PlaceholderPage } from "@/components/placeholder-page";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
 import {
   parseRouteReference,
   type ReferenceField,
@@ -34,13 +35,11 @@ export type ReferencePlaceholderProps = {
 type LookupResult = { readonly key: string; readonly found: boolean };
 
 function ReferencePanel({
-  eyebrow,
   title,
   message,
   backHref,
   backLabel,
 }: {
-  eyebrow: string;
   title: string;
   message: string;
   backHref: string;
@@ -49,23 +48,19 @@ function ReferencePanel({
   return (
     <section className="mx-auto w-full max-w-3xl">
       <div className="mb-6 space-y-2">
-        <p className="font-mono text-xs tracking-wide text-muted-foreground">{eyebrow}</p>
-        <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">{title}</h1>
-        <p className="max-w-2xl text-sm text-muted-foreground md:text-base">{message}</p>
+        <PageHeader title={title} context="Not available yet" />
+        <p className="text-sm text-muted-foreground">{message}</p>
       </div>
       <Card>
         <CardHeader className="space-y-1">
-          <CardTitle>Nothing was loaded</CardTitle>
-          <CardDescription>
-            No storage lookup was attempted, so no financial data was read.
-          </CardDescription>
+          <CardDescription>Return to the list and choose an available record.</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap gap-3">
           <Button asChild>
             <Link href={backHref}>{backLabel}</Link>
           </Button>
           <Button asChild variant="outline">
-            <Link href="/today/">Back to Today</Link>
+            <Link href="/today/">Back to Overview</Link>
           </Button>
         </CardContent>
       </Card>
@@ -77,8 +72,8 @@ function LoadingPanel({ title, route, status }: { title: string; route: string; 
   return (
     <section aria-busy="true" className="mx-auto w-full max-w-3xl">
       <div className="mb-6 space-y-2">
-        <p className="font-mono text-xs tracking-wide text-muted-foreground">{route}</p>
-        <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">{title}</h1>
+        <p className="text-xs text-muted-foreground">{route}</p>
+        <PageHeader title={title} context="Not available yet" />
         <p className="text-sm text-muted-foreground">{status}</p>
       </div>
     </section>
@@ -126,7 +121,6 @@ function ReferencePlaceholderInner({
   if (result.status === "missing") {
     return (
       <ReferencePanel
-        eyebrow={route}
         title="Missing reference"
         message={`This link needs ${result.labels.join(" and ")}. Open the record from its list instead.`}
         backHref={backHref}
@@ -138,7 +132,6 @@ function ReferencePlaceholderInner({
   if (result.status === "invalid") {
     return (
       <ReferencePanel
-        eyebrow={route}
         title="Invalid reference"
         message={`The ${result.label} in this link is not valid. Check the link or open the record from its list.`}
         backHref={backHref}
@@ -154,7 +147,6 @@ function ReferencePlaceholderInner({
     if (!lookupResult.found) {
       return (
         <ReferencePanel
-          eyebrow={route}
           title="Record not found"
           message="This record no longer exists. It may have been deleted, or the link may come from another device."
           backHref={backHref}
@@ -164,16 +156,7 @@ function ReferencePlaceholderInner({
     }
   }
 
-  return (
-    <PlaceholderPage
-      title={title}
-      route={route}
-      phase={phase}
-      description={`${description} Reference: ${Object.entries(result.values)
-        .map(([key, value]) => `${key}=${value}`)
-        .join(", ")}.`}
-    />
-  );
+  return <PlaceholderPage title={title} route={route} phase={phase} description={description} />;
 }
 
 /**

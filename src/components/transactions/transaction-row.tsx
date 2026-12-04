@@ -52,14 +52,19 @@ export function TransactionRow({
         <Icon size={17} />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-medium">
+        <span
+          className="block text-sm font-medium break-words"
+          title={t.merchantName || t.note || TYPE_LABEL[t.type]}
+        >
           {t.merchantName || t.note || TYPE_LABEL[t.type]}
         </span>
-        <span className="block truncate text-xs text-muted-foreground">
+        <span className="block text-xs break-words text-muted-foreground">
           {[TYPE_LABEL[t.type], context].filter(Boolean).join(" · ")}
         </span>
       </span>
-      <span className={`money text-sm font-semibold ${incoming ? "text-primary" : ""}`}>
+      <span
+        className={`money max-w-full shrink-0 text-right text-sm font-semibold whitespace-nowrap ${incoming ? "text-primary" : ""}`}
+      >
         {hidden ? "••••" : sign + formatPaise(amount)}
       </span>
     </Link>

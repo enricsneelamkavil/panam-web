@@ -165,7 +165,7 @@ function Inner() {
           <li key={i.id} className="px-4 py-3 text-sm">
             <p className="font-medium">
               #{i.installmentNumber} · {i.dueDate} · {formatPaise(i.amountMinor)} ·{" "}
-              {i.isPaid ? `paid ${i.paidDate ?? ""}` : i.dueDate < today ? "overdue"  : "scheduled"}
+              {i.isPaid ? `paid ${i.paidDate ?? ""}` : i.dueDate < today ? "overdue" : "scheduled"}
             </p>
             {i.linkedTransactionId ? (
               <Link

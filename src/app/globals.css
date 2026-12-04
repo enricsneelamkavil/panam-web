@@ -228,3 +228,37 @@
     @apply min-w-0 space-y-3 rounded-lg border bg-card p-4 sm:p-5;
   }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+@media (max-width: 639px) {
+  .recharts-responsive-container,
+  .recharts-wrapper {
+    min-width: 0 !important;
+    max-width: 100% !important;
+    overflow: hidden !important;
+  }
+  .recharts-surface {
+    max-width: 100% !important;
+  }
+  .recharts-legend-wrapper,
+  .recharts-default-legend {
+    max-width: 100% !important;
+  }
+  .recharts-default-legend {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    justify-content: center !important;
+  }
+  .context-panel {
+    padding-bottom: calc(1.25rem + env(safe-area-inset-bottom));
+  }
+}

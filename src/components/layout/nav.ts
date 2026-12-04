@@ -35,7 +35,7 @@ export const manageNav: NavItem[] = [
   { href: "/lending", label: "People", icon: Users },
 ];
 export const settingsNav: NavItem[] = [
-  { href: "/settings", label: "Preferences", icon: Settings },
+  { href: "/settings", label: "Settings", icon: Settings },
   { href: "/profile", label: "Profile", icon: UserRound },
   { href: "/settings/categories", label: "Categories", icon: Tags },
   { href: "/email", label: "Integrations", icon: Plug },
@@ -54,5 +54,6 @@ export const relatedNav: NavItem[] = [
 export const addNavItem: NavItem = { href: "/flow/new", label: "Add transaction", icon: Plus };
 export function isActivePath(pathname: string, href: string) {
   const path = pathname.replace(/\/+$/, "");
-  return path === href || path.startsWith(`${href}/`);
+  const target = href.replace(/\/+$/, "");
+  return path === target || path.startsWith(`${target}/`);
 }

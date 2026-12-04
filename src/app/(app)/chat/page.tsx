@@ -9,8 +9,8 @@ export default function Page() {
     <PlaceholderPage
       title="Finance chat"
       route="/chat"
-      phase="Phase 12 (deferred)"
-      description="Read-only finance chat. Unreachable on iOS and out of v1 scope."
+      phase="Not available yet"
+      description="Finance chat is not available yet."
     />
   );
 }

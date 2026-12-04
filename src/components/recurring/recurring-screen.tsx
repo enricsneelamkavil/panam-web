@@ -78,8 +78,8 @@ export function RecurringScreen() {
           <section className="space-y-3">
             <h2 className="font-semibold">Overdue & next seven days</h2>
             <p className="text-xs text-muted-foreground">
-              Recurring income, recurring expenses and loan installments. Card installments have their own EMI
-              schedule.
+              Recurring income, recurring expenses and loan installments. Card installments have
+              their own EMI schedule.
             </p>
             {!dues.length ? (
               <DataState message="No recurring reminders or loan installments due in this window." />

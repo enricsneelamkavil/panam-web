@@ -258,9 +258,11 @@ function AmountSection({
         <>
           <ul className="divide-y">
             {rows.map((r, i) => (
-              <li key={`${r.name}-${i}`} className="flex justify-between gap-2 py-2">
+              <li key={`${r.name}-${i}`} className="flex justify-between gap-3 py-2">
                 <span className="truncate">{r.name}</span>
-                <span className="money">{formatPaise(r.amountMinor)}</span>
+                <span className="money shrink-0 text-right break-words">
+                  {formatPaise(r.amountMinor)}
+                </span>
               </li>
             ))}
           </ul>

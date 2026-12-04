@@ -15,8 +15,8 @@ export function PageHeader({
   return (
     <header className="flex flex-wrap items-end justify-between gap-3">
       <div>
-        <p className="mb-1 text-xs font-medium tracking-wide text-muted-foreground">{context}</p>
-        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+        <p className="mb-1 text-xs font-medium tracking-normal text-muted-foreground">{context}</p>
+        <h1 className="text-2xl font-semibold tracking-normal">{title}</h1>
       </div>
       {children}
     </header>
@@ -26,18 +26,20 @@ export function FinancialMetric({
   label,
   value,
   large = false,
+  hidden = false,
 }: {
   label: string;
   value: string;
   large?: boolean;
+  hidden?: boolean;
 }) {
   return (
     <div>
       <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
       <dd
-        className={`money mt-1 font-medium tracking-tight ${large ? "text-3xl md:text-4xl" : "text-lg"}`}
+        className={`money mt-1 font-medium tracking-normal ${large ? "text-3xl md:text-4xl" : "text-lg"}`}
       >
-        {value}
+        {hidden ? "••••" : value}
       </dd>
     </div>
   );

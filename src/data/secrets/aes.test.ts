@@ -41,6 +41,21 @@ describe("secretsService", () => {
     });
   });
 
+  it("encrypts and retrieves the first passphrase atomically with master-key initialization", async () => {
+    await withTestDatabase(async (db) => {
+      const secrets = secretsService(ctxFor(db));
+      const saved = await secrets.set({
+        kind: "appLock",
+        refId: "app-lock",
+        plaintext: "sample-unlock",
+      });
+      expect(saved.ok).toBe(true);
+      expect((await db.meta.get("masterKey"))?.value).toBeInstanceOf(CryptoKey);
+      if (!saved.ok) return;
+      expect(await secrets.get(saved.value.id)).toEqual({ ok: true, value: "sample-unlock" });
+    });
+  });
+
   it("persists one non-extractable master key across sessions", async () => {
     await withTestDatabase(async (db) => {
       const secrets = secretsService(ctxFor(db));

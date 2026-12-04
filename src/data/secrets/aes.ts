@@ -20,6 +20,7 @@ import { err, ok, type AppError, type Result } from "@/lib/result";
 
 import type { RepoContext } from "../repositories/run";
 import { write } from "../repositories/run";
+import { ALL_STORES } from "../db/schema";
 
 const MASTER_KEY_META = "masterKey";
 const IV_BYTES = 12;
@@ -43,25 +44,41 @@ function unreadable(): AppError {
   };
 }
 
-/** Loads the master key, generating and persisting it on first use. */
-async function loadMasterKey(ctx: RepoContext): Promise<Result<CryptoKey>> {
+/** Reads a non-extractable key or prepares one for atomic initialization with the secret. */
+async function readMasterKey(
+  ctx: RepoContext,
+): Promise<Result<{ key: CryptoKey; created: boolean }>> {
   if (typeof crypto === "undefined" || !crypto.subtle) return err(cryptoUnavailable());
-
-  const existing = await ctx.db.meta.get(MASTER_KEY_META);
-  const stored = existing?.value;
-  if (stored instanceof CryptoKey) return ok(stored);
-
+  const stored = (await ctx.db.meta.get(MASTER_KEY_META))?.value;
+  if (stored instanceof CryptoKey) return ok({ key: stored, created: false });
   try {
-    const key = await crypto.subtle.generateKey(
-      { name: "AES-GCM", length: 256 },
-      false, // non-extractable: export() will always fail
-      ["encrypt", "decrypt"],
-    );
-    await write(ctx, () => ctx.db.meta.put({ key: MASTER_KEY_META, value: key }));
-    return ok(key);
+    const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
+      "encrypt",
+      "decrypt",
+    ]);
+    return ok({ key, created: true });
   } catch {
     return err(cryptoUnavailable());
   }
+}
+
+async function loadMasterKey(ctx: RepoContext): Promise<Result<CryptoKey>> {
+  if (typeof crypto === "undefined" || !crypto.subtle) return err(cryptoUnavailable());
+  const stored = (await ctx.db.meta.get(MASTER_KEY_META))?.value;
+  if (stored instanceof CryptoKey) return ok(stored);
+  return err(cryptoUnavailable());
+}
+
+/** Writes the encrypted secret and, on first use, master key without idle-transaction gaps. */
+async function writeSecret(
+  ctx: RepoContext,
+  record: SecretRecord,
+  createdKey: CryptoKey | null,
+): Promise<void> {
+  await ctx.db.transaction("rw", [...ALL_STORES], async () => {
+    if (createdKey) await ctx.db.meta.put({ key: MASTER_KEY_META, value: createdKey });
+    await ctx.db.secrets.put(record);
+  });
 }
 
 export type SecretsService = {
@@ -83,18 +100,20 @@ export function secretsService(ctx: RepoContext): SecretsService {
 
   return {
     async set({ kind, refId, plaintext, createdAt }) {
-      const key = await loadMasterKey(ctx);
-      if (!key.ok) return key;
-
       let ciphertext: ArrayBuffer;
       let iv: Uint8Array<ArrayBuffer>;
+      let createdKey: CryptoKey | null = null;
+      // WebCrypto work must finish before opening an IndexedDB transaction.
+      const master = await readMasterKey(ctx);
+      if (!master.ok) return master;
       try {
         iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
         ciphertext = await crypto.subtle.encrypt(
           { name: "AES-GCM", iv },
-          key.value,
+          master.value.key,
           encoder.encode(plaintext),
         );
+        if (master.value.created) createdKey = master.value.key;
       } catch {
         return err(cryptoUnavailable());
       }
@@ -107,7 +126,7 @@ export function secretsService(ctx: RepoContext): SecretsService {
         iv,
         createdAt: createdAt ?? ctx.now(),
       };
-      await write(ctx, () => db.secrets.put(record));
+      await writeSecret(ctx, record, createdKey);
       return ok({ id: record.id });
     },
 
