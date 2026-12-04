@@ -97,6 +97,10 @@ const additionalMethodSchema = z.strictObject({
   accountId: id.optional(),
 });
 
+const imageSchema = z
+  .string()
+  .max(400000)
+  .regex(/^data:image\/(?:webp|png);base64,[A-Za-z0-9+/]+=*$/);
 const accountSchema = z.strictObject({
   ...base,
   name: z.string(),
@@ -109,6 +113,8 @@ const accountSchema = z.strictObject({
   annualFeeMinor: paiseNonNeg.optional(),
   feeWaiverSpendTargetMinor: paiseNonNeg.optional(),
   feeYearStartDate: localDate.optional(),
+  logoImage: imageSchema.optional(),
+  cardArtwork: imageSchema.optional(),
   lastFourDigits: z.string().optional(),
   statementFetchDay: z.number().int().optional(),
 });
@@ -325,6 +331,7 @@ const settingsSchema = z.strictObject({
   gmailSenderTerms: z.string(),
   gmailStatementSenderTerms: z.string(),
   gmailDematSenderTerms: z.string(),
+  upiLogos: z.record(z.string(), imageSchema).optional(),
   knownUPIApps: z.string(),
   dashboardSectionOrder: z.array(z.string()),
   dashboardHiddenSections: z.array(z.string()),

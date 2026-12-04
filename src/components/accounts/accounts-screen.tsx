@@ -1,5 +1,6 @@
 "use client";
 
+import { PaymentIdentity } from "../ui/payment-identity";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -8,7 +9,7 @@ import { BalanceBand, RecordLine, FormPanel, listClass } from "@/components/ui/w
 import { AccountForm } from "./account-form";
 import { netWorthBreakdown } from "@/domain/services/aggregation";
 import type { Account, AccountType } from "@/domain/models/entities";
-import { formatPaise } from "@/domain/money";
+import { useDisplayAmount } from "../ui/use-display-amount";
 import { accountsRepository } from "@/data/repositories/accounts";
 import { useRepoContext } from "@/state/use-repo-context";
 
@@ -17,6 +18,7 @@ import { ACCOUNT_TYPE_LABEL, ACCOUNT_TYPE_ORDER } from "./account-types";
 type Filter = AccountType | "all";
 
 export function AccountsScreen() {
+  const displayAmount = useDisplayAmount();
   const ctx = useRepoContext();
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
@@ -85,11 +87,11 @@ export function AccountsScreen() {
             <FinancialMetric
               large
               label="Available · bank, cash & wallets"
-              value={formatPaise(balance.availableMinor)}
+              value={displayAmount(balance.availableMinor)}
             />
             <FinancialMetric
               label="Card outstanding"
-              value={formatPaise(balance.cardOutstandingMinor)}
+              value={displayAmount(balance.cardOutstandingMinor)}
             />
           </BalanceBand>
           {accounts.length > 1 ? (
@@ -120,10 +122,13 @@ export function AccountsScreen() {
                     {group.items.map((account) => (
                       <li key={account.id}>
                         <RecordLine
+                          leading={
+                            <PaymentIdentity name={account.name} image={account.logoImage} />
+                          }
                           href={`/accounts/detail/?id=${account.id}`}
                           title={account.name}
                           description={ACCOUNT_TYPE_LABEL[account.type]}
-                          amount={formatPaise(account.balanceMinor)}
+                          amount={displayAmount(account.balanceMinor)}
                           caption={account.type === "creditCard" ? "Outstanding" : "Balance"}
                         />
                       </li>

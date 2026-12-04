@@ -17,16 +17,19 @@ export function RecordLine({
   title,
   description,
   amount,
+  leading,
   caption,
 }: {
   href: string;
   title: string;
   description: string;
   amount: string;
+  leading?: ReactNode;
   caption?: string;
 }) {
   return (
     <Link href={href} className="flex min-w-0 items-center gap-3 px-4 py-3 hover:bg-muted">
+      {leading}
       <span className="min-w-0 flex-1">
         <span className="block text-sm font-semibold break-words">{title}</span>
         <span className="block text-xs text-muted-foreground">{description}</span>

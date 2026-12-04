@@ -64,6 +64,12 @@ describe("v2 export → import full-fidelity round-trip", () => {
     try {
       const imported = await importV1Backup(a.db, v1Fixture(), { now: () => NOW });
       expect(imported.ok).toBe(true);
+      const artwork =
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jKZkAAAAASUVORK5CYII=";
+      const account = await a.db.accounts.toCollection().first();
+      expect(account).toBeDefined();
+      await a.db.accounts.update(account!.id, { cardArtwork: artwork, logoImage: artwork });
+      await a.db.settings.update("app", { upiLogos: { Example: artwork } });
       const json = await exportV2Backup(a.db, { now: EXPORTED_AT, deviceId: "roundtrip" });
 
       const result = await importV2Backup(b.db, JSON.parse(json) as Record<string, unknown>, {

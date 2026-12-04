@@ -91,6 +91,8 @@ export interface Account extends BaseEntity {
   annualFeeMinor?: Paise;
   feeWaiverSpendTargetMinor?: Paise;
   feeYearStartDate?: LocalDate;
+  logoImage?: string;
+  cardArtwork?: string;
   lastFourDigits?: string;
   statementFetchDay?: number;
 }

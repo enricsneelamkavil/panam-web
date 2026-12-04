@@ -170,13 +170,13 @@ function accountRow(a: Account): Record<string, unknown> {
     network: a.network === undefined ? undefined : enumRaw(TO_V1_CARD_NETWORK, a.network),
     annualFeeAmount: a.annualFeeMinor === undefined ? undefined : v1Money(a.annualFeeMinor),
     feeWaiverSpendTarget:
-      a.feeWaiverSpendTargetMinor === undefined
-        ? undefined
-        : v1Money(a.feeWaiverSpendTargetMinor),
+      a.feeWaiverSpendTargetMinor === undefined ? undefined : v1Money(a.feeWaiverSpendTargetMinor),
     feeYearStartDate: a.feeYearStartDate === undefined ? undefined : v1Date(a.feeYearStartDate),
     // iOS carries createdAt; `updatedAt`/`deviceId`/`statementFetchDay` do
     // not exist in the iOS struct and are dropped here.
     createdAt: v1Instant(a.createdAt),
+    logoImage: a.logoImage,
+    cardArtwork: a.cardArtwork,
     lastFourDigits: a.lastFourDigits,
   };
 }
@@ -207,8 +207,7 @@ function transactionRow(t: Transaction): Record<string, unknown> {
       t.paymentMethod === undefined ? undefined : enumRaw(TO_V1_PAYMENT_METHOD, t.paymentMethod),
     upiApp: t.upiApp,
     isSplit: t.isSplit,
-    myPortionAmount:
-      t.myPortionMinor === undefined ? undefined : v1Money(t.myPortionMinor),
+    myPortionAmount: t.myPortionMinor === undefined ? undefined : v1Money(t.myPortionMinor),
     isLendingRepayment: t.isLendingRepayment,
     isCardPaymentSettlement: t.isCardPaymentSettlement,
     // Web-only: paymentMethodsRaw, additionalPaymentMethods, paidByPersonId,
@@ -245,8 +244,7 @@ function recurringOccurrenceRow(r: RecurringOccurrence): Record<string, unknown>
     backupID: r.id,
     dueDate: v1Date(r.dueDate),
     expectedAmount: v1Money(r.expectedAmountMinor),
-    actualAmount:
-      r.actualAmountMinor === undefined ? undefined : v1Money(r.actualAmountMinor),
+    actualAmount: r.actualAmountMinor === undefined ? undefined : v1Money(r.actualAmountMinor),
     isPaid: r.isPaid,
     paidDate: r.paidDate === undefined ? undefined : v1Date(r.paidDate),
     linkedTransactionID: r.linkedTransactionId,
@@ -282,8 +280,7 @@ function investmentOccurrenceRow(i: InvestmentOccurrence): Record<string, unknow
     backupID: i.id,
     dueDate: v1Date(i.dueDate),
     expectedAmount: v1Money(i.expectedAmountMinor),
-    actualAmount:
-      i.actualAmountMinor === undefined ? undefined : v1Money(i.actualAmountMinor),
+    actualAmount: i.actualAmountMinor === undefined ? undefined : v1Money(i.actualAmountMinor),
     isContributed: i.isContributed,
     contributedDate: i.contributedDate === undefined ? undefined : v1Date(i.contributedDate),
     linkedTransactionID: i.linkedTransactionId,
@@ -396,6 +393,7 @@ function settingsRow(s: Settings): Record<string, unknown> {
     gmailSenderTerms: s.gmailSenderTerms,
     statementSenderTerms: s.gmailStatementSenderTerms,
     dematSenderTerms: s.gmailDematSenderTerms,
+    upiLogos: s.upiLogos,
     knownUPIApps: s.knownUPIApps,
   };
 }

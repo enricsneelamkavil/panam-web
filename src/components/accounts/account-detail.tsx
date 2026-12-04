@@ -8,7 +8,7 @@ import { useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { Account, CardPayment, Transaction } from "@/domain/models/entities";
-import { formatPaise } from "@/domain/money";
+import { useDisplayAmount } from "../ui/use-display-amount";
 import { toLocalDate } from "@/domain/dates";
 import { effectiveAmount } from "@/domain/models/enums";
 import {
@@ -24,6 +24,7 @@ import { runUnitOfWork } from "@/data/repositories/unit-of-work";
 import { parseRouteReference } from "@/lib/route-reference";
 import { useRepoContext } from "@/state/use-repo-context";
 
+import { PaymentIdentity } from "../ui/payment-identity";
 import { FormPanel } from "@/components/ui/workspace";
 import { AccountEdit } from "./account-edit";
 import { TransactionRow } from "@/components/transactions/transaction-row";
@@ -32,6 +33,7 @@ import { ACCOUNT_TYPE_LABEL, CARD_NETWORK_LABEL } from "./account-types";
 const FIELDS = [{ key: "id", kind: "uuid", label: "account ID" }] as const;
 
 export function AccountDetail() {
+  const displayAmount = useDisplayAmount();
   const ctx = useRepoContext();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -164,8 +166,13 @@ export function AccountDetail() {
           <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
             {ACCOUNT_TYPE_LABEL[account.type]}
           </p>
+          <PaymentIdentity
+            name={account.name}
+            image={account.type === "creditCard" ? account.cardArtwork : account.logoImage}
+            card={account.type === "creditCard"}
+          />
           <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">{account.name}</h1>
-          <p className="text-lg font-medium tabular-nums">{formatPaise(account.balanceMinor)}</p>
+          <p className="text-lg font-medium tabular-nums">{displayAmount(account.balanceMinor)}</p>
           {isCard ? (
             <p className="text-xs text-muted-foreground">A positive balance is money owed.</p>
           ) : null}
@@ -198,7 +205,7 @@ export function AccountDetail() {
           </CardHeader>
           <CardContent className="space-y-2 text-sm">
             {account.creditLimitMinor !== undefined ? (
-              <Row label="Credit limit" value={formatPaise(account.creditLimitMinor)} />
+              <Row label="Credit limit" value={displayAmount(account.creditLimitMinor)} />
             ) : null}
             {utilization !== null ? (
               <Row label="Utilization" value={`${Math.round(utilization * 100)}%`} />
@@ -217,12 +224,12 @@ export function AccountDetail() {
             ) : null}
             {due ? <Row label="Next due" value={due} /> : null}
             {account.annualFeeMinor !== undefined ? (
-              <Row label="Annual fee" value={formatPaise(account.annualFeeMinor)} />
+              <Row label="Annual fee" value={displayAmount(account.annualFeeMinor)} />
             ) : null}
             {account.feeWaiverSpendTargetMinor !== undefined ? (
               <Row
                 label="Fee-waiver target"
-                value={formatPaise(account.feeWaiverSpendTargetMinor)}
+                value={displayAmount(account.feeWaiverSpendTargetMinor)}
               />
             ) : null}
             {account.feeYearStartDate ? (
@@ -236,9 +243,9 @@ export function AccountDetail() {
               <div className="rounded-md border bg-muted p-3">
                 <p className="font-medium">Fee-waiver progress</p>
                 <p className="text-muted-foreground">
-                  {formatPaise(waiver.spendMinor)} / {formatPaise(waiver.targetMinor)} (
+                  {displayAmount(waiver.spendMinor)} / {displayAmount(waiver.targetMinor)} (
                   {Math.round(waiver.progress * 100)}%); remaining{" "}
-                  {formatPaise(waiver.remainingMinor)}; {waiver.daysLeft} day(s) left.
+                  {displayAmount(waiver.remainingMinor)}; {waiver.daysLeft} day(s) left.
                 </p>
               </div>
             ) : null}

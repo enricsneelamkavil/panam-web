@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { PaymentIdentity } from "../ui/payment-identity";
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Suspense } from "react";
@@ -17,7 +18,7 @@ import type {
   EMIInstallment,
   Transaction,
 } from "@/domain/models/entities";
-import { formatPaise } from "@/domain/money";
+import { useDisplayAmount } from "../ui/use-display-amount";
 import { addDays, addMonths, toLocalDate } from "@/domain/dates";
 import { categoryTotals, creditCardDue, flowTotals } from "@/domain/services/aggregation";
 import {
@@ -49,6 +50,7 @@ export function CardDetail() {
 }
 
 function Inner() {
+  const displayAmount = useDisplayAmount();
   const ctx = useRepoContext();
   const search = useSearchParams().toString();
   const reference = useMemo(() => parseRouteReference(search, FIELDS), [search]);
@@ -167,10 +169,16 @@ function Inner() {
         </div>
       </PageHeader>
       <BalanceBand>
-        <FinancialMetric large label="Outstanding" value={formatPaise(account.balanceMinor)} />
+        <div>
+          <dt className="sr-only">Artwork</dt>
+          <dd>
+            <PaymentIdentity name={account.name} image={account.cardArtwork} card />
+          </dd>
+        </div>
+        <FinancialMetric large label="Outstanding" value={displayAmount(account.balanceMinor)} />
         <FinancialMetric
           label="Available credit"
-          value={availableCredit === null ? "—" : formatPaise(availableCredit)}
+          value={availableCredit === null ? "—" : displayAmount(availableCredit)}
         />
         <FinancialMetric
           label={band ? `Utilization · ${band}` : "Utilization"}
@@ -182,8 +190,9 @@ function Inner() {
         <h2 className="font-semibold">Statement cycle</h2>
         {period ? (
           <p>
-            Period {period.start} → {period.end}. Billed {formatPaise(current.flow.netExpenseMinor)}
-            . Unbilled {formatPaise(flowTotals(unbilled).netExpenseMinor)}.
+            Period {period.start} → {period.end}. Billed{" "}
+            {displayAmount(current.flow.netExpenseMinor)}. Unbilled{" "}
+            {displayAmount(flowTotals(unbilled).netExpenseMinor)}.
           </p>
         ) : (
           <p>Set statement day to generate cycles.</p>
@@ -196,7 +205,7 @@ function Inner() {
         </p>
         <p>
           Current billed {billed.length} tx; previous period net{" "}
-          {formatPaise(previous.flow.netExpenseMinor)}.
+          {displayAmount(previous.flow.netExpenseMinor)}.
         </p>
         <details>
           <summary className="cursor-pointer text-primary">Category breakdown</summary>
@@ -226,25 +235,27 @@ function Inner() {
             <FinancialMetric
               label="Credit limit"
               value={
-                account.creditLimitMinor === undefined ? "—" : formatPaise(account.creditLimitMinor)
+                account.creditLimitMinor === undefined
+                  ? "—"
+                  : displayAmount(account.creditLimitMinor)
               }
             />
             <FinancialMetric
               label="Annual fee"
               value={
-                account.annualFeeMinor === undefined ? "—" : formatPaise(account.annualFeeMinor)
+                account.annualFeeMinor === undefined ? "—" : displayAmount(account.annualFeeMinor)
               }
             />
-            <FinancialMetric label="Debt across cards" value={formatPaise(totalCardDebt)} />
+            <FinancialMetric label="Debt across cards" value={displayAmount(totalCardDebt)} />
           </BalanceBand>
           {waiver ? (
             <section className="rounded-lg border p-4 text-sm">
               <h2 className="mb-1 font-semibold">Fee-waiver progress</h2>
               <p>
-                {formatPaise(waiver.spendMinor)} / {formatPaise(waiver.targetMinor)} (
+                {displayAmount(waiver.spendMinor)} / {displayAmount(waiver.targetMinor)} (
                 {Math.round(waiver.progress * 100)}%); remaining{" "}
-                {formatPaise(waiver.remainingMinor)}; {waiver.daysLeft} days left. Fee period starts{" "}
-                {account.feeYearStartDate ?? "—"}.
+                {displayAmount(waiver.remainingMinor)}; {waiver.daysLeft} days left. Fee period
+                starts {account.feeYearStartDate ?? "—"}.
               </p>
             </section>
           ) : null}
@@ -264,13 +275,13 @@ function Inner() {
                   <li key={p.id} className="rounded border p-3 text-sm">
                     <p className="font-medium">
                       {p.type === "billPayment" ? "Bill payment" : "Cash advance"} · {p.date} ·{" "}
-                      {formatPaise(p.amountMinor)}
+                      {displayAmount(p.amountMinor)}
                     </p>
                     <p className="text-muted-foreground">
                       {p.note}
-                      {p.feeAmountMinor ? ` · fee ${formatPaise(p.feeAmountMinor)}` : ""}
+                      {p.feeAmountMinor ? ` · fee ${displayAmount(p.feeAmountMinor)}` : ""}
                       {p.extraUnloggedAmountMinor
-                        ? ` · extra ${formatPaise(p.extraUnloggedAmountMinor)}`
+                        ? ` · extra ${displayAmount(p.extraUnloggedAmountMinor)}`
                         : ""}
                     </p>
                     <div className="mt-1 flex flex-wrap gap-2 text-xs">
@@ -331,10 +342,10 @@ function Inner() {
                       {e.name}
                     </Link>
                     <p>
-                      principal {formatPaise(e.principalAmountMinor)} · monthly{" "}
-                      {formatPaise(e.monthlyAmountMinor)} · tenure {e.tenureMonths} · paid{" "}
+                      principal {displayAmount(e.principalAmountMinor)} · monthly{" "}
+                      {displayAmount(e.monthlyAmountMinor)} · tenure {e.tenureMonths} · paid{" "}
                       {emiPaidCount(inst)} · remaining{" "}
-                      {formatPaise(emiRemainingAmountMinor(e, inst))} ·{" "}
+                      {displayAmount(emiRemainingAmountMinor(e, inst))} ·{" "}
                       {e.isActive ? "active" : "inactive"}
                     </p>
                   </li>
@@ -384,6 +395,7 @@ function Totals({
   totals: { categoryId: string | null; totalMinor: number }[];
   names: Record<string, string>;
 }) {
+  const displayAmount = useDisplayAmount();
   return (
     <div>
       <h3 className="font-medium">{title}</h3>
@@ -394,7 +406,7 @@ function Totals({
           {totals.map((t) => (
             <li key={t.categoryId ?? "null"}>
               {t.categoryId ? (names[t.categoryId] ?? t.categoryId) : "Uncategorized"}:{" "}
-              {formatPaise(t.totalMinor)}
+              {displayAmount(t.totalMinor)}
             </li>
           ))}
         </ul>

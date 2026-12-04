@@ -1,6 +1,7 @@
 "use client";
 
-import { PageHeader } from "../ui/finance";
+import { ImageField, PaymentIdentity } from "../ui/payment-identity";
+import { controlClass, DataState, PageHeader } from "../ui/finance";
 import { TransactionRow } from "../transactions/transaction-row";
 import Link from "next/link";
 import { Suspense, useEffect, useMemo, useState } from "react";
@@ -8,7 +9,7 @@ import { useSearchParams } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
 import type { Transaction } from "@/domain/models/entities";
-import { formatPaise } from "@/domain/money";
+import { useDisplayAmount } from "../ui/use-display-amount";
 import {
   derivedUpiApps,
   knownListFromNewlines,
@@ -19,7 +20,7 @@ import { settingsRepository } from "@/data/repositories/settings";
 import { runUnitOfWork } from "@/data/repositories/unit-of-work";
 import { useRepoContext } from "@/state/use-repo-context";
 
-const inputClass = "w-full rounded-md border bg-background px-3 py-2 text-sm";
+const inputClass = `w-full ${controlClass}`;
 
 export function UpiAppsScreen() {
   return (
@@ -30,9 +31,11 @@ export function UpiAppsScreen() {
 }
 
 function Inner() {
+  const displayAmount = useDisplayAmount();
   const ctx = useRepoContext();
   const search = useSearchParams().toString();
   const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [logos, setLogos] = useState<Record<string, string>>({});
   const [known, setKnown] = useState<string[]>([]);
   const [reloadKey, setReloadKey] = useState(0);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
@@ -52,6 +55,7 @@ function Inner() {
       ]);
       if (cancelled) return;
       setTransactions(txs);
+      setLogos(settings.upiLogos ?? {});
       setKnown(knownListFromNewlines(settings.knownUPIApps));
       setStatus("ready");
     }
@@ -93,7 +97,11 @@ function Inner() {
     await runUnitOfWork(ctx, async (uow) => {
       const settings = await uow.settings.get();
       const k = knownListFromNewlines(settings.knownUPIApps).map((x) => (x === from ? target : x));
-      await uow.settings.update({ knownUPIApps: newlinesFromList(k) });
+      const upiLogos = { ...settings.upiLogos };
+      const old = upiLogos[from];
+      delete upiLogos[from];
+      if (typeof old === "string" && !Object.hasOwn(upiLogos, target)) upiLogos[target] = old;
+      await uow.settings.update({ upiLogos, knownUPIApps: newlinesFromList(k) });
       const allTx = await uow.transactions.list();
       for (const tx of allTx)
         if ((tx.upiApp?.trim() ?? "") === from)
@@ -109,7 +117,9 @@ function Inner() {
     await runUnitOfWork(ctx, async (uow) => {
       const settings = await uow.settings.get();
       const k = knownListFromNewlines(settings.knownUPIApps).filter((x) => x !== name);
-      await uow.settings.update({ knownUPIApps: newlinesFromList(k) });
+      const upiLogos = { ...settings.upiLogos };
+      delete upiLogos[name];
+      await uow.settings.update({ upiLogos, knownUPIApps: newlinesFromList(k) });
       const allTx = await uow.transactions.list();
       for (const tx of allTx)
         if ((tx.upiApp?.trim() ?? "") === name)
@@ -130,8 +140,23 @@ function Inner() {
           <Link href="/settings/upi-apps/">Back</Link>
         </Button>
         <PageHeader title={appParam} context="UPI apps" />
+        <ImageField
+          label="App logo"
+          value={logos[appParam]}
+          onChange={async (image) => {
+            if (!ctx) throw Error();
+            await runUnitOfWork(ctx, async (uow) => {
+              const current = await uow.settings.get();
+              const upiLogos = { ...current.upiLogos };
+              if (image) upiLogos[appParam] = image;
+              else delete upiLogos[appParam];
+              await uow.settings.update({ upiLogos });
+            });
+            setReloadKey((k) => k + 1);
+          }}
+        />
         <p className="text-sm text-muted-foreground">
-          Spend {formatPaise(s?.spendMinor ?? 0)} · {list.length} transactions
+          Spend {displayAmount(s?.spendMinor ?? 0)} · {list.length} transactions
         </p>
         <ul className="divide-y rounded-lg border bg-card">
           {list.map((t) => (
@@ -171,7 +196,7 @@ function Inner() {
       {status === "loading" ? <p>Loading…</p> : null}
       {status === "error" ? <p role="alert">UPI apps could not be loaded.</p> : null}
       {status === "ready" && all.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No UPI apps. Add one or use a transaction.</p>
+        <DataState message="No UPI apps. Add one or use a transaction." />
       ) : null}
       <ul className="divide-y rounded-lg border bg-card">
         {all.map((app) => (
@@ -180,10 +205,10 @@ function Inner() {
               href={`/settings/upi-apps/detail/?app=${encodeURIComponent(app.name)}`}
               className="min-w-0 truncate font-medium hover:underline"
             >
-              {app.name}
+              <PaymentIdentity name={app.name} image={logos[app.name]} /> {app.name}
             </Link>
             <span className="text-sm tabular-nums">
-              {formatPaise(app.spendMinor)} · {app.transactionCount}
+              {displayAmount(app.spendMinor)} · {app.transactionCount}
               {app.known ? " · known" : ""}
             </span>
             <span className="flex flex-wrap gap-2">

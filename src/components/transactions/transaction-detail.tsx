@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { formatPaise } from "@/domain/money";
+import { useDisplayAmount } from "../ui/use-display-amount";
 import type { Transaction } from "@/domain/models/entities";
 import { transactionsRepository } from "@/data/repositories/transactions";
 import { runUnitOfWork } from "@/data/repositories/unit-of-work";
@@ -46,6 +46,7 @@ export function TransactionInspector({
   onDone?: () => void;
   context?: string;
 }) {
+  const displayAmount = useDisplayAmount();
   const ctx = useRepoContext();
   const router = useRouter();
   const [editing, setEditing] = useState(false);
@@ -108,7 +109,7 @@ export function TransactionInspector({
         <h1 className="text-xl font-semibold">
           {transaction.merchantName || transaction.note || TYPE_LABEL[transaction.type]}
         </h1>
-        <p className="money py-2 text-3xl">{formatPaise(transaction.amountMinor)}</p>
+        <p className="money py-2 text-3xl">{displayAmount(transaction.amountMinor)}</p>
         {transaction.note && transaction.merchantName && <p>{transaction.note}</p>}
         {context && <p className="pb-2 text-sm text-muted-foreground">{context}</p>}
         {onDone && (

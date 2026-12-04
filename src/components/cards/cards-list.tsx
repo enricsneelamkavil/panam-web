@@ -1,10 +1,11 @@
 "use client";
+import { PaymentIdentity } from "../ui/payment-identity";
 import { useEffect, useState } from "react";
 import { FinancialMetric, PageHeader, DataState } from "@/components/ui/finance";
 import { BalanceBand, RecordLine, FormPanel, listClass } from "@/components/ui/workspace";
 import { AccountForm } from "../accounts/account-form";
 import type { Account } from "@/domain/models/entities";
-import { formatPaise } from "@/domain/money";
+import { useDisplayAmount } from "../ui/use-display-amount";
 import { accountsRepository } from "@/data/repositories/accounts";
 import { creditCardDue } from "@/domain/services/aggregation";
 import { cardUtilization, outstandingDueDate } from "@/domain/services/card";
@@ -12,6 +13,7 @@ import { toLocalDate } from "@/domain/dates";
 import { useRepoContext } from "@/state/use-repo-context";
 
 export function CardsList() {
+  const displayAmount = useDisplayAmount();
   const ctx = useRepoContext();
   const [accounts, setAccounts] = useState<Account[] | null>(null);
   const [error, setError] = useState(false);
@@ -62,7 +64,7 @@ export function CardsList() {
             <FinancialMetric
               large
               label="Total card debt"
-              value={formatPaise(creditCardDue(cards))}
+              value={displayAmount(creditCardDue(cards))}
             />
             <FinancialMetric label="Credit accounts" value={String(cards.length)} />
           </BalanceBand>
@@ -77,15 +79,21 @@ export function CardsList() {
               return (
                 <li key={c.id}>
                   <RecordLine
+                    leading={<PaymentIdentity name={c.name} image={c.cardArtwork} card />}
                     href={`/cards/detail/?id=${c.id}`}
                     title={c.name}
                     description={[
+                      c.creditLimitMinor === undefined
+                        ? null
+                        : `${displayAmount(Math.max(0, c.creditLimitMinor - Math.max(0, c.balanceMinor)))} available`,
                       due ? `Due ${due}` : "No due date",
                       utilization === null
                         ? "Limit not set"
                         : `${Math.round(utilization * 100)}% utilized`,
-                    ].join(" · ")}
-                    amount={formatPaise(c.balanceMinor)}
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                    amount={displayAmount(c.balanceMinor)}
                     caption="Outstanding"
                   />
                 </li>

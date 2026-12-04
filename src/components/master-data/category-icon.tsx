@@ -38,7 +38,9 @@ export function CategoryIcon({
 }) {
   const iconName = typeof name === "string" && name.trim() ? name.trim() : "Circle";
   const iconClassName = className || "size-4";
-  const style = { color: color ?? (colorIndex === undefined ? undefined : categoryColor(colorIndex)) };
+  const style = {
+    color: color ?? (colorIndex === undefined ? undefined : categoryColor(colorIndex)),
+  };
 
   if (iconName.startsWith(HUGEICONS_PREFIX)) {
     const key = iconName.slice(HUGEICONS_PREFIX.length);
@@ -55,7 +57,8 @@ export function CategoryIcon({
     );
   }
 
-  const lucideName = iconName.startsWith("lucide:") ? iconName.slice("lucide:".length) : iconName;
+  const storedName = iconName.startsWith("lucide:") ? iconName.slice("lucide:".length) : iconName;
+  const lucideName = storedName.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
   if (!LUCIDE_ICON_NAMES.has(lucideName)) {
     return <Circle className={iconClassName} style={style} aria-hidden="true" />;
   }

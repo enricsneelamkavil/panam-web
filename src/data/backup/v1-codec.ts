@@ -73,6 +73,10 @@ const optIso = iso.nullish();
 const optStr = z.string().nullish();
 const optFlag = flag.nullish();
 
+const imageSchema = z
+  .string()
+  .max(400000)
+  .regex(/^data:image\/(?:webp|png);base64,[A-Za-z0-9+/]+=*$/);
 const accountSchema = z.looseObject({
   backupID: id,
   name: z.string(),
@@ -86,6 +90,8 @@ const accountSchema = z.looseObject({
   feeWaiverSpendTarget: optNum,
   feeYearStartDate: optIso,
   createdAt: iso,
+  logoImage: imageSchema.optional(),
+  cardArtwork: imageSchema.optional(),
   lastFourDigits: optStr,
   statementFetchDay: optNum,
 });
@@ -300,6 +306,7 @@ const settingsListsSchema = z.looseObject({
   gmailSenderTerms: z.string(),
   statementSenderTerms: z.string(),
   dematSenderTerms: z.string(),
+  upiLogos: z.record(z.string(), imageSchema).optional(),
   knownUPIApps: z.string(),
 });
 
@@ -446,12 +453,7 @@ function readInstant(ctx: ArrayCtx, index: number, field: string, row: Row): num
   return ms;
 }
 
-function readLocalDate(
-  ctx: ArrayCtx,
-  index: number,
-  field: string,
-  row: Row,
-): string | null {
+function readLocalDate(ctx: ArrayCtx, index: number, field: string, row: Row): string | null {
   const raw = row[field];
   if (raw === undefined || raw === null) return null;
   const ms = Date.parse(String(raw));
@@ -598,6 +600,8 @@ function convertAccounts(rows: Row[], ctx: ArrayCtx): Account[] {
       ...(annualFee === undefined ? {} : { annualFeeMinor: annualFee }),
       ...(feeTarget === undefined ? {} : { feeWaiverSpendTargetMinor: feeTarget }),
       ...(feeYearStartDate === undefined ? {} : { feeYearStartDate }),
+      ...(typeof row.logoImage === "string" ? { logoImage: row.logoImage } : {}),
+      ...(typeof row.cardArtwork === "string" ? { cardArtwork: row.cardArtwork } : {}),
       ...(typeof row.lastFourDigits === "string" ? { lastFourDigits: row.lastFourDigits } : {}),
       ...(statementFetchDay === undefined ? {} : { statementFetchDay }),
       createdAt,
@@ -760,9 +764,7 @@ function parseAdditionalMethods(
       detail: typeof item.detail === "string" ? item.detail : "",
       ...(amount === undefined ? {} : { amountMinor: amount }),
       upiApp: typeof item.upiApp === "string" ? item.upiApp : "",
-      ...(typeof item.accountBackupID === "string"
-        ? { accountId: item.accountBackupID }
-        : {}),
+      ...(typeof item.accountBackupID === "string" ? { accountId: item.accountBackupID } : {}),
     });
   });
   return out;
@@ -1057,11 +1059,7 @@ function convertEmiInstallments(
   return out;
 }
 
-function convertCardPayments(
-  rows: Row[],
-  ctx: ArrayCtx,
-  fallback: FallbackTime,
-): CardPayment[] {
+function convertCardPayments(rows: Row[], ctx: ArrayCtx, fallback: FallbackTime): CardPayment[] {
   const out: CardPayment[] = [];
   rows.forEach((row, index) => {
     const date = readLocalDate(ctx, index, "date", row);
@@ -1377,9 +1375,7 @@ export function parseV1Backup(json: unknown): Result<ParsedV1Backup> {
     accounts: run("accounts", convertAccounts),
     categories: run("categories", (rows, ctx) => convertCategories(rows, ctx, fallback)),
     people: run("people", convertPeople),
-    transactions: run("transactions", (rows, ctx) =>
-      convertTransactions(rows, ctx, fallback),
-    ),
+    transactions: run("transactions", (rows, ctx) => convertTransactions(rows, ctx, fallback)),
     recurringPayments: run("recurringPayments", (rows, ctx) =>
       convertRecurringPayments(rows, ctx, fallback),
     ),
@@ -1406,9 +1402,7 @@ export function parseV1Backup(json: unknown): Result<ParsedV1Backup> {
     loanInstallments: run("loanInstallments", (rows, ctx) =>
       convertLoanInstallments(rows, ctx, fallback),
     ),
-    cardPayments: run("cardPayments", (rows, ctx) =>
-      convertCardPayments(rows, ctx, fallback),
-    ),
+    cardPayments: run("cardPayments", (rows, ctx) => convertCardPayments(rows, ctx, fallback)),
   };
 
   const conversionIssues: V1Issue[] = [];
@@ -1439,6 +1433,7 @@ export function parseV1Backup(json: unknown): Result<ParsedV1Backup> {
       gmailSenderTerms: parsedSettings.data.gmailSenderTerms,
       gmailStatementSenderTerms: parsedSettings.data.statementSenderTerms,
       gmailDematSenderTerms: parsedSettings.data.dematSenderTerms,
+      ...(parsedSettings.data.upiLogos ? { upiLogos: parsedSettings.data.upiLogos } : {}),
       knownUPIApps: parsedSettings.data.knownUPIApps,
     };
   }

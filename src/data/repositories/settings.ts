@@ -62,6 +62,7 @@ export function settingsRepository(ctx: RepoContext): SettingsRepository {
           gmailStatementSenderTerms: lists.gmailStatementSenderTerms,
           gmailDematSenderTerms: lists.gmailDematSenderTerms,
           knownUPIApps: lists.knownUPIApps,
+          ...(lists.upiLogos && { upiLogos: lists.upiLogos }),
           updatedAt: ctx.now(),
         };
         await db.settings.put(next);

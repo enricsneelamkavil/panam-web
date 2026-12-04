@@ -1,5 +1,7 @@
 "use client";
 
+import { ImageField } from "../ui/payment-identity";
+import { controlClass } from "../ui/finance";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent, type ReactNode } from "react";
@@ -59,6 +61,10 @@ export function AccountForm({
   const ctx = useRepoContext();
   const router = useRouter();
 
+  const [logoBusy, setLogoBusy] = useState(false);
+  const [artBusy, setArtBusy] = useState(false);
+  const [logoImage, setLogo] = useState(account?.logoImage);
+  const [cardArtwork, setArtwork] = useState(account?.cardArtwork);
   const [name, setName] = useState(account?.name ?? "");
   const [type, setType] = useState<AccountType>(account?.type ?? initialType);
   const [balance, setBalance] = useState(() => paiseToInput(account?.balanceMinor ?? 0));
@@ -87,6 +93,7 @@ export function AccountForm({
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
+    if (logoBusy || artBusy) return;
     setError(null);
 
     if (!ctx) {
@@ -164,7 +171,11 @@ export function AccountForm({
     try {
       await runUnitOfWork(ctx, async (uow) => {
         if (mode === "create") {
-          await uow.accounts.create(validated.value);
+          await uow.accounts.create({
+            ...validated.value,
+            ...(logoImage && { logoImage }),
+            ...(isCard && cardArtwork && { cardArtwork }),
+          });
         } else if (account) {
           // Editing an existing account: for a card, replace card fields;
           // clear optional fields that were removed.
@@ -174,7 +185,11 @@ export function AccountForm({
           const desiredBalance = validated.value.balanceMinor;
           const currentBalance = account.balanceMinor;
           delete patch.balanceMinor;
-          await uow.accounts.update(account.id, patch);
+          await uow.accounts.update(account.id, {
+            ...patch,
+            logoImage,
+            cardArtwork,
+          } as Partial<Account>);
           if (desiredBalance !== currentBalance) {
             const localDate = toLocalDate(Date.now());
             await uow.transactions.create({
@@ -228,6 +243,21 @@ export function AccountForm({
           />
         </Field>
 
+        <ImageField
+          onBusy={setLogoBusy}
+          label="Account logo"
+          value={logoImage}
+          onChange={setLogo}
+        />
+        {isCard && (
+          <ImageField
+            card
+            onBusy={setArtBusy}
+            label="Card artwork"
+            value={cardArtwork}
+            onChange={setArtwork}
+          />
+        )}
         <Field label="Account type" htmlFor="type">
           <select
             id="type"
@@ -397,7 +427,7 @@ export function AccountForm({
         ) : null}
 
         <div className="flex flex-wrap gap-3">
-          <Button type="submit" disabled={saving}>
+          <Button type="submit" disabled={saving || logoBusy || artBusy}>
             {saving ? "Saving…" : mode === "create" ? "Add account" : "Save changes"}
           </Button>
           {onCancel ? (
@@ -415,8 +445,7 @@ export function AccountForm({
   );
 }
 
-const inputClass =
-  "w-full rounded-md border bg-background px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring";
+const inputClass = `w-full ${controlClass}`;
 
 function Field({
   label,

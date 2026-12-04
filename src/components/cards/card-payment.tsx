@@ -3,6 +3,7 @@
 import { WorkspaceField as Field } from "../ui/workspace";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import { PaymentIdentity } from "../ui/payment-identity";
 import { Suspense, useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -154,6 +155,11 @@ function Inner({ onSaved, onCancel }: Partial<import("../ui/workspace").PanelAct
         />
       </Field>
       <Field label="Source account (optional)">
+        {accounts
+          .filter((a) => a.id === sourceAccountId)
+          .map((a) => (
+            <PaymentIdentity key={a.id} name={a.name} image={a.logoImage} />
+          ))}
         <select
           id="sourceAccountId"
           className={inputClass}

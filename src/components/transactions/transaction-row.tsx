@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import type { Transaction } from "@/domain/models/entities";
 import { isIncomeLike, isTransferLike, isExpenseLike } from "@/domain/models/enums";
-import { formatPaise } from "@/domain/money";
+import { useDisplayAmount } from "../ui/use-display-amount";
 import { TYPE_LABEL } from "./type-label";
 
 const activityRowClass = "flex min-w-0 items-center gap-3 py-3 hover:bg-muted/60 sm:px-2";
@@ -24,6 +24,7 @@ export function ActivityRow({
   title,
   context,
   amount,
+  paymentIcon,
   amountClassName = "",
 }: {
   href?: string;
@@ -34,6 +35,7 @@ export function ActivityRow({
   title: string;
   context: ReactNode;
   amount: ReactNode;
+  paymentIcon?: ReactNode;
   amountClassName?: string;
 }) {
   const content = (
@@ -47,8 +49,9 @@ export function ActivityRow({
         </span>
         <span className="block text-xs break-words text-muted-foreground">{context}</span>
       </span>
+      {paymentIcon}
       <span
-        className={`money max-w-full shrink-0 text-right text-sm font-semibold whitespace-nowrap ${amountClassName}`}
+        className={`money max-w-full shrink-0 text-right text-sm font-semibold whitespace-nowrap sm:min-w-24 ${amountClassName}`}
       >
         {amount}
       </span>
@@ -75,17 +78,22 @@ export function ActivityRow({
 
 export function TransactionRow({
   transaction: t,
+  categoryIcon,
+  paymentIcon,
   context,
   amount,
   hidden,
   onOpen,
 }: {
+  categoryIcon?: ReactNode;
+  paymentIcon?: ReactNode;
   transaction: Transaction;
   context: string;
   amount: number;
   hidden?: boolean;
   onOpen?: () => void;
 }) {
+  const displayAmount = useDisplayAmount();
   const incoming = isIncomeLike(t.type);
   const Icon =
     t.type === "refund"
@@ -105,12 +113,14 @@ export function TransactionRow({
       href={`/flow/detail/?id=${encodeURIComponent(t.id)}`}
       onOpen={onOpen}
       icon={Icon}
+      iconNode={categoryIcon}
+      paymentIcon={paymentIcon}
       iconClassName={
         incoming ? "bg-accent text-accent-foreground" : "bg-muted text-muted-foreground"
       }
       title={title}
       context={[TYPE_LABEL[t.type], context].filter(Boolean).join(" · ")}
-      amount={hidden ? "••••" : sign + formatPaise(amount)}
+      amount={hidden ? "••••" : sign + displayAmount(amount)}
       amountClassName={incoming ? "text-primary" : ""}
     />
   );

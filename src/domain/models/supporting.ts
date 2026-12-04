@@ -44,6 +44,7 @@ export interface Settings {
   gmailSenderTerms: string;
   gmailStatementSenderTerms: string;
   gmailDematSenderTerms: string;
+  upiLogos?: Record<string, string>;
   knownUPIApps: string;
   /** Empty means "use the built-in order" (iOS `DashboardView` behaviour). */
   dashboardSectionOrder: string[];
@@ -187,5 +188,9 @@ export function defaultSettings(now: Instant): Settings {
 /** The four `SettingsBackup` lists carried by an iOS v1 backup (`04` §3.5). */
 export type V1SettingsLists = Pick<
   Settings,
-  "gmailSenderTerms" | "gmailStatementSenderTerms" | "gmailDematSenderTerms" | "knownUPIApps"
+  | "gmailSenderTerms"
+  | "gmailStatementSenderTerms"
+  | "gmailDematSenderTerms"
+  | "knownUPIApps"
+  | "upiLogos"
 >;

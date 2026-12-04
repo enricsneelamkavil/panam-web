@@ -43,6 +43,7 @@ import { knownListFromNewlines } from "@/domain/services/master-data";
 import { settingsRepository } from "@/data/repositories/settings";
 import { toAppError } from "@/lib/result";
 import { useRepoContext } from "@/state/use-repo-context";
+import { PaymentIdentity } from "../ui/payment-identity";
 import { CategoryIcon } from "@/components/master-data/category-icon";
 
 import { TYPE_LABEL } from "./type-label";
@@ -85,6 +86,7 @@ export function TransactionForm({
   const [categories, setCategories] = useState<Category[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [people, setPeople] = useState<{ id: string; name: string }[]>([]);
+  const [logos, setLogos] = useState<Record<string, string>>({});
   const [knownUPIApps, setKnownUPIApps] = useState<string[]>([]);
 
   const [type, setType] = useState<TransactionType>(transaction?.type ?? "expense");
@@ -159,6 +161,7 @@ export function TransactionForm({
       setCategories(c);
       setTransactions(allTx.filter((x) => x.id !== transaction?.id));
       setPeople(p.map((x) => ({ id: x.id, name: x.name })));
+      setLogos(s.upiLogos ?? {});
       setKnownUPIApps(knownListFromNewlines(s.knownUPIApps));
     }
     void load().catch(() => {
@@ -495,6 +498,11 @@ export function TransactionForm({
         {isTransfer ? (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Field label="From account" htmlFor={`${prefix}-accountId`} required>
+              {accounts
+                .filter((a) => a.id === accountId)
+                .map((a) => (
+                  <PaymentIdentity key={a.id} name={a.name} image={a.logoImage} />
+                ))}
               <select
                 id={`${prefix}-accountId`}
                 className={inputClass}
@@ -511,6 +519,11 @@ export function TransactionForm({
               </select>
             </Field>
             <Field label="To account" htmlFor={`${prefix}-toAccountId`} required>
+              {accounts
+                .filter((a) => a.id === toAccountId)
+                .map((a) => (
+                  <PaymentIdentity key={a.id} name={a.name} image={a.logoImage} />
+                ))}
               <select
                 id={`${prefix}-toAccountId`}
                 className={inputClass}
@@ -533,6 +546,11 @@ export function TransactionForm({
           <>
             {!someoneElsePaid ? (
               <Field label="Account" htmlFor={`${prefix}-accountId`} required>
+                {accounts
+                  .filter((a) => a.id === accountId)
+                  .map((a) => (
+                    <PaymentIdentity key={a.id} name={a.name} image={a.logoImage} />
+                  ))}
                 <select
                   id={`${prefix}-accountId`}
                   className={inputClass}
@@ -578,6 +596,11 @@ export function TransactionForm({
           </>
         ) : (
           <Field label="Account" htmlFor={`${prefix}-accountId`} required>
+            {accounts
+              .filter((a) => a.id === accountId)
+              .map((a) => (
+                <PaymentIdentity key={a.id} name={a.name} image={a.logoImage} />
+              ))}
             <select
               id={`${prefix}-accountId`}
               className={inputClass}
@@ -700,6 +723,7 @@ export function TransactionForm({
               </Field>
               {paymentMethod === "upi" || upiApp || knownUPIApps.length ? (
                 <Field label="UPI app (optional/freeform)" htmlFor={`${prefix}-upiApp`}>
+                  {upiApp && <PaymentIdentity name={upiApp} image={logos[upiApp]} />}
                   <input
                     id={`${prefix}-upiApp`}
                     className={inputClass}
