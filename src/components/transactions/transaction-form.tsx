@@ -1,5 +1,7 @@
 "use client";
 
+import { TransactionSelect } from "./transaction-select";
+import { Smartphone, CreditCard, Landmark, Wallet, Banknote, ChevronDown } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -28,11 +30,7 @@ import { formatPaise, parseRupees, type Paise } from "@/domain/money";
 import { toLocalDate, startOfLocalDayInstant } from "@/domain/dates";
 import { matchRefund } from "@/domain/import/refundMatcher";
 import { buildSplitPlan, splitEqually } from "@/domain/services/split";
-import {
-  PAYMENT_METHODS,
-  PAYMENT_METHOD_LABEL,
-  compatibleAccounts,
-} from "@/domain/services/payment-method";
+import { PAYMENT_METHOD_LABEL, compatibleAccounts } from "@/domain/services/payment-method";
 import { accountsRepository } from "@/data/repositories/accounts";
 import { categoriesRepository } from "@/data/repositories/categories";
 import { transactionsRepository } from "@/data/repositories/transactions";
@@ -63,6 +61,13 @@ const TYPES: readonly TransactionType[] = [
 type SplitMode = "none" | "equal" | "amount";
 type SplitRow = { personId: string; name: string; amount: string; locked: boolean };
 
+const methodIcons = {
+  upi: Smartphone,
+  card: CreditCard,
+  netBanking: Landmark,
+  wallet: Wallet,
+  cash: Banknote,
+};
 const inputClass = `${controlClass} w-full`;
 
 export function TransactionForm({
@@ -177,11 +182,42 @@ export function TransactionForm({
   const isAdjustment = type === "adjustment";
   const isRefund = type === "refund";
   const requiresCategory = !isTransfer && !isAdjustment;
+  const [methodChanged, setMethodChanged] = useState(false);
   const availableAccounts = useMemo(() => {
     const list = someoneElsePaid ? [] : accounts;
-    if (!paymentMethod) return list;
-    return compatibleAccounts(paymentMethod, list);
-  }, [accounts, paymentMethod, someoneElsePaid]);
+    if (!paymentMethod || isTransfer || isAdjustment) return list;
+    return list.filter(
+      (a) =>
+        compatibleAccounts(paymentMethod, [a]).length ||
+        (!methodChanged && mode === "edit" && a.id === transaction?.accountId),
+    );
+  }, [
+    accounts,
+    paymentMethod,
+    someoneElsePaid,
+    isTransfer,
+    isAdjustment,
+    methodChanged,
+    mode,
+    transaction?.accountId,
+  ]);
+
+  const accountIcons = Object.fromEntries(
+    accounts.map((a) => [a.id, <PaymentIdentity key={a.id} name={a.name} image={a.logoImage} />]),
+  );
+  const categoryIcons = Object.fromEntries(
+    categories.map((c) => [
+      c.id,
+      <CategoryIcon key={c.id} name={c.icon} colorIndex={c.colorIndex} />,
+    ]),
+  );
+  function changeMethod(next: PaymentMethod | "") {
+    setPaymentMethod(next);
+    setMethodChanged(true);
+    const account = accounts.find((a) => a.id === accountId);
+    if (account && next && !compatibleAccounts(next, [account]).length) setAccountId("");
+    if (next !== "upi") setUpiApp("");
+  }
 
   const claimed = useMemo(
     () => new Set(transactions.map((t) => t.refundedTransactionId).filter(Boolean) as string[]),
@@ -249,6 +285,16 @@ export function TransactionForm({
     }
 
     const usePaidBy = !isTransfer && !isAdjustment && someoneElsePaid;
+    if (
+      !usePaidBy &&
+      !isTransfer &&
+      !isAdjustment &&
+      accountId &&
+      !availableAccounts.some((a) => a.id === accountId)
+    ) {
+      setError("Select an account that supports this payment method.");
+      return;
+    }
     if (!isTransfer && !isAdjustment && !someoneElsePaid && accountId.trim().length === 0) {
       setError("Select an account.");
       return;
@@ -439,16 +485,18 @@ export function TransactionForm({
   }
 
   return (
-    <section className={`w-full max-w-2xl space-y-6 ${onSaved && onCancel ? "mx-auto" : ""}`}>
+    <section
+      className={`transaction-panel w-full max-w-2xl space-y-6 ${onSaved && onCancel ? "mx-auto" : ""}`}
+    >
       {!onSaved && (
         <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">
           {mode === "create" ? "Add transaction" : "Edit transaction"}
         </h1>
       )}
 
-      <form onSubmit={onSubmit} className="entry-form grid gap-4 sm:grid-cols-2" noValidate>
+      <form onSubmit={onSubmit} className="entry-form grid gap-5" noValidate>
         <Field label="Type" htmlFor={`${prefix}-type`}>
-          <select
+          <TransactionSelect
             id={`${prefix}-type`}
             className={inputClass}
             value={type}
@@ -459,7 +507,7 @@ export function TransactionForm({
                 {TYPE_LABEL[t]}
               </option>
             ))}
-          </select>
+          </TransactionSelect>
         </Field>
 
         <Field
@@ -467,16 +515,19 @@ export function TransactionForm({
           htmlFor={`${prefix}-amount`}
           required
         >
-          <input
-            data-money-input
-            id={`${prefix}-amount`}
-            inputMode="decimal"
-            className={inputClass}
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-            placeholder="0.00"
-            required
-          />
+          <div className="flex items-center gap-3 rounded-md border bg-card px-4 py-3">
+            <span className="text-2xl text-muted-foreground">₹</span>
+            <input
+              data-money-input
+              id={`${prefix}-amount`}
+              inputMode="decimal"
+              className="money w-full min-w-0 border-0 bg-transparent text-3xl font-semibold focus:ring-0 focus:outline-none"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              placeholder="0.00"
+              required
+            />
+          </div>
           <p className="text-xs text-muted-foreground">
             {isAdjustment
               ? "Enter rupees. A negative adjustment reduces the balance."
@@ -484,26 +535,62 @@ export function TransactionForm({
           </p>
         </Field>
 
-        <Field label="Date" htmlFor={`${prefix}-date`} required>
-          <input
-            id={`${prefix}-date`}
-            type="date"
-            className={inputClass}
-            value={localDate}
-            onChange={(e) => setLocalDate(e.target.value)}
-            required
-          />
-        </Field>
-
+        {!isTransfer && !isAdjustment && !someoneElsePaid && (
+          <fieldset className="space-y-2">
+            <legend className="mb-2 text-sm font-medium">Payment method</legend>
+            <div className="flex flex-wrap gap-2">
+              {(Object.keys(methodIcons) as (keyof typeof methodIcons)[]).map((method) => {
+                const Icon = methodIcons[method];
+                return (
+                  <button
+                    type="button"
+                    key={method}
+                    aria-pressed={paymentMethod === method}
+                    onClick={() => changeMethod(method)}
+                    className={`flex h-10 items-center gap-2 rounded-md border px-3 text-sm ${paymentMethod === method ? "border-foreground/30 bg-accent font-semibold" : "bg-card"}`}
+                  >
+                    <Icon size={16} />
+                    {method === "netBanking" ? "Bank" : PAYMENT_METHOD_LABEL[method]}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                aria-pressed={paymentMethod === "other"}
+                className="px-2 text-xs text-muted-foreground"
+                onClick={() => changeMethod("other")}
+              >
+                Other
+              </button>
+              <button
+                type="button"
+                className="px-2 text-xs text-muted-foreground"
+                onClick={() => changeMethod("")}
+              >
+                Unspecified
+              </button>
+            </div>
+          </fieldset>
+        )}
         {isTransfer ? (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Field label="From account" htmlFor={`${prefix}-accountId`} required>
-              {accounts
-                .filter((a) => a.id === accountId)
-                .map((a) => (
-                  <PaymentIdentity key={a.id} name={a.name} image={a.logoImage} />
-                ))}
-              <select
+              <TransactionSelect
+                icons={accountIcons}
+                groups={
+                  paymentMethod === "upi" && !isTransfer
+                    ? Object.fromEntries(
+                        accounts.map((a) => [
+                          a.id,
+                          a.type === "bank"
+                            ? "Bank accounts"
+                            : a.network === "rupay"
+                              ? "RuPay credit cards"
+                              : "Saved account",
+                        ]),
+                      )
+                    : {}
+                }
                 id={`${prefix}-accountId`}
                 className={inputClass}
                 value={accountId}
@@ -516,15 +603,11 @@ export function TransactionForm({
                     {a.name}
                   </option>
                 ))}
-              </select>
+              </TransactionSelect>
             </Field>
             <Field label="To account" htmlFor={`${prefix}-toAccountId`} required>
-              {accounts
-                .filter((a) => a.id === toAccountId)
-                .map((a) => (
-                  <PaymentIdentity key={a.id} name={a.name} image={a.logoImage} />
-                ))}
-              <select
+              <TransactionSelect
+                icons={accountIcons}
                 id={`${prefix}-toAccountId`}
                 className={inputClass}
                 value={toAccountId}
@@ -539,19 +622,29 @@ export function TransactionForm({
                       {a.name}
                     </option>
                   ))}
-              </select>
+              </TransactionSelect>
             </Field>
           </div>
         ) : !isAdjustment ? (
           <>
             {!someoneElsePaid ? (
               <Field label="Account" htmlFor={`${prefix}-accountId`} required>
-                {accounts
-                  .filter((a) => a.id === accountId)
-                  .map((a) => (
-                    <PaymentIdentity key={a.id} name={a.name} image={a.logoImage} />
-                  ))}
-                <select
+                <TransactionSelect
+                  icons={accountIcons}
+                  groups={
+                    paymentMethod === "upi" && !isTransfer
+                      ? Object.fromEntries(
+                          accounts.map((a) => [
+                            a.id,
+                            a.type === "bank"
+                              ? "Bank accounts"
+                              : a.network === "rupay"
+                                ? "RuPay credit cards"
+                                : "Saved account",
+                          ]),
+                        )
+                      : {}
+                  }
                   id={`${prefix}-accountId`}
                   className={inputClass}
                   value={accountId}
@@ -559,49 +652,42 @@ export function TransactionForm({
                   required={!someoneElsePaid}
                 >
                   <option value="">Select…</option>
-                  {availableAccounts.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
-                    </option>
-                  ))}
-                </select>
+                  {[...availableAccounts]
+                    .sort((a, b) => a.type.localeCompare(b.type))
+                    .map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                </TransactionSelect>
                 {optionsReady && accounts.length === 0 ? (
                   <p className="text-xs text-muted-foreground">Add an account first.</p>
                 ) : null}
               </Field>
             ) : (
-              <Field label="Who paid?" htmlFor={`${prefix}-paidBy`}>
-                <select
-                  id={`${prefix}-paidBy`}
-                  className={inputClass}
-                  value={paidByPersonId}
-                  onChange={(e) => setPaidByPersonId(e.target.value)}
-                >
-                  <option value="">Select or type new…</option>
-                  {people.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  className={`${inputClass} mt-2`}
-                  aria-label="New payer name"
-                  value={paidByName}
-                  onChange={(e) => setPaidByName(e.target.value)}
-                  placeholder="New person name"
-                />
-              </Field>
+              <p className="text-sm text-muted-foreground">
+                Someone else paid. Choose the person in Additional details.
+              </p>
             )}
           </>
         ) : (
           <Field label="Account" htmlFor={`${prefix}-accountId`} required>
-            {accounts
-              .filter((a) => a.id === accountId)
-              .map((a) => (
-                <PaymentIdentity key={a.id} name={a.name} image={a.logoImage} />
-              ))}
-            <select
+            <TransactionSelect
+              icons={accountIcons}
+              groups={
+                paymentMethod === "upi" && !isTransfer
+                  ? Object.fromEntries(
+                      accounts.map((a) => [
+                        a.id,
+                        a.type === "bank"
+                          ? "Bank accounts"
+                          : a.network === "rupay"
+                            ? "RuPay credit cards"
+                            : "Saved account",
+                      ]),
+                    )
+                  : {}
+              }
               id={`${prefix}-accountId`}
               className={inputClass}
               value={accountId}
@@ -614,13 +700,43 @@ export function TransactionForm({
                   {a.name}
                 </option>
               ))}
-            </select>
+            </TransactionSelect>
           </Field>
         )}
 
+        {!isTransfer && !isAdjustment && !someoneElsePaid && paymentMethod === "upi" && (
+          <Field label="UPI app (optional)" htmlFor={`${prefix}-upiApp`}>
+            <TransactionSelect
+              id={`${prefix}-upiApp`}
+              value={upiApp}
+              onChange={(e) => setUpiApp(e.target.value)}
+              icons={Object.fromEntries(
+                [...new Set([...knownUPIApps, upiApp].filter(Boolean))].map((name) => [
+                  name,
+                  <PaymentIdentity key={name} name={name} image={logos[name]} />,
+                ]),
+              )}
+            >
+              <option value="">Not specified</option>
+              {[...new Set([...knownUPIApps, upiApp].filter(Boolean))].map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </TransactionSelect>
+            <input
+              aria-label="Other UPI app"
+              placeholder="Other app name (optional)"
+              className={inputClass}
+              value={upiApp}
+              onChange={(e) => setUpiApp(e.target.value)}
+            />
+          </Field>
+        )}
         {requiresCategory ? (
           <Field label="Category" htmlFor={`${prefix}-categoryId`} required>
-            <select
+            <TransactionSelect
+              icons={categoryIcons}
               id={`${prefix}-categoryId`}
               className={inputClass}
               value={categoryId}
@@ -633,35 +749,20 @@ export function TransactionForm({
                   {c.name}
                 </option>
               ))}
-            </select>
-            {/* icon shown for selected */}
-            {categoryId ? (
-              <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                <CategoryIcon
-                  name={categories.find((c) => c.id === categoryId)?.icon ?? "Circle"}
-                />{" "}
-                selected
-              </span>
-            ) : null}
+            </TransactionSelect>
           </Field>
         ) : null}
 
-        {!isTransfer && !isAdjustment ? (
-          <Field label="Merchant (optional)" htmlFor={`${prefix}-merchantName`}>
-            <input
-              id={`${prefix}-merchantName`}
-              className={inputClass}
-              value={merchantName}
-              onChange={(e) => setMerchantName(e.target.value)}
-              list={`${prefix}-merchant-list`}
-            />
-            <datalist id={`${prefix}-merchant-list`}>
-              {derivedMerchantOptions(transactions).map((m) => (
-                <option key={m} value={m} />
-              ))}
-            </datalist>
-          </Field>
-        ) : null}
+        <Field label="Date" htmlFor={`${prefix}-date`} required>
+          <input
+            id={`${prefix}-date`}
+            type="date"
+            className={inputClass}
+            value={localDate}
+            onChange={(e) => setLocalDate(e.target.value)}
+            required
+          />
+        </Field>
 
         <Field
           label={isAdjustment ? "Note (required)" : "Description"}
@@ -680,7 +781,7 @@ export function TransactionForm({
         </Field>
 
         <details
-          className="space-y-4 border-y py-3"
+          className="group space-y-4 rounded-md border p-4"
           open={
             Boolean(
               transaction?.isSplit ||
@@ -689,9 +790,25 @@ export function TransactionForm({
             ) || undefined
           }
         >
-          <summary className="cursor-pointer text-sm font-medium">
-            Payment, sharing & other details
+          <summary className="flex cursor-pointer list-none items-center justify-between text-sm font-medium [&::-webkit-details-marker]:hidden">
+            Additional details <ChevronDown size={16} className="group-open:rotate-180" />
           </summary>
+          {!isTransfer && !isAdjustment ? (
+            <Field label="Merchant (optional)" htmlFor={`${prefix}-merchantName`}>
+              <input
+                id={`${prefix}-merchantName`}
+                className={inputClass}
+                value={merchantName}
+                onChange={(e) => setMerchantName(e.target.value)}
+                list={`${prefix}-merchant-list`}
+              />
+              <datalist id={`${prefix}-merchant-list`}>
+                {derivedMerchantOptions(transactions).map((m) => (
+                  <option key={m} value={m} />
+                ))}
+              </datalist>
+            </Field>
+          ) : null}
           {!isTransfer && !isAdjustment ? (
             <div className="space-y-3">
               {" "}
@@ -703,46 +820,34 @@ export function TransactionForm({
                 />
                 Someone else paid — record an amount owed
               </label>
-              <Field label="Payment method" htmlFor={`${prefix}-paymentMethod`}>
-                <select
-                  id={`${prefix}-paymentMethod`}
-                  className={inputClass}
-                  value={paymentMethod}
-                  onChange={(e) => {
-                    setPaymentMethod(e.target.value as PaymentMethod | "");
-                    setAccountId("");
-                  }}
-                >
-                  <option value="">Unspecified</option>
-                  {PAYMENT_METHODS.map((m) => (
-                    <option key={m} value={m}>
-                      {PAYMENT_METHOD_LABEL[m]}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              {paymentMethod === "upi" || upiApp || knownUPIApps.length ? (
-                <Field label="UPI app (optional/freeform)" htmlFor={`${prefix}-upiApp`}>
-                  {upiApp && <PaymentIdentity name={upiApp} image={logos[upiApp]} />}
-                  <input
-                    id={`${prefix}-upiApp`}
-                    className={inputClass}
-                    value={upiApp}
-                    onChange={(e) => setUpiApp(e.target.value)}
-                    list={`${prefix}-upi-list`}
-                  />
-                  <datalist id={`${prefix}-upi-list`}>
-                    {knownUPIApps.map((u) => (
-                      <option key={u} value={u} />
+              {someoneElsePaid && (
+                <Field label="Who paid?" htmlFor={`${prefix}-paidBy`}>
+                  <TransactionSelect
+                    id={`${prefix}-paidBy`}
+                    value={paidByPersonId}
+                    onChange={(e) => setPaidByPersonId(e.target.value)}
+                  >
+                    <option value="">Select or type new…</option>
+                    {people.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
                     ))}
-                  </datalist>
+                  </TransactionSelect>
+                  <input
+                    className={inputClass}
+                    aria-label="New payer name"
+                    value={paidByName}
+                    onChange={(e) => setPaidByName(e.target.value)}
+                    placeholder="New person name"
+                  />
                 </Field>
-              ) : null}
+              )}
             </div>
           ) : null}
           {isRefund ? (
             <Field label="Original transaction (optional)" htmlFor={`${prefix}-refund`}>
-              <select
+              <TransactionSelect
                 id={`${prefix}-refund`}
                 className={inputClass}
                 value={refundedTransactionId}
@@ -761,9 +866,9 @@ export function TransactionForm({
                     {t.localDate} · {t.note || t.type} · {formatPaise(t.amountMinor)}
                   </option>
                 ))}
-              </select>
+              </TransactionSelect>
               <Button type="button" size="sm" variant="outline" onClick={() => void findOriginal()}>
-                Find original (auto-match)
+                Find original transaction
               </Button>
             </Field>
           ) : null}
@@ -772,16 +877,16 @@ export function TransactionForm({
           {type === "expense" ? (
             <fieldset className="space-y-3 rounded-lg border p-4">
               <legend className="px-1 text-sm font-medium">Split expense</legend>
-              <select
+              <TransactionSelect
                 className={inputClass}
                 aria-label="How to split"
                 value={splitMode}
                 onChange={(e) => setSplitMode(e.target.value as SplitMode)}
               >
                 <option value="none">Not split</option>
-                <option value="equal">Split equally (user + participants)</option>
-                <option value="amount">Split by explicit amounts</option>
-              </select>
+                <option value="equal">Split equally</option>
+                <option value="amount">Choose each share</option>
+              </TransactionSelect>
               {splitMode !== "none" ? (
                 <>
                   <p className="text-xs text-muted-foreground">
@@ -802,7 +907,7 @@ export function TransactionForm({
                   ) : null}
                   {splitRows.map((row, i) => (
                     <div key={i} className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                      <select
+                      <TransactionSelect
                         className={inputClass}
                         aria-label={`Participant ${i + 1}`}
                         value={row.personId}
@@ -816,7 +921,7 @@ export function TransactionForm({
                             {p.name}
                           </option>
                         ))}
-                      </select>
+                      </TransactionSelect>
                       <input
                         className={inputClass}
                         aria-label={`Participant ${i + 1} name`}
@@ -889,8 +994,9 @@ export function TransactionForm({
               />
             </Field>
             <p className="text-xs text-muted-foreground">
-              Saved additional methods: {additionalPaymentMethods.length}. Use a v2 backup to retain
-              all payment details.
+              {additionalPaymentMethods.length
+                ? `${additionalPaymentMethods.length} additional payment methods saved with this transaction.`
+                : "Add any other payment notes here."}
             </p>
           </fieldset>
         </details>

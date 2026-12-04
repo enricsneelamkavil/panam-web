@@ -299,6 +299,23 @@ export function AccountForm({
           ) : null}
         </Field>
 
+        {type === "bank" && (
+          <Field label="Debit card network (optional)" htmlFor="debit-network">
+            <select
+              id="debit-network"
+              className={inputClass}
+              value={network}
+              onChange={(e) => setNetwork(e.target.value as CardNetwork | "")}
+            >
+              <option value="">No debit card specified</option>
+              {CARD_NETWORKS.map((n) => (
+                <option key={n} value={n}>
+                  {CARD_NETWORK_LABEL[n] ?? n}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
         {isCard ? (
           <details className="space-y-4 border-y py-3">
             <summary className="cursor-pointer text-sm font-medium">

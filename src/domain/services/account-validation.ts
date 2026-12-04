@@ -101,7 +101,7 @@ export function validateAccountDraft(input: AccountDraftInput): Result<Draft<Acc
   if (!statementFetchDay.ok) return statementFetchDay;
 
   let network: CardNetwork | undefined;
-  if (isCard && input.network !== undefined) {
+  if ((isCard || input.type === "bank") && input.network !== undefined) {
     if (!isCardNetwork(input.network)) {
       return err(validationError("account.network.invalid", "Unknown card network.", "network"));
     }
@@ -126,11 +126,11 @@ export function validateAccountDraft(input: AccountDraftInput): Result<Draft<Acc
   }
 
   const draft: Draft<Account> = { name, type: input.type, balanceMinor: input.balanceMinor };
+  if (network !== undefined) draft.network = network;
   if (isCard) {
     if (creditLimit.value !== undefined) draft.creditLimitMinor = creditLimit.value;
     if (statementDay.value !== undefined) draft.statementDay = statementDay.value;
     if (dueDay.value !== undefined) draft.dueDay = dueDay.value;
-    if (network !== undefined) draft.network = network;
     if (annualFee.value !== undefined) draft.annualFeeMinor = annualFee.value;
     if (feeWaiver.value !== undefined) draft.feeWaiverSpendTargetMinor = feeWaiver.value;
     if (feeYearStartDate !== undefined) draft.feeYearStartDate = feeYearStartDate;

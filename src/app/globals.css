@@ -217,6 +217,16 @@
   font-variant-numeric: tabular-nums;
 }
 
+.transaction-panel :is(input, textarea, button, summary, a):focus {
+  outline: none;
+  box-shadow: none;
+}
+.transaction-panel :is(input, textarea, button, summary, a):focus-visible {
+  outline: 1px solid var(--muted-foreground);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
 @layer components {
   .report-fold {
     @apply min-w-0 rounded-lg border bg-card px-4 py-3 sm:px-5;

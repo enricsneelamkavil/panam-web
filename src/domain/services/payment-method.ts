@@ -28,7 +28,7 @@ export function isPaymentMethodCompatible(method: PaymentMethod, account: Accoun
     case "cash":
       return type === "cash";
     case "card":
-      return type === "creditCard";
+      return type === "creditCard" || (type === "bank" && account.network !== undefined);
     case "netBanking":
       return type === "bank";
     case "wallet":

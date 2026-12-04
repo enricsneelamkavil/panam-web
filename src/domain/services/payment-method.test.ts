@@ -12,6 +12,8 @@ describe("payment-method compatibility (FP-TX-020)", () => {
     expect(isPaymentMethodCompatible("cash", acc({ type: "bank" }))).toBe(false);
     expect(isPaymentMethodCompatible("card", acc({ type: "creditCard" }))).toBe(true);
     expect(isPaymentMethodCompatible("card", acc({ type: "bank" }))).toBe(false);
+    expect(isPaymentMethodCompatible("card", acc({ type: "bank", network: "visa" }))).toBe(true);
+    expect(isPaymentMethodCompatible("upi", acc({ type: "creditCard", name: "RuPay issuer" }))).toBe(false);
     expect(isPaymentMethodCompatible("netBanking", acc({ type: "bank" }))).toBe(true);
     expect(isPaymentMethodCompatible("wallet", acc({ type: "wallet" }))).toBe(true);
     expect(isPaymentMethodCompatible("other", acc({ type: "cash" }))).toBe(true);

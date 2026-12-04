@@ -31,7 +31,7 @@ describe("validateAccountDraft", () => {
     expect(validateAccountDraft({ ...base, statementFetchDay: 45 }).ok).toBe(false);
   });
 
-  it("validates card network and fee-year start; drops card fields for non-cards", () => {
+  it("validates credit-card details and optional bank debit-card network", () => {
     const card = validateAccountDraft({
       name: "Card",
       type: "creditCard",
@@ -57,7 +57,7 @@ describe("validateAccountDraft", () => {
 
     const bank = validateAccountDraft({ name: "B", type: "bank", balanceMinor: 0, network: "visa" });
     expect(bank.ok).toBe(true);
-    if (bank.ok) expect(bank.value.network).toBeUndefined();
+    if (bank.ok) expect(bank.value.network).toBe("visa");
   });
 
   it("does not display or require last-four digits", () => {

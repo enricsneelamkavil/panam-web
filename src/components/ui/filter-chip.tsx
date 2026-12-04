@@ -7,10 +7,14 @@ export function ChipPopover({
   label,
   selection,
   children,
+  triggerContent,
+  id,
 }: {
   label: string;
   selection?: string | undefined;
   children: (close: () => void) => ReactNode;
+  triggerContent?: ReactNode;
+  id?: string | undefined;
 }) {
   const [open, setOpen] = useState(false);
   const [alignRight, setAlignRight] = useState(false);
@@ -42,6 +46,8 @@ export function ChipPopover({
       <button
         type="button"
         ref={trigger}
+        id={id}
+        aria-label={triggerContent ? label || undefined : undefined}
         aria-expanded={open}
         onClick={() => {
           setAlignRight(
@@ -51,10 +57,12 @@ export function ChipPopover({
         }}
         className="inline-flex h-9 max-w-full items-center gap-2 rounded-md border bg-card px-3 text-sm font-medium hover:bg-muted"
       >
-        <span className="truncate">
-          {label}
-          {selection && `: ${selection}`}
-        </span>
+        {triggerContent ?? (
+          <span className="truncate">
+            {label}
+            {selection && `: ${selection}`}
+          </span>
+        )}
         <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
       </button>
       {open && (

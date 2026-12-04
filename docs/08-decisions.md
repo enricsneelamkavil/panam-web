@@ -1,5 +1,7 @@
 # 08 — Decisions
 
+**Enhancement 08 (owner-requested):** Payment controls use explicit account network metadata, never issuer-name inference. A bank account may record its debit-card network in the existing `network` field to support Card selection. Unspecified legacy payment information remains unspecified. Eligibility is a presentation guardrail, not a financial posting restriction.
+
 **Inputs:** the archived audit set (`archive/01-feature-inventory.md` … `archive/07-migration-gaps.md`).
 **Status:** approved architecture and product decisions for Panam Web. Decision IDs (`D-01`…`D-29`) are stable and referenced by the codebase and `10-implementation-roadmap.md`.
 **Approval record (2026-12-01):** stack + additions approved; no-backend v1 approved; fix all six defects approved; backup v2 approved; net worth "show both, labelled" approved; finance chat, insurance, and Web Push deferred. D-11 (Gmail launch posture) remains open for public launch.
