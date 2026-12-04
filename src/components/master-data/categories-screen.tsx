@@ -1,5 +1,6 @@
 "use client";
 
+import { PageHeader } from "../ui/finance";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 
@@ -44,7 +45,9 @@ export function CategoriesScreen() {
       }
     }
     void run();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [ctx, reloadKey]);
 
   const grouped = useMemo(() => {
@@ -63,7 +66,10 @@ export function CategoriesScreen() {
 
   async function createCategory() {
     if (!ctx) return;
-    if (name.trim().length === 0) { setError("Category name is required."); return; }
+    if (name.trim().length === 0) {
+      setError("Category name is required.");
+      return;
+    }
     setError(null);
     try {
       await runUnitOfWork(ctx, (uow) =>
@@ -75,7 +81,8 @@ export function CategoriesScreen() {
           ...(groupName.trim() ? { groupName: groupName.trim() } : {}),
         }),
       );
-      setName(""); setGroupName("");
+      setName("");
+      setGroupName("");
       setReloadKey((k) => k + 1);
     } catch {
       setError("Category could not be saved.");
@@ -95,52 +102,113 @@ export function CategoriesScreen() {
 
   return (
     <section className="mx-auto w-full max-w-3xl space-y-6">
-      <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">Categories</h1>
+      <PageHeader title="Categories" context="Workspace settings" />
 
-      <div className="rounded-lg border p-4 space-y-3">
-        <h2 className="text-sm font-semibold">Add category</h2>
-        <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} placeholder="Category name" />
-        <input className={inputClass} value={groupName} onChange={(e) => setGroupName(e.target.value)} placeholder="Group (optional)" />
-        <input className={inputClass} value={iconQuery} onChange={(e) => setIconQuery(e.target.value)} placeholder="Search icons" aria-label="Search icons" />
-        <div className="grid max-h-40 grid-cols-8 gap-1 overflow-auto">
-          {filteredIcons.map((i) => (
-            <button key={i} type="button" title={i} aria-label={i} aria-pressed={icon === i} className={`rounded border p-1 ${icon === i ? "bg-accent" : ""}`} onClick={() => setIcon(i)}>
-              <CategoryIcon name={i} />
-            </button>
-          ))}
+      <details className="report-fold">
+        <summary>Add category</summary>
+        <div className="mt-3 space-y-3">
+          <input
+            className={inputClass}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Category name"
+          />
+          <input
+            className={inputClass}
+            value={groupName}
+            onChange={(e) => setGroupName(e.target.value)}
+            placeholder="Group (optional)"
+          />
+          <input
+            className={inputClass}
+            value={iconQuery}
+            onChange={(e) => setIconQuery(e.target.value)}
+            placeholder="Search icons"
+            aria-label="Search icons"
+          />
+          <div className="grid max-h-40 grid-cols-8 gap-1 overflow-auto">
+            {filteredIcons.map((i) => (
+              <button
+                key={i}
+                type="button"
+                title={i}
+                aria-label={i}
+                aria-pressed={icon === i}
+                className={`rounded border p-1 ${icon === i ? "bg-accent" : ""}`}
+                onClick={() => setIcon(i)}
+              >
+                <CategoryIcon name={i} />
+              </button>
+            ))}
+          </div>
+          <Button type="button" onClick={() => void createCategory()}>
+            Add category
+          </Button>
         </div>
-        <Button type="button" onClick={() => void createCategory()}>Add category</Button>
-      </div>
+      </details>
 
-      {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+      {error ? (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      ) : null}
       {status === "loading" ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
-      {status === "error" ? <p role="alert" className="text-sm text-destructive">Categories could not be loaded.</p> : null}
-      {status === "ready" && categories.length === 0 ? <p className="text-sm text-muted-foreground">No categories yet.</p> : null}
+      {status === "error" ? (
+        <p role="alert" className="text-sm text-destructive">
+          Categories could not be loaded.
+        </p>
+      ) : null}
+      {status === "ready" && categories.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No categories yet.</p>
+      ) : null}
 
       {grouped.map(([group, items]) => (
         <section key={group} aria-label={group}>
-          <h2 className="mb-2 text-sm font-semibold tracking-wide text-muted-foreground uppercase">{group}</h2>
-          <ul className="space-y-2">
+          <h2 className="mb-2 text-sm font-semibold tracking-wide text-muted-foreground uppercase">
+            {group}
+          </h2>
+          <ul className="divide-y rounded-lg border bg-card">
             {items.map((c) => {
               const u = usage[c.id];
-              const inUse = u ? u.transactions + u.recurringPayments + u.cardPayments + u.events : 0;
+              const inUse = u
+                ? u.transactions + u.recurringPayments + u.cardPayments + u.events
+                : 0;
               return (
-                <li key={c.id} className="flex items-center justify-between gap-3 rounded-lg border bg-card p-3">
-                  <Link href={`/settings/categories/detail/?id=${encodeURIComponent(c.id)}`} className="flex min-w-0 items-center gap-2 hover:underline">
+                <li key={c.id} className="flex flex-wrap items-center justify-between gap-3 p-3">
+                  <Link
+                    href={`/settings/categories/detail/?id=${encodeURIComponent(c.id)}`}
+                    className="flex min-w-0 items-center gap-2 hover:underline"
+                  >
                     <CategoryIcon name={c.icon} />
                     <span className="truncate font-medium">{c.name}</span>
-                    {c.isPreset ? <span className="text-xs text-muted-foreground">preset</span> : null}
+                    {c.isPreset ? (
+                      <span className="text-xs text-muted-foreground">preset</span>
+                    ) : null}
                   </Link>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs text-muted-foreground">{inUse} use{inUse === 1 ? "" : "s"}</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs text-muted-foreground">
+                      {inUse} use{inUse === 1 ? "" : "s"}
+                    </span>
                     {confirmDelete === c.id ? (
                       <>
-                        <span className="text-xs">In use: {inUse}. Nullify references?</span>
-                        <Button size="sm" variant="destructive" onClick={() => void removeCategory(c.id)}>Confirm</Button>
-                        <Button size="sm" variant="outline" onClick={() => setConfirmDelete(null)}>Cancel</Button>
+                        <span className="text-xs">
+                          Remove this category from {inUse} references?
+                        </span>
+                        <Button
+                          size="sm"
+                          variant="destructive"
+                          onClick={() => void removeCategory(c.id)}
+                        >
+                          Confirm
+                        </Button>
+                        <Button size="sm" variant="outline" onClick={() => setConfirmDelete(null)}>
+                          Cancel
+                        </Button>
                       </>
                     ) : (
-                      <Button size="sm" variant="outline" onClick={() => setConfirmDelete(c.id)}>Delete</Button>
+                      <Button size="sm" variant="outline" onClick={() => setConfirmDelete(c.id)}>
+                        Delete
+                      </Button>
                     )}
                   </div>
                 </li>

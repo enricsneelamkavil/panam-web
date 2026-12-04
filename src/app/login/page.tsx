@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 
+import { ThemeToggle } from "@/components/layout/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
 import { GoogleSignInButton } from "@/components/google/google-sign-in-button";
@@ -66,24 +67,22 @@ export default function LoginPage() {
 
   return (
     <main className="grid min-h-dvh place-items-center px-6 py-12">
-      <Card className="w-full max-w-md">
-        <CardHeader className="space-y-1">
-          <p className="text-sm font-medium text-muted-foreground">Welcome to Panam</p>
-          <h1 className="text-2xl font-semibold tracking-tight">Set up your local profile</h1>
+      <div className="absolute top-5 right-5">
+        <ThemeToggle />
+      </div>
+      <Card className="w-full max-w-md border-0 bg-transparent shadow-none">
+        <CardHeader className="space-y-3">
+          <span className="grid size-10 place-items-center rounded-md bg-primary font-semibold text-primary-foreground">
+            P
+          </span>
+          <p className="text-xs text-muted-foreground">Personal finance · Panam</p>
+          <h1 className="text-3xl font-semibold tracking-tight">Welcome to Panam</h1>
           <CardDescription>
-            Panam is local-first. No mandatory online account or backend is required. Existing local
-            data is preserved.
+            Manage your money on this device. Use a Google profile or continue without an account.
           </CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={onSubmit} className="space-y-4" noValidate>
-            <div className="rounded-md border bg-muted/30 p-3 text-sm text-muted-foreground">
-              <p className="font-medium text-foreground">Local profile</p>
-              <p className="mt-1">
-                Your finances stay on this device. No online account creation is required.
-              </p>
-            </div>
-
             <GoogleSignInButton
               onSignedIn={async () => {
                 const result = await appInit.completeOnboarding();

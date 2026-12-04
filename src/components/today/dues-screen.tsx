@@ -1,4 +1,5 @@
 "use client";
+import { PageHeader } from "../ui/finance";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -70,14 +71,14 @@ export function DuesScreen() {
   return (
     <section className="mx-auto w-full max-w-3xl space-y-4">
       <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-semibold">Upcoming dues</h1>
+        <PageHeader title="Upcoming dues" context="Overview" />
         <Button asChild variant="outline">
           <Link href="/future/">12-month outlook</Link>
         </Button>
       </div>
       <p className="text-sm text-muted-foreground">
-        Unpaid, reminder-eligible, active/unpaused, non-bounced; overdue or due 7d. Original scope +
-        Panam corrected sources (recurring, investment, EMI, loan, card bills shown separately).
+        Overdue and upcoming reminders, with card bills shown separately. These views overlap; do
+        not add their totals.
       </p>
       {status === "loading" ? <p>Loading…</p> : null}
       {status === "error" ? <p role="alert">Dues could not be loaded.</p> : null}

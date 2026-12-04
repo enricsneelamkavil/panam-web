@@ -1,5 +1,7 @@
 "use client";
 
+import { PageHeader } from "../ui/finance";
+import { TransactionRow } from "../transactions/transaction-row";
 import Link from "next/link";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
@@ -15,7 +17,11 @@ import { useRepoContext } from "@/state/use-repo-context";
 const inputClass = "w-full rounded-md border bg-background px-3 py-2 text-sm";
 
 export function MerchantsScreen() {
-  return <Suspense fallback={<p className="text-sm">Loading…</p>}><Inner /></Suspense>;
+  return (
+    <Suspense fallback={<p className="text-sm">Loading…</p>}>
+      <Inner />
+    </Suspense>
+  );
 }
 
 function Inner() {
@@ -33,8 +39,20 @@ function Inner() {
   useEffect(() => {
     if (!ctx) return;
     let cancelled = false;
-    transactionsRepository(ctx).list().then((txs) => { if (!cancelled) { setTransactions(txs); setStatus("ready"); } }).catch(() => { if (!cancelled) setStatus("error"); });
-    return () => { cancelled = true; };
+    transactionsRepository(ctx)
+      .list()
+      .then((txs) => {
+        if (!cancelled) {
+          setTransactions(txs);
+          setStatus("ready");
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setStatus("error");
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [ctx, reloadKey]);
 
   const merchants = useMemo(() => derivedMerchants(transactions), [transactions]);
@@ -52,7 +70,8 @@ function Inner() {
       }
       await uow.rebuildEvents();
     });
-    setRenaming(null); setReloadKey((k) => k + 1);
+    setRenaming(null);
+    setReloadKey((k) => k + 1);
   }
 
   async function removeMerchant(name: string) {
@@ -60,7 +79,8 @@ function Inner() {
     await runUnitOfWork(ctx, async (uow) => {
       const all = await uow.transactions.list();
       for (const tx of all) {
-        if ((tx.merchantName?.trim() ?? "") === name) await uow.transactions.update(tx.id, { merchantName: "" });
+        if ((tx.merchantName?.trim() ?? "") === name)
+          await uow.transactions.update(tx.id, { merchantName: "" });
       }
       await uow.rebuildEvents();
     });
@@ -69,38 +89,96 @@ function Inner() {
 
   if (nameParam) {
     const detail: MerchantTotal | undefined = merchants.find((m) => m.name === nameParam);
-    const list = transactions.filter((t) => (t.merchantName?.trim() ?? "") === nameParam).sort((a, b) => b.occurredAt - a.occurredAt);
+    const list = transactions
+      .filter((t) => (t.merchantName?.trim() ?? "") === nameParam)
+      .sort((a, b) => b.occurredAt - a.occurredAt);
     return (
       <section className="mx-auto w-full max-w-3xl space-y-4">
-        <Button asChild variant="outline"><Link href="/settings/merchants/">Back</Link></Button>
-        <h1 className="text-2xl font-semibold">{nameParam}</h1>
-        <p className="text-sm text-muted-foreground">Spend {formatPaise(detail?.spendMinor ?? 0)} · income {formatPaise(detail?.incomeMinor ?? 0)} · {list.length} transactions</p>
-        <ul className="space-y-2">
-          {list.map((t) => (<li key={t.id} className="rounded border p-3"><Link href={`/flow/detail/?id=${encodeURIComponent(t.id)}`}>{t.localDate} · {t.note || t.type} · {formatPaise(t.amountMinor)}</Link></li>))}
+        <Button asChild variant="outline">
+          <Link href="/settings/merchants/">Back</Link>
+        </Button>
+        <PageHeader title={nameParam} context="Merchants" />
+        <p className="text-sm text-muted-foreground">
+          Spend {formatPaise(detail?.spendMinor ?? 0)} · income{" "}
+          {formatPaise(detail?.incomeMinor ?? 0)} · {list.length} transactions
+        </p>
+        <ul className="divide-y rounded-lg border bg-card">
+          {list.map((t) => (
+            <li key={t.id} className="p-3">
+              <TransactionRow transaction={t} amount={t.amountMinor} context={t.localDate} />
+            </li>
+          ))}
         </ul>
-        {list.length === 0 ? <p className="text-sm text-muted-foreground">No transactions for this merchant.</p> : null}
+        {list.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No transactions for this merchant.</p>
+        ) : null}
       </section>
     );
   }
 
   return (
     <section className="mx-auto w-full max-w-3xl space-y-4">
-      <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">Merchants</h1>
-      <p className="text-sm text-muted-foreground">Derived from transactions; no separate merchant model. New merchants are created in the transaction form.</p>
-      <input className={inputClass} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search merchants" />
+      <PageHeader title="Merchants" context="Workspace settings" />
+      <p className="text-sm text-muted-foreground">
+        Merchants appear here when you use them on a transaction.
+      </p>
+      <input
+        className={inputClass}
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        placeholder="Search merchants"
+      />
       {status === "loading" ? <p>Loading…</p> : null}
       {status === "error" ? <p role="alert">Merchants could not be loaded.</p> : null}
-      {status === "ready" && filtered.length === 0 ? <p className="text-sm text-muted-foreground">No merchants yet. Add a merchant on a transaction.</p> : null}
-      <ul className="space-y-2">
+      {status === "ready" && filtered.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          No merchants yet. Add a merchant on a transaction.
+        </p>
+      ) : null}
+      <ul className="divide-y rounded-lg border bg-card">
         {filtered.map((m) => (
-          <li key={m.name} className="flex items-center justify-between gap-3 rounded-lg border p-3">
-            <Link href={`/settings/merchants/detail/?name=${encodeURIComponent(m.name)}`} className="min-w-0 truncate font-medium hover:underline">{m.name}</Link>
-            <span className="text-sm tabular-nums">{formatPaise(m.spendMinor)} · {m.transactionCount}</span>
-            <span className="flex gap-2">
+          <li key={m.name} className="flex flex-wrap items-center justify-between gap-3 p-3">
+            <Link
+              href={`/settings/merchants/detail/?name=${encodeURIComponent(m.name)}`}
+              className="min-w-0 truncate font-medium hover:underline"
+            >
+              {m.name}
+            </Link>
+            <span className="text-sm tabular-nums">
+              {formatPaise(m.spendMinor)} · {m.transactionCount}
+            </span>
+            <span className="flex flex-wrap gap-2">
               {renaming === m.name ? (
-                <><input className={inputClass} value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="New name" /><Button size="sm" onClick={() => void rename(m.name, newName)}>Save</Button><Button size="sm" variant="outline" onClick={() => setRenaming(null)}>Cancel</Button></>
+                <>
+                  <input
+                    className={inputClass}
+                    value={newName}
+                    onChange={(e) => setNewName(e.target.value)}
+                    placeholder="New name"
+                  />
+                  <Button size="sm" onClick={() => void rename(m.name, newName)}>
+                    Save
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => setRenaming(null)}>
+                    Cancel
+                  </Button>
+                </>
               ) : (
-                <><Button size="sm" variant="outline" onClick={() => { setRenaming(m.name); setNewName(m.name); }}>Rename</Button><Button size="sm" variant="outline" onClick={() => void removeMerchant(m.name)}>Delete</Button></>
+                <>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setRenaming(m.name);
+                      setNewName(m.name);
+                    }}
+                  >
+                    Rename
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => void removeMerchant(m.name)}>
+                    Delete
+                  </Button>
+                </>
               )}
             </span>
           </li>

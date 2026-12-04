@@ -158,3 +158,7 @@ Not committed-green; offline-production E2E not green.
 
 ## Notes
 - FP-1.1 onboarding regression fix preserved (`38cacf9`); `onboardingCompleted` persistence intact; `424` checklist count unchanged.
+
+## Application lock — local passphrase setup
+
+In the Milestone 3 Chromium smoke check on an isolated profile, saving a new passphrase returned “Transaction committed too early” from the existing encrypted-secret write. Unlocking with a previously configured passphrase succeeded. No persistence change was made in the redesign.

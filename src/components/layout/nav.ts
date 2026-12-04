@@ -38,7 +38,7 @@ export const settingsNav: NavItem[] = [
   { href: "/settings", label: "Preferences", icon: Settings },
   { href: "/profile", label: "Profile", icon: UserRound },
   { href: "/settings/categories", label: "Categories", icon: Tags },
-  { href: "/email/transactions", label: "Integrations", icon: Plug },
+  { href: "/email", label: "Integrations", icon: Plug },
   { href: "/backup", label: "Data & Backup", icon: Archive },
   { href: "/settings/#security", label: "Application security", icon: Shield },
 ];

@@ -1,7 +1,105 @@
 "use client";
-import { useState } from "react";
-import { Button } from "@/components/ui/button";
-import { connectGoogle, disconnectGoogle, GOOGLE_DRIVE_SCOPE,GOOGLE_GMAIL_SCOPE,hasGoogleConfiguration,reauthorizeGoogle } from "@/integrations/google";
+import { useEffect, useState } from "react";
+import { Button } from "../ui/button";
+import {
+  connectGoogle,
+  disconnectGoogle,
+  reauthorizeGoogle,
+  GOOGLE_BASE_SCOPES,
+  GOOGLE_DRIVE_SCOPE,
+  GOOGLE_GMAIL_SCOPE,
+  getValidGoogleToken,
+  GoogleConnectionError,
+  hasGoogleConfiguration,
+} from "@/integrations/google";
 import { useRepoContext } from "@/state/use-repo-context";
-export function GoogleConnectionPanel({scope=GOOGLE_DRIVE_SCOPE}:{scope?:string}){const ctx=useRepoContext();const[status,setStatus]=useState("not connected");const[message,setMessage]=useState<string|null>(null);async function connect(reauth=false){if(!ctx)return;setMessage(null);try{const token=reauth?await reauthorizeGoogle(ctx,[...(["openid","email","profile"] as const),scope]):await connectGoogle(ctx,[...(["openid","email","profile"] as const),scope]);setStatus(`connected; expires ${new Date(token.expiresAt).toISOString()}; scope ${token.scope}; token hidden`);}catch(e){setStatus("not connected");setMessage(e instanceof Error?e.message:"Google authorization failed; no token shown.");}}async function disconnect(){if(!ctx)return;await disconnectGoogle(ctx);setStatus("not connected");setMessage("Disconnected; secret removed; no token shown.");}return<section className="rounded border p-3 text-sm"><h2 className="font-semibold">Google (optional)</h2><p className="text-xs">Google Identity Services; public `NEXT_PUBLIC_GOOGLE_CLIENT_ID`; no client secret; no refresh token; no token localStorage/ordinary backup/logs; no local-only requirement.</p><p>Configuration {hasGoogleConfiguration()?"present":"missing"}; status {status}</p><div className="mt-2 flex flex-wrap gap-2"><Button size="sm" disabled={!ctx||!hasGoogleConfiguration()} onClick={()=>void connect()}>Connect Google</Button><Button size="sm" variant="outline" disabled={!ctx||!hasGoogleConfiguration()} onClick={()=>void connect(true)}>Reauthorize</Button><Button size="sm" variant="outline" disabled={!ctx} onClick={()=>void disconnect()}>Disconnect</Button></div>{message?<p role="alert" className="mt-1">{message}</p>:null}{!hasGoogleConfiguration()?<p className="text-xs text-muted-foreground">Set `NEXT_PUBLIC_GOOGLE_CLIENT_ID`; see `docs/GOOGLE_INTEGRATION_SETUP.md`; local backups still work.</p>:null}</section>;}
-export { GOOGLE_GMAIL_SCOPE,GOOGLE_DRIVE_SCOPE };
+export { GOOGLE_GMAIL_SCOPE, GOOGLE_DRIVE_SCOPE };
+export function GoogleConnectionPanel({ scope = GOOGLE_DRIVE_SCOPE }: { scope?: string }) {
+  const ctx = useRepoContext();
+  const [state, setState] = useState("Checking saved permission…");
+  const [revision, refresh] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const drive = scope === GOOGLE_DRIVE_SCOPE;
+  useEffect(() => {
+    if (!ctx) return;
+    let active = true;
+    getValidGoogleToken(ctx)
+      .then((t) => {
+        if (active)
+          setState(
+            t.scope.split(" ").includes(scope)
+              ? `Authorized until ${new Date(t.expiresAt).toLocaleTimeString("en-IN")}`
+              : "Permission required",
+          );
+      })
+      .catch((e) => {
+        if (active)
+          setState(
+            e instanceof GoogleConnectionError && e.kind === "not-connected"
+              ? "Not connected"
+              : "Authorization needs renewal",
+          );
+      });
+    return () => {
+      active = false;
+    };
+  }, [ctx, scope, revision]);
+  async function act(action: "connect" | "renew" | "disconnect") {
+    if (!ctx) return;
+    setBusy(true);
+    setError("");
+    try {
+      if (action === "disconnect") await disconnectGoogle(ctx);
+      else
+        await (action === "connect" ? connectGoogle : reauthorizeGoogle)(ctx, [
+          ...GOOGLE_BASE_SCOPES,
+          scope,
+        ]);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Authorization failed. Try connecting again.");
+    } finally {
+      setBusy(false);
+      refresh((v) => v + 1);
+    }
+  }
+  return (
+    <section className="admin-section text-sm">
+      <p className="text-xs text-muted-foreground">Service authorization</p>
+      <h2 className="font-semibold">
+        {drive ? "Google Drive" : "Gmail"} · {state}
+      </h2>
+      <p>
+        {drive
+          ? "Allow Panam to manage backups in its private app folder."
+          : "Allow read-only access to find messages and retrieve attachments. Panam cannot send or change email."}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          disabled={!ctx || busy || !hasGoogleConfiguration()}
+          onClick={() => void act("connect")}
+        >
+          Authorize {drive ? "Drive" : "Gmail"}
+        </Button>
+        <Button
+          variant="outline"
+          disabled={!ctx || busy || !hasGoogleConfiguration()}
+          onClick={() => void act("renew")}
+        >
+          Renew permission
+        </Button>
+        <Button variant="ghost" disabled={!ctx || busy} onClick={() => void act("disconnect")}>
+          Disconnect Google services
+        </Button>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        Drive and Gmail request different permissions. Disconnecting removes their shared
+        authorization on this device. Your profile stays signed in.
+      </p>
+      {!hasGoogleConfiguration() && (
+        <p>Google authorization is unavailable in this installation. Local files still work.</p>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </section>
+  );
+}

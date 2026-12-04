@@ -1,4 +1,4 @@
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { PageHeader } from "./ui/finance";
 import { cn } from "@/lib/utils";
 
 export type PlaceholderPageProps = {
@@ -22,29 +22,13 @@ export function PlaceholderPage({
 }: PlaceholderPageProps) {
   return (
     <section className={cn("mx-auto w-full max-w-3xl", className)}>
-      <div className="mb-6 space-y-2">
-        <p className="font-mono text-xs tracking-wide text-muted-foreground">{route}</p>
-        <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">{title}</h1>
-        <p className="max-w-2xl text-sm text-muted-foreground md:text-base">{description}</p>
-      </div>
-
-      <Card>
-        <CardHeader className="space-y-1">
-          <CardTitle>Scaffold placeholder</CardTitle>
-          <CardDescription>
-            Route and responsive shell are in place. The screen itself is scheduled for {phase}.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <p className="text-sm text-muted-foreground">
-            No financial logic, data access, or integration is implemented on this page. See{" "}
-            <code className="rounded bg-muted px-1.5 py-0.5 text-xs">
-              docs/10-implementation-roadmap.md
-            </code>{" "}
-            for the phase acceptance criteria.
-          </p>
-        </CardContent>
-      </Card>
+      <PageHeader title={title} context="Not available yet" />
+      <p className="my-4 text-sm text-muted-foreground">{description}</p>
+      <details className="report-fold">
+        <summary>Availability</summary>
+        <p className="mt-3 text-sm">This screen is scheduled for {phase}.</p>
+        <code className="text-xs">{route}</code>
+      </details>
     </section>
   );
 }

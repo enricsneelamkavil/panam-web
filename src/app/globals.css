@@ -216,3 +216,15 @@
 .entry-form [data-money-input] {
   font-variant-numeric: tabular-nums;
 }
+
+@layer components {
+  .report-fold {
+    @apply min-w-0 rounded-lg border bg-card px-4 py-3 sm:px-5;
+  }
+  .report-fold > summary {
+    @apply cursor-pointer text-sm font-semibold;
+  }
+  .admin-section {
+    @apply min-w-0 space-y-3 rounded-lg border bg-card p-4 sm:p-5;
+  }
+}

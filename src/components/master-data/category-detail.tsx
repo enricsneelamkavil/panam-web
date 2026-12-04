@@ -1,5 +1,6 @@
 "use client";
 
+import { PageHeader } from "../ui/finance";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
@@ -17,7 +18,11 @@ const FIELDS = [{ key: "id", kind: "uuid", label: "category ID" }] as const;
 const inputClass = "w-full rounded-md border bg-background px-3 py-2 text-sm";
 
 export function CategoryDetail() {
-  return <Suspense fallback={<p className="text-sm">Loading…</p>}><Inner /></Suspense>;
+  return (
+    <Suspense fallback={<p className="text-sm">Loading…</p>}>
+      <Inner />
+    </Suspense>
+  );
 }
 
 function Inner() {
@@ -43,13 +48,26 @@ function Inner() {
       const repo = categoriesRepository(ctx!);
       const found = await repo.get(id!);
       if (cancelled) return;
-      if (!found) { setStatus("not-found"); return; }
+      if (!found) {
+        setStatus("not-found");
+        return;
+      }
       const u = await repo.usage(id!);
       if (cancelled) return;
-      setCategory(found); setName(found.name); setIcon(found.icon); setGroupName(found.groupName ?? ""); setColorIndex(found.colorIndex); setUsage(u); setStatus("ready");
+      setCategory(found);
+      setName(found.name);
+      setIcon(found.icon);
+      setGroupName(found.groupName ?? "");
+      setColorIndex(found.colorIndex);
+      setUsage(u);
+      setStatus("ready");
     }
-    void run().catch(() => { if (!cancelled) setStatus("error"); });
-    return () => { cancelled = true; };
+    void run().catch(() => {
+      if (!cancelled) setStatus("error");
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [ctx, id]);
 
   if (reference.status === "missing") return <p>Missing category ID.</p>;
@@ -58,7 +76,9 @@ function Inner() {
   if (status === "error") return <p>Category could not be loaded.</p>;
   if (!category || !id) return <p>Loading…</p>;
 
-  const inUse = usage ? usage.transactions + usage.recurringPayments + usage.cardPayments + usage.events : 0;
+  const inUse = usage
+    ? usage.transactions + usage.recurringPayments + usage.cardPayments + usage.events
+    : 0;
 
   async function save() {
     if (!ctx || !id) return;
@@ -81,21 +101,71 @@ function Inner() {
 
   return (
     <section className="mx-auto w-full max-w-2xl space-y-4">
-      <h1 className="flex items-center gap-2 text-2xl font-semibold"><CategoryIcon name={icon} className="size-6" /> Edit category</h1>
-      <label className="block space-y-1"><span className="text-sm font-medium">Name</span><input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} /></label>
-      <label className="block space-y-1"><span className="text-sm font-medium">Group</span><input className={inputClass} value={groupName} onChange={(e) => setGroupName(e.target.value)} /></label>
-      <label className="block space-y-1"><span className="text-sm font-medium">Color index</span><input type="number" className={inputClass} value={colorIndex} onChange={(e) => setColorIndex(Number(e.target.value) || 0)} /></label>
+      <PageHeader title="Edit category" context="Workspace settings">
+        <CategoryIcon name={icon} className="size-6" />
+      </PageHeader>
+      <label className="block space-y-1">
+        <span className="text-sm font-medium">Name</span>
+        <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} />
+      </label>
+      <label className="block space-y-1">
+        <span className="text-sm font-medium">Group</span>
+        <input
+          className={inputClass}
+          value={groupName}
+          onChange={(e) => setGroupName(e.target.value)}
+        />
+      </label>
+      <label className="block space-y-1">
+        <span className="text-sm font-medium">Color index</span>
+        <input
+          type="number"
+          className={inputClass}
+          value={colorIndex}
+          onChange={(e) => setColorIndex(Number(e.target.value) || 0)}
+        />
+      </label>
       <div className="grid max-h-40 grid-cols-8 gap-1 overflow-auto">
-        {CATEGORY_ICONS.map((i) => (<button key={i} type="button" title={i} aria-label={i} className={`rounded border p-1 ${icon === i ? "bg-accent" : ""}`} onClick={() => setIcon(i)}><CategoryIcon name={i} /></button>))}
+        {CATEGORY_ICONS.map((i) => (
+          <button
+            key={i}
+            type="button"
+            title={i}
+            aria-label={i}
+            className={`rounded border p-1 ${icon === i ? "bg-accent" : ""}`}
+            onClick={() => setIcon(i)}
+          >
+            <CategoryIcon name={i} />
+          </button>
+        ))}
       </div>
       <div className="flex gap-2">
         <Button onClick={() => void save()}>Save</Button>
-        <Button asChild variant="outline"><Link href="/settings/categories/">Cancel</Link></Button>
+        <Button asChild variant="outline">
+          <Link href="/settings/categories/">Cancel</Link>
+        </Button>
       </div>
       <div className="rounded border p-3 text-sm">
-        <p>In use: {inUse} (transactions {usage?.transactions ?? 0}, recurring {usage?.recurringPayments ?? 0}, card {usage?.cardPayments ?? 0}, events {usage?.events ?? 0}).</p>
+        <p>
+          In use: {inUse} (transactions {usage?.transactions ?? 0}, recurring{" "}
+          {usage?.recurringPayments ?? 0}, card {usage?.cardPayments ?? 0}, events{" "}
+          {usage?.events ?? 0}).
+        </p>
         <p className="text-muted-foreground">Deleting nullifies references; no silent loss.</p>
-        {confirmDelete ? (<div className="mt-2 flex gap-2"><Button variant="destructive" onClick={() => void remove()}>Confirm delete</Button><Button variant="outline" onClick={() => setConfirmDelete(false)}>Cancel</Button></div>) : (<Button className="mt-2" variant="destructive" onClick={() => setConfirmDelete(true)}>Delete</Button>)}
+        {confirmDelete ? (
+          <div className="mt-2 flex gap-2">
+            <Button variant="destructive" onClick={() => void remove()}>
+              Confirm delete
+            </Button>
+            <Button variant="outline" onClick={() => setConfirmDelete(false)}>
+              Cancel
+            </Button>
+          </div>
+        ) : (
+          <Button className="mt-2" variant="destructive" onClick={() => setConfirmDelete(true)}>
+            Delete
+          </Button>
+        )}
       </div>
     </section>
   );
