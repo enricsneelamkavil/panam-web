@@ -120,6 +120,30 @@ verify in-repo reference resolution (`node scripts/check-docs-references.mjs`). 
 responsive accessible light/dark; no elaborate redesign; no unnecessary animations; no hardcoded financial values;
 loading/empty/error/success; business logic outside UI; final visual direction later.
 
+## Owner-led UI/UX refinement
+
+The Calm Precision redesign is complete; the current design system is the source of truth. We are now in
+owner-led design refinement. Follow these guidelines for subsequent UI/UX enhancement requests:
+
+- **Implement only the explicitly requested changes.**
+- **Inspect the relevant existing components before implementation.**
+- **Prioritize component reuse over creating new components.**
+- **Treat the current design system as the source of truth.**
+- **Reuse existing typography, spacing, colors, icons, controls and interaction patterns.**
+- **Avoid hardcoded visual values where design tokens already exist.**
+- **If modifying a shared component, consider its existing usage across other screens.**
+- **Do not change unrelated screens or functionality.**
+- **Do not initiate broad UX audits or product-wide redesigns.**
+- **Preserve financial logic, persistence and existing records.**
+- **Keep implementation simple and maintainable.**
+- **Ask for clarification only when a meaningful design decision is ambiguous.**
+- **Keep token consumption and execution time reasonable.**
+- **Perform minimal verification relevant to the requested changes.**
+- **Do not run comprehensive test suites or capture unnecessary screenshots.**
+- **Commit changes locally with a descriptive commit message.**
+- **Do not push remotely.**
+- The owner will provide specific enhancement requests, screenshots and design references.
+
 ## Tooling / verify (pinned)
 
 - **Node `24.15.0`** (`.nvmrc`; `nvm use`); range `^22.22.2 || ^24.15.0 || >=26.0.0`; **Node 25 rejected**;
