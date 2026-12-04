@@ -61,7 +61,7 @@ export function SettingsScreen() {
     return <p className="text-sm text-muted-foreground">Loading…</p>;
   if (app.status === "error") return <p role="alert">Settings could not be loaded.</p>;
   return (
-    <section className="mx-auto w-full max-w-3xl space-y-4">
+    <section className="w-full max-w-3xl space-y-4">
       <PageHeader title="Settings" context="Your workspace" />
       <div className="grid items-start gap-6 md:grid-cols-[11rem_minmax(0,1fr)]">
         <nav className="flex flex-wrap gap-1 md:flex-col" aria-label="Settings groups">

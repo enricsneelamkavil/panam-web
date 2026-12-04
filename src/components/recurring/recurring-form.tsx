@@ -139,7 +139,7 @@ export function RecurringForm({
   }
 
   return (
-    <section className="mx-auto w-full max-w-2xl space-y-4">
+    <section className="w-full max-w-2xl space-y-4">
       <h1 className="text-2xl font-semibold">
         {mode === "create" ? "Add recurring" : "Edit recurring"}
       </h1>

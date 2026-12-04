@@ -125,7 +125,7 @@ function Inner() {
       .sort((a, b) => b.occurredAt - a.occurredAt);
     const s = spend.find((x) => x.name === appParam);
     return (
-      <section className="mx-auto w-full max-w-3xl space-y-4">
+      <section className="w-full max-w-3xl space-y-4">
         <Button asChild variant="outline">
           <Link href="/settings/upi-apps/">Back</Link>
         </Button>
@@ -148,7 +148,7 @@ function Inner() {
   }
 
   return (
-    <section className="mx-auto w-full max-w-3xl space-y-4">
+    <section className="w-full max-w-3xl space-y-4">
       <PageHeader title="UPI apps" context="Workspace settings" />
       <div className="flex gap-2">
         <input

@@ -108,7 +108,7 @@ export function InvestmentScreen() {
     .filter((g) => g.total !== 0)
     .sort((a, b) => b.total - a.total);
   return (
-    <section className="mx-auto max-w-5xl space-y-5">
+    <section className="max-w-5xl space-y-5">
       <PageHeader title="Investments" context="Portfolio">
         <FormPanel label="Add investment" onChange={() => setReloadKey((k) => k + 1)}>
           {(actions) => <InvestmentForm mode="create" {...actions} />}

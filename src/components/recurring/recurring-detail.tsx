@@ -139,7 +139,7 @@ function Inner() {
   }
 
   return (
-    <section className="mx-auto w-full max-w-3xl space-y-4">
+    <section className="w-full max-w-3xl space-y-4">
       <Button asChild variant="outline">
         <Link href="/recurring/">Back</Link>
       </Button>

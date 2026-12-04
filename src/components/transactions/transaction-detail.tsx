@@ -95,7 +95,7 @@ export function TransactionInspector({
   }
 
   return (
-    <section className="mx-auto w-full max-w-3xl space-y-6">
+    <section className={`w-full max-w-3xl space-y-6 ${onDone ? "mx-auto" : ""}`}>
       <div className="space-y-1">
         {!onDone && (
           <Link href="/flow/" className="text-sm text-primary">
@@ -156,7 +156,7 @@ export function TransactionInspector({
 
 function Panel({ title, message }: { title: string; message: string }) {
   return (
-    <section className="mx-auto max-w-3xl space-y-3">
+    <section className="max-w-3xl space-y-3">
       <h1 className="text-2xl font-semibold">{title}</h1>
       <p className="text-sm text-muted-foreground">{message}</p>
       <Button asChild variant="outline">

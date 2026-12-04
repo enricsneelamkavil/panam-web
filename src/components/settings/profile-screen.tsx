@@ -11,7 +11,7 @@ export function ProfileScreen() {
   const router = useRouter();
   const s = app.settings;
   return (
-    <section className="mx-auto w-full max-w-3xl space-y-4">
+    <section className="w-full max-w-3xl space-y-4">
       <PageHeader title="Personal profile" context="On this device" />
       <p className="text-sm text-muted-foreground">
         Your local workspace is available with or without a Google profile.

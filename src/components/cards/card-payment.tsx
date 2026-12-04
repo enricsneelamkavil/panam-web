@@ -127,7 +127,7 @@ function Inner({ onSaved, onCancel }: Partial<import("../ui/workspace").PanelAct
   }
 
   return (
-    <section className="mx-auto w-full max-w-2xl space-y-4">
+    <section className={`w-full max-w-2xl space-y-4 ${onSaved && onCancel ? "mx-auto" : ""}`}>
       {!onSaved && <h1 className="text-2xl font-semibold">Record payment · {card.name}</h1>}
       <p className="text-sm text-muted-foreground">
         Outstanding {formatPaise(card.balanceMinor)}.{" "}

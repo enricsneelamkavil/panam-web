@@ -144,7 +144,7 @@ export function LendingEntryForm({
   }
 
   return (
-    <section className="mx-auto w-full max-w-2xl space-y-4">
+    <section className={`w-full max-w-2xl space-y-4 ${onSaved && onCancel ? "mx-auto" : ""}`}>
       {!onSaved && (
         <h1 className="text-2xl font-semibold">
           {mode === "create" ? "Add lending entry" : "Edit lending entry"}

@@ -152,7 +152,7 @@ function Inner() {
           (a, b) => b.occurredAt - a.occurredAt,
         );
   return (
-    <section className="mx-auto w-full max-w-3xl space-y-6">
+    <section className="w-full max-w-3xl space-y-6">
       <PageHeader
         title={account.name}
         context={`Credit card${account.network ? " · " + account.network : ""}`}

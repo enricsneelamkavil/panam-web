@@ -436,7 +436,7 @@ export function TransactionForm({
   }
 
   return (
-    <section className="mx-auto w-full max-w-2xl space-y-6">
+    <section className={`w-full max-w-2xl space-y-6 ${onSaved && onCancel ? "mx-auto" : ""}`}>
       {!onSaved && (
         <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">
           {mode === "create" ? "Add transaction" : "Edit transaction"}

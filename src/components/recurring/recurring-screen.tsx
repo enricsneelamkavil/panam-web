@@ -62,7 +62,7 @@ export function RecurringScreen() {
           : (a.next ?? "9999").localeCompare(b.next ?? "9999"),
       ) ?? [];
   return (
-    <section className="mx-auto max-w-5xl space-y-5">
+    <section className="max-w-5xl space-y-5">
       <PageHeader title="Commitments" context="Scheduled money">
         <Button asChild>
           <Link href="/recurring/new/">Add recurring</Link>

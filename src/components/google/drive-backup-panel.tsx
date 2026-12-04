@@ -110,7 +110,7 @@ export function DriveBackupPanel() {
     }
   }
   return (
-    <section id="drive" className="mx-auto mt-6 max-w-4xl scroll-mt-16 space-y-3">
+    <section id="drive" className="mt-6 max-w-4xl scroll-mt-16 space-y-3">
       <GoogleConnectionPanel />
       <div className="admin-section text-sm">
         <h2 className="font-semibold">Drive backups</h2>

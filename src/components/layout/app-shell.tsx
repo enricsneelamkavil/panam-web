@@ -13,6 +13,7 @@ import { useAppInit } from "@/state/app-init";
 import { usePWA } from "@/state/service-worker";
 import { Wordmark } from "./wordmark";
 import { AppLockController, AppLockOverlay } from "@/components/layout/app-lock";
+import { AppBreadcrumbs } from "@/components/layout/breadcrumbs";
 import { ThemeToggle } from "./theme-toggle";
 import {
   addNavItem,
@@ -227,6 +228,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </div>
           ) : null}
           <AppLockOverlay>
+            <AppBreadcrumbs />
             <TransactionWorkspace.Provider value={{ revision, openEntry }}>
               {content}
             </TransactionWorkspace.Provider>

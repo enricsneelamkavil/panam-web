@@ -59,7 +59,7 @@ export function DashboardSettings() {
     app.reload();
   }
   return (
-    <section className="mx-auto w-full max-w-2xl space-y-4">
+    <section className="w-full max-w-2xl space-y-4">
       <PageHeader title="Dashboard layout" context="Workspace settings" />
       <p className="text-sm text-muted-foreground">
         Choose which sections appear on Overview and the order you see them.

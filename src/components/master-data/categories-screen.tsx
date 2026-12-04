@@ -101,7 +101,7 @@ export function CategoriesScreen() {
   }
 
   return (
-    <section className="mx-auto w-full max-w-3xl space-y-6">
+    <section className="w-full max-w-3xl space-y-6">
       <PageHeader title="Categories" context="Workspace settings" />
 
       <details className="report-fold">

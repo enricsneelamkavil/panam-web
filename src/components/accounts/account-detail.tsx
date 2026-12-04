@@ -111,7 +111,7 @@ export function AccountDetail() {
   }
   if (status === "error") {
     return (
-      <section className="mx-auto w-full max-w-3xl space-y-4">
+      <section className="w-full max-w-3xl space-y-4">
         <p role="alert" className="text-sm text-muted-foreground">
           {errorMessage}
         </p>
@@ -158,7 +158,7 @@ export function AccountDetail() {
     isCard && today ? feeWaiverStatus(account, transactions, cardPayments, today) : null;
 
   return (
-    <section className="mx-auto w-full max-w-3xl space-y-6">
+    <section className="w-full max-w-3xl space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
           <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
@@ -322,7 +322,7 @@ function Row({ label, value }: { label: string; value: string }) {
 
 function ReferencePanel({ title, message }: { title: string; message: string }) {
   return (
-    <section className="mx-auto w-full max-w-3xl space-y-4">
+    <section className="w-full max-w-3xl space-y-4">
       <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
       <p className="text-sm text-muted-foreground">{message}</p>
       <Button asChild variant="outline">

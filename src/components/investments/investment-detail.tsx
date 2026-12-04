@@ -115,7 +115,7 @@ function Inner() {
     setReloadKey((k) => k + 1);
   }
   return (
-    <section className="mx-auto w-full max-w-3xl space-y-4">
+    <section className="w-full max-w-3xl space-y-4">
       <Button asChild variant="outline">
         <Link href="/investments/">Back</Link>
       </Button>

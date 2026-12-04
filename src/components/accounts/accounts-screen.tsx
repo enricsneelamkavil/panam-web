@@ -59,7 +59,7 @@ export function AccountsScreen() {
   const balance = netWorthBreakdown(accounts);
   const refresh = () => setReloadKey((k) => k + 1);
   return (
-    <section className="mx-auto max-w-5xl space-y-5">
+    <section className="max-w-5xl space-y-5">
       <PageHeader title="Accounts" context="Cash & credit">
         {status === "ready" && (
           <FormPanel label="Add account" onChange={refresh}>

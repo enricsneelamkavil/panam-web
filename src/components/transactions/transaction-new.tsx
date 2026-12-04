@@ -338,7 +338,7 @@ export function TransactionNew() {
   }
 
   return (
-    <section className="mx-auto max-w-2xl space-y-4">
+    <section className="max-w-2xl space-y-4">
       <TransactionForm key={`${smartVersion}`} mode="create" transaction={prefill} />
       <details open={Boolean(mode) || undefined} className="space-y-3 border-t py-4">
         <summary className="cursor-pointer text-sm font-medium">

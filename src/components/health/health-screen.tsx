@@ -99,7 +99,7 @@ export function HealthScreen() {
   }
 
   return (
-    <section className="mx-auto w-full max-w-4xl space-y-4">
+    <section className="w-full max-w-4xl space-y-4">
       <PageHeader title="Data health" context="Local records" />
       <p className="text-sm text-muted-foreground">
         Check the records on this device for missing links, unexpected amounts and balance

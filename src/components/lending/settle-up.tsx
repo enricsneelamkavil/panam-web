@@ -107,7 +107,7 @@ function Inner({ onSaved, onCancel }: Partial<import("../ui/workspace").PanelAct
   }
 
   return (
-    <section className="mx-auto w-full max-w-2xl space-y-4">
+    <section className={`w-full max-w-2xl space-y-4 ${onSaved && onCancel ? "mx-auto" : ""}`}>
       <h1 className="text-2xl font-semibold">Settle up — {person.name}</h1>
       <p className="text-sm text-muted-foreground">
         {net > 0 ? `${person.name} owes you` : net < 0 ? `You owe ${person.name}` : "Settled"}:{" "}

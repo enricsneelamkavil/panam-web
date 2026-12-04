@@ -305,7 +305,7 @@ export function AnalyzeScreen() {
   if (status === "loading") return <p className="text-sm text-muted-foreground">Loading…</p>;
   if (status === "error") return <p role="alert">Analyze could not be loaded.</p>;
   return (
-    <section className="mx-auto w-full max-w-5xl space-y-4">
+    <section className="w-full max-w-5xl space-y-4">
       <PageHeader title="Insights" context="Financial reports">
         <div className="flex gap-4 text-sm text-primary">
           <Link href="/replay/">Monthly Replay →</Link>

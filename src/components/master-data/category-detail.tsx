@@ -100,7 +100,7 @@ function Inner() {
   }
 
   return (
-    <section className="mx-auto w-full max-w-2xl space-y-4">
+    <section className="w-full max-w-2xl space-y-4">
       <PageHeader title="Edit category" context="Workspace settings">
         <CategoryIcon name={icon} className="size-6" />
       </PageHeader>

@@ -157,7 +157,7 @@ export function FlowScreen({ searchMode = false }: { searchMode?: boolean }) {
   }
   const selectedRecord = selected ? transactions.find((t) => t.id === selected) : undefined;
   return (
-    <section className="mx-auto max-w-5xl space-y-5">
+    <section className="max-w-5xl space-y-5">
       <PageHeader
         title={searchMode ? "Search transactions" : "Transactions"}
         context="Activity ledger"

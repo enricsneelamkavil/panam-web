@@ -90,7 +90,7 @@ export function PeopleScreen() {
     }
   }
   return (
-    <section className="mx-auto max-w-4xl space-y-5">
+    <section className="max-w-4xl space-y-5">
       <PageHeader title="People" context="Lending & borrowing">
         <Button
           onClick={() => {
@@ -179,7 +179,7 @@ export function PeopleScreen() {
                 amount={formatPaise(outstanding)}
                 caption={balance > 0 ? "Owes you" : balance < 0 ? "You owe" : "Settled"}
               />
-              <details className="mx-4 mb-2 text-xs text-muted-foreground">
+              <details className="mb-2 text-xs text-muted-foreground">
                 <summary className="cursor-pointer">Manage person</summary>
                 <PersonActions person={p} ctx={ctx} onDone={() => setReloadKey((k) => k + 1)} />
               </details>

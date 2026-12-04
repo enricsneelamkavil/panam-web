@@ -126,7 +126,7 @@ export function BackupScreen() {
 
   const counts = pending ? pendingCounts(pending.parsed) : [];
   return (
-    <section className="mx-auto w-full max-w-4xl min-w-0 space-y-4 break-words">
+    <section className="w-full max-w-4xl min-w-0 space-y-4 break-words">
       <PageHeader title="Backup and restoration" context="Data & backup" />
       <p className="text-sm text-muted-foreground">
         Keep a copy of your finances or review a backup before replacing data on this device.

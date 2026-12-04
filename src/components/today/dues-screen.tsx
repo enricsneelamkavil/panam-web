@@ -71,7 +71,7 @@ export function DuesScreen() {
     };
   }, [ctx]);
   return (
-    <section className="mx-auto w-full max-w-3xl space-y-4">
+    <section className="w-full max-w-3xl space-y-4">
       <div className="flex items-center justify-between">
         <PageHeader title="Upcoming dues" context="Overview" />
         <Button asChild variant="outline">

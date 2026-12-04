@@ -102,7 +102,7 @@ export function LoanForm({ mode, loan }: { mode: "create" | "edit"; loan?: Loan 
     }
   }
   return (
-    <section className="mx-auto w-full max-w-2xl space-y-4">
+    <section className="w-full max-w-2xl space-y-4">
       <h1 className="text-2xl font-semibold">{mode === "create" ? "Add loan" : "Edit loan"}</h1>
       <Field label="Name">
         <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} />
