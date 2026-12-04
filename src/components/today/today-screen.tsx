@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { SlidersHorizontal, Eye, EyeOff, CalendarClock } from "lucide-react";
 import { PageHeader, FinancialMetric, DataState, controlClass } from "@/components/ui/finance";
 import { ActivityRow, TransactionRow } from "@/components/transactions/transaction-row";
+import { CategoryIcon, categoryColor } from "@/components/master-data/category-icon";
 import { useTransactionWorkspace } from "@/components/transactions/transaction-workspace";
 import { Button } from "@/components/ui/button";
 import type {
@@ -48,7 +49,6 @@ import {
   type DueItem,
   type DuesInput,
 } from "@/domain/services/dues";
-import { personNetBalanceMinor } from "@/domain/services/lending";
 import { investedValueMinor } from "@/domain/services/investment";
 import { accountsRepository } from "@/data/repositories/accounts";
 import { transactionsRepository } from "@/data/repositories/transactions";
@@ -77,9 +77,6 @@ const SECTIONS = [
   { key: "summary", title: "Financial position" },
   { key: "dues", title: "Upcoming payments" },
   { key: "spending", title: "Spending by category" },
-  { key: "accounts", title: "Accounts" },
-  { key: "lending", title: "Lending" },
-  { key: "recurring", title: "Recurring" },
   { key: "loans", title: "Loans" },
   { key: "replay", title: "Monthly Replay" },
 ] as const;
@@ -445,6 +442,120 @@ type Totals = {
   cats: CategoryTotal[];
 };
 
+function stableCategoryKey(categoryId: string | null): string {
+  return categoryId ?? "uncategorized";
+}
+
+function stableCategoryColor(categoryId: string): string {
+  let hash = 0;
+  for (let index = 0; index < categoryId.length; index += 1) {
+    hash = (hash * 31 + categoryId.charCodeAt(index)) >>> 0;
+  }
+  return categoryColor(hash);
+}
+
+function formatPercent(value: number): string {
+  return `${(Math.round(value * 10) / 10).toFixed(1)}%`;
+}
+
+function SpendingByCategory({
+  data,
+  totals,
+  hidden,
+}: {
+  data: Data;
+  totals: Totals;
+  hidden: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const sortedCategories = [...totals.cats].sort((a, b) => b.totalMinor - a.totalMinor);
+  const totalSpending = totals.flow.netExpenseMinor;
+  const visibleCategories = expanded ? sortedCategories : sortedCategories.slice(0, 5);
+  const m = (value: number) => money(value, hidden);
+
+  return (
+    <div className="space-y-3 text-sm">
+      <p>
+        Spend {m(totalSpending)} · Uncategorized {m(totals.uncat)}
+      </p>
+      <div
+        className="flex h-3 w-full overflow-hidden rounded-full border bg-muted"
+        role="img"
+        aria-label="Spending by category segments"
+      >
+        {sortedCategories.map((category) => {
+          const key = stableCategoryKey(category.categoryId);
+          const percentage = totalSpending > 0 ? (category.totalMinor / totalSpending) * 100 : 0;
+          const width = Math.max(0, percentage);
+          return (
+            <span
+              key={key}
+              className="h-full shrink-0"
+              style={{ width: `${width}%`, backgroundColor: stableCategoryColor(key) }}
+              title={`${categoryName(data, category.categoryId)} ${formatPercent(percentage)}`}
+            />
+          );
+        })}
+      </div>
+      <ul className="divide-y rounded-lg border bg-card px-4 empty:hidden sm:px-6">
+        {visibleCategories.map((category) => {
+          const key = stableCategoryKey(category.categoryId);
+          const percentage = totalSpending > 0 ? (category.totalMinor / totalSpending) * 100 : 0;
+          const chartColor = stableCategoryColor(key);
+          const categoryRecord = category.categoryId
+            ? data.categories.find((item) => item.id === category.categoryId)
+            : undefined;
+          return (
+            <li key={key}>
+              <ActivityRow
+                href={`/flow/?categoryId=${encodeURIComponent(category.categoryId ?? "")}`}
+                iconNode={
+                  <CategoryIcon
+                    name={categoryRecord?.icon ?? "Circle"}
+                    className="size-4"
+                    {...(categoryRecord ? { colorIndex: categoryRecord.colorIndex } : {})}
+                  />
+                }
+                iconClassName="bg-muted text-muted-foreground"
+                title={categoryName(data, category.categoryId)}
+                context={
+                  <span className="inline-flex items-center gap-1.5">
+                    <span>{formatPercent(percentage)}</span>
+                    <span
+                      aria-hidden="true"
+                      className="size-2 shrink-0 rounded-full"
+                      style={{ backgroundColor: chartColor }}
+                    />
+                  </span>
+                }
+                amount={m(category.totalMinor)}
+              />
+            </li>
+          );
+        })}
+      </ul>
+      {sortedCategories.length === 0 ? (
+        <p className="text-muted-foreground">No spending this period.</p>
+      ) : null}
+      <div className="flex flex-wrap gap-2">
+        {sortedCategories.length > 5 ? (
+          <Button size="sm" variant="outline" onClick={() => setExpanded((value) => !value)}>
+            {expanded ? "View less" : "View more"}
+          </Button>
+        ) : null}
+        <Button size="sm" variant="outline" asChild>
+          <Link href="/today/categories/">Categories</Link>
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function categoryName(data: Data, categoryId: string | null): string {
+  if (!categoryId) return "Uncategorized";
+  return data.categories.find((category) => category.id === categoryId)?.name ?? "Uncategorized";
+}
+
 function renderSection(
   key: SectionKey,
   data: Data,
@@ -508,84 +619,7 @@ function renderSection(
         </>
       );
     case "spending":
-      return (
-        <div className="space-y-1 text-sm">
-          <p>
-            Spend {m(totals.flow.netExpenseMinor)} · Uncategorized {m(totals.uncat)}
-          </p>
-          <ul>
-            {totals.cats.slice(0, 6).map((c) => (
-              <li key={c.categoryId ?? "null"}>
-                <Link
-                  className="underline"
-                  href={`/flow/?categoryId=${encodeURIComponent(c.categoryId ?? "")}`}
-                >
-                  {(c.categoryId
-                    ? data.categories.find((x) => x.id === c.categoryId)?.name
-                    : c.categoryId
-                      ? ""
-                      : "Uncategorized") ??
-                    c.categoryId ??
-                    "Uncategorized"}{" "}
-                  {m(c.totalMinor)}
-                </Link>
-              </li>
-            ))}
-          </ul>
-          <Button size="sm" variant="outline" asChild>
-            <Link href="/today/categories/">Categories</Link>
-          </Button>
-        </div>
-      );
-    case "accounts":
-      return (
-        <div className="space-y-1 text-sm">
-          <ul>
-            {data.accounts.slice(0, 6).map((a) => (
-              <li key={a.id}>
-                <Link
-                  className="underline"
-                  href={`/accounts/detail/?id=${encodeURIComponent(a.id)}`}
-                >
-                  {a.name} {m(a.balanceMinor)}
-                </Link>
-              </li>
-            ))}
-          </ul>
-          {data.accounts.length === 0 ? <p>No accounts.</p> : null}
-          <Button size="sm" variant="outline" asChild>
-            <Link href="/accounts/">Accounts</Link>
-          </Button>
-        </div>
-      );
-    case "lending": {
-      const perPerson = new Map<string, LendingEntry[]>();
-      for (const e of data.lending) {
-        const k = e.personId ?? "unknown";
-        perPerson.set(k, [...(perPerson.get(k) ?? []), e]);
-      }
-      return (
-        <div className="space-y-1 text-sm">
-          <ul>
-            {[...perPerson.entries()].slice(0, 5).map(([id, entries]) => (
-              <li key={id}>{m(personNetBalanceMinor(entries))}</li>
-            ))}
-          </ul>
-          <Button size="sm" variant="outline" asChild>
-            <Link href="/lending/">Lending</Link>
-          </Button>
-        </div>
-      );
-    }
-    case "recurring":
-      return (
-        <div className="space-y-1 text-sm">
-          <p>{data.recurringPayments.filter((p) => p.isActive && !p.isPaused).length} active</p>
-          <Button size="sm" variant="outline" asChild>
-            <Link href="/recurring/">Recurring</Link>
-          </Button>
-        </div>
-      );
+      return <SpendingByCategory data={data} totals={totals} hidden={hidden} />;
     case "loans":
       return (
         <div className="space-y-1 text-sm">

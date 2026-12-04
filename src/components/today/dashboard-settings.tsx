@@ -10,9 +10,6 @@ const SECTIONS = [
   "summary",
   "dues",
   "spending",
-  "accounts",
-  "lending",
-  "recurring",
   "loans",
   "replay",
 ] as const;
@@ -75,9 +72,6 @@ export function DashboardSettings() {
                 summary: "Financial position",
                 dues: "Upcoming payments",
                 spending: "Spending by category",
-                accounts: "Accounts",
-                lending: "People",
-                recurring: "Recurring schedules",
                 loans: "Loans",
                 replay: "Monthly Replay",
               }[key] ?? key}

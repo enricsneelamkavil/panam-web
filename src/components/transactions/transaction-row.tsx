@@ -19,6 +19,7 @@ export function ActivityRow({
   href,
   onOpen,
   icon: Icon,
+  iconNode,
   iconClassName = "bg-muted text-muted-foreground",
   title,
   context,
@@ -27,17 +28,18 @@ export function ActivityRow({
 }: {
   href?: string;
   onOpen?: (() => void) | undefined;
-  icon: LucideIcon;
+  icon?: LucideIcon;
+  iconNode?: ReactNode;
   iconClassName?: string;
   title: string;
-  context: string;
+  context: ReactNode;
   amount: ReactNode;
   amountClassName?: string;
 }) {
   const content = (
     <>
       <span className={`grid size-9 shrink-0 place-items-center rounded-md ${iconClassName}`}>
-        <Icon size={17} />
+        {iconNode ?? (Icon ? <Icon size={17} /> : null)}
       </span>
       <span className="min-w-0 flex-1">
         <span className="block text-sm font-medium break-words" title={title}>
