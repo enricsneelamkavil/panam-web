@@ -1,0 +1,70 @@
+import { importV2Backup } from "../backup/restore";
+import {
+  validateWorkspace,
+  workspaceTables,
+  workspaceText,
+  type Workspace,
+} from "../cloud/workspace";
+import { ALL_STORES, PanamDatabase } from "../db/schema";
+import { createRepoContext, write, type RepoContext } from "./run";
+
+async function snapshot(db: PanamDatabase) {
+  const stores = Object.keys(workspaceTables) as (keyof typeof workspaceTables)[];
+  const financial = Object.fromEntries(
+    await Promise.all(stores.map(async (name) => [name, await db[name].toArray()])),
+  );
+  return validateWorkspace({
+    version: 1,
+    backup: { ...financial, settings: await db.settings.get("app") },
+    importBatches: await db.importBatches.toArray(),
+    importCandidates: await db.importCandidates.toArray(),
+    jobRuns: await db.jobRuns.toArray(),
+    syncLog: await db.syncLog.toArray(),
+  });
+}
+
+export function captureWorkspace({ db }: RepoContext) {
+  return db.transaction("r", [...ALL_STORES], () => snapshot(db));
+}
+
+const receiptKey = "cloud.initialWorkspaceDigest";
+
+export function cloudWorkspaceName(ownerId: string) {
+  return `panam-cloud-${ownerId}`;
+}
+
+export async function hydrateWorkspace(ownerId: string, workspace: Workspace, digest: string) {
+  const db = new PanamDatabase(cloudWorkspaceName(ownerId));
+  const ctx = createRepoContext(db);
+  try {
+    await write(ctx, async () => {
+      const installed = await db.meta.get(receiptKey);
+      if (installed?.value === digest) return;
+      for (const store of ALL_STORES) {
+        if (await db.table(store).count())
+          throw new Error("This device already has a cloud copy. Its data was kept.");
+      }
+      const restored = await importV2Backup(db, {
+        ...workspace.backup,
+        schemaVersion: 2,
+        exportedAt: 0,
+        deviceId: "cloud-workspace",
+      });
+      if (!restored.ok) throw new Error(restored.error.message);
+      await db.importBatches.bulkAdd(workspace.importBatches);
+      await db.importCandidates.bulkAdd(workspace.importCandidates);
+      await db.jobRuns.bulkAdd(workspace.jobRuns);
+      await db.syncLog.bulkAdd(workspace.syncLog);
+      if (workspaceText(await snapshot(db)) !== workspaceText(workspace)) {
+        throw new Error("The downloaded workspace failed the local integrity check.");
+      }
+      await db.meta.add({ key: receiptKey, value: digest });
+    });
+  } finally {
+    db.close();
+  }
+}
+
+export function isDownloadedWorkspace(ctx: RepoContext, ownerId: string) {
+  return ctx.db.name === cloudWorkspaceName(ownerId);
+}

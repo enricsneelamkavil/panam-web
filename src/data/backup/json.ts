@@ -19,13 +19,12 @@ function sortValue(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(sortValue);
   if (value !== null && typeof value === "object") {
     const source = value as Record<string, unknown>;
-    const sorted: Record<string, unknown> = {};
-    for (const key of Object.keys(source).sort()) {
-      const entry = source[key];
-      if (entry === undefined) continue;
-      sorted[key] = sortValue(entry);
-    }
-    return sorted;
+    return Object.fromEntries(
+      Object.keys(source)
+        .sort()
+        .filter((key) => source[key] !== undefined)
+        .map((key) => [key, sortValue(source[key])]),
+    );
   }
   return value;
 }

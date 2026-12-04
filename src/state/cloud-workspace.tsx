@@ -4,7 +4,11 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 import { useRouter } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
-import { legacyWorkspaceOwner } from "@/data/repositories/local-workspace";
+import { cloudWorkspaceName } from "@/data/repositories/cloud-workspace";
+import {
+  legacyWorkspaceOwner,
+  downloadedWorkspaceSelected,
+} from "@/data/repositories/local-workspace";
 import { cloudAuthEnabled, readCloudSession, type CloudSession } from "@/lib/cloud-session";
 import { AppInitProvider } from "@/state/app-init";
 
@@ -37,13 +41,21 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
           router.replace("/login/");
           return;
         }
-        const owner = await legacyWorkspaceOwner();
+        const [owner, useCloud] = await Promise.all([
+          legacyWorkspaceOwner(),
+          downloadedWorkspaceSelected(session.ownerId),
+        ]);
         if (cancelled || request !== validation) return;
         setError("");
         setWorkspace({
           session,
-          databaseName:
-            owner === session.ownerId ? "panam" : owner ? `panam-owner-${session.ownerId}` : null,
+          databaseName: useCloud
+            ? cloudWorkspaceName(session.ownerId)
+            : owner === session.ownerId
+              ? "panam"
+              : owner
+                ? `panam-owner-${session.ownerId}`
+                : null,
         });
       } catch {
         if (!cancelled && request === validation)
@@ -87,6 +99,9 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
           key={workspace.databaseName}
           databaseName={workspace.databaseName}
           pauseOnOpenJobs
+          preserveCategorySnapshot={
+            workspace.databaseName === cloudWorkspaceName(workspace.session.ownerId)
+          }
         >
           {children}
         </AppInitProvider>

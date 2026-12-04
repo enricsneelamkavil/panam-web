@@ -1,5 +1,7 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
-  test: { include: ["backend/b1.test.ts"], environment: "node", testTimeout: 15_000 },
+  resolve: { alias: { "@": fileURLToPath(new URL("../src", import.meta.url)) } },
+  test: { include: ["backend/*.test.ts"], environment: "node", testTimeout: 15_000 },
 });

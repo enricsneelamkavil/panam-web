@@ -47,6 +47,7 @@ export type AppInitProviderProps = {
   readonly databaseName?: string;
   readonly deviceId?: string;
   readonly pauseOnOpenJobs?: boolean;
+  readonly preserveCategorySnapshot?: boolean;
 };
 
 const AppInitContext = createContext<AppInit | null>(null);
@@ -61,6 +62,7 @@ export function AppInitProvider({
   databaseName,
   deviceId = "web",
   pauseOnOpenJobs = false,
+  preserveCategorySnapshot = false,
 }: AppInitProviderProps) {
   const [status, setStatus] = useState<AppInitStatus>("loading");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -123,7 +125,7 @@ export function AppInitProvider({
 
       try {
         // FP-MD-004: seed original 21 presets once when count=0; never overwrite.
-        await seedPresetCategories(uow.ctx);
+        if (!preserveCategorySnapshot) await seedPresetCategories(uow.ctx);
 
         const runOnOpenIntegrations =
           !pauseOnOpenJobs && !skipNextAutopayRef.current && !restoringRef.current;
@@ -169,7 +171,7 @@ export function AppInitProvider({
       repoContextRef.current = null;
       setRepoContext(null);
     };
-  }, [attempt, databaseName, deviceId, pauseOnOpenJobs, openDatabaseFn]);
+  }, [attempt, databaseName, deviceId, pauseOnOpenJobs, openDatabaseFn, preserveCategorySnapshot]);
 
   const logout = useCallback(async (): Promise<Result<void>> => {
     const ctx = repoContextRef.current; if(!ctx) return err(safeStorageError("app.not-initialized","Local storage is not ready."));
