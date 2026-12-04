@@ -1,10 +1,15 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { Circle } from "lucide-react";
 import { DynamicIcon, iconNames, type IconName } from "lucide-react/dynamic";
-import { HugeiconsIcon } from "@hugeicons/react";
+import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import { CircleIcon as HugeCircleIcon } from "@hugeicons/core-free-icons";
+// Supported per-icon lazy-loading mechanism shipped by @hugeicons/core-free-icons.
+import { loadIcon as loadHugeiconsIcon } from "@hugeicons/core-free-icons/loader";
 import { HUGEICONS_PREFIX, HUGEICONS_REGISTRY } from "./category-icon-registry";
+
+export { loadHugeiconsIcon };
 
 const LUCIDE_ICON_NAMES = new Set<string>(iconNames);
 // Imported backups may retain SF Symbol identifiers. Translate only at render time.
@@ -59,17 +64,18 @@ export function CategoryIcon({
 
   if (iconName.startsWith(HUGEICONS_PREFIX)) {
     const key = iconName.slice(HUGEICONS_PREFIX.length);
-    return (
-      <HugeiconsIcon
-        icon={HUGEICONS_REGISTRY[iconName] ?? HugeCircleIcon}
-        size={16}
-        color="currentColor"
-        className={iconClassName}
-        style={style}
-        aria-hidden="true"
-        data-icon={key}
-      />
-    );
+    const icon = HUGEICONS_REGISTRY[iconName];
+    const shared = {
+      size: 16,
+      color: "currentColor",
+      className: iconClassName,
+      style,
+      "aria-hidden": true,
+      "data-icon": key,
+    } as const;
+    if (icon) return <HugeiconsIcon icon={icon} {...shared} />;
+    // Unknown `hugeicons:*` key: try the package's supported lazy loader, fall back to a circle.
+    return <LazyHugeiconsIcon name={key} shared={shared} />;
   }
 
   const storedName = iconName.startsWith("lucide:") ? iconName.slice("lucide:".length) : iconName;
@@ -95,4 +101,31 @@ export function CategoryIcon({
   function FallbackCircle() {
     return <Circle className={iconClassName} style={style} aria-hidden="true" />;
   }
+}
+
+type SharedHugeiconProps = {
+  size: number;
+  color: string;
+  className: string;
+  style: { color: string | undefined };
+  "aria-hidden": boolean;
+  "data-icon": string;
+};
+
+function LazyHugeiconsIcon({ name, shared }: { name: string; shared: SharedHugeiconProps }) {
+  const [icon, setIcon] = useState<IconSvgElement | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    loadHugeiconsIcon(name)
+      .then((data) => {
+        if (!cancelled) setIcon(data);
+      })
+      .catch(() => {
+        /* unknown icon name: keep circle fallback */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [name]);
+  return <HugeiconsIcon icon={icon ?? HugeCircleIcon} {...shared} />;
 }
