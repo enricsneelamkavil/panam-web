@@ -14,6 +14,7 @@ test("saves a rule and opens staged Gmail results", async ({ page }) => {
   let active = false;
   let finished = false;
   let steps = 0;
+  let starts = 0;
   const run = {
     id: runId,
     startedAt: timestamp,
@@ -35,6 +36,11 @@ test("saves a rule and opens staged Gmail results", async ({ page }) => {
       expect(route.request().postDataJSON()).toEqual({
         range: { from: "2026-05-01", to: "2026-05-03" },
       });
+      if (++starts === 1)
+        return route.fulfill({
+          status: 403,
+          json: { error: "Use the approved synthetic date for both date fields." },
+        });
       active = true;
       return route.fulfill({ json: { id: runId, status: "active" } });
     }
@@ -113,9 +119,19 @@ test("saves a rule and opens staged Gmail results", async ({ page }) => {
   await page.getByLabel("Financial account").selectOption("bank-fixture");
   await page.getByRole("button", { name: "Save rule" }).click();
   await expect(page.getByText("alerts@example.invalid", { exact: true })).toBeVisible();
+  const fetchPanel = page.getByRole("region", { name: "Fetch emails" });
+  await fetchPanel.getByRole("button", { name: "Fetch Everything" }).click();
+  await expect(fetchPanel.getByRole("alert")).toHaveText(
+    "Choose both From and Through dates before fetching.",
+  );
+  expect(starts).toBe(0);
   await page.getByLabel("From", { exact: true }).fill("2026-05-01");
   await page.getByLabel("Through", { exact: true }).fill("2026-05-03");
-  await page.getByRole("button", { name: "Fetch Everything" }).click();
+  await fetchPanel.getByRole("button", { name: "Fetch Everything" }).click();
+  await expect(fetchPanel.getByRole("alert")).toHaveText(
+    "Use the approved synthetic date for both date fields.",
+  );
+  await fetchPanel.getByRole("button", { name: "Fetch Everything" }).click();
   await expect(page.getByText(/Fetch interrupted/)).toBeVisible();
   await page.getByRole("button", { name: "Resume fetch" }).click();
   await expect(page.getByText("1 matched · 1 new · 1 of 1 rules checked")).toBeVisible();
@@ -127,7 +143,9 @@ test("saves a rule and opens staged Gmail results", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Fetch read-only" })).toHaveCount(0);
   await expect(page.getByText("Search Gmail", { exact: true })).toHaveCount(0);
   await page.goto("/email/transactions/");
-  await expect(page.getByRole("heading", { name: "Gmail / local transaction import" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Gmail / local transaction import" }),
+  ).toBeVisible();
   await expect(page.getByRole("button", { name: "Fetch read-only" })).toHaveCount(0);
   await expect(page.getByText("Search Gmail", { exact: true })).toHaveCount(0);
 });

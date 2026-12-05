@@ -328,6 +328,7 @@ function ImportsWorkspace({ ownerId }: { ownerId: string }) {
   const [client, setClient] = useState<Client>();
   const [error, setError] = useState("");
   const [oauth, setOauth] = useState("");
+  const [fetchError, setFetchError] = useState("");
   const [busy, setBusy] = useState(false);
   const [edit, setEdit] = useState<SavedRule | "new">();
   const [from, setFrom] = useState("");
@@ -390,15 +391,24 @@ function ImportsWorkspace({ ownerId }: { ownerId: string }) {
     setPage(offset);
   }
 
-  async function act(work: (api: Client) => Promise<void>) {
+  async function act(work: (api: Client) => Promise<void>, reportError = setError) {
     if (!client || busy) return;
     setBusy(true);
     setError("");
     setOauth("");
+    reportError("");
     try {
       await work(client);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Financial Imports is unavailable.");
+      reportError(
+        failure instanceof TypeError
+          ? "Could not reach Financial Imports. Check your connection and preview sign-in, then try again."
+          : failure instanceof z.ZodError || failure instanceof SyntaxError
+            ? "The preview returned an unexpected response. Refresh and try again."
+            : failure instanceof Error
+              ? failure.message
+              : "Financial Imports is unavailable. Refresh and try again.",
+      );
       await refresh().catch(() => {});
     } finally {
       setBusy(false);
@@ -413,7 +423,7 @@ function ImportsWorkspace({ ownerId }: { ownerId: string }) {
       if (status !== "pending") {
         await refresh(0);
         if (status === "busy")
-          setError("A fetch step is running on another device. Refresh for its progress.");
+          setFetchError("A fetch step is running on another device. Refresh for its progress.");
         if (status === "complete") setSelected(id);
         return;
       }
@@ -423,6 +433,17 @@ function ImportsWorkspace({ ownerId }: { ownerId: string }) {
 
   function start(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (needsRange) {
+      const date = z.iso.date();
+      if (!date.safeParse(from).success || !date.safeParse(to).success) {
+        setFetchError("Choose both From and Through dates before fetching.");
+        return;
+      }
+      if (to < from) {
+        setFetchError("Choose a Through date on or after the From date.");
+        return;
+      }
+    }
     void act(async (api) => {
       const schema = z.union([
         z.object({ status: z.literal("busy") }),
@@ -431,8 +452,8 @@ function ImportsWorkspace({ ownerId }: { ownerId: string }) {
       const result = await api.json(schema, "/start", from && to ? { range: { from, to } } : {});
       await refresh(0);
       if (result.status === "active") await run(api, result.id);
-      else setError("A fetch step is running on another device. Refresh for its progress.");
-    });
+      else setFetchError("A fetch step is running on another device. Refresh for its progress.");
+    }, setFetchError);
   }
 
   const active = state?.active;
@@ -568,6 +589,11 @@ function ImportsWorkspace({ ownerId }: { ownerId: string }) {
             <h2 className="font-semibold" id="financial-fetch">
               Fetch emails
             </h2>
+            {fetchError && (
+              <p role="alert" className="text-destructive">
+                {fetchError}
+              </p>
+            )}
             {active ? (
               <>
                 <p role="status">
@@ -578,7 +604,7 @@ function ImportsWorkspace({ ownerId }: { ownerId: string }) {
                 <div className="flex gap-2">
                   <Button
                     disabled={busy || state.connection !== "connected"}
-                    onClick={() => void act((api) => run(api, active.id))}
+                    onClick={() => void act((api) => run(api, active.id), setFetchError)}
                   >
                     Resume fetch
                   </Button>
@@ -589,7 +615,7 @@ function ImportsWorkspace({ ownerId }: { ownerId: string }) {
                       void act(async (api) => {
                         await api.request("/stop", { id: active.id });
                         await refresh(0);
-                      })
+                      }, setFetchError)
                     }
                   >
                     Stop fetch
@@ -597,7 +623,7 @@ function ImportsWorkspace({ ownerId }: { ownerId: string }) {
                 </div>
               </>
             ) : (
-              <form className="space-y-3" onSubmit={start}>
+              <form className="space-y-3" onSubmit={start} noValidate>
                 {needsRange && (
                   <>
                     <p>
@@ -629,7 +655,7 @@ function ImportsWorkspace({ ownerId }: { ownerId: string }) {
                   </>
                 )}
                 <Button type="submit" disabled={busy || !canFetch || Boolean(reconnect)}>
-                  Fetch Everything
+                  {busy ? "Starting fetch…" : "Fetch Everything"}
                 </Button>
               </form>
             )}
