@@ -234,3 +234,9 @@ In **Financial Imports**, set Sender email to the same dedicated mailbox in ever
 Hosted preparation and isolated synthetic acceptance are complete. Live sign-in, consent, refresh, Gmail ingestion, cross-profile verification, private PDF download, checksum and ledger comparison for this deployment await explicit approval and browser evidence. The prepared PDF checksum is a fixture baseline. No live Gmail messages have been listed or staged in B3.1.
 
 B3 retains matched source metadata, bounded text, supported PDF bytes, rule associations, run history and dedupe identifiers in owner-scoped Neon staging, outside the financial ledger. Removing a saved rule does not remove its historical associations or staged messages. There is no automatic purge for this isolated preview. Confirm retention and purge policy before any use with real mail.
+
+### 5 December 2026 initial fetch investigation
+
+The owner reported sending the four fixtures, confirming Gmail access and receiving Panam JSON through the protected alias. The isolated database showed one active Google identity with a connected same-subject read-only Gmail grant. It had one enabled transaction rule with the approved sender and a subject outside the fixture allowlist. There were no fetch runs, task checkpoints, staged messages or attachments. The start endpoint validates enabled rules before inserting a run or calling Gmail. For this rule configuration it returns HTTP 403 with “Enable only the approved synthetic sender and exact fixture subjects.” The filtered Function log lookup did not provide a request-level status.
+
+The approved India date corresponds to 4 December at 18:30 UTC through 5 December at 18:30 UTC. The rejection occurred before pagination or staging. The existing scope and code remain in use. The owner was asked to disable the mismatched rule without deleting it, save the four exact fixture rules, and repeat the initial fetch. Live acceptance remains pending.
