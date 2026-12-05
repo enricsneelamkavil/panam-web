@@ -22,7 +22,7 @@ function digest(value: string) {
   return createHash("sha256").update(value).digest();
 }
 
-async function linkedSubject(db: Pool | PoolClient, userId: string) {
+export async function linkedSubject(db: Pool | PoolClient, userId: string) {
   const result = await db.query<{ accountId: string }>(
     'SELECT "accountId" FROM public.account WHERE "userId" = $1 AND "providerId" = \'google\' LIMIT 2',
     [userId],
@@ -37,6 +37,7 @@ export async function startGoogle(
   env: BackendEnvironment,
   session: Session,
   purpose: Purpose,
+  returnToImports = false,
 ) {
   const { guest } = await currentOwner(authDb, session);
   if (guest !== (purpose === "link"))
@@ -48,8 +49,18 @@ export async function startGoogle(
   await transaction(authDb, async (client) => {
     await client.query("DELETE FROM panam.google_oauth_states WHERE expires_at <= now()");
     await client.query(
-      `INSERT INTO panam.google_oauth_states VALUES ($1, $2, $3, $4, $5, $6, now() + interval '10 minutes')`,
-      [digest(state), session.user.id, session.session.id, purpose, verifier, nonce],
+      `INSERT INTO panam.google_oauth_states
+        (digest, auth_user_id, session_id, purpose, verifier, nonce, expires_at, return_to_imports)
+       VALUES ($1, $2, $3, $4, $5, $6, now() + interval '10 minutes', $7)`,
+      [
+        digest(state),
+        session.user.id,
+        session.session.id,
+        purpose,
+        verifier,
+        nonce,
+        returnToImports,
+      ],
     );
   });
   const client = googleClient(env);
@@ -82,19 +93,28 @@ export async function finishGoogle(
   env: BackendEnvironment,
   session: Session,
   params: URLSearchParams,
+  onDestination: (destination: "imports" | "profile") => void,
 ) {
   const state = params.get("state");
   const code = params.get("code");
-  if (!state || !code || state.length > 100 || code.length > 4096)
+  if (!state || state.length > 100)
     throw new HttpError(400, "Google authorization was cancelled or expired.");
-  const { rows } = await authDb.query<{ purpose: Purpose; verifier: string; nonce: string }>(
+  const { rows } = await authDb.query<{
+    purpose: Purpose;
+    verifier: string;
+    nonce: string;
+    return_to_imports: boolean;
+  }>(
     `DELETE FROM panam.google_oauth_states
       WHERE digest = $1 AND auth_user_id = $2 AND session_id = $3 AND expires_at > now()
-      RETURNING purpose, verifier, nonce`,
+      RETURNING purpose, verifier, nonce, return_to_imports`,
     [digest(state), session.user.id, session.session.id],
   );
   const consent = rows[0];
   if (!consent) throw new HttpError(400, "Google authorization was cancelled or expired.");
+  onDestination(consent.return_to_imports ? "imports" : "profile");
+  if (!code || code.length > 4096)
+    throw new HttpError(400, "Google authorization was cancelled or expired.");
   const google = googleClient(env);
   const { tokens } = await google.getToken({ code, codeVerifier: consent.verifier });
   if (!tokens.id_token) throw new HttpError(400, "Google identity could not be verified.");
@@ -235,8 +255,8 @@ export async function refreshGmailToken(
 ) {
   return withOwner(vaultDb, ownerId, async (client) => {
     const { rows } = await client.query<{ id: string }>(
-      "SELECT id FROM panam.integrations WHERE provider = 'gmail' AND subject = $1 AND status = 'connected' FOR UPDATE",
-      [subject],
+      "SELECT id FROM panam.integrations WHERE provider = 'gmail' AND subject = $1 AND status = 'connected' AND $2 = ANY(scopes) FOR UPDATE",
+      [subject, GMAIL],
     );
     const integration = rows[0];
     if (!integration) return null;
@@ -289,4 +309,25 @@ export async function checkGmail(
       await refreshGmailToken(vaultDb, env, ownerId, await linkedSubject(authDb, session.user.id)),
     )
   );
+}
+
+export function gmailConnection(vaultDb: Pool, owner: string, subject: string) {
+  return withOwner(vaultDb, owner, async (client) => {
+    const {
+      rows: [grant],
+    } = await client.query<{
+      status: "connected" | "reauthorization_required" | "disconnected";
+      has_secret: boolean;
+    }>(
+      `SELECT i.status, EXISTS(
+         SELECT 1 FROM panam.vault_secrets WHERE integration_id = i.id AND purpose = 'google_refresh'
+       ) AS has_secret FROM panam.integrations i
+       WHERE i.provider = 'gmail' AND i.subject = $1 AND $2 = ANY(i.scopes)`,
+      [subject, GMAIL],
+    );
+    if (!grant) return "disconnected";
+    return grant.status === "connected" && !grant.has_secret
+      ? "reauthorization_required"
+      : grant.status;
+  });
 }

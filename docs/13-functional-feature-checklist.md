@@ -835,3 +835,8 @@ Counts are unique feature IDs in §4. Preserved engineering gates §5, unresolve
 | Requires clarification            |     3 | Original/product unknown.                     |
 
 Baseline `9b64221` had no user-facing mobile-parity feature; FP-1.1 adds `FP-AS-002` `Fully functional`; none is `Verified`. This does not claim infrastructure isn't tested; it means user-facing functional parity is not complete. No feature is silently dropped.
+
+
+### B3 cloud Gmail evidence
+
+On the cloud-enabled build, the unified Financial Imports screen covers same-account Gmail read-only consent, editable shared rules, repeat-safe source staging and statement PDF retrieval for the affected FP-EX items. Isolated Neon and mocked Gmail exercise the fetch paths. The local review screens still handle manual processing. Gmail-backed parsing, demat matching and live owner verification remain open. See [B3 verification](backend-b1-setup.md#b3-financial-imports-verification).

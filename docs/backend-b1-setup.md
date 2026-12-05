@@ -180,3 +180,20 @@ PANAM_B2_ROLLBACK_TEST=true \
 **Observed result.** The recovered cloud and cache matched the device’s preserved state. The synthetic bank had ₹850, and the card had ₹150 owed. There were exactly two payments and two linked transactions. Settings and private artwork matched, and the orphan, amount and event-drift scans were clean. The original owner and device queue remained intact, both pre-migration backups matched their original contents, and the recovery owner was denied access to the source workspace, sync route and artwork. The backup and evidence files were encrypted with an ephemeral rehearsal key outside Neon and removed after verification.
 
 **Acceptance.** B2 synthetic acceptance is satisfied. This rehearsal restores into a separate owner in the existing isolated environment. A live owner rollback, epoch promotion, long-term archive custody and production recovery objectives remain outside the rehearsal.
+
+
+## B3 Financial Imports verification
+
+Use Node 24.15.0 and the existing synthetic Neon settings. Verify that the unpooled URL points to the isolated `panam_b1_dev` database on branch `br-icy-star-biwr5ffz`. Apply migration 008 there and run the focused API test locally. The test uses fresh synthetic Panam identities, non-owner runtime database roles and mocked Google HTTP responses. It rejects database URLs outside the verified synthetic branch.
+
+```sh
+PANAM_B1_DATABASE=panam_b1_dev node --env-file=backend/.env.b22-isolated backend/migrate.mjs
+PANAM_B3_TEST=true node --env-file=backend/.env.b1 --env-file=backend/.env.b22-isolated   node_modules/vitest/vitest.mjs run --config backend/vitest.config.ts backend/financial-imports.test.ts
+NEXT_PUBLIC_PANAM_CLOUD_AUTH=true node_modules/.bin/next build --webpack
+node scripts/generate-sw-precache.mjs
+NEXT_PUBLIC_PANAM_CLOUD_AUTH=true node_modules/.bin/playwright test e2e/financial-imports.spec.ts --project=chromium
+```
+
+The API test uses separate signed session cookies and separate API instances. It exercises mismatched Google identity and denied scope, shared rule versions and owned mappings, the exact sender and subject checks, date windows, page-token expiry, interrupted attachment reads, overlapping rules and repeat fetches, a competing fetch step, rate-limit delays, refresh revocation and reauthorization, private PDF byte integrity, cross-user denial, history counts and unchanged ledger records. The Chromium test exercises rule creation, recovery from an interrupted fetch, import history, staged message text and navigation to the existing local review screen.
+
+The synthetic tests require no Google Cloud Console changes or live authorization. Any later live rehearsal requires explicit owner approval and a dedicated synthetic Google mailbox. Once approved, use the isolated OAuth web client, enable Gmail API in its project, allow `https://www.googleapis.com/auth/gmail.readonly`, and add the dedicated mailbox under **Google Auth Platform → Audience → Test users**. Set the isolated origin’s exact **Authorized redirect URIs** to `<APP_ORIGIN>/api/auth/callback/google` and `<APP_ORIGIN>/api/integrations/google/callback`. Sign into that same mailbox in Panam, connect Gmail from **Financial Imports**, and use a rule and date range specific to the approved synthetic messages.

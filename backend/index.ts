@@ -15,7 +15,15 @@ import {
 } from "./auth";
 import { pool, withOwner } from "./db";
 import { backendEnvironment, type BackendEnvironment } from "./env";
-import { checkGmail, finishGoogle, startGoogle } from "./google";
+import {
+  checkGmail,
+  finishGoogle,
+  gmailConnection,
+  linkedSubject,
+  refreshGmailToken,
+  startGoogle,
+} from "./google";
+import { financialImports } from "./financial-imports";
 
 const apiHeaders = {
   "Cache-Control": "private, no-store",
@@ -51,6 +59,7 @@ export function createApi(env: BackendEnvironment) {
   const workspaces = workspaceService(appDb, media);
   const sync = syncService(appDb, media);
   const staging = stagedMigration(appDb, media);
+  const imports = financialImports(appDb);
 
   async function authRequest(request: Request, path: string, body?: Record<string, unknown>) {
     const headers = new Headers();
@@ -134,9 +143,79 @@ export function createApi(env: BackendEnvironment) {
       path.match(
         /^\/api\/workspace\/migration\/(start|[a-f0-9]{64}\/(?:chunks\/\d+|publish)|cleanup\/(?:initial|sync))$/,
       )?.[1];
-    if (!objectId && !migration && !protectedRoutes.has(`${method} ${path}`))
+    const financialImport =
+      method === "GET"
+        ? path.match(/^\/api\/financial-imports(?:\/(sources|attachment|body)\/([a-f0-9-]{36}))?$/)
+        : method === "POST"
+          ? path.match(/^\/api\/financial-imports\/(connect|rule|start|step|stop)$/)
+          : null;
+    if (!objectId && !migration && !financialImport && !protectedRoutes.has(`${method} ${path}`))
       throw new HttpError(404, "Endpoint not found.");
     if (!session) throw new HttpError(401, "Sign in to continue.");
+
+    if (financialImport) {
+      const { ownerId, guest } = await currentOwner(authDb, session);
+      if (guest)
+        throw new HttpError(403, "Link Google from your profile to use Financial Imports.");
+      if (request.headers.get("x-panam-workspace-owner") !== ownerId)
+        throw new HttpError(409, "The signed-in workspace changed.");
+      const subject = await linkedSubject(authDb, session.user.id);
+      const action = financialImport[1];
+      const offset = z.coerce
+        .number()
+        .int()
+        .min(0)
+        .max(100_000)
+        .safeParse(url.searchParams.get("offset") ?? "0");
+      if (!offset.success) throw new HttpError(400, "Invalid history page.");
+      if (action === "connect") {
+        await rateLimit(authDb, `google-consent:${session.user.id}`, 12);
+        return json({ url: await startGoogle(authDb, env, session, "gmail", true) });
+      }
+      if (action === "rule") {
+        await imports.save(ownerId, request);
+        return json({ saved: true });
+      }
+      if (action === "start") {
+        if ((await gmailConnection(vaultDb, ownerId, subject)) !== "connected")
+          throw new HttpError(409, "Connect Gmail before fetching.");
+        return json(await imports.start(ownerId, subject, request));
+      }
+      if (action === "step")
+        return json(
+          await imports.step(
+            ownerId,
+            subject,
+            () => refreshGmailToken(vaultDb, env, ownerId, subject),
+            request,
+          ),
+        );
+      if (action === "stop") {
+        await imports.stop(ownerId, request);
+        return json({ stopped: true });
+      }
+      if (action) {
+        const id = z.uuid().safeParse(financialImport[2]);
+        if (!id.success) throw new HttpError(404, "Source not found.");
+        if (action === "sources") return json(await imports.sources(ownerId, id.data, offset.data));
+        if (action === "body") return json({ body: await imports.body(ownerId, id.data) });
+        const file = await imports.attachment(ownerId, id.data);
+        const name = file.filename.replace(/[^a-zA-Z0-9._ -]/g, "_");
+        return new Response(new Uint8Array(file.bytes), {
+          headers: {
+            ...apiHeaders,
+            "Content-Type": "application/octet-stream",
+            "Content-Disposition": `attachment; filename="${name}"`,
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+          },
+        });
+      }
+      const [state, connection] = await Promise.all([
+        imports.overview(ownerId, offset.data),
+        gmailConnection(vaultDb, ownerId, subject),
+      ]);
+      return json({ ...state, connection, email: session.user.email });
+    }
 
     if (migration) {
       const { ownerId } = await currentOwner(authDb, session);
@@ -220,8 +299,18 @@ export function createApi(env: BackendEnvironment) {
       });
     }
     if (method === "GET" && path === "/api/integrations/google/callback") {
+      let destination = "/profile/";
       try {
-        const result = await finishGoogle(authDb, vaultDb, env, session, url.searchParams);
+        const result = await finishGoogle(
+          authDb,
+          vaultDb,
+          env,
+          session,
+          url.searchParams,
+          (target) => {
+            if (target === "imports") destination = "/email/";
+          },
+        );
         if (result === "linked") {
           const signedOut = await authRequest(
             new Request(request.url, { method: "POST", headers }),
@@ -233,7 +322,7 @@ export function createApi(env: BackendEnvironment) {
             response.headers.append("Set-Cookie", value);
           return response;
         }
-        return redirect(env, "/profile/?auth=gmail-connected");
+        return redirect(env, `${destination}?auth=gmail-connected`);
       } catch (error) {
         const code =
           error instanceof HttpError && error.status === 409
@@ -241,7 +330,7 @@ export function createApi(env: BackendEnvironment) {
             : error instanceof HttpError && error.status === 403
               ? "consent"
               : "failed";
-        return redirect(env, `/profile/?auth=${code}`);
+        return redirect(env, `${destination}?auth=${code}`);
       }
     }
     if (method === "POST" && path === "/api/google/gmail/check") {

@@ -1,4 +1,5 @@
 import { cloudAuthEnabled } from "@/lib/cloud-session";
+import Link from "next/link";
 import type { Metadata } from "next";
 import { GmailPanel } from "@/components/google/gmail-panel";
 import { StatementImportScreen } from "@/components/email/statement-import-screen";
@@ -6,7 +7,13 @@ export const metadata: Metadata = { title: "Bank/card statement import" };
 export default function Page() {
   return (
     <>
-      {cloudAuthEnabled ? <p>Gmail fetching is unavailable in this build.</p> : <GmailPanel mode="statement" />}
+      {cloudAuthEnabled ? (
+        <Link className="text-sm underline" href="/email/">
+          Financial Imports
+        </Link>
+      ) : (
+        <GmailPanel mode="statement" />
+      )}
       <StatementImportScreen title="Bank/card statement import" source="statement" />
     </>
   );
