@@ -164,8 +164,9 @@ Not committed-green; offline-production E2E not green.
 In the Milestone 3 Chromium smoke check on an isolated profile, saving a new passphrase returned “Transaction committed too early” from the existing encrypted-secret write. Unlocking with a previously configured passphrase succeeded. No persistence change was made in the redesign.
 
 
-## B2.2 cloud sync
+## B2.3 cloud sync
 
-- **Mandatory before production.** Replace the 4 MiB initial migration request with staged, verified chunks and rehearse larger-workspace bootstrap. Implement orphaned-artwork cleanup for failed uploads and obsolete objects while retaining every object still referenced by the ledger or sync journal.
-- **Synthetic pilot.** A workspace-wide revision intentionally pauses sync on any competing write. The queue, local records and remote journal survive for B2.3 review. Existing B2.1 copies with pre-enrollment edits also pause. Restore, reset and reintegration of the original workspace are outside sync.
-- **Before cutover.** Implement server-side execution of validated financial intents, journal and tombstone retention, explicit recovery for unavailable cursors, limits for larger atomic commands, and measure Neon compute, storage and egress. Verify sign-out, reconnect and account switching in actual preview browsers. Already-open screens that fetch records on mount may need navigation or reload to read records applied by sync.
+- **Hosted acceptance pending.** Chromium verification uses a locally served static export and the isolated Neon database. The protected preview must rehearse OAuth, Gmail consent without fetching, proxy behavior, and multi-device operations with synthetic workspaces.
+- **Conflict limits.** Revision checks remain workspace-wide. Review can reapply compatible edits and park unsafe operations while independent changes sync. It does not recompute overlapping monetary or dependent changes. Old pending commands that lack preimages can be archived explicitly. Already-open screens that read only on mount may need navigation or reload to see incoming records.
+- **Migration and cleanup limits.** Initial migration uses resumable 512 KiB chunks with a 24 MiB snapshot cap. The legacy one-request API remains available for small snapshots. Hosted transfer of large bootstraps is unverified. Artwork cleanup needs an explicit owner-scoped sweep and retains every journal reference.
+- **Before cutover.** Server-side financial intent execution, bounded device retention and cursor recovery, operational rollback, and Neon compute, storage and egress measurement remain open. Offline reload with the static shell reachable was exercised. Cold launch without the shell and browser restart without session restoration remain outside the verified path.

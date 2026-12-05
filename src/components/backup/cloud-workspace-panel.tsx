@@ -14,8 +14,8 @@ import {
   validateWorkspace,
   workspaceReport,
   workspaceText,
-  WORKSPACE_LIMIT,
 } from "@/data/cloud/workspace";
+import { MIGRATION_CHUNK_BYTES, MIGRATION_MAX_BYTES, migrationProgress, sha256 } from "@/data/cloud/migration";
 import { checkpointSchema } from "@/data/cloud/sync";
 import { readCloudSession } from "@/lib/cloud-session";
 import { useAppInit } from "@/state/app-init";
@@ -106,8 +106,8 @@ export function CloudWorkspacePanel() {
               void run("Validating local workspace…", async () => {
                 const snapshot = await captureWorkspace(ctx);
                 const body = workspaceText(snapshot);
-                if (new TextEncoder().encode(body).byteLength > WORKSPACE_LIMIT) {
-                  throw new Error("This workspace exceeds the 4 MiB preview limit.");
+                if (new TextEncoder().encode(body).byteLength > MIGRATION_MAX_BYTES) {
+                  throw new Error("This workspace exceeds the 24 MiB staged migration limit.");
                 }
                 setPreview({ body, counts: workspaceReport(snapshot).counts });
               });
@@ -193,15 +193,32 @@ export function CloudWorkspacePanel() {
                       "Local records changed. Review a new preview before uploading.",
                     );
                   }
-                  const result = receipt.extend({ reconciled: z.literal(true) }).parse(
-                    await api("/api/workspace", {
+                  const bytes = new TextEncoder().encode(preview.body);
+                  const digest = await sha256(bytes);
+                  const endpoint = "/api/workspace/migration";
+                  const headers = { "X-Panam-Workspace-Owner": ownerId };
+                  const committed = receipt.extend({ reconciled: z.literal(true) });
+                  const stage = migrationProgress.extend({ committed: committed.optional() }).parse(
+                    await api(endpoint + "/start", {
                       method: "POST",
-                      headers: {
-                        "Content-Type": "application/json",
-                        "X-Panam-Workspace-Owner": ownerId,
-                      },
-                      body: preview.body,
+                      headers: { ...headers, "Content-Type": "application/json" },
+                      body: JSON.stringify({ digest, bytes: bytes.length }),
                     }),
+                  );
+                  const received = new Set(stage.received);
+                  for (let offset = 0; !stage.committed && offset < bytes.length; offset += MIGRATION_CHUNK_BYTES) {
+                    const ordinal = offset / MIGRATION_CHUNK_BYTES;
+                    if (received.has(ordinal)) continue;
+                    setPending(`Uploading chunk ${ordinal + 1} of ${Math.ceil(bytes.length / MIGRATION_CHUNK_BYTES)}…`);
+                    const body = bytes.slice(offset, offset + MIGRATION_CHUNK_BYTES);
+                    await api(`${endpoint}/${digest}/chunks/${ordinal}`, {
+                      method: "POST", body,
+                      headers: { ...headers, "X-Panam-Chunk-SHA256": await sha256(body) },
+                    });
+                  }
+                  setPending("Reconciling workspace…");
+                  const result = stage.committed ?? committed.parse(
+                    await api(`${endpoint}/${digest}/publish`, { method: "POST", headers }),
                   );
                   setStatus({ ownerId, committed: result });
                   setPreview(null);

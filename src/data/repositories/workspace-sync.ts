@@ -12,6 +12,7 @@ import {
   conflictKey,
   queuePrefix,
   orderKey,
+  parkedPrefix,
   type QueuedCommand,
 } from "./sync-outbox";
 
@@ -108,7 +109,12 @@ export async function syncWorkspace(
     const base = state.kind === "push" ? state.command.base : state.base;
     const response =
       state.kind === "push"
-        ? await request("/api/sync/push", "POST", state.command)
+        ? await request("/api/sync/push", "POST", {
+            version: state.command.version,
+            id: state.command.id,
+            base: state.command.base,
+            changes: state.command.changes,
+          })
         : await request(`/api/sync/pull?epoch=${base.epoch}&after=${base.revision}`);
     if (!response.ok) return resultFor(response);
     const payload: unknown = await response.json();
@@ -171,6 +177,11 @@ function resultFor(response: Response): SyncResult {
   throw new Error("Sync temporarily unavailable.");
 }
 
-export async function queuedChangeOrder({ db }: RepoContext) {
-  return Number((await db.meta.get(orderKey))?.value ?? 0);
+export async function syncQueueStatus({ db }: RepoContext) {
+  return {
+    order: Number((await db.meta.get(orderKey))?.value ?? 0),
+    review:
+      Boolean(await db.meta.get(conflictKey)) ||
+      (await db.meta.where(":id").startsWith(parkedPrefix).count()) > 0,
+  };
 }

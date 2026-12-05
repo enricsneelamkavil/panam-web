@@ -16,6 +16,7 @@ import {
 import { createRepoContext } from "../src/data/repositories/run";
 import { checkpointKey, conflictKey, queuePrefix } from "../src/data/repositories/sync-outbox";
 import { runUnitOfWork, unitOfWorkFor } from "../src/data/repositories/unit-of-work";
+import { applyWorkspaceReview, reviewWorkspaceChanges } from "../src/data/repositories/sync-review";
 import { syncWorkspace } from "../src/data/repositories/workspace-sync";
 import { createTestDatabase } from "../src/data/testing/harness";
 import { backendEnvironment } from "./env";
@@ -273,6 +274,27 @@ describe.skipIf(process.env.PANAM_B22_LIVE_TEST !== "true")("B2.2 against isolat
         ]),
       });
       const uow1 = unitOfWorkFor(db1);
+      const transfer = await runUnitOfWork(ctx1, async (uow) => {
+        const wallet = await uow.accounts.create({
+          name: "Transfer destination",
+          type: "wallet",
+          balanceMinor: 0,
+        });
+        const entry = await uow.transactions.create({
+          type: "selfTransfer",
+          amountMinor: 1000,
+          occurredAt: now,
+          localDate: "2026-01-15",
+          accountId: ids.bank,
+          toAccountId: wallet.id,
+          note: "Synthetic transfer",
+          isSplit: false,
+          isLendingRepayment: false,
+          isCardPaymentSettlement: false,
+        });
+        return { wallet, entry };
+      });
+
       const edited = (await uow1.accounts.get(ids.card))!;
       delete edited.logoImage;
       await uow1.accounts.put({ ...edited, name: "Edited card" });
@@ -282,6 +304,13 @@ describe.skipIf(process.env.PANAM_B22_LIVE_TEST !== "true")("B2.2 against isolat
       expect(await syncWorkspace(ctx1, owner.ownerId, signal, owner.request)).toBe("synced");
       expect(await syncWorkspace(ctx2, owner.ownerId, signal, owner.request)).toBe("synced");
       expect(await db2.people.get(obsolete.id)).toBeUndefined();
+      expect((await db2.accounts.get(transfer.wallet.id))?.balanceMinor).toBe(1000);
+      expect(await db2.transactions.get(transfer.entry.id)).toMatchObject({
+        type: "selfTransfer",
+        accountId: ids.bank,
+        toAccountId: transfer.wallet.id,
+      });
+
       expect(await db2.accounts.get(ids.card)).toMatchObject({
         name: "Edited card",
         balanceMinor: 5_000,
@@ -305,7 +334,7 @@ describe.skipIf(process.env.PANAM_B22_LIVE_TEST !== "true")("B2.2 against isolat
           changes: [{ store: "people", id: obsolete.id, row: obsolete }],
         }),
       );
-      expect(changed.status).toBe(422);
+      expect(await changed.json()).toMatchObject({ conflict: cloud.checkpoint });
       const broken = await owner.request(
         "/api/sync/push",
         post({
@@ -334,6 +363,45 @@ describe.skipIf(process.env.PANAM_B22_LIVE_TEST !== "true")("B2.2 against isolat
       expect((await db2.accounts.get(ids.card))?.name).toBe("Offline edit");
       expect(await db2.meta.get(conflictKey)).toBeDefined();
       expect(await db2.meta.where(":id").startsWith(queuePrefix).count()).toBe(1);
+      const independent = await unitOfWorkFor(db2).people.create({ name: "Independent edit" });
+      const review = await reviewWorkspaceChanges(ctx2, owner.ownerId, owner.request);
+      expect(review.groups).toHaveLength(2);
+      const conflicting = review.groups.find((group) => group.requiresChoice)!;
+      expect(conflicting.differences[0]).toMatchObject({
+        local: { row: { name: "Offline edit" } },
+        cloud: { name: "Cloud edit" },
+      });
+      await applyWorkspaceReview(ctx2, owner.ownerId, review, {});
+      expect(await syncWorkspace(ctx2, owner.ownerId, signal, owner.request)).toBe("synced");
+      expect(await syncWorkspace(ctx1, owner.ownerId, signal, owner.request)).toBe("synced");
+      expect((await db1.people.get(independent.id))?.name).toBe("Independent edit");
+      const parked = await reviewWorkspaceChanges(ctx2, owner.ownerId, owner.request);
+      expect(parked.groups).toHaveLength(1);
+      await applyWorkspaceReview(ctx2, owner.ownerId, parked, {
+        [parked.groups[0]!.id]: "reapply",
+      });
+      await expect(applyWorkspaceReview(ctx2, owner.ownerId, parked, {})).rejects.toThrow(
+        "Pending changes changed",
+      );
+      expect(await syncWorkspace(ctx2, owner.ownerId, signal, owner.request)).toBe("synced");
+      expect(await syncWorkspace(ctx1, owner.ownerId, signal, owner.request)).toBe("synced");
+      expect((await db1.accounts.get(ids.card))?.name).toBe("Offline edit");
+
+      await unitOfWorkFor(db1).people.remove(independent.id);
+      expect(await syncWorkspace(ctx1, owner.ownerId, signal, owner.request)).toBe("synced");
+      await unitOfWorkFor(db2).people.update(independent.id, { name: "Edit of deleted record" });
+      expect(await syncWorkspace(ctx2, owner.ownerId, signal, owner.request)).toBe("conflict");
+      const deleted = await reviewWorkspaceChanges(ctx2, owner.ownerId, owner.request);
+      const deletedGroup = deleted.groups[0]!;
+      expect(deletedGroup.reason).toBe("The cloud record was deleted.");
+      await expect(
+        applyWorkspaceReview(ctx2, owner.ownerId, deleted, { [deletedGroup.id]: "reapply" }),
+      ).rejects.toThrow("deleted");
+      await applyWorkspaceReview(ctx2, owner.ownerId, deleted, { [deletedGroup.id]: "cloud" });
+      expect(await db2.people.get(independent.id)).toBeUndefined();
+      expect(await db2.meta.where(":id").startsWith("cloud.sync.archive.").count()).toBe(1);
+
+      await unitOfWorkFor(db2).accounts.update(ids.card, { name: "Pending at sign out" });
       expect((await owner.request("/api/auth/sign-out", { method: "POST" })).status).toBe(204);
       expect((await owner.request(`/api/sync/pull?epoch=${checkpoint.epoch}&after=0`)).status).toBe(
         401,
@@ -345,5 +413,5 @@ describe.skipIf(process.env.PANAM_B22_LIVE_TEST !== "true")("B2.2 against isolat
       await source.destroy();
       await api.close();
     }
-  }, 90_000);
+  }, 120_000);
 });

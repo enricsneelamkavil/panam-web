@@ -49,7 +49,13 @@ function decode(row: Row, omit: readonly string[] = []): Row {
   );
 }
 
-export async function insert(client: PoolClient, table: string, owner: string, rows: Row[], upsert = false) {
+export async function insert(
+  client: PoolClient,
+  table: string,
+  owner: string,
+  rows: Row[],
+  upsert = false,
+) {
   if (!rows.length) return;
   const records = rows.map((row) => ({ ...row, owner_id: owner }));
   const columns = [...new Set(records.flatMap(Object.keys))];
@@ -93,9 +99,7 @@ export function parseArtwork(value: string): Artwork {
   return { hash: digest(bytes), mime: items[1]!, bytes };
 }
 
-export async function readBoundedJson(request: Request): Promise<unknown> {
-  const contentType = request.headers.get("content-type")?.split(";")[0]?.trim();
-  if (contentType !== "application/json") throw new HttpError(415, "Send a JSON workspace.");
+export async function readBoundedBody(request: Request, limit: number) {
   const reader = request.body?.getReader();
   if (!reader) throw new HttpError(400, "Workspace snapshot is required.");
   const chunks: Uint8Array[] = [];
@@ -105,15 +109,21 @@ export async function readBoundedJson(request: Request): Promise<unknown> {
       const next = await reader.read();
       if (next.done) break;
       bytes += next.value.byteLength;
-      if (bytes > WORKSPACE_LIMIT)
-        throw new HttpError(413, "Workspace exceeds the 4 MiB preview limit.");
+      if (bytes > limit) throw new HttpError(413, "Request exceeds the allowed size.");
       chunks.push(next.value);
     }
   } finally {
     await reader.cancel().catch(() => {});
   }
+  return Buffer.concat(chunks);
+}
+
+export async function readBoundedJson(request: Request): Promise<unknown> {
+  const contentType = request.headers.get("content-type")?.split(";")[0]?.trim();
+  if (contentType !== "application/json") throw new HttpError(415, "Send a JSON workspace.");
+  const body = await readBoundedBody(request, WORKSPACE_LIMIT);
   try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    return JSON.parse(body.toString("utf8"));
   } catch {
     throw new HttpError(400, "Invalid workspace JSON.");
   }
@@ -244,17 +254,133 @@ export function lockWorkspace(client: PoolClient, owner: string) {
   return client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 204209))", [owner]);
 }
 
+export async function publishWorkspace(
+  client: PoolClient,
+  storage: Storage,
+  owner: string,
+  workspace: Workspace,
+) {
+  const fingerprint = digest(workspaceText(workspace));
+  const committed = await receipt(client);
+  if (committed) {
+    if (committed.digest !== fingerprint)
+      throw new HttpError(409, "This account already has a different cloud workspace.");
+    return { ...committed, reconciled: true };
+  }
+  for (const table of [
+    ...Object.values(workspaceTables),
+    ...Object.values(supportTables),
+    "settings",
+  ]) {
+    const found = await client.query(`SELECT 1 FROM panam.${table} LIMIT 1`);
+    if (found.rowCount)
+      throw new HttpError(409, "This account already has cloud workspace records.");
+  }
+
+  const accountArtwork: Row[] = [];
+  const upiLogos: Row[] = [];
+  const imageIds = new Map<string, string>();
+  async function saveImage(value: string) {
+    const image = parseArtwork(value);
+    const fingerprintAndType = image.hash + image.mime;
+    const previous = imageIds.get(fingerprintAndType);
+    if (previous) return previous;
+    const id = randomUUID();
+    const objectKey = `${owner}/initial/${fingerprint}/${image.hash}.${image.mime.split("/")[1]}`;
+    await storage.client.send(
+      new PutObjectCommand({
+        Bucket: storage.bucket,
+        Key: objectKey,
+        Body: image.bytes,
+        ContentType: image.mime,
+      }),
+    );
+    await client.query(
+      `INSERT INTO panam.objects (owner_id,id,object_key,sha256,byte_length,mime_type,purpose,status)
+     VALUES ($1,$2,$3,decode($4,'hex'),$5,$6,'artwork','ready')`,
+      [owner, id, objectKey, image.hash, image.bytes.length, image.mime],
+    );
+    imageIds.set(fingerprintAndType, id);
+    return id;
+  }
+
+  for (const [key, table] of Object.entries(workspaceTables)) {
+    const data = workspace.backup[key as keyof typeof workspaceTables].map(encode);
+    if (key === "accounts")
+      for (const row of data) {
+        delete row.logo_image;
+        delete row.card_artwork;
+      }
+    if (key === "transactions")
+      for (const row of data) {
+        row.has_additional_payment_methods = row.additional_payment_methods !== undefined;
+        delete row.additional_payment_methods;
+      }
+    await insert(client, table, owner, data);
+  }
+  await insert(
+    client,
+    "transaction_payment_methods",
+    owner,
+    workspace.backup.transactions.flatMap((row) =>
+      (row.additionalPaymentMethods ?? []).map((method, ordinal) => ({
+        ...encode(method),
+        transaction_id: row.id,
+        ordinal,
+      })),
+    ),
+  );
+  const { upiLogos: logos, ...settings } = workspace.backup.settings;
+  await insert(client, "settings", owner, [
+    { ...encode(settings), has_upi_logos: logos !== undefined },
+  ]);
+  for (const account of workspace.backup.accounts) {
+    if (account.logoImage)
+      accountArtwork.push({
+        account_id: account.id,
+        role: "logo",
+        object_id: await saveImage(account.logoImage),
+      });
+    if (account.cardArtwork)
+      accountArtwork.push({
+        account_id: account.id,
+        role: "card",
+        object_id: await saveImage(account.cardArtwork),
+      });
+  }
+  for (const [app, image] of Object.entries(logos ?? {}))
+    upiLogos.push({ app_key: app, object_id: await saveImage(image) });
+  await insert(client, "account_artwork", owner, accountArtwork);
+  await insert(client, "upi_logos", owner, upiLogos);
+  for (const [key, table] of Object.entries(supportTables)) {
+    await insert(client, table, owner, workspace[key as keyof typeof supportTables].map(encode));
+  }
+  await client.query("SET CONSTRAINTS ALL IMMEDIATE");
+  const reconstructed = await load(client, storage, fingerprint);
+  if (workspaceText(reconstructed) !== workspaceText(workspace))
+    throw new Error("Workspace verification failed.");
+  const id = randomUUID();
+  await client.query(
+    `INSERT INTO panam.migration_runs(owner_id,id,payload_sha256,status,manifest)
+  VALUES ($1,$2,decode($3,'hex'),'initial_committed',$4)`,
+    [owner, id, fingerprint, JSON.stringify(workspaceReport(reconstructed))],
+  );
+  return { id, digest: fingerprint, reconciled: true };
+}
+
 export function workspaceService(db: Pool, storage: Storage) {
   return {
     status: (owner: string) => withOwner(db, owner, (client) => receipt(client)),
-    download: (owner: string) =>
+    download: (owner: string, review: false | number = false) =>
       withOwner(db, owner, async (client) => {
         await lockWorkspace(client, owner);
         const committed = await receipt(client);
         if (!committed) throw new HttpError(404, "No cloud workspace has been migrated.");
         const checkpoint = await workspaceCheckpoint(client, committed.id);
         const workspace = await load(
-          client, storage, checkpoint.revision === 0 ? committed.digest : undefined,
+          client,
+          storage,
+          checkpoint.revision === 0 ? committed.digest : undefined,
         );
         return {
           ownerId: owner,
@@ -262,122 +388,30 @@ export function workspaceService(db: Pool, storage: Storage) {
           digest: digest(workspaceText(workspace)),
           checkpoint,
           workspace,
+          ...(review !== false
+            ? {
+                tombstones: (
+                  await client.query(
+                    "SELECT store,id FROM panam.sync_tombstones WHERE owner_id=$1",
+                    [owner],
+                  )
+                ).rows,
+                changedIds: (
+                  await client.query<{ id: string }>(
+                    `SELECT DISTINCT entry->>'id' AS id FROM panam.sync_changes,
+               LATERAL jsonb_array_elements(changes->'changes') entry
+               WHERE owner_id=$1 AND sequence>$2 AND sequence<=$3`,
+                    [owner, review, checkpoint.revision],
+                  )
+                ).rows.map(({ id }) => id),
+              }
+            : {}),
         };
       }),
     publish: (owner: string, workspace: Workspace) =>
       withOwner(db, owner, async (client) => {
-        const fingerprint = digest(workspaceText(workspace));
         await lockWorkspace(client, owner);
-        const committed = await receipt(client);
-        if (committed) {
-          if (committed.digest !== fingerprint)
-            throw new HttpError(409, "This account already has a different cloud workspace.");
-          return { ...committed, reconciled: true };
-        }
-        for (const table of [
-          ...Object.values(workspaceTables),
-          ...Object.values(supportTables),
-          "settings",
-        ]) {
-          const found = await client.query(`SELECT 1 FROM panam.${table} LIMIT 1`);
-          if (found.rowCount)
-            throw new HttpError(409, "This account already has cloud workspace records.");
-        }
-
-        const accountArtwork: Row[] = [];
-        const upiLogos: Row[] = [];
-        const imageIds = new Map<string, string>();
-        async function saveImage(value: string) {
-          const image = parseArtwork(value);
-          const fingerprintAndType = image.hash + image.mime;
-          const previous = imageIds.get(fingerprintAndType);
-          if (previous) return previous;
-          const id = randomUUID();
-          const objectKey = `${owner}/initial/${fingerprint}/${image.hash}.${image.mime.split("/")[1]}`;
-          await storage.client.send(
-            new PutObjectCommand({
-              Bucket: storage.bucket,
-              Key: objectKey,
-              Body: image.bytes,
-              ContentType: image.mime,
-            }),
-          );
-          await client.query(
-            `INSERT INTO panam.objects (owner_id,id,object_key,sha256,byte_length,mime_type,purpose,status)
-           VALUES ($1,$2,$3,decode($4,'hex'),$5,$6,'artwork','ready')`,
-            [owner, id, objectKey, image.hash, image.bytes.length, image.mime],
-          );
-          imageIds.set(fingerprintAndType, id);
-          return id;
-        }
-
-        for (const [key, table] of Object.entries(workspaceTables)) {
-          const data = workspace.backup[key as keyof typeof workspaceTables].map(encode);
-          if (key === "accounts")
-            for (const row of data) {
-              delete row.logo_image;
-              delete row.card_artwork;
-            }
-          if (key === "transactions")
-            for (const row of data) {
-              row.has_additional_payment_methods = row.additional_payment_methods !== undefined;
-              delete row.additional_payment_methods;
-            }
-          await insert(client, table, owner, data);
-        }
-        await insert(
-          client,
-          "transaction_payment_methods",
-          owner,
-          workspace.backup.transactions.flatMap((row) =>
-            (row.additionalPaymentMethods ?? []).map((method, ordinal) => ({
-              ...encode(method),
-              transaction_id: row.id,
-              ordinal,
-            })),
-          ),
-        );
-        const { upiLogos: logos, ...settings } = workspace.backup.settings;
-        await insert(client, "settings", owner, [
-          { ...encode(settings), has_upi_logos: logos !== undefined },
-        ]);
-        for (const account of workspace.backup.accounts) {
-          if (account.logoImage)
-            accountArtwork.push({
-              account_id: account.id,
-              role: "logo",
-              object_id: await saveImage(account.logoImage),
-            });
-          if (account.cardArtwork)
-            accountArtwork.push({
-              account_id: account.id,
-              role: "card",
-              object_id: await saveImage(account.cardArtwork),
-            });
-        }
-        for (const [app, image] of Object.entries(logos ?? {}))
-          upiLogos.push({ app_key: app, object_id: await saveImage(image) });
-        await insert(client, "account_artwork", owner, accountArtwork);
-        await insert(client, "upi_logos", owner, upiLogos);
-        for (const [key, table] of Object.entries(supportTables)) {
-          await insert(
-            client,
-            table,
-            owner,
-            workspace[key as keyof typeof supportTables].map(encode),
-          );
-        }
-        await client.query("SET CONSTRAINTS ALL IMMEDIATE");
-        const reconstructed = await load(client, storage, fingerprint);
-        if (workspaceText(reconstructed) !== workspaceText(workspace))
-          throw new Error("Workspace verification failed.");
-        const id = randomUUID();
-        await client.query(
-          `INSERT INTO panam.migration_runs(owner_id,id,payload_sha256,status,manifest)
-        VALUES ($1,$2,decode($3,'hex'),'initial_committed',$4)`,
-          [owner, id, fingerprint, JSON.stringify(workspaceReport(reconstructed))],
-        );
-        return { id, digest: fingerprint, reconciled: true };
+        return publishWorkspace(client, storage, owner, workspace);
       }),
   };
 }

@@ -1,3 +1,4 @@
+import { stagedMigration } from "./staged-migration";
 import { syncService } from "./sync";
 import { readWorkspaceInput, workspaceService } from "./workspace";
 import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
@@ -49,6 +50,7 @@ export function createApi(env: BackendEnvironment) {
   const media = { client: storage, bucket: env.PANAM_PRIVATE_BUCKET };
   const workspaces = workspaceService(appDb, media);
   const sync = syncService(appDb, media);
+  const staging = stagedMigration(appDb, media);
 
   async function authRequest(request: Request, path: string, body?: Record<string, unknown>) {
     const headers = new Headers();
@@ -127,22 +129,56 @@ export function createApi(env: BackendEnvironment) {
     ]);
     const objectId =
       method === "GET" ? path.match(/^\/api\/objects\/([a-f0-9-]+)$/i)?.[1] : undefined;
-    if (!objectId && !protectedRoutes.has(`${method} ${path}`))
+    const migration =
+      method === "POST" &&
+      path.match(
+        /^\/api\/workspace\/migration\/(start|[a-f0-9]{64}\/(?:chunks\/\d+|publish)|cleanup\/(?:initial|sync))$/,
+      )?.[1];
+    if (!objectId && !migration && !protectedRoutes.has(`${method} ${path}`))
       throw new HttpError(404, "Endpoint not found.");
     if (!session) throw new HttpError(401, "Sign in to continue.");
+
+    if (migration) {
+      const { ownerId } = await currentOwner(authDb, session);
+      if (request.headers.get("x-panam-workspace-owner") !== ownerId)
+        throw new HttpError(409, "The signed-in workspace changed.");
+      if (migration === "start") return json(await staging.start(ownerId, request));
+      const [manifest, action, ordinal] = migration.split("/");
+      if (manifest === "cleanup")
+        return json(
+          await staging.cleanup(
+            ownerId,
+            action === "initial" ? "initial" : "sync",
+            url.searchParams.get("cursor") ?? undefined,
+          ),
+        );
+      if (action === "publish") return json(await staging.publish(ownerId, manifest!));
+      return json(await staging.chunk(ownerId, request, manifest!, Number(ordinal)));
+    }
 
     if (path === "/api/sync/pull" || path === "/api/sync/push") {
       const { ownerId } = await currentOwner(authDb, session);
       if (request.headers.get("x-panam-workspace-owner") !== ownerId)
         throw new HttpError(409, "The signed-in workspace changed.");
-      const result = method === "GET" ? await sync.pull(ownerId, url) : await sync.push(ownerId, request);
+      const result =
+        method === "GET" ? await sync.pull(ownerId, url) : await sync.push(ownerId, request);
       return json(result);
     }
     if (path === "/api/workspace/status" || path === "/api/workspace") {
       const { ownerId } = await currentOwner(authDb, session);
       if (path.endsWith("/status"))
         return json({ ownerId, committed: await workspaces.status(ownerId) });
-      if (method === "GET") return json(await workspaces.download(ownerId));
+      if (method === "GET") {
+        const after = Number(url.searchParams.get("after") ?? 0);
+        if (!Number.isSafeInteger(after) || after < 0)
+          throw new HttpError(400, "Invalid review cursor.");
+        return json(
+          await workspaces.download(
+            ownerId,
+            url.searchParams.get("review") === "1" ? after : false,
+          ),
+        );
+      }
       if (request.headers.get("x-panam-workspace-owner") !== ownerId) {
         throw new HttpError(409, "The signed-in workspace changed. Review the migration again.");
       }

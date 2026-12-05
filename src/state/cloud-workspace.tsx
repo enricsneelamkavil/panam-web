@@ -9,7 +9,14 @@ import {
   legacyWorkspaceOwner,
   downloadedWorkspaceSelected,
 } from "@/data/repositories/local-workspace";
-import { cloudAuthEnabled, cloudSignOutEvent, offlineCloudSession, readCloudSession, rememberCloudSession, type CloudSession } from "@/lib/cloud-session";
+import {
+  cloudAuthEnabled,
+  cloudSignOutEvent,
+  offlineCloudSession,
+  readCloudSession,
+  rememberCloudSession,
+  type CloudSession,
+} from "@/lib/cloud-session";
 import { AppInitProvider } from "@/state/app-init";
 
 export const cloudSessionInvalidEvent = "panam-cloud-session-invalid";
@@ -37,12 +44,22 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
     async function validate() {
       const request = ++validation;
       try {
-        const online = navigator.onLine;
-        const session = online ? await readCloudSession() : offlineCloudSession();
+        let checked = false;
+        const session = navigator.onLine
+          ? await readCloudSession()
+              .then((value) => {
+                checked = true;
+                return value;
+              })
+              .catch((error: unknown) => {
+                if (error instanceof TypeError) return offlineCloudSession();
+                throw error;
+              })
+          : offlineCloudSession();
         if (cancelled || request !== validation) return;
         if (!session) {
           setWorkspace(null);
-          if (online) {
+          if (checked) {
             rememberCloudSession(null);
             router.replace("/login/");
           } else {
@@ -55,13 +72,16 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
           downloadedWorkspaceSelected(session.ownerId),
         ]);
         if (cancelled || request !== validation) return;
-        if (online) rememberCloudSession(useCloud ? session : null);
+        if (checked) rememberCloudSession(useCloud ? session : null);
         window.clearTimeout(expiry);
         if (session.expiresAt) {
-          expiry = window.setTimeout(() => {
-            setWorkspace(null);
-            void validate();
-          }, Math.min(2_147_483_647, Math.max(0, session.expiresAt - Date.now())));
+          expiry = window.setTimeout(
+            () => {
+              setWorkspace(null);
+              void validate();
+            },
+            Math.min(2_147_483_647, Math.max(0, session.expiresAt - Date.now())),
+          );
         }
         setError("");
         setWorkspace({

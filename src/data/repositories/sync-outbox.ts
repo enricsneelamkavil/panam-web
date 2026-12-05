@@ -11,11 +11,20 @@ export const initialDigestKey = "cloud.initialWorkspaceDigest";
 export const checkpointKey = "cloud.sync.checkpoint";
 export const conflictKey = "cloud.sync.conflict";
 export const queuePrefix = "cloud.sync.command.";
+export const parkedPrefix = "cloud.sync.parked.";
+export const archivePrefix = "cloud.sync.archive.";
 export const orderKey = "cloud.sync.order";
 
 export { cloudDatabaseName, isCloudDatabase } from "../db/track-writes";
 
-export type QueuedCommand = { version: 1; id: string; changes: Change[]; base?: Checkpoint };
+export type QueuedCommand = {
+  version: 1;
+  id: string;
+  changes: Change[];
+  before?: Change[];
+  staleDependency?: boolean;
+  base?: Checkpoint;
+};
 
 export async function recordCloudWrite<T>(
   db: PanamDatabase,
@@ -30,6 +39,7 @@ export async function recordCloudWrite<T>(
     trackedWrites.set(native, touches);
     const result = await work();
     const changes: Change[] = [];
+    const preimages: Change[] = [];
     for (const store of syncStores) {
       const touched = touches.get(store)!;
       if (!touched.size) continue;
@@ -39,6 +49,13 @@ export async function recordCloudWrite<T>(
         const before = touched.get(id);
         const row = rows[index];
         if (sortedStringify(before ?? null) === sortedStringify(row ?? null)) continue;
+        preimages.push(
+          changeSchema.parse({
+            store,
+            id,
+            row: before ? JSON.parse(JSON.stringify(before)) : null,
+          }),
+        );
         changes.push(
           changeSchema.parse({ store, id, row: row ? JSON.parse(JSON.stringify(row)) : null }),
         );
@@ -46,7 +63,7 @@ export async function recordCloudWrite<T>(
     }
     if (changes.length) {
       const order = Number((await db.meta.get(orderKey))?.value ?? 0) + 1;
-      const command: QueuedCommand = { version: 1, id: newId(), changes };
+      const command: QueuedCommand = { version: 1, id: newId(), changes, before: preimages };
       await db.meta.bulkPut([
         { key: orderKey, value: order },
         { key: queuePrefix + String(order).padStart(16, "0"), value: command },

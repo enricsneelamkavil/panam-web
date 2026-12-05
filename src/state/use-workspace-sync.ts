@@ -5,7 +5,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 
 import { isDownloadedWorkspace } from "@/data/repositories/cloud-workspace";
 import {
-  queuedChangeOrder,
+  syncQueueStatus,
   syncWorkspace,
   type SyncResult,
 } from "@/data/repositories/workspace-sync";
@@ -20,7 +20,11 @@ export function useWorkspaceSync() {
     ready === "ready" && owner && repoContext && isDownloadedWorkspace(repoContext, owner)
       ? repoContext
       : null;
-  const order = useLiveQuery(() => (ctx ? queuedChangeOrder(ctx) : Promise.resolve(0)), [ctx]);
+  const queue = useLiveQuery(
+    () => (ctx ? syncQueueStatus(ctx) : Promise.resolve({ order: 0, review: false })),
+    [ctx],
+  );
+  const order = queue?.order;
   const [status, setStatus] = useState<SyncResult | "offline" | "syncing" | "retry">("pending");
   const scheduleRef = useRef<(delay: number) => void>(() => {});
 
@@ -98,5 +102,7 @@ export function useWorkspaceSync() {
     if (order) scheduleRef.current(300);
   }, [order, ctx]);
 
-  return ctx ? { status, syncNow: () => scheduleRef.current(0) } : null;
+  return ctx && owner
+    ? { status, review: queue?.review ?? false, ctx, owner, syncNow: () => scheduleRef.current(0) }
+    : null;
 }

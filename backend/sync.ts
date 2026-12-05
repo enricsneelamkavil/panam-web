@@ -302,7 +302,14 @@ export function syncService(db: Pool, storage: Storage) {
           [owner, command.id, hash, next.revision, result],
         );
         return result;
-      }).catch((error: unknown) => {
+      }).catch(async (error: unknown) => {
+        if (error instanceof HttpError && error.message === "This record was deleted.") {
+          return withOwner(db, owner, async (client) => {
+            const initial = await receipt(client);
+            if (!initial) throw error;
+            return { conflict: await workspaceCheckpoint(client, initial.id) };
+          });
+        }
         if (
           error instanceof Error &&
           "code" in error &&

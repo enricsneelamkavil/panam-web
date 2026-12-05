@@ -93,3 +93,40 @@ PANAM_B22_LIVE_TEST=true PANAM_B21_LIVE_TEST=true \
 ```
 
 The focused suite uses authenticated HTTP requests, real PostgreSQL and private artwork, and isolated simulated IndexedDB devices. It checks queue rollback, interrupted pull, lost acknowledgement and retry after reopening, duplicate IDs, account switching, signed-out access, linked card payments, artwork changes, deletion, stale edits, and equality of workspace records and financial summaries. Browser lifecycle and proxy behavior still need a preview rehearsal before production. The current deployed preview continues to use the B1 backend.
+
+
+## B2.3 verification and protected preview
+
+Run with the existing synthetic Neon environment and the pinned Node version. Apply migration 007 to the isolated database and use the cloud-enabled static export.
+
+```sh
+PANAM_B1_DATABASE=panam_b1_dev node --env-file=backend/.env.b22-isolated backend/migrate.mjs
+NEXT_PUBLIC_PANAM_CLOUD_AUTH=true node_modules/.bin/next build --webpack
+node scripts/generate-sw-precache.mjs
+PANAM_B23_LIVE_TEST=true PANAM_B22_LIVE_TEST=true PANAM_B21_LIVE_TEST=true \
+  node --env-file=backend/.env.b1 --env-file=backend/.env.b22-isolated \
+  node_modules/vitest/vitest.mjs run --config backend/vitest.config.ts \
+  backend/staged-migration.test.ts backend/sync.test.ts backend/workspace.test.ts
+PANAM_B23_BROWSER_TEST=true \
+  node --env-file=backend/.env.b1 --env-file=backend/.env.b22-isolated \
+  node_modules/vitest/vitest.mjs run --config backend/vitest.config.ts backend/browser-sync.test.ts
+```
+
+The migration test stops after the first acknowledged chunk, verifies a duplicate and incomplete publication, then resumes and checks the full read-back. The artwork test uses synthetic object keys and injects an old listing timestamp to exercise cleanup eligibility without waiting a day. Reads and deletes use the isolated private bucket. The Chromium test serves the export locally with real API authentication and two independent browser contexts. The offline reload test keeps the static shell reachable and fails API requests.
+
+To sweep one synthetic owner, use an authenticated same-origin POST to `/api/workspace/migration/cleanup/initial` and `/api/workspace/migration/cleanup/sync` with `X-Panam-Workspace-Owner` set to the owner ID returned by `/api/session`. Repeat each request with its returned `next` value as the URL-encoded `cursor` query parameter until `next` is null. The response reports expired drafts and deleted blobs. The owner lock and reference checks apply to each page.
+
+### Owner setup for hosted verification
+
+The existing B1 deployment URL is tied to its deployment. Confirm a new stable, Vercel-protected alias for B2. The proposed origin is `https://panam-b2-preview-fundesigns-projects.vercel.app`. If the alias differs, use the actual origin consistently.
+
+1. In Vercel **Panam → Settings → Deployment Protection**, ensure the B2 preview requires authentication and both test profiles have access.
+2. In Google Cloud **Google Auth Platform → Clients**, select the isolated Panam web client. Under **Authorized redirect URIs**, add the two exact B2 redirect URLs below. Retain both existing B1 redirects and leave production settings alone.
+3. In **Google Auth Platform → Audience**, confirm the synthetic verification Google accounts are listed as test users. Confirm the protected preview alias and completion of these steps without sending any credentials.
+
+```text
+https://panam-b2-preview-fundesigns-projects.vercel.app/api/auth/callback/google
+https://panam-b2-preview-fundesigns-projects.vercel.app/api/integrations/google/callback
+```
+
+Use the same origin for both Function origin settings. Deploy a separate Neon Function with slug `panamb2` on the isolated branch and deploy the static artifact to a Vercel preview target. Keep the B1 Function, B1 deployment and production origin in place. In independent authenticated profiles, exercise the full B2 cross-device checklist. Check Google sign-in and Gmail consent with **Check Gmail access**. Use synthetic financial records and skip Gmail fetches.
