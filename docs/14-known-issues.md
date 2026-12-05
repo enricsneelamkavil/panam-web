@@ -162,3 +162,10 @@ Not committed-green; offline-production E2E not green.
 ## Application lock — local passphrase setup
 
 In the Milestone 3 Chromium smoke check on an isolated profile, saving a new passphrase returned “Transaction committed too early” from the existing encrypted-secret write. Unlocking with a previously configured passphrase succeeded. No persistence change was made in the redesign.
+
+
+## B2.2 cloud sync
+
+- **Mandatory before production.** Replace the 4 MiB initial migration request with staged, verified chunks and rehearse larger-workspace bootstrap. Implement orphaned-artwork cleanup for failed uploads and obsolete objects while retaining every object still referenced by the ledger or sync journal.
+- **Synthetic pilot.** A workspace-wide revision intentionally pauses sync on any competing write. The queue, local records and remote journal survive for B2.3 review. Existing B2.1 copies with pre-enrollment edits also pause. Restore, reset and reintegration of the original workspace are outside sync.
+- **Before cutover.** Implement server-side execution of validated financial intents, journal and tombstone retention, explicit recovery for unavailable cursors, limits for larger atomic commands, and measure Neon compute, storage and egress. Verify sign-out, reconnect and account switching in actual preview browsers. Already-open screens that fetch records on mount may need navigation or reload to read records applied by sync.

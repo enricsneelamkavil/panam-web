@@ -78,3 +78,18 @@ Guest linking uses a signed Google code exchange tied to the current guest sessi
 The OAuth client remains in External/Testing. Gmail refresh tokens issued in this mode can expire after seven days. Production OAuth verification and deployment are separate from this preview check. Only synthetic data was used, and Gmail messages were never fetched. [Google OAuth token expiration](https://developers.google.com/identity/protocols/oauth2#expiration)
 
 The implementation and remaining milestone gates are documented in [the backend plan](backend-implementation-plan.md).
+
+
+## B2.2 synthetic sync rehearsal
+
+Use the existing synthetic-only project `panam-b1-synthetic` and branch `br-icy-star-biwr5ffz`. Confirm the direct operator URL targets `panam_b1_dev` before running schema migrations. Keep operator and private bucket credentials in ignored files and use the scoped runtime role URLs from B1. Run these commands with the pinned Node version and synthetic fixtures.
+
+```sh
+PANAM_B1_DATABASE=panam_b1_dev node --env-file=backend/.env.b22-isolated backend/migrate.mjs
+PANAM_B22_LIVE_TEST=true PANAM_B21_LIVE_TEST=true \
+  node --env-file=backend/.env.b1 --env-file=backend/.env.b22-isolated \
+  node_modules/vitest/vitest.mjs run --config backend/vitest.config.ts \
+  backend/sync.test.ts backend/workspace.test.ts
+```
+
+The focused suite uses authenticated HTTP requests, real PostgreSQL and private artwork, and isolated simulated IndexedDB devices. It checks queue rollback, interrupted pull, lost acknowledgement and retry after reopening, duplicate IDs, account switching, signed-out access, linked card payments, artwork changes, deletion, stale edits, and equality of workspace records and financial summaries. Browser lifecycle and proxy behavior still need a preview rehearsal before production. The current deployed preview continues to use the B1 backend.

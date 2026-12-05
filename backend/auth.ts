@@ -76,7 +76,7 @@ export async function currentOwner(authDb: Pool, session: Session) {
       [session.user.id],
     );
     if (rows[0]?.disabled) throw new HttpError(401, "Sign in again.");
-    if (rows[0]) return { ownerId: rows[0].owner_id, guest };
+    if (rows[0]) return { ownerId: rows[0].owner_id, guest, expiresAt: new Date(session.session.expiresAt).getTime() };
     const owner = await client.query<{ id: string }>(
       "INSERT INTO panam.owners DEFAULT VALUES RETURNING id",
     );
@@ -85,7 +85,7 @@ export async function currentOwner(authDb: Pool, session: Session) {
       "INSERT INTO panam.owner_identities (auth_user_id, owner_id) VALUES ($1, $2)",
       [session.user.id, ownerId],
     );
-    return { ownerId, guest };
+    return { ownerId, guest, expiresAt: new Date(session.session.expiresAt).getTime() };
   });
 }
 

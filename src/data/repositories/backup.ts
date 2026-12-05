@@ -1,5 +1,5 @@
 /** Application-facing local backup/restoration; UI never touches Dexie. */
-import type { AppError, Result } from "@/lib/result";
+import { err, type AppError, type Result } from "@/lib/result";
 
 import { ENTITY_STORES } from "../db/schema";
 import { deleteDatabase } from "../db/open";
@@ -8,6 +8,13 @@ import { exportV2Backup } from "../backup/v2";
 import { restoreBackup, snapshotDatabase, type RestoreReport } from "../backup/restore";
 import { runIntegrityCheck, type IntegrityReport } from "./integrity";
 import type { RepoContext } from "./run";
+import { isCloudDatabase } from "./sync-outbox";
+
+const cloudCopyError = () => err<AppError>({
+  kind: "storage", code: "storage.cloud-copy",
+  message: "Open the original device workspace to restore or reset local data.",
+});
+
 
 export type BackupFormat = "v1" | "v2";
 export type BackupSummary = {
@@ -44,8 +51,9 @@ export function backupRepository(ctx: RepoContext): BackupRepository {
       };
     },
     async integrity() { return runIntegrityCheck(ctx); },
-    async restore(raw) { return restoreBackup(ctx.db, raw); },
+    async restore(raw) { return isCloudDatabase(ctx.db) ? cloudCopyError() : restoreBackup(ctx.db, raw); },
     async reset() {
+      if (isCloudDatabase(ctx.db)) return cloudCopyError();
       const name = ctx.db.name;
       ctx.db.close();
       return deleteDatabase(name);

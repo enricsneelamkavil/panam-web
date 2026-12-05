@@ -346,7 +346,7 @@ const settingsSchema = z.strictObject({
   updatedAt: instant,
 });
 
-const payloadSchema = z.strictObject({
+export const payloadSchema = z.strictObject({
   schemaVersion: z.literal(2),
   exportedAt: instant,
   deviceId: z.string(),

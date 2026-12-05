@@ -1,0 +1,369 @@
+import { randomUUID } from "node:crypto";
+import { GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
+import type { Pool, PoolClient } from "pg";
+import { z } from "zod";
+
+import { isLocalDate } from "../src/domain/dates";
+import { payloadSchema } from "../src/data/backup/v2";
+
+import { sortedStringify } from "../src/data/backup/json";
+import {
+  checkpointSchema,
+  commandSchema,
+  supportTables,
+  syncTables,
+  type Change,
+} from "../src/data/cloud/sync";
+import { support, WORKSPACE_LIMIT, workspaceTables } from "../src/data/cloud/workspace";
+import { HttpError } from "./auth";
+import { withOwner } from "./db";
+import {
+  digest,
+  encode,
+  insert,
+  lockWorkspace,
+  parseArtwork,
+  readBoundedJson,
+  receipt,
+  workspaceCheckpoint,
+  type Storage,
+} from "./workspace";
+
+function validateChanges(changes: Change[]) {
+  const seen = new Set<string>();
+  for (const change of changes) {
+    const { store, id, row } = change;
+    const key = JSON.stringify([store, id]);
+    if (seen.has(key)) throw new Error("Duplicate change.");
+    seen.add(key);
+    if (store === "settings" && (id !== "app" || row === null))
+      throw new Error("Invalid settings change.");
+    if (row === null) continue;
+    const codec =
+      store === "settings"
+        ? payloadSchema.shape.settings
+        : store in supportTables
+          ? support.shape[store as keyof typeof supportTables].element
+          : payloadSchema.shape[store as keyof typeof workspaceTables].element;
+    codec.parse(row);
+    if (row.id !== id) throw new Error("Change ID does not match its record.");
+    for (const [field, value] of Object.entries(row)) {
+      if (
+        (field === "date" || field.endsWith("Date")) &&
+        (typeof value !== "string" || !isLocalDate(value))
+      )
+        throw new Error("Invalid calendar date.");
+    }
+  }
+}
+
+type ArtworkTransform = (value: string) => Promise<string>;
+
+async function mapArtwork(change: Change, transform: ArtworkTransform): Promise<Change> {
+  if (!change.row) return change;
+  const row = { ...change.row };
+  if (change.store === "accounts") {
+    for (const field of ["logoImage", "cardArtwork"])
+      if (typeof row[field] === "string") row[field] = await transform(row[field]);
+  }
+  if (change.store === "settings" && row.upiLogos && typeof row.upiLogos === "object") {
+    row.upiLogos = Object.fromEntries(
+      await Promise.all(
+        Object.entries(row.upiLogos).map(async ([key, value]) => [
+          key,
+          await transform(String(value)),
+        ]),
+      ),
+    );
+  }
+  return { ...change, row };
+}
+
+function artworkWriter(client: PoolClient, storage: Storage, owner: string) {
+  const saved = new Map<string, Promise<string>>();
+  async function put(objectKey: string, image: ReturnType<typeof parseArtwork>) {
+    const existing = await client.query<{ id: string }>(
+      "SELECT id FROM panam.objects WHERE owner_id=$1 AND object_key=$2 AND status='ready'",
+      [owner, objectKey],
+    );
+    if (existing.rows[0]) return existing.rows[0].id;
+    const id = randomUUID();
+    await storage.client.send(
+      new PutObjectCommand({
+        Bucket: storage.bucket,
+        Key: objectKey,
+        Body: image.bytes,
+        ContentType: image.mime,
+      }),
+    );
+    await client.query(
+      `INSERT INTO panam.objects (owner_id,id,object_key,sha256,byte_length,mime_type,purpose,status)
+       VALUES ($1,$2,$3,decode($4,'hex'),$5,$6,'artwork','ready')`,
+      [owner, id, objectKey, image.hash, image.bytes.length, image.mime],
+    );
+    return id;
+  }
+  return (value: string) => {
+    const image = parseArtwork(value);
+    const key = `${owner}/sync/${image.hash}.${image.mime.split("/")[1]}`;
+    const result = saved.get(key) ?? put(key, image);
+    saved.set(key, result);
+    return result;
+  };
+}
+
+function artworkReader(client: PoolClient, storage: Storage, owner: string) {
+  const downloaded = new Map<string, Promise<string>>();
+  async function get(id: string) {
+    const result = await client.query<{
+      object_key: string;
+      hash: string;
+      mime_type: string;
+      byte_length: string;
+    }>(
+      `SELECT object_key, encode(sha256,'hex') AS hash, mime_type, byte_length
+       FROM panam.objects WHERE owner_id=$1 AND id=$2 AND status='ready' AND purpose='artwork'`,
+      [owner, id],
+    );
+    const item = result.rows[0];
+    if (!item) throw new Error("Missing sync artwork.");
+    const response = await storage.client.send(
+      new GetObjectCommand({
+        Bucket: storage.bucket,
+        Key: item.object_key,
+      }),
+    );
+    const length = Number(item.byte_length);
+    if (!response.Body || response.ContentLength !== length || length > 400_000)
+      throw new Error("Sync artwork length mismatch.");
+    const bytes = Buffer.from(await response.Body.transformToByteArray());
+    if (bytes.length !== length || digest(bytes) !== item.hash)
+      throw new Error("Sync artwork checksum mismatch.");
+    return `data:${item.mime_type};base64,${bytes.toString("base64")}`;
+  }
+  return (id: string) => {
+    const result = downloaded.get(id) ?? get(id);
+    downloaded.set(id, result);
+    return result;
+  };
+}
+
+async function applyChange(client: PoolClient, owner: string, revision: number, change: Change) {
+  const { store, id, row } = change;
+  const table = syncTables[store];
+  const key = [owner, id];
+  const existing = await client.query<{ old: Record<string, unknown> }>(
+    `SELECT to_jsonb(t) AS old FROM panam.${table} t WHERE owner_id=$1 AND id=$2`,
+    key,
+  );
+  const previous = existing.rows[0]?.old;
+  if (row) {
+    const tombstone = await client.query(
+      "SELECT 1 FROM panam.sync_tombstones WHERE owner_id=$1 AND store=$2 AND id=$3",
+      [owner, store, id],
+    );
+    if ((previous?.deleted_at_ms != null && row.deletedAt === undefined) || tombstone.rowCount)
+      throw new HttpError(422, "This record was deleted.");
+  }
+
+  if (store === "transactions")
+    await client.query(
+      "DELETE FROM panam.transaction_payment_methods WHERE owner_id=$1 AND transaction_id=$2",
+      key,
+    );
+  if (store === "accounts")
+    await client.query(
+      "DELETE FROM panam.account_artwork WHERE owner_id=$1 AND account_id=$2",
+      key,
+    );
+  if (store === "settings")
+    await client.query("DELETE FROM panam.upi_logos WHERE owner_id=$1", [owner]);
+
+  if (!row) {
+    await client.query(`DELETE FROM panam.${table} WHERE owner_id=$1 AND id=$2`, key);
+    await client.query(
+      `INSERT INTO panam.sync_tombstones (owner_id,store,id,sequence)
+       VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`,
+      [owner, store, id, revision],
+    );
+    return;
+  }
+
+  // NULL out fields removed from an existing record. Keep server-managed fields out of the patch.
+  const managed = new Set([
+    "owner_id",
+    "id",
+    "revision",
+    "fetch_run_id",
+    "payload_version",
+    "lease_until",
+  ]);
+  const fields: Record<string, unknown> = Object.fromEntries(
+    Object.keys(previous ?? {})
+      .filter((key) => !managed.has(key))
+      .map((key) => [key, null]),
+  );
+  Object.assign(fields, encode(row));
+  if (store in workspaceTables || store === "settings") fields.revision = revision;
+  delete fields.additional_payment_methods;
+  delete fields.logo_image;
+  delete fields.card_artwork;
+  delete fields.upi_logos;
+  if (store === "transactions")
+    fields.has_additional_payment_methods = row.additionalPaymentMethods !== undefined;
+  if (store === "settings") fields.has_upi_logos = row.upiLogos !== undefined;
+  await insert(client, table, owner, [fields], true);
+
+  if (store === "transactions" && Array.isArray(row.additionalPaymentMethods)) {
+    await insert(
+      client,
+      "transaction_payment_methods",
+      owner,
+      row.additionalPaymentMethods.map((method, ordinal) => ({
+        ...encode(method as object),
+        transaction_id: id,
+        ordinal,
+      })),
+    );
+  }
+  if (store === "accounts") {
+    const artworks = [
+      { account_id: id, role: "logo", object_id: row.logoImage },
+      { account_id: id, role: "card", object_id: row.cardArtwork },
+    ].filter((item) => typeof item.object_id === "string");
+    await insert(client, "account_artwork", owner, artworks);
+  }
+  if (store === "settings" && row.upiLogos && typeof row.upiLogos === "object")
+    await insert(
+      client,
+      "upi_logos",
+      owner,
+      Object.entries(row.upiLogos).map(([app_key, object_id]) => ({ app_key, object_id })),
+    );
+}
+
+export function syncService(db: Pool, storage: Storage) {
+  return {
+    async push(owner: string, request: Request) {
+      const input = commandSchema.safeParse(await readBoundedJson(request));
+      if (!input.success) throw new HttpError(400, "Invalid sync command.");
+      const command = input.data;
+      try {
+        validateChanges(command.changes);
+      } catch {
+        throw new HttpError(400, "Invalid sync record.");
+      }
+      const hash = digest(sortedStringify(command));
+      return withOwner(db, owner, async (client) => {
+        await lockWorkspace(client, owner);
+        const initial = await receipt(client);
+        if (!initial) throw new HttpError(404, "No cloud workspace has been migrated.");
+        const current = await workspaceCheckpoint(client, initial.id);
+        const duplicate = await client.query<{ hash: string; result: unknown }>(
+          `SELECT encode(request_sha256,'hex') AS hash, result FROM panam.command_receipts
+           WHERE owner_id=$1 AND id=$2`,
+          [owner, command.id],
+        );
+        const received = duplicate.rows[0];
+        if (received) {
+          if (received.hash !== hash) throw new HttpError(422, "Sync command ID was already used.");
+          return received.result;
+        }
+        if (current.epoch !== command.base.epoch || current.revision !== command.base.revision)
+          return { conflict: current };
+
+        const next = { ...current, revision: current.revision + 1 };
+        // Apply a complete transaction's postimages together. Start by removing side rows
+        // whose account may be removed by a later change in this same command.
+        const saveImage = artworkWriter(client, storage, owner);
+        const changes: Change[] = [];
+        for (const change of command.changes) changes.push(await mapArtwork(change, saveImage));
+        for (const change of [...changes].sort(
+          (a, b) => Number(a.store === "accounts") - Number(b.store === "accounts"),
+        ))
+          await applyChange(client, owner, next.revision, change);
+        await client.query("SET CONSTRAINTS ALL IMMEDIATE");
+        await client.query(
+          `INSERT INTO panam.owner_sync_state (owner_id,epoch,sequence) VALUES ($1,$2,$3)
+           ON CONFLICT (owner_id) DO UPDATE SET sequence=EXCLUDED.sequence`,
+          [owner, next.epoch, next.revision],
+        );
+        await client.query(
+          "INSERT INTO panam.sync_changes (owner_id,sequence,changes) VALUES ($1,$2,$3)",
+          [
+            owner,
+            next.revision,
+            JSON.stringify({ changes, bytes: Buffer.byteLength(JSON.stringify(command)) }),
+          ],
+        );
+        const result = { acknowledged: next };
+        await client.query(
+          "INSERT INTO panam.command_receipts (owner_id,id,request_sha256,sequence,result) VALUES ($1,$2,decode($3,'hex'),$4,$5)",
+          [owner, command.id, hash, next.revision, result],
+        );
+        return result;
+      }).catch((error: unknown) => {
+        if (
+          error instanceof Error &&
+          "code" in error &&
+          typeof error.code === "string" &&
+          /^(22|23)\d{3}$/.test(error.code)
+        )
+          throw new HttpError(422, "Sync changes violate workspace constraints.");
+        throw error;
+      });
+    },
+    async pull(owner: string, url: URL) {
+      const query = checkpointSchema.safeParse({
+        epoch: url.searchParams.get("epoch"),
+        revision: z
+          .string()
+          .regex(/^\d+$/)
+          .transform(Number)
+          .safeParse(url.searchParams.get("after")).data,
+      });
+      if (!query.success) throw new HttpError(400, "Invalid sync cursor.");
+      const after = query.data;
+      return withOwner(db, owner, async (client) => {
+        const initial = await receipt(client);
+        if (!initial) throw new HttpError(404, "No cloud workspace has been migrated.");
+        const current = await workspaceCheckpoint(client, initial.id);
+        if (after.epoch !== current.epoch || after.revision > current.revision)
+          return { conflict: current };
+        const entries = await client.query<{
+          sequence: string;
+          changes: { changes: Change[]; bytes: number };
+        }>(
+          `SELECT sequence, changes FROM panam.sync_changes
+           WHERE owner_id=$1 AND sequence>$2 AND sequence<=$3 ORDER BY sequence LIMIT 9`,
+          [owner, after.revision, current.revision],
+        );
+        if (
+          after.revision < current.revision &&
+          Number(entries.rows[0]?.sequence) !== after.revision + 1
+        )
+          return { conflict: current };
+        let bytes = 0;
+        const commits = [];
+        const readImage = artworkReader(client, storage, owner);
+        for (const entry of entries.rows) {
+          if (
+            commits.length >= 8 ||
+            (commits.length && bytes + entry.changes.bytes > WORKSPACE_LIMIT)
+          )
+            break;
+          bytes += entry.changes.bytes;
+          const changes = [];
+          for (const change of entry.changes.changes)
+            changes.push(await mapArtwork(change, readImage));
+          commits.push({ revision: Number(entry.sequence), changes });
+        }
+        return {
+          epoch: current.epoch,
+          commits,
+          more: (commits.at(-1)?.revision ?? after.revision) < current.revision,
+        };
+      });
+    },
+  };
+}

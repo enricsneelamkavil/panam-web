@@ -16,6 +16,7 @@ import {
   workspaceText,
   WORKSPACE_LIMIT,
 } from "@/data/cloud/workspace";
+import { checkpointSchema } from "@/data/cloud/sync";
 import { readCloudSession } from "@/lib/cloud-session";
 import { useAppInit } from "@/state/app-init";
 import { useCloudSession } from "@/state/cloud-workspace";
@@ -127,6 +128,7 @@ export function CloudWorkspacePanel() {
                     id: z.uuid(),
                     digest: receipt.shape.digest,
                     workspace: z.unknown(),
+                    checkpoint: checkpointSchema,
                   })
                   .parse(await api("/api/workspace"));
                 if (value.ownerId !== ownerId) throw new Error("The signed-in workspace changed.");
@@ -144,7 +146,7 @@ export function CloudWorkspacePanel() {
                 }
                 if ((await readCloudSession())?.ownerId !== ownerId)
                   throw new Error("The signed-in workspace changed.");
-                await hydrateWorkspace(ownerId, workspace, value.digest);
+                await hydrateWorkspace(ownerId, workspace, value.digest, value.checkpoint);
                 await openCopy(true);
               })
             }

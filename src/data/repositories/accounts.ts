@@ -86,6 +86,13 @@ export function accountsRepository(ctx: RepoContext): AccountsRepository {
         await db.transactions.where("toAccountId").equals(id).modify((t) => {
           delete t.toAccountId;
         });
+        await db.transactions
+          .filter((transaction) => transaction.additionalPaymentMethods?.some((method) => method.accountId === id) ?? false)
+          .modify((transaction) => {
+            for (const method of transaction.additionalPaymentMethods ?? []) {
+              if (method.accountId === id) delete method.accountId;
+            }
+          });
         await db.events.where("accountId").equals(id).modify((e) => {
           delete e.accountId;
         });

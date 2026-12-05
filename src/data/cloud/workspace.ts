@@ -11,28 +11,14 @@ import type { ImportBatch, JobRun, Settings } from "../../domain/models/supporti
 
 export const WORKSPACE_LIMIT = 4 * 1024 * 1024;
 
-export const workspaceTables = {
-  accounts: "accounts",
-  categories: "categories",
-  people: "people",
-  transactions: "transactions",
-  lendingEntries: "lending_entries",
-  splitAllocations: "split_allocations",
-  recurringPayments: "recurring_payments",
-  recurringOccurrences: "recurring_occurrences",
-  investments: "investments",
-  investmentOccurrences: "investment_occurrences",
-  creditCardEMIs: "credit_card_emis",
-  emiInstallments: "emi_installments",
-  loans: "loans",
-  loanInstallments: "loan_installments",
-  cardPayments: "card_payments",
-} satisfies Record<keyof BackupEntities, string>;
+import { workspaceTables } from "./workspace-tables";
+
+export { workspaceTables };
 
 const id = z.string().min(1);
 const date = z.string().refine(isLocalDate);
 const instant = z.number().int();
-const support = z.strictObject({
+export const support = z.strictObject({
   version: z.literal(1),
   backup: z.unknown(),
   importBatches: z.array(

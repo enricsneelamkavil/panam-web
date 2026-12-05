@@ -1,3 +1,4 @@
+import { syncService } from "./sync";
 import { readWorkspaceInput, workspaceService } from "./workspace";
 import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
@@ -45,7 +46,9 @@ export function createApi(env: BackendEnvironment) {
     credentials: { accessKeyId: env.AWS_ACCESS_KEY_ID, secretAccessKey: env.AWS_SECRET_ACCESS_KEY },
   });
 
-  const workspaces = workspaceService(appDb, { client: storage, bucket: env.PANAM_PRIVATE_BUCKET });
+  const media = { client: storage, bucket: env.PANAM_PRIVATE_BUCKET };
+  const workspaces = workspaceService(appDb, media);
+  const sync = syncService(appDb, media);
 
   async function authRequest(request: Request, path: string, body?: Record<string, unknown>) {
     const headers = new Headers();
@@ -110,6 +113,8 @@ export function createApi(env: BackendEnvironment) {
 
     const protectedRoutes = new Set([
       "GET /api/session",
+      "GET /api/sync/pull",
+      "POST /api/sync/push",
       "GET /api/workspace/status",
       "GET /api/workspace",
       "POST /api/workspace",
@@ -126,6 +131,13 @@ export function createApi(env: BackendEnvironment) {
       throw new HttpError(404, "Endpoint not found.");
     if (!session) throw new HttpError(401, "Sign in to continue.");
 
+    if (path === "/api/sync/pull" || path === "/api/sync/push") {
+      const { ownerId } = await currentOwner(authDb, session);
+      if (request.headers.get("x-panam-workspace-owner") !== ownerId)
+        throw new HttpError(409, "The signed-in workspace changed.");
+      const result = method === "GET" ? await sync.pull(ownerId, url) : await sync.push(ownerId, request);
+      return json(result);
+    }
     if (path === "/api/workspace/status" || path === "/api/workspace") {
       const { ownerId } = await currentOwner(authDb, session);
       if (path.endsWith("/status"))

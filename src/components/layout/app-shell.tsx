@@ -1,5 +1,7 @@
 "use client";
 
+import { CloudSyncStatus } from "./cloud-sync-status";
+
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Menu, Plus, PanelsTopLeft } from "lucide-react";
@@ -199,6 +201,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <h2 className="truncate text-sm font-medium">{current?.label ?? "Panam"}</h2>
           </div>
           <div className="flex items-center gap-1">
+            <CloudSyncStatus />
             <ThemeToggle />
           </div>
         </header>

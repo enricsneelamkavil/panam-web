@@ -13,16 +13,11 @@ import {
 import { HttpError } from "./auth";
 import { withOwner } from "./db";
 
-const supportTables = {
-  importBatches: "import_batches",
-  importCandidates: "import_candidates",
-  jobRuns: "job_runs",
-  syncLog: "legacy_sync_log",
-} as const;
+import { supportTables, type Checkpoint } from "../src/data/cloud/sync";
 
 type Row = Record<string, unknown>;
 type Artwork = { hash: string; mime: string; bytes: Buffer };
-const digest = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
+export const digest = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 
 function sqlKey(key: string) {
   const name = key
@@ -32,7 +27,7 @@ function sqlKey(key: string) {
   return /(?:At|^at)$/.test(key) ? name + "_ms" : name;
 }
 
-function encode(row: object) {
+export function encode(row: object) {
   return Object.fromEntries(Object.entries(row).map(([key, value]) => [sqlKey(key), value]));
 }
 
@@ -54,7 +49,7 @@ function decode(row: Row, omit: readonly string[] = []): Row {
   );
 }
 
-async function insert(client: PoolClient, table: string, owner: string, rows: Row[]) {
+export async function insert(client: PoolClient, table: string, owner: string, rows: Row[], upsert = false) {
   if (!rows.length) return;
   const records = rows.map((row) => ({ ...row, owner_id: owner }));
   const columns = [...new Set(records.flatMap(Object.keys))];
@@ -65,10 +60,15 @@ async function insert(client: PoolClient, table: string, owner: string, rows: Ro
     if (table === "import_candidates" && key === "payload") return "entry.value->'payload'";
     return `rec."${key}"`;
   });
+  const updates = columns.filter((key) => key !== "id" && key !== "owner_id");
+  const conflict = upsert
+    ? `ON CONFLICT (owner_id${table === "settings" ? "" : ", id"}) DO UPDATE SET
+       ${updates.map((key) => `"${key}" = EXCLUDED."${key}"`).join(", ")}`
+    : "";
   await client.query(
     `INSERT INTO panam.${table} (${columns.map((name) => `"${name}"`).join(", ")})
      SELECT ${fields.join(", ")} FROM jsonb_array_elements($1::jsonb) AS entry(value)
-     CROSS JOIN LATERAL jsonb_populate_record(NULL::panam.${table}, entry.value) AS rec`,
+     CROSS JOIN LATERAL jsonb_populate_record(NULL::panam.${table}, entry.value) AS rec ${conflict}`,
     [JSON.stringify(records)],
   );
 }
@@ -80,7 +80,7 @@ async function rows(client: PoolClient, table: string) {
   return rows.map(({ data }) => data);
 }
 
-function parseArtwork(value: string): Artwork {
+export function parseArtwork(value: string): Artwork {
   const items = /^data:(image\/(?:png|webp));base64,(.+)$/.exec(value);
   if (!items) throw new HttpError(400, "Artwork has an invalid type.");
   const bytes = Buffer.from(items[2]!, "base64");
@@ -93,7 +93,7 @@ function parseArtwork(value: string): Artwork {
   return { hash: digest(bytes), mime: items[1]!, bytes };
 }
 
-export async function readWorkspaceInput(request: Request) {
+export async function readBoundedJson(request: Request): Promise<unknown> {
   const contentType = request.headers.get("content-type")?.split(";")[0]?.trim();
   if (contentType !== "application/json") throw new HttpError(415, "Send a JSON workspace.");
   const reader = request.body?.getReader();
@@ -113,7 +113,16 @@ export async function readWorkspaceInput(request: Request) {
     await reader.cancel().catch(() => {});
   }
   try {
-    return validateWorkspace(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw new HttpError(400, "Invalid workspace JSON.");
+  }
+}
+
+export async function readWorkspaceInput(request: Request) {
+  const input = await readBoundedJson(request);
+  try {
+    return validateWorkspace(input);
   } catch (error) {
     const message =
       error instanceof Error &&
@@ -126,16 +135,16 @@ export async function readWorkspaceInput(request: Request) {
   }
 }
 
-async function receipt(client: PoolClient) {
+export async function receipt(client: PoolClient) {
   const result = await client.query<{ id: string; digest: string }>(
     "SELECT id, encode(payload_sha256, 'hex') AS digest FROM panam.migration_runs WHERE status='initial_committed'",
   );
   return result.rows[0] ?? null;
 }
 
-type Storage = { client: S3Client; bucket: string };
+export type Storage = { client: S3Client; bucket: string };
 
-async function load(client: PoolClient, storage: Storage, expected: string) {
+async function load(client: PoolClient, storage: Storage, expected?: string) {
   const backup: Row = {};
   for (const [key, table] of Object.entries(workspaceTables))
     backup[key] = (await rows(client, table)).map((row) =>
@@ -217,9 +226,22 @@ async function load(client: PoolClient, storage: Storage, expected: string) {
       decode(row, ["fetch_run_id", "payload_version", "lease_until"]),
     );
   const workspace = validateWorkspace({ version: 1, backup, ...supporting });
-  if (digest(workspaceText(workspace)) !== expected)
+  if (expected !== undefined && digest(workspaceText(workspace)) !== expected)
     throw new Error("Cloud workspace reconciliation failed.");
   return workspace;
+}
+
+// The migration receipt is the epoch. Revision zero is the verified initial copy.
+export async function workspaceCheckpoint(client: PoolClient, epoch: string): Promise<Checkpoint> {
+  const result = await client.query<{ epoch: string; sequence: string }>(
+    "SELECT epoch, sequence FROM panam.owner_sync_state",
+  );
+  const state = result.rows[0];
+  return state ? { epoch: state.epoch, revision: Number(state.sequence) } : { epoch, revision: 0 };
+}
+
+export function lockWorkspace(client: PoolClient, owner: string) {
+  return client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 204209))", [owner]);
 }
 
 export function workspaceService(db: Pool, storage: Storage) {
@@ -227,18 +249,25 @@ export function workspaceService(db: Pool, storage: Storage) {
     status: (owner: string) => withOwner(db, owner, (client) => receipt(client)),
     download: (owner: string) =>
       withOwner(db, owner, async (client) => {
+        await lockWorkspace(client, owner);
         const committed = await receipt(client);
         if (!committed) throw new HttpError(404, "No cloud workspace has been migrated.");
+        const checkpoint = await workspaceCheckpoint(client, committed.id);
+        const workspace = await load(
+          client, storage, checkpoint.revision === 0 ? committed.digest : undefined,
+        );
         return {
           ownerId: owner,
-          ...committed,
-          workspace: await load(client, storage, committed.digest),
+          id: committed.id,
+          digest: digest(workspaceText(workspace)),
+          checkpoint,
+          workspace,
         };
       }),
     publish: (owner: string, workspace: Workspace) =>
       withOwner(db, owner, async (client) => {
         const fingerprint = digest(workspaceText(workspace));
-        await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 204209))", [owner]);
+        await lockWorkspace(client, owner);
         const committed = await receipt(client);
         if (committed) {
           if (committed.digest !== fingerprint)

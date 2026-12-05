@@ -8,6 +8,9 @@ import {
 import { ALL_STORES, PanamDatabase } from "../db/schema";
 import { createRepoContext, write, type RepoContext } from "./run";
 
+import type { Checkpoint } from "../cloud/sync";
+import { checkpointKey, cloudDatabaseName, initialDigestKey } from "./sync-outbox";
+
 async function snapshot(db: PanamDatabase) {
   const stores = Object.keys(workspaceTables) as (keyof typeof workspaceTables)[];
   const financial = Object.fromEntries(
@@ -27,19 +30,15 @@ export function captureWorkspace({ db }: RepoContext) {
   return db.transaction("r", [...ALL_STORES], () => snapshot(db));
 }
 
-const receiptKey = "cloud.initialWorkspaceDigest";
+export const cloudWorkspaceName = cloudDatabaseName;
 
-export function cloudWorkspaceName(ownerId: string) {
-  return `panam-cloud-${ownerId}`;
-}
-
-export async function hydrateWorkspace(ownerId: string, workspace: Workspace, digest: string) {
+export async function hydrateWorkspace(ownerId: string, workspace: Workspace, digest: string, checkpoint?: Checkpoint) {
   const db = new PanamDatabase(cloudWorkspaceName(ownerId));
   const ctx = createRepoContext(db);
   try {
     await write(ctx, async () => {
-      const installed = await db.meta.get(receiptKey);
-      if (installed?.value === digest) return;
+      const installed = await db.meta.get(initialDigestKey);
+      if (installed && (checkpoint || installed.value === digest)) return;
       for (const store of ALL_STORES) {
         if (await db.table(store).count())
           throw new Error("This device already has a cloud copy. Its data was kept.");
@@ -58,7 +57,8 @@ export async function hydrateWorkspace(ownerId: string, workspace: Workspace, di
       if (workspaceText(await snapshot(db)) !== workspaceText(workspace)) {
         throw new Error("The downloaded workspace failed the local integrity check.");
       }
-      await db.meta.add({ key: receiptKey, value: digest });
+      await db.meta.add({ key: initialDigestKey, value: digest });
+      if (checkpoint) await db.meta.add({ key: checkpointKey, value: checkpoint });
     });
   } finally {
     db.close();

@@ -10,8 +10,12 @@ import {
   useState,
 } from "react";
 
+import { useLiveQuery } from "dexie-react-hooks";
+
 import type { Settings } from "@/domain/models/supporting";
 import { closeDatabase, openDatabase, type OpenedDatabase } from "@/data/db/open";
+import { isCloudDatabase } from "@/data/repositories/sync-outbox";
+import { settingsRepository } from "@/data/repositories/settings";
 import type { RepoContext } from "@/data/repositories/run";
 import { runUnitOfWork, unitOfWorkFor } from "@/data/repositories/unit-of-work";
 import { seedPresetCategories } from "@/data/repositories/category-seeding";
@@ -72,6 +76,13 @@ export function AppInitProvider({
   const [restoring, setRestoringState] = useState(false);
   const [repoContext, setRepoContext] = useState<RepoContext | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const cloudSettings = useLiveQuery(
+    () => repoContext && isCloudDatabase(repoContext.db)
+      ? settingsRepository(repoContext).get()
+      : Promise.resolve(undefined),
+    [repoContext],
+  );
+  const currentSettings = cloudSettings ?? settings;
 
   const repoContextRef = useRef<RepoContext | null>(null);
   const restoringRef = useRef(false);
@@ -205,7 +216,7 @@ export function AppInitProvider({
     () => ({
       status,
       errorMessage,
-      settings,
+      settings: currentSettings,
       firstLaunch,
       onboardingCompleted,
       restoring,
@@ -219,7 +230,7 @@ export function AppInitProvider({
     [
       status,
       errorMessage,
-      settings,
+      currentSettings,
       firstLaunch,
       onboardingCompleted,
       restoring,

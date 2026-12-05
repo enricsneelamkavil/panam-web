@@ -45,6 +45,8 @@ import type {
   SyncLogEntry,
 } from "@/domain/models/supporting";
 
+import { isCloudDatabase, trackWrites } from "./track-writes";
+
 export const DB_NAME = "panam";
 
 /** Store definition strings exactly as Dexie expects them. */
@@ -162,5 +164,6 @@ export class PanamDatabase extends Dexie {
   constructor(name: string = DB_NAME, versions: readonly SchemaDefinition[] = SCHEMA_VERSIONS) {
     super(name);
     applySchema(this, versions);
+    if (isCloudDatabase(this)) trackWrites(this);
   }
 }

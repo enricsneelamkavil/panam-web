@@ -9,8 +9,10 @@ import {
   legacyWorkspaceOwner,
   downloadedWorkspaceSelected,
 } from "@/data/repositories/local-workspace";
-import { cloudAuthEnabled, readCloudSession, type CloudSession } from "@/lib/cloud-session";
+import { cloudAuthEnabled, cloudSignOutEvent, offlineCloudSession, readCloudSession, rememberCloudSession, type CloudSession } from "@/lib/cloud-session";
 import { AppInitProvider } from "@/state/app-init";
+
+export const cloudSessionInvalidEvent = "panam-cloud-session-invalid";
 
 const CloudSessionContext = createContext<CloudSession | null>(null);
 export const useCloudSession = () => useContext(CloudSessionContext);
@@ -31,14 +33,21 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
   useEffect(() => {
     let cancelled = false;
     let validation = 0;
+    let expiry: number | undefined;
     async function validate() {
       const request = ++validation;
       try {
-        const session = await readCloudSession();
+        const online = navigator.onLine;
+        const session = online ? await readCloudSession() : offlineCloudSession();
         if (cancelled || request !== validation) return;
         if (!session) {
           setWorkspace(null);
-          router.replace("/login/");
+          if (online) {
+            rememberCloudSession(null);
+            router.replace("/login/");
+          } else {
+            setError("Connect to the internet to verify your session.");
+          }
           return;
         }
         const [owner, useCloud] = await Promise.all([
@@ -46,6 +55,14 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
           downloadedWorkspaceSelected(session.ownerId),
         ]);
         if (cancelled || request !== validation) return;
+        if (online) rememberCloudSession(useCloud ? session : null);
+        window.clearTimeout(expiry);
+        if (session.expiresAt) {
+          expiry = window.setTimeout(() => {
+            setWorkspace(null);
+            void validate();
+          }, Math.min(2_147_483_647, Math.max(0, session.expiresAt - Date.now())));
+        }
         setError("");
         setWorkspace({
           session,
@@ -63,16 +80,25 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
       }
     }
     void validate();
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible" && navigator.onLine) void validate();
-    }, 60_000);
+    function invalidate() {
+      rememberCloudSession(null);
+      setWorkspace(null);
+      void validate();
+    }
+    function onSignOut(event: StorageEvent) {
+      if (event.key === cloudSignOutEvent) invalidate();
+    }
     window.addEventListener("focus", validate);
     window.addEventListener("online", validate);
+    window.addEventListener("storage", onSignOut);
+    window.addEventListener(cloudSessionInvalidEvent, invalidate);
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      window.clearTimeout(expiry);
       window.removeEventListener("focus", validate);
       window.removeEventListener("online", validate);
+      window.removeEventListener("storage", onSignOut);
+      window.removeEventListener(cloudSessionInvalidEvent, invalidate);
     };
   }, [attempt, router]);
 

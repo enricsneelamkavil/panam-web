@@ -19,6 +19,8 @@ import { newId } from "@/lib/ids";
 
 import { ALL_STORES, type PanamDatabase } from "../db/schema";
 
+import { isCloudDatabase, recordCloudWrite } from "./sync-outbox";
+
 export type Clock = () => Instant;
 
 export type RepoOptions = {
@@ -48,7 +50,7 @@ export function createRepoContext(db: PanamDatabase, options: RepoOptions = {}):
  * `unit-of-work.test.ts`).
  */
 export function write<T>(ctx: RepoContext, fn: () => Promise<T> | T): Promise<T> {
-  return ctx.db.transaction("rw", [...ALL_STORES], fn);
+  return isCloudDatabase(ctx.db) ? recordCloudWrite(ctx.db, fn) : ctx.db.transaction("rw", [...ALL_STORES], fn);
 }
 
 /**
