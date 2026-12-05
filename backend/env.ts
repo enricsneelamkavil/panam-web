@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { verificationConfig } from "./gmail-verification";
 
 const origin = z.url().refine((value) => {
   const url = new URL(value);
@@ -31,6 +32,7 @@ const schema = z
     AWS_REGION: z.string().min(1),
     AWS_ACCESS_KEY_ID: z.string().min(1),
     AWS_SECRET_ACCESS_KEY: z.string().min(1),
+    PANAM_GMAIL_VERIFICATION: verificationConfig.optional(),
     PANAM_PRIVATE_BUCKET: z.string().min(1),
     VAULT_KEYS_JSON: z.string(),
     VAULT_ACTIVE_KEY_ID: z.string().min(1),

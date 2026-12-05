@@ -124,4 +124,10 @@ test("saves a rule and opens staged Gmail results", async ({ page }) => {
   await expect(page.getByText("Synthetic statement line")).toBeVisible();
   await page.getByRole("link", { name: /Local statement review/ }).click();
   await expect(page.getByRole("heading", { name: "Bank/card statement import" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Fetch read-only" })).toHaveCount(0);
+  await expect(page.getByText("Search Gmail", { exact: true })).toHaveCount(0);
+  await page.goto("/email/transactions/");
+  await expect(page.getByRole("heading", { name: "Gmail / local transaction import" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Fetch read-only" })).toHaveCount(0);
+  await expect(page.getByText("Search Gmail", { exact: true })).toHaveCount(0);
 });

@@ -97,9 +97,9 @@ export function gmailReader(token: string) {
   }
 
   return {
-    async list(sender: string, start: Date, end: Date, page: string | null) {
+    async list(sender: string, start: Date, end: Date, page: string | null, exactSubject?: string) {
       const params = new URLSearchParams({
-        q: `from:"${sender}" after:${Math.floor(start.getTime() / 1000) - 1} before:${Math.ceil(end.getTime() / 1000)}`,
+        q: `from:"${sender}"${exactSubject ? ` subject:"${exactSubject}"` : ""} after:${Math.floor(start.getTime() / 1000) - 1} before:${Math.ceil(end.getTime() / 1000)}`,
         maxResults: "25",
         fields: "messages(id),nextPageToken",
       });

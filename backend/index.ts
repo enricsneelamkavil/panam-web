@@ -23,6 +23,7 @@ import {
   refreshGmailToken,
   startGoogle,
 } from "./google";
+import { verificationScope } from "./gmail-verification";
 import { financialImports } from "./financial-imports";
 
 const apiHeaders = {
@@ -177,9 +178,10 @@ export function createApi(env: BackendEnvironment) {
         return json({ saved: true });
       }
       if (action === "start") {
+        const verification = verificationScope(env.PANAM_GMAIL_VERIFICATION, session.user.email);
         if ((await gmailConnection(vaultDb, ownerId, subject)) !== "connected")
           throw new HttpError(409, "Connect Gmail before fetching.");
-        return json(await imports.start(ownerId, subject, request));
+        return json(await imports.start(ownerId, subject, request, verification));
       }
       if (action === "step")
         return json(
@@ -188,6 +190,7 @@ export function createApi(env: BackendEnvironment) {
             subject,
             () => refreshGmailToken(vaultDb, env, ownerId, subject),
             request,
+            verificationScope(env.PANAM_GMAIL_VERIFICATION, session.user.email),
           ),
         );
       if (action === "stop") {

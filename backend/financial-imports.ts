@@ -4,6 +4,7 @@ import { z } from "zod";
 import { fetchRun, ruleFields } from "../src/lib/financial-imports";
 import { HttpError } from "./auth";
 import { withOwner } from "./db";
+import { verifyRule, verifyWindow, type VerificationScope } from "./gmail-verification";
 import { GmailFailure, gmailReader } from "./financial-gmail";
 import { digest, readBoundedBody } from "./workspace";
 
@@ -67,11 +68,14 @@ async function stageMatch(
   task: Task,
   gmail: ReturnType<typeof gmailReader>,
   id: string,
+  exactSubject: boolean,
 ) {
   const metadata = await gmail.metadata(id);
   if (
     metadata.sender !== task.sender ||
-    !metadata.subject.toLowerCase().includes(task.subject_contains.toLowerCase()) ||
+    (exactSubject
+      ? metadata.subject !== task.subject_contains
+      : !metadata.subject.toLowerCase().includes(task.subject_contains.toLowerCase())) ||
     metadata.receivedAt < task.range_start ||
     metadata.receivedAt >= task.range_end
   )
@@ -244,12 +248,23 @@ export function financialImports(db: Pool) {
       });
     },
 
-    async start(owner: string, subject: string, request: Request) {
+    async start(
+      owner: string,
+      subject: string,
+      request: Request,
+      verification?: VerificationScope,
+    ) {
       const { range } = await readInput(request, rangeInput);
       const from = range && new Date(`${range.from}T00:00:00+05:30`);
       const to = range && new Date(Date.parse(`${range.to}T00:00:00+05:30`) + overlapMs);
       if (from && to && (from >= to || from > new Date() || from.getUTCFullYear() < 1970))
         throw new HttpError(400, "Choose a valid initial date range.");
+      if (
+        verification &&
+        range &&
+        (range.from !== verification.date || range.to !== verification.date)
+      )
+        throw new HttpError(403, "Use the approved synthetic date for both date fields.");
       return withOwner(db, owner, async (client) => {
         if (!(await tryLock(client, owner))) return { status: "busy" as const };
         const {
@@ -258,10 +273,17 @@ export function financialImports(db: Pool) {
           "SELECT id FROM panam.email_import_runs WHERE finished_at IS NULL",
         );
         if (active) return { status: "active" as const, id: active.id };
-        const rules = await client.query<{ id: string; scanned_through: Date | null }>(
-          "SELECT id, scanned_through FROM panam.email_import_rules WHERE enabled",
+        const rules = await client.query<{
+          sender: string;
+          subject_contains: string;
+          scanned_through: Date | null;
+        }>(
+          "SELECT sender, subject_contains, scanned_through FROM panam.email_import_rules WHERE enabled",
         );
         if (!rules.rowCount) throw new HttpError(400, "Enable at least one import rule.");
+        if (verification)
+          for (const rule of rules.rows)
+            verifyRule(verification, rule.sender, rule.subject_contains);
         if (!range && rules.rows.some((rule) => !rule.scanned_through))
           throw new HttpError(400, "Choose an initial date range for new or edited rules.");
         const {
@@ -280,6 +302,14 @@ export function financialImports(db: Pool) {
            WHERE r.enabled AND j.id = $1`,
           [run!.id, from ?? null, to ?? null],
         );
+        if (verification) {
+          const tasks = await client.query<Pick<Task, "range_start" | "range_end">>(
+            "SELECT range_start, range_end FROM panam.email_import_tasks WHERE run_id = $1",
+            [run!.id],
+          );
+          for (const task of tasks.rows)
+            verifyWindow(verification, task.range_start, task.range_end);
+        }
         return { status: "active" as const, id: run!.id };
       });
     },
@@ -302,6 +332,7 @@ export function financialImports(db: Pool) {
       subject: string,
       token: () => Promise<string | null>,
       request: Request,
+      verification?: VerificationScope,
     ) {
       const { id } = await readInput(request, runInput);
       return withOwner(db, owner, async (client) => {
@@ -328,6 +359,10 @@ export function financialImports(db: Pool) {
           [id],
         );
         if (!task) throw new HttpError(409, "Fetch run has no remaining rules.");
+        if (verification) {
+          verifyRule(verification, task.sender, task.subject_contains);
+          verifyWindow(verification, task.range_start, task.range_end);
+        }
 
         // Provider failure must roll back a partially staged message without losing the saved page.
         await client.query("SAVEPOINT email_step");
@@ -341,6 +376,7 @@ export function financialImports(db: Pool) {
               task.range_start,
               task.range_end,
               task.page_token,
+              verification ? task.subject_contains : undefined,
             );
             task.remaining_ids = page.messages.map((message) => message.id);
             task.next_page_token = page.nextPageToken ?? null;
@@ -348,7 +384,7 @@ export function financialImports(db: Pool) {
             const message = task.remaining_ids.shift();
             if (message) {
               try {
-                await stageMatch(client, owner, id, task, gmail, message);
+                await stageMatch(client, owner, id, task, gmail, message, Boolean(verification));
               } catch (error) {
                 if (!(error instanceof GmailFailure) || error.kind !== "missing") throw error;
               }

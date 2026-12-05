@@ -188,7 +188,8 @@ Use Node 24.15.0 and the existing synthetic Neon settings. Verify that the unpoo
 
 ```sh
 PANAM_B1_DATABASE=panam_b1_dev node --env-file=backend/.env.b22-isolated backend/migrate.mjs
-PANAM_B3_TEST=true node --env-file=backend/.env.b1 --env-file=backend/.env.b22-isolated   node_modules/vitest/vitest.mjs run --config backend/vitest.config.ts backend/financial-imports.test.ts
+PANAM_B3_TEST=true node --env-file=backend/.env.b1 --env-file=backend/.env.b22-isolated \
+  node_modules/vitest/vitest.mjs run --config backend/vitest.config.ts backend/financial-imports.test.ts
 NEXT_PUBLIC_PANAM_CLOUD_AUTH=true node_modules/.bin/next build --webpack
 node scripts/generate-sw-precache.mjs
 NEXT_PUBLIC_PANAM_CLOUD_AUTH=true node_modules/.bin/playwright test e2e/financial-imports.spec.ts --project=chromium
@@ -197,3 +198,39 @@ NEXT_PUBLIC_PANAM_CLOUD_AUTH=true node_modules/.bin/playwright test e2e/financia
 The API test uses separate signed session cookies and separate API instances. It exercises mismatched Google identity and denied scope, shared rule versions and owned mappings, the exact sender and subject checks, date windows, page-token expiry, interrupted attachment reads, overlapping rules and repeat fetches, a competing fetch step, rate-limit delays, refresh revocation and reauthorization, private PDF byte integrity, cross-user denial, history counts and unchanged ledger records. The Chromium test exercises rule creation, recovery from an interrupted fetch, import history, staged message text and navigation to the existing local review screen.
 
 The synthetic tests require no Google Cloud Console changes or live authorization. Any later live rehearsal requires explicit owner approval and a dedicated synthetic Google mailbox. Once approved, use the isolated OAuth web client, enable Gmail API in its project, allow `https://www.googleapis.com/auth/gmail.readonly`, and add the dedicated mailbox under **Google Auth Platform → Audience → Test users**. Set the isolated origin’s exact **Authorized redirect URIs** to `<APP_ORIGIN>/api/auth/callback/google` and `<APP_ORIGIN>/api/integrations/google/callback`. Sign into that same mailbox in Panam, connect Gmail from **Financial Imports**, and use a rule and date range specific to the approved synthetic messages.
+
+
+## B3.1 protected preview and live rehearsal
+
+The existing [protected preview](https://panam-b2-preview-fundesigns-projects.vercel.app/email/) points to Vercel preview deployment `dpl_Ba8KoWGkK9M4ToALHqrkAjA5b65v`. It uses the existing `panamb2` Function on isolated Neon branch `br-icy-star-biwr5ffz` and the existing OAuth origin and web client. Vercel reported Authentication protection on the deployment, and the stable alias redirected unsigned API requests to Vercel sign-in. The build output maps `/api/*` to the isolated Function, whose direct smoke test passed health and private cache headers, guest session and B2 workspace status, stable Google callback generation, disallowed-origin rejection, and guest denial on Financial Imports. An authenticated request through the alias remains for the owner’s browser check. No protection bypass credential was created.
+
+The deployed Function uses `PANAM_GMAIL_VERIFICATION=locked`. After the owner explicitly approves a dedicated synthetic mailbox address and one India date, set `PANAM_GMAIL_VERIFICATION` to the approved address followed by a vertical bar and the date in `YYYY-MM-DD` format. Use [the existing preview Function config](../backend/neon-preview.ts) and the same isolated credentials, database and origin when applying the environment update. A scoped run accepts only that authenticated mailbox, its exact sender address, the three allowlisted subjects below and a window inside that date. The search sends the sender, quoted subject and epoch date bounds to Gmail. Before fetching message content, Panam checks the exact sender, exact subject and received timestamp on the candidate. Relock the preview after verification. [Gmail search operators](https://support.google.com/mail/answer/7190?hl=en) · [Gmail API search and date semantics](https://developers.google.com/workspace/gmail/api/guides/filtering)
+
+### Exact synthetic messages and rules
+
+Send from the dedicated synthetic mailbox to itself on the approved India date. Create a separate message for each row. Use the supplied PDF as-is so the downloaded bytes can be compared with the fixture. It is a 612-byte, one-page, unencrypted PDF containing only test text. [panam-b31-q7k4m2.pdf](../e2e/fixtures/panam-b31-q7k4m2.pdf)
+
+| Send | Subject | Exact body | Attachment |
+| --- | --- | --- | --- |
+| Before initial fetch | Panam B31 Q7K4M2 Transaction | Synthetic fixture Q7K4M2. Simulated INR 12.34 debit at Example Test Shop. No real transaction. | None |
+| Before initial fetch | Panam B31 Q7K4M2 Statement | Synthetic fixture Q7K4M2. The attached PDF contains test text only. | Fixture PDF |
+| Before initial fetch | Panam B31 Q7K4M2 Investment | Synthetic fixture Q7K4M2. Simulated holding of 2 units of EXAMPLE. No real holding. | None |
+| Before initial fetch | Panam B31 Q7K4M2 Statement Control | Synthetic fixture Q7K4M2. This control must be excluded. | None |
+| After initial fetch | Panam B31 Q7K4M2 Transaction | Synthetic fixture Q7K4M2. Incremental check for a simulated INR 5.67 credit. No real transaction. | None |
+
+In **Financial Imports**, set Sender email to the same dedicated mailbox in every rule. Paste each of the first three full subjects into **Subject contains** as written. Enable transaction, statement and demat/investment rules for their respective subjects and a second identical statement rule for overlap. Leave mappings blank and disable every other rule. Set both initial date fields to the approved day.
+
+### Owner browser order and evidence
+
+1. Sign into Vercel in independent browser profiles A and B and sign into Panam with the same dedicated synthetic Google account in each. In A, visit `/api/health` on the protected alias and confirm the Panam JSON response. Connect Gmail from **Financial Imports** using that same identity. From **Profile**, select **Check Gmail access** and confirm **Gmail access is active**, which exercises server-side refresh without listing mail.
+2. Capture the synthetic workspace’s account balances, transaction counts and sync revision before fetching. Create the four rules in A. In B, open **Financial Imports** and confirm the same rules.
+3. After explicit approval and backend activation, run **Fetch Everything** once in A. Expect four rules checked, three matching messages and three newly staged messages. The statement must appear once with two rule associations. Confirm the control is absent and check the same history in B.
+4. Download the PDF from history. Run `shasum -a 256 panam-b31-q7k4m2.pdf` on the downloaded copy and compare with `6f510d16a2e81eafcbe8d555a556837849eeb8a00ee02469278aa2f84e04bb10`. Check file access from a second synthetic Google identity and from a signed-out session. A different Google workspace should see no first-owner rules, history, body or PDF.
+5. Send the incremental fixture, then fetch from B. The run should stage one new message. Previously staged messages may match again because of the overlap window. Fetch once more and confirm zero newly staged messages. Verify all run counts in A and compare ledger and sync state to the baseline.
+6. Open both legacy Gmail routes in the cloud build and check that they expose local file/text review and a link to Financial Imports. Confirm no direct Gmail fetch or legacy on-open Gmail request occurs. No manual review submission is needed. Relock the Function when finished.
+
+### Status and retention
+
+Hosted preparation and isolated synthetic acceptance are complete. Live sign-in, consent, refresh, Gmail ingestion, cross-profile verification, private PDF download, checksum and ledger comparison for this deployment await explicit approval and browser evidence. The prepared PDF checksum is a fixture baseline. No live Gmail messages have been listed or staged in B3.1.
+
+B3 retains matched source metadata, bounded text, supported PDF bytes, rule associations, run history and dedupe identifiers in owner-scoped Neon staging, outside the financial ledger. Removing a saved rule does not remove its historical associations or staged messages. There is no automatic purge for this isolated preview. Confirm retention and purge policy before any use with real mail.
