@@ -159,4 +159,24 @@ The hosted data checks ran against commit `94c91fc` on Vercel deployment `dpl_5H
 
 Record each outcome and exact error text as applicable. Keep passwords, cookies, token values and recovery codes private. For a full cold-launch repeat, disconnect the browser before relaunch, reuse the same browser profile, and start at `/today/`. Confirm a pending edit remains in Accounts, reconnect and wait for acknowledgment, then repeat the cold launch after sign-out to verify the workspace stays locked.
 
-**Hosted B2.3 checklist passed for the exercised synthetic scenarios.** The broader B2 acceptance gate still lacks an isolated post-publication rollback rehearsal. The migration tests establish rollback of interrupted publication. A published-workspace rollback from an independent checkpoint remains a separate rehearsal.
+**Hosted B2.3 checklist passed for the exercised synthetic scenarios.** The isolated post-publication rollback rehearsal below closes the remaining B2 synthetic acceptance gate.
+
+### B2 post-publication rollback rehearsal
+
+Run the [focused rollback test](../backend/rollback.test.ts) with Node 24.15.0 and the existing isolated Neon and private bucket settings. The test checks the exact synthetic database endpoint and branch. It creates two fresh guest owners and uses the real authenticated API handler locally. It does not change the shared preview deployment or operate on an existing owner.
+
+```sh
+PANAM_B2_ROLLBACK_TEST=true \
+  node --env-file=backend/.env.b1 --env-file=backend/.env.b22-isolated \
+  node_modules/vitest/vitest.mjs run --config backend/vitest.config.ts backend/rollback.test.ts
+```
+
+1. Capture and seal the strict v2 export and full portable checkpoint before publication. The full copy retains supporting records that the v2 export omits. Publish through the staged API and verify read-back at revision zero. Keep the original local database separate.
+2. Commit a settings change, then commit a synthetic card payment and simulate losing its acknowledgement. Create a second card payment offline and reopen the source cache. Confirm the source server has revision two and the source device still has two queued entries.
+3. Freeze the source with its existing per-owner PostgreSQL lock. Check that the captured cloud revision matches the locked revision and that another connection cannot take that owner’s write lock. Save the cloud snapshot, journal and full pending queue separately from the pre-migration backup. Match the first queued request against the server receipt and payload hash. Confirm the second request has no receipt. Keep the source clients from writing for the duration of the rehearsal.
+4. Restore the original backup into a separate local cache and publish the verified pre-migration checkpoint to the empty recovery owner. Check that its publication uses a different epoch. Replay the committed journal revisions in order. Explicitly approve the unsent payment after all its preimages match the recovered data. The first payment is already present from the journal.
+5. Retry the approved command and the initial publication and compare receipts. Confirm a modified stale snapshot is rejected by the source and that retrying the original publication leaves its newer revision intact. Compare canonical records, financial summaries, outbox entries, artwork and both owners’ access checks.
+
+**Observed result.** The recovered cloud and cache matched the device’s preserved state. The synthetic bank had ₹850, and the card had ₹150 owed. There were exactly two payments and two linked transactions. Settings and private artwork matched, and the orphan, amount and event-drift scans were clean. The original owner and device queue remained intact, both pre-migration backups matched their original contents, and the recovery owner was denied access to the source workspace, sync route and artwork. The backup and evidence files were encrypted with an ephemeral rehearsal key outside Neon and removed after verification.
+
+**Acceptance.** B2 synthetic acceptance is satisfied. This rehearsal restores into a separate owner in the existing isolated environment. A live owner rollback, epoch promotion, long-term archive custody and production recovery objectives remain outside the rehearsal.
