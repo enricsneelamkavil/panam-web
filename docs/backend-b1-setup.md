@@ -249,3 +249,9 @@ The isolated owner had four enabled rules and the previous rule was disabled. Th
 Vercel request records confirmed HTTP 403 from the forwarded fetch-start endpoint at 21:00 and 21:01 IST. They do not include response bodies. Neon showed no run or staged records. The previous frontend rendered the error above the fetch controls under Google account. The updated frontend displays start and resume errors in the fetch panel and explains missing or reversed dates before submission. The local Chromium test covers a visible HTTP 403, date validation and interrupted-run recovery.
 
 The stable alias now points to protected preview deployment `dpl_ZwbRG6qKAtmy97bjqGwNe3ZipeL7` with the same Neon API rewrite. Unsigned traffic still redirects to Vercel sign-in. The owner was asked to correct the investment subject and capture the inline response on the next attempt. The specific server rejection and live acceptance remain pending.
+
+### Statement fixture investigation
+
+The initial run completed at 21:47 IST. All four rule tasks finished, including the two enabled statement rules with the exact approved sender and subject. Transaction and Investment each staged once. The run had two associations, two staged messages, zero attachments and zero ledger transactions.
+
+A diagnostic repeated the approved statement query over the original run window. Gmail returned two candidates. One was the synthetic Statement Control and the other did not match the exact approved subject. Their metadata was checked and their content was left unread. Both candidates were excluded, which explains why the run could complete without a statement. The run did not reach PDF discovery, download or private staging for either candidate. Live PDF integrity and owner-only retrieval remain unverified. The staged messages and rules were preserved. No incremental rehearsal was started.
