@@ -79,7 +79,7 @@ function extractMerchant(text: string, receipt: boolean): string | undefined {
   return undefined;
 }
 function cleanName(value: string): string | undefined { const name=value.trim().replace(/\s+/g," "); return name.length>0 ? name.slice(0,100) : undefined; }
-function suggestPaymentMethod(lower: string): PaymentMethod | undefined {
+export function suggestPaymentMethod(lower: string): PaymentMethod | undefined {
   if (/\b(upi|@[a-z]|gpay|google pay|phonepe|paytm|bhim)\b/.test(lower)) return "upi"; if (/\bcash\b/.test(lower)) return "cash"; if (/\b(card|credit card|debit card|visa|mastercard|rupay|amex)\b/.test(lower)) return "card"; if (/\b(net banking|netbanking|neft|imps|rtgs)\b/.test(lower)) return "netBanking"; if (/\bwallet\b/.test(lower)) return "wallet"; return undefined;
 }
 function suggestUpiApp(text: string, known: readonly string[]): string | undefined { const lower=text.toLowerCase(); return known.find((name)=>name.trim() && lower.includes(name.toLowerCase())); }

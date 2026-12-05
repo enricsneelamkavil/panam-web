@@ -242,6 +242,39 @@ async function applyChange(client: PoolClient, owner: string, revision: number, 
     );
 }
 
+/** Publish already-validated postimages under the caller's workspace lock and SQL transaction. */
+export async function commitWorkspaceCommand(
+  client: PoolClient,
+  owner: string,
+  current: z.infer<typeof checkpointSchema>,
+  commandId: string,
+  hash: string,
+  changes: Change[],
+  bytes: number,
+) {
+  const next = { ...current, revision: current.revision + 1 };
+  for (const change of [...changes].sort(
+    (a, b) => Number(a.store === "accounts") - Number(b.store === "accounts"),
+  ))
+    await applyChange(client, owner, next.revision, change);
+  await client.query("SET CONSTRAINTS ALL IMMEDIATE");
+  await client.query(
+    `INSERT INTO panam.owner_sync_state (owner_id,epoch,sequence) VALUES ($1,$2,$3)
+     ON CONFLICT (owner_id) DO UPDATE SET sequence=EXCLUDED.sequence`,
+    [owner, next.epoch, next.revision],
+  );
+  await client.query(
+    "INSERT INTO panam.sync_changes (owner_id,sequence,changes) VALUES ($1,$2,$3)",
+    [owner, next.revision, JSON.stringify({ changes, bytes })],
+  );
+  const result = { acknowledged: next };
+  await client.query(
+    "INSERT INTO panam.command_receipts (owner_id,id,request_sha256,sequence,result) VALUES ($1,$2,decode($3,'hex'),$4,$5)",
+    [owner, commandId, hash, next.revision, result],
+  );
+  return result;
+}
+
 export function syncService(db: Pool, storage: Storage) {
   return {
     async push(owner: string, request: Request) {
@@ -272,36 +305,18 @@ export function syncService(db: Pool, storage: Storage) {
         if (current.epoch !== command.base.epoch || current.revision !== command.base.revision)
           return { conflict: current };
 
-        const next = { ...current, revision: current.revision + 1 };
-        // Apply a complete transaction's postimages together. Start by removing side rows
-        // whose account may be removed by a later change in this same command.
         const saveImage = artworkWriter(client, storage, owner);
         const changes: Change[] = [];
         for (const change of command.changes) changes.push(await mapArtwork(change, saveImage));
-        for (const change of [...changes].sort(
-          (a, b) => Number(a.store === "accounts") - Number(b.store === "accounts"),
-        ))
-          await applyChange(client, owner, next.revision, change);
-        await client.query("SET CONSTRAINTS ALL IMMEDIATE");
-        await client.query(
-          `INSERT INTO panam.owner_sync_state (owner_id,epoch,sequence) VALUES ($1,$2,$3)
-           ON CONFLICT (owner_id) DO UPDATE SET sequence=EXCLUDED.sequence`,
-          [owner, next.epoch, next.revision],
+        return commitWorkspaceCommand(
+          client,
+          owner,
+          current,
+          command.id,
+          hash,
+          changes,
+          Buffer.byteLength(JSON.stringify(command)),
         );
-        await client.query(
-          "INSERT INTO panam.sync_changes (owner_id,sequence,changes) VALUES ($1,$2,$3)",
-          [
-            owner,
-            next.revision,
-            JSON.stringify({ changes, bytes: Buffer.byteLength(JSON.stringify(command)) }),
-          ],
-        );
-        const result = { acknowledged: next };
-        await client.query(
-          "INSERT INTO panam.command_receipts (owner_id,id,request_sha256,sequence,result) VALUES ($1,$2,decode($3,'hex'),$4,$5)",
-          [owner, command.id, hash, next.revision, result],
-        );
-        return result;
       }).catch(async (error: unknown) => {
         if (error instanceof HttpError && error.message === "This record was deleted.") {
           return withOwner(db, owner, async (client) => {

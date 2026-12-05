@@ -229,6 +229,10 @@ D-09 approved; no `parityMode`; no strict-original parity mode in v1.
 
 ---
 
+### Financial Imports B4.1
+
+Staged transaction extraction, review and ledger posting have synthetic verification coverage. Hosted and live B4 acceptance remains open, including the deferred B3 Gmail and attachment checks. [Verification runbook](backend-b1-setup.md#b41-transaction-email-review-verification)
+
 ## 8. Sign-off
 
 | Area                              | Owner | Date | Result                         |

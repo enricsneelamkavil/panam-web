@@ -259,3 +259,23 @@ The stable alias now points to protected preview deployment `dpl_ZwbRG6qKAtmy97b
 The initial run completed at 21:47 IST. All four rule tasks finished, including the two enabled statement rules with the exact approved sender and subject. Transaction and Investment each staged once. The run had two associations, two staged messages, zero attachments and zero ledger transactions.
 
 A diagnostic repeated the approved statement query over the original run window. Gmail returned two candidates. One was the synthetic Statement Control and the other did not match the exact approved subject. Their metadata was checked and their content was left unread. Both candidates were excluded, which explains why the run could complete without a statement. The run did not reach PDF discovery, download or private staging for either candidate. Live PDF integrity and owner-only retrieval remain unverified. The staged messages and rules were preserved. No incremental rehearsal was started.
+
+## B4.1 transaction email review verification
+
+Use already-staged synthetic bank and card messages. Keep `PANAM_GMAIL_VERIFICATION=locked` and leave hosted environments and live Gmail untouched. The focused integration test creates synthetic users and stages fixture rows directly in a disposable local PostgreSQL database. It exercises the authenticated Financial Imports and sync APIs with separate sessions and two IndexedDB replicas.
+
+On pinned Node 24.15.0, initialize a disposable PostgreSQL cluster bound to loopback. Create the empty `panam_b1_b41` database and run the checked-in [migration runner](../backend/migrate.mjs) with `PANAM_B1_DATABASE=panam_b1_b41` and a direct local `DATABASE_URL_UNPOOLED`. Create the three local logins `panam_b1_app`, `panam_b1_auth` and `panam_b1_vault` in their corresponding `panam_app`, `panam_auth` and `panam_vault` roles. An isolated trust-auth cluster in a local disposable directory allows the test to connect as those three logins without real credentials.
+
+```sh
+node_modules/.bin/vitest run src/domain/import/emailTransaction.test.ts src/domain/import/transactionParser.test.ts src/domain/import/refundMatcher.test.ts src/data/repositories/transaction-integrity.test.ts
+PANAM_B41_TEST_URL=postgresql://127.0.0.1:55491/panam_b1_b41 node_modules/.bin/vitest run --config backend/vitest.config.ts backend/transaction-email-review.test.ts backend/sync.test.ts backend/gmail-verification.test.ts
+npm run typecheck
+NEXT_PUBLIC_PANAM_CLOUD_AUTH=true npm run build
+NEXT_PUBLIC_PANAM_CLOUD_AUTH=true node_modules/.bin/playwright test e2e/financial-imports.spec.ts --project=chromium
+```
+
+Local results were 41 focused parser and transaction checks, four backend checks, and two Chromium smoke tests. The legacy B2 test gated on a hosted Neon branch was skipped. TypeScript and targeted ESLint passed. The local PostgreSQL migration passed through schema 009. The tests covered bank debits and credits, card purchases and refunds, UPI, exact foreign decimals, ambiguous account numbers, malformed data, manual correction, near and confirmed duplicates, review idempotency and concurrency, owner isolation, and matching ledger events and balances on two devices.
+
+Turbopack's worker-port bind was denied on this machine. The cloud static export passed with `NEXT_PUBLIC_PANAM_CLOUD_AUTH=true node_modules/.bin/next build --webpack` and `node scripts/generate-sw-precache.mjs`. A loopback Node static server served that export to a single Playwright worker after the default Python server stalled during asset loading. The browser tests used mocked APIs, while the authenticated backend test exercised real local PostgreSQL and IndexedDB sync.
+
+The owner’s B3 live rehearsal remains deferred. A future approved B4 acceptance window must verify statement PDF retrieval and SHA-256 integrity, owner-only and cross-user attachment behavior, incremental checkpoints, repeat and overlapping-rule deduplication, and visibility of rules, sources and history in independent authenticated browser profiles. See [B3 status and retention](#status-and-retention).

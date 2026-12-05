@@ -12,6 +12,8 @@ import {
 import { useAppInit } from "@/state/app-init";
 import { cloudSessionInvalidEvent, useCloudSession } from "@/state/cloud-workspace";
 
+export const workspaceSyncRequestedEvent = "panam:workspace-sync-requested";
+
 export function useWorkspaceSync() {
   const session = useCloudSession();
   const { repoContext, status: ready } = useAppInit();
@@ -86,12 +88,14 @@ export function useWorkspaceSync() {
     scheduleRef.current = schedule;
     resume();
     window.addEventListener("online", resume);
+    window.addEventListener(workspaceSyncRequestedEvent, resume);
     window.addEventListener("offline", offline);
     document.addEventListener("visibilitychange", resume);
     return () => {
       lifetime.abort();
       window.clearTimeout(timer);
       window.removeEventListener("online", resume);
+      window.removeEventListener(workspaceSyncRequestedEvent, resume);
       window.removeEventListener("offline", offline);
       document.removeEventListener("visibilitychange", resume);
       scheduleRef.current = () => {};

@@ -31,7 +31,7 @@ export function encode(row: object) {
   return Object.fromEntries(Object.entries(row).map(([key, value]) => [sqlKey(key), value]));
 }
 
-function decode(row: Row, omit: readonly string[] = []): Row {
+export function decode(row: Row, omit: readonly string[] = []): Row {
   return Object.fromEntries(
     Object.entries(row)
       .filter(

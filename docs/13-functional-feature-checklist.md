@@ -839,4 +839,9 @@ Baseline `9b64221` had no user-facing mobile-parity feature; FP-1.1 adds `FP-AS-
 
 ### B3 cloud Gmail evidence
 
-On the cloud-enabled build, the unified Financial Imports screen covers same-account Gmail read-only consent, editable shared rules, repeat-safe source staging and statement PDF retrieval for the affected FP-EX items. Isolated Neon and mocked Gmail exercise the fetch paths. The local review screens still handle manual processing. Gmail-backed parsing, demat matching and live owner verification remain open. See [B3 verification](backend-b1-setup.md#b3-financial-imports-verification).
+On the cloud-enabled build, the unified Financial Imports screen covers same-account Gmail read-only consent, editable shared rules, repeat-safe source staging and statement PDF retrieval for the affected FP-EX items. Isolated Neon and mocked Gmail exercise the fetch paths. The local review screens still handle manual processing. Staged transaction review is implemented in B4.1. Statement and demat processing and live owner verification remain open. See [B3 verification](backend-b1-setup.md#b3-financial-imports-verification).
+
+
+### B4.1 staged transaction evidence
+
+FP-EX-004 and FP-EX-006 now have authenticated extraction and review in Financial Imports. Staged bank and card alerts can be corrected, mapped to an existing account and category, approved individually or in bulk, or ignored. Synthetic verification covers repeat-safe posting, duplicate review, owner isolation and ledger sync. Live acceptance remains open. [B4.1 verification](backend-b1-setup.md#b41-transaction-email-review-verification)

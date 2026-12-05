@@ -25,6 +25,7 @@ import {
 } from "./google";
 import { verificationScope } from "./gmail-verification";
 import { financialImports } from "./financial-imports";
+import { transactionEmailReview } from "./transaction-email-review";
 
 const apiHeaders = {
   "Cache-Control": "private, no-store",
@@ -61,6 +62,7 @@ export function createApi(env: BackendEnvironment) {
   const sync = syncService(appDb, media);
   const staging = stagedMigration(appDb, media);
   const imports = financialImports(appDb);
+  const transactionReviews = transactionEmailReview(appDb);
 
   async function authRequest(request: Request, path: string, body?: Record<string, unknown>) {
     const headers = new Headers();
@@ -146,9 +148,10 @@ export function createApi(env: BackendEnvironment) {
       )?.[1];
     const financialImport =
       method === "GET"
-        ? path.match(/^\/api\/financial-imports(?:\/(sources|attachment|body)\/([a-f0-9-]{36}))?$/)
+        ? (path.match(/^\/api\/financial-imports\/(reviews)$/) ??
+          path.match(/^\/api\/financial-imports(?:\/(sources|attachment|body)\/([a-f0-9-]{36}))?$/))
         : method === "POST"
-          ? path.match(/^\/api\/financial-imports\/(connect|rule|start|step|stop)$/)
+          ? path.match(/^\/api\/financial-imports\/(connect|rule|start|step|stop|reviews)$/)
           : null;
     if (!objectId && !migration && !financialImport && !protectedRoutes.has(`${method} ${path}`))
       throw new HttpError(404, "Endpoint not found.");
@@ -169,6 +172,12 @@ export function createApi(env: BackendEnvironment) {
         .max(100_000)
         .safeParse(url.searchParams.get("offset") ?? "0");
       if (!offset.success) throw new HttpError(400, "Invalid history page.");
+      if (action === "reviews")
+        return json(
+          method === "GET"
+            ? await transactionReviews.list(ownerId, offset.data)
+            : await transactionReviews.decide(ownerId, request),
+        );
       if (action === "connect") {
         await rateLimit(authDb, `google-consent:${session.user.id}`, 12);
         return json({ url: await startGoogle(authDb, env, session, "gmail", true) });

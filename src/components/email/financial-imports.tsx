@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { z } from "zod";
 
+import { TransactionEmailReviews } from "./transaction-email-reviews";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/finance";
 import {
@@ -42,7 +43,8 @@ const newRule = {
 type Overview = z.infer<typeof importsOverview>;
 type SavedRule = z.infer<typeof savedRule>;
 type Rule = z.infer<typeof ruleFields>;
-type Client = ReturnType<typeof importsClient>;
+export type FinancialImportsClient = ReturnType<typeof importsClient>;
+type Client = FinancialImportsClient;
 
 function importsClient(ownerId: string, signal: AbortSignal) {
   async function request(path = "", body?: object) {
@@ -660,11 +662,18 @@ function ImportsWorkspace({ ownerId }: { ownerId: string }) {
               </form>
             )}
             <p className="text-muted-foreground">
-              Fetching stages matching messages for review. Use the local import screens to review
-              downloaded files.
+              Fetching stages matching messages for review. Review transactions below or open a
+              local import screen for downloaded files.
             </p>
           </section>
 
+          {client && (
+            <TransactionEmailReviews
+              client={client}
+              ownerId={ownerId}
+              lastFetch={state.history[0]?.id}
+            />
+          )}
           <section className="admin-section space-y-3" aria-labelledby="financial-history">
             <h2 className="font-semibold" id="financial-history">
               Import history

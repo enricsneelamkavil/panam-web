@@ -177,6 +177,13 @@ function resultFor(response: Response): SyncResult {
   throw new Error("Sync temporarily unavailable.");
 }
 
+export async function hasQueuedWorkspaceChanges(ctx: RepoContext) {
+  const { db } = ctx;
+  return db.transaction("r", db.meta, async () =>
+    Boolean((await firstQueued(db)) || (await syncQueueStatus(ctx)).review),
+  );
+}
+
 export async function syncQueueStatus({ db }: RepoContext) {
   return {
     order: Number((await db.meta.get(orderKey))?.value ?? 0),
