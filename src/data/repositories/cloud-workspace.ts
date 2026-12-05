@@ -65,6 +65,16 @@ export async function hydrateWorkspace(ownerId: string, workspace: Workspace, di
   }
 }
 
+/** Offline access requires a successfully installed owner cache. */
+export async function hasDownloadedWorkspace(ownerId: string) {
+  const db = new PanamDatabase(cloudWorkspaceName(ownerId));
+  try {
+    return Boolean(await db.meta.get(initialDigestKey));
+  } finally {
+    db.close();
+  }
+}
+
 export function isDownloadedWorkspace(ctx: RepoContext, ownerId: string) {
   return ctx.db.name === cloudWorkspaceName(ownerId);
 }

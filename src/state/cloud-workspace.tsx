@@ -4,7 +4,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 import { useRouter } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
-import { cloudWorkspaceName } from "@/data/repositories/cloud-workspace";
+import { cloudWorkspaceName, hasDownloadedWorkspace } from "@/data/repositories/cloud-workspace";
 import {
   legacyWorkspaceOwner,
   downloadedWorkspaceSelected,
@@ -72,6 +72,15 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
           downloadedWorkspaceSelected(session.ownerId),
         ]);
         if (cancelled || request !== validation) return;
+        const canOpenOffline =
+          checked || (useCloud && (await hasDownloadedWorkspace(session.ownerId)));
+        if (cancelled || request !== validation) return;
+        if (!canOpenOffline) {
+          rememberCloudSession(null);
+          setWorkspace(null);
+          setError("Connect to the internet to verify your session.");
+          return;
+        }
         if (checked) rememberCloudSession(useCloud ? session : null);
         window.clearTimeout(expiry);
         if (session.expiresAt) {

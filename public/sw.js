@@ -3,53 +3,39 @@
  * background sync, cron, or closed-tab scheduling is cached or scheduled.
  */
 
-const SW_VERSION = "panam-shell-v1";
+const SW_VERSION = "panam-shell-unbuilt";
 const SHELL_CACHE = `${SW_VERSION}-shell`;
 const ASSET_CACHE = `${SW_VERSION}-assets`;
 const MANIFEST_URL = "/sw-precache.json";
 
-const BASE_PRECACHE = [
-  "/",
-  "/today/",
-  "/login/",
-  "/offline.html",
-  "/manifest.webmanifest",
-  "/icons/icon-192.png",
-  "/icons/icon-512.png",
-  "/icons/icon-maskable-512.png",
-  "/icon.svg",
-  "/apple-icon.png",
-];
-
 function isCacheableAsset(url) {
   return (
     url.origin === self.location.origin &&
+    url.pathname !== "/api" &&
     !url.pathname.startsWith("/api/") &&
     !url.search.includes("oauth") &&
     !url.search.includes("token")
   );
 }
 
-async function loadPrecacheUrls() {
-  try {
-    const response = await fetch(MANIFEST_URL, { cache: "no-store" });
-    if (response.ok) {
-      const data = await response.json();
-      if (Array.isArray(data.urls) && data.urls.length > 0) {
-        return [...new Set([...BASE_PRECACHE, ...data.urls])];
-      }
-    }
-  } catch {
-    /* fall back to base shell when no generated manifest exists */
-  }
-  return BASE_PRECACHE;
-}
-
 async function precacheShell() {
+  const response = await fetch(MANIFEST_URL, { cache: "no-store" });
+  if (!response.ok || response.redirected)
+    throw new Error("Cannot download the static shell manifest.");
+  const { version, urls } = await response.json();
+  if (version !== SW_VERSION || !Array.isArray(urls) || !urls.includes("/offline.html"))
+    throw new Error("Static shell manifest does not match the worker.");
+  const requests = urls.map((path) => {
+    if (typeof path !== "string" || !path.startsWith("/") || path.startsWith("//"))
+      throw new Error("Invalid static shell URL.");
+    const url = new URL(path, self.location.origin);
+    if (!isCacheableAsset(url) || url.search) throw new Error("Invalid static shell URL.");
+    return new Request(url, { cache: "reload", redirect: "error" });
+  });
   const cache = await caches.open(SHELL_CACHE);
-  const urls = await loadPrecacheUrls();
-  // addAll is atomic for a single cache operation; failure rejects install.
-  await cache.addAll(urls.map((url) => new Request(url, { cache: "reload" })));
+  // Bound concurrent requests. An unsuccessful install cannot claim clients.
+  for (let offset = 0; offset < requests.length; offset += 12)
+    await cache.addAll(requests.slice(offset, offset + 12));
 }
 
 self.addEventListener("install", (event) => {
@@ -84,7 +70,7 @@ self.addEventListener("fetch", (event) => {
         const shell = await caches.open(SHELL_CACHE);
         try {
           const response = await fetch(request);
-          if (response.ok && response.type === "basic") {
+          if (response.ok && !response.redirected && response.type === "basic") {
             // Do not cache HTML containing user data; app shell routes are static.
             await shell.put(request, response.clone());
           }
@@ -92,7 +78,7 @@ self.addEventListener("fetch", (event) => {
         } catch {
           const cached =
             (await shell.match(request)) ??
-            (await shell.match(request.url, { ignoreSearch: true })) ??
+            (await shell.match(new URL(url.pathname.replace(/\/?$/, "/"), url.origin))) ??
             (await shell.match("/offline.html")) ??
             (await shell.match("/today/")) ??
             (await shell.match("/"));
@@ -112,7 +98,7 @@ self.addEventListener("fetch", (event) => {
 
       try {
         const response = await fetch(request);
-        if (response.ok && response.type === "basic") {
+        if (response.ok && !response.redirected && response.type === "basic") {
           await cache.put(request, response.clone());
         }
         return response;
