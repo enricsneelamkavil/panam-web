@@ -118,6 +118,8 @@ class FakeStatementDatabase {
       }
       return this.result(row ? [{ id: row.id }] : []);
     }
+    if (sql.startsWith("SELECT 1 FROM panam.investment_imports WHERE attachment_id"))
+      return this.result();
     if (sql.startsWith("SELECT 1 FROM panam.statement_imports WHERE attachment_id")) {
       const rows = this.sources.filter(
         (source) => source.owner === this.owner && source.attachmentId === p[0] && !source.deleted,

@@ -236,3 +236,15 @@ Verification: `backend/unlock-proofs.test.ts` real isolated PostgreSQL (cross-do
 Remaining B4.3b.1 limitations: proof consumption is single-use per successful save (re-unlock to retry after consumed); 5-min expiry; no key-rotation rehearsal run; no live/production.
 
 Remaining B4.3b limitations: only **valuation-update** approval (B4.3a); no quantity/cost-basis/ISIN persistence on `Investment`; no purchase/sale/cash-flow approval; no live cloud Playwright→isolated-PG; no OCR/parser expansion. Outstanding B3 + B4.2 verification preserved.
+
+## B5.1a — Financial Import retention and deletion
+
+Planning + implementation; investment model + FP-1.2 paused.
+
+Retention: PDFs + staged email content retained until owner deletes; no auto-expiry of active docs; approved records + balances + links + dedup survive; post-deletion keep only sha/line `fingerprint`/`reference_key`, linkage, minimal evidence; remove bytes + raw email + extracted source text; never modify/delete Gmail; `statement_passwords` until explicitly deleted; expired `unlock_proofs` cleanup after safe retry-retention; abandoned uploads + unreferenced objects after documented grace (`DEFAULT_GRACE_HOURS=24h`).
+
+Shared lifecycle reuse (`backend/import-retention.ts` + existing `statement-imports`/`investment-imports` delete-source; no investment change): individual + bounded bulk + staged-transaction-email purge; transactional retry-safe; shared-attachment protection incl cross-kind; keep `email_import_messages` (clear body) + `transaction_email_reviews`.
+
+User controls Financial Imports `retention-controls.tsx`; authenticated owner `retention/{storage,cleanup,bulk-delete}`; confirmation; storage usage (not provider backups); retry.
+
+Bounded retry-safe dry-run cleanup; concurrency-safe; no scheduler/new infra; `GET/POST /api/financial-imports/retention/...`; scheduling deployment requirement. See `docs/14-known-issues.md`.

@@ -259,3 +259,23 @@ Documented FP-1.2 remains: **4 failing E2E** (`e2e/offline-pwa.spec.ts`, Chromiu
 - Frontend `vitest run src`: **406 passed / 2 failed / 408** (2 = pre-existing placeholder stale tests above; unchanged).
 - Backend `vitest --config backend/vitest.config.ts` no env: **13 passed / 40 skipped / 53**; with isolated PG (`PANAM_B41/B42/B43/B431_TEST_URL`→`panam_b1_b41`, migrations 001–013): **42 passed / 11 skipped / 53**; **0 failed**. Skipped = env-gated (`PANAM_B1_TEST_DATABASE`, `PANAM_B41/B42/B43/B431_TEST_URL`, B2 browser, etc.) not failures.
 - Cloud-enabled static export `NEXT_PUBLIC_PANAM_CLOUD_AUTH=true npm run build` passed; docs references OK.
+
+## B5.1a financial import retention + deletion
+
+**Investment model + FP-1.2 paused.**
+
+**Retention policy (implemented + documented):** Imported PDFs + Panam-staged email content remain until owner explicitly deletes source; **no automatic expiration of active documents.** Approved financial records (`transactions`, `investments`, account balances, required links `linked_transaction_id`/`reference_key`, `transaction_id`, `investment_id`, `linkedTransactionId`) survive source deletion. After source deletion retain only necessary **dedup fingerprints** (`sha256`, line `fingerprint`, `reference_key`), **financial linkage**, **minimal review evidence**; remove document bytes + unnecessary raw email content + extracted source text. **Original Gmail messages are never modified or deleted** (only Panam's staged copy; `content_omitted` set). **Saved PDF credentials (`statement_passwords`) until explicitly deleted**; **unrelated + shared attachments untouched.**
+
+**Source deletion (shared lifecycle, reuse existing; no investment change):** `statement-imports.delete-source`, `investment-imports.delete-source`, **staged transaction-email purge** (`backend/import-retention.ts` `deleteStagedEmail`); transactional; retry-safe; source bytes nulled; shared staged attachment removed only after **last active reference** incl **cross-kind** (`statement_imports` + `investment_imports`); `email_import_messages` row kept (FK) + raw `body` cleared; minimal evidence kept; nothing ledger touched. B4.2 `delete-source` + B4.3a preserved.
+
+**User controls (Financial Imports `retention-controls.tsx`):** individual source deletion; **bulk safe deletion** (`POST /api/financial-imports/retention/bulk-delete`, per-item retry-safe, no cross-user); confirmation text (what removed/retained); **storage usage** (`GET .../retention/storage`, Panam-stored bytes, "not provider backups"); actionable errors + retry; **no claim deleting source erases provider backups.** Existing individual statement/investment deletion retained.
+
+**Cleanup + recovery (`POST /api/financial-imports/retention/cleanup`, authenticated `x-panam-workspace-owner`, owner RLS, `lockWorkspace`, no scheduler required):** bounded (`limit`, default `DEFAULT_GRACE_HOURS=24h`); **dry-run verification** (`dryRun` default true); retry-safe; concurrency-safe (owner lock + re-check refs under lock + conditional delete); **not delete solely temp-unreferenced during active upload** (grace + reference re-check); removes **abandoned unreferenced uploads past grace**, **unreferenced staged attachments past grace**, **expired unlock proofs** (`panam.unlock_proofs` `expires_at` + safe retry-retention grace); re-checks ownership + key reuse; **not delete ledger/dedup/credential**; provider backups not purged; no new infra/paid scheduler; **scheduling = deployment requirement** (invoke periodically).
+
+- **expired unlock proofs** single-use `unlock_proofs` cleanup doesn't break legitimate retries (consumed + recorded result retained until expiry + grace; `result_credential_id` kept; retry-safe `operation_hash`).
+
+**Verification (`backend/import-retention.test.ts`, real isolated PG + synthetic; `PANAM_B51_TEST_URL`):** owner-scoped individual + bulk; cross-user denial; approved ledger/investment/balance preservation; dedup after delete; shared attachment incl cross-kind; staged email raw removal + Gmail untouched; no credential touched; saved creds intact; **concurrent cleanup safety; interrupted deletion rollback + retry; abandoned cleanup; expired proof cleanup without breaking retries; dry-run; grace; no leakage; storage usage.** + B4.2c/B4.3a regression.
+
+**Production requirements remaining:** object-store scanning for `panam.objects` unreferenced-objects + actual S3 cleanup (staged-migration `cleanup` exists for artwork; financial-import staged attachments here DB-based); provider backup retention/purge; scheduling; key rotation; grace policy owner confirmation; storage quotas. No live Gmail.
+
+Also **B5.1a.0** separate commit updated 2 stale placeholder tests (current UI).

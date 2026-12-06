@@ -1,0 +1,206 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { z } from "zod";
+
+import { Button } from "@/components/ui/button";
+import { controlClass } from "@/components/ui/finance";
+import type { FinancialImportsClient } from "./financial-imports";
+
+const storageSchema = z.object({
+  statementSourceBytes: z.number(),
+  investmentSourceBytes: z.number(),
+  stagedAttachmentBytes: z.number(),
+  stagedEmailBodyBytes: z.number(),
+  totalBytes: z.number(),
+  note: z.string().optional(),
+});
+const cleanupSchema = z
+  .object({
+    dryRun: z.boolean(),
+    removed: z
+      .object({
+        proofs: z.number(),
+        statements: z.number(),
+        investments: z.number(),
+        attachments: z.number(),
+      })
+      .optional(),
+  })
+  .passthrough();
+const bulkSchema = z.object({
+  results: z.array(z.object({ id: z.string(), ok: z.boolean(), error: z.string().optional() })),
+  deleted: z.number(),
+  failed: z.number(),
+});
+
+const fmtBytes = (n: number) => `${n.toLocaleString("en-IN")} bytes`;
+
+/** B5.1a source-management controls; reuses design system; no provider-backup claims. */
+export function RetentionControls({
+  client,
+  ownerId,
+}: {
+  client: FinancialImportsClient;
+  ownerId: string;
+}) {
+  void ownerId;
+  const [usage, setUsage] = useState<z.infer<typeof storageSchema> | undefined>(undefined);
+  const [error, setError] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [kind, setKind] = useState<"statement" | "investment" | "transaction-email">("statement");
+  const [idsText, setIdsText] = useState("");
+  const [confirmBulk, setConfirmBulk] = useState(false);
+
+  const reload = useCallback(async () => {
+    try {
+      setUsage(await client.json(storageSchema, "/retention/storage"));
+      setError("");
+    } catch {
+      setError("Could not load storage usage.");
+      setUsage((c) => c ?? undefined);
+    }
+  }, [client]);
+  useEffect(() => {
+    void Promise.resolve().then(() => reload());
+  }, [reload]);
+
+  async function runCleanup(dryRun: boolean) {
+    setBusy(true);
+    setNote("");
+    setError("");
+    try {
+      const r = await client.json(cleanupSchema, "/retention/cleanup", { dryRun });
+      setNote(
+        dryRun
+          ? "Dry run complete; nothing deleted."
+          : `Cleanup done: ${JSON.stringify(r.removed ?? {})}`,
+      );
+      await reload();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Cleanup failed; retry.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function bulkDelete() {
+    const ids = idsText
+      .split(/[\s,]+/)
+      .map((x) => x.trim())
+      .filter(Boolean);
+    if (!ids.length) {
+      setError("Enter source ids.");
+      return;
+    }
+    setBusy(true);
+    setNote("");
+    setError("");
+    try {
+      const r = await client.json(bulkSchema, "/retention/bulk-delete", { kind, ids });
+      setNote(`Deleted ${r.deleted}, failed ${r.failed}.` + (r.failed ? " Retry failed ids." : ""));
+      setIdsText("");
+      setConfirmBulk(false);
+      await reload();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Bulk deletion failed; retry.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="admin-section space-y-3" aria-labelledby="retention-controls">
+      <h2 className="font-semibold" id="retention-controls">
+        Source storage &amp; retention
+      </h2>
+      <p className="text-sm text-muted-foreground">
+        Imported PDFs and staged email content stay until you delete them. Deleting a source removes
+        its bytes + unnecessary raw content + extracted source text; it keeps approved financial
+        records, account balances, required links and necessary deduplication evidence. Shared
+        attachments stay while another active import references them.{" "}
+        <strong>This does not erase copies in provider backups.</strong>
+      </p>
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      {note && (
+        <p role="status" className="text-sm text-muted-foreground">
+          {note}
+        </p>
+      )}
+      {usage === undefined && !error && <p role="status">Loading storage usage…</p>}
+      {usage && (
+        <dl className="grid gap-1 text-sm sm:grid-cols-2">
+          <div>Statement source bytes: {fmtBytes(usage.statementSourceBytes)}</div>
+          <div>Investment source bytes: {fmtBytes(usage.investmentSourceBytes)}</div>
+          <div>Staged attachment bytes: {fmtBytes(usage.stagedAttachmentBytes)}</div>
+          <div>Staged email body bytes: {fmtBytes(usage.stagedEmailBodyBytes)}</div>
+          <div>Total Panam-stored bytes: {fmtBytes(usage.totalBytes)}</div>
+        </dl>
+      )}
+      {/* bounded cleanup: dry-run first */}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button variant="outline" disabled={busy} onClick={() => void runCleanup(true)}>
+          Dry-run cleanup
+        </Button>
+        <Button variant="outline" disabled={busy} onClick={() => void runCleanup(false)}>
+          Run cleanup
+        </Button>
+        <span className="text-sm text-muted-foreground">
+          Removes abandoned uploads + unreferenced attachments + expired proofs after grace. Dry-run
+          default.
+        </span>
+      </div>
+      {/* bulk source deletion (owner-scoped; safe; retryable) */}
+      <details className="rounded-md border p-3">
+        <summary className="cursor-pointer font-medium">Bulk source deletion</summary>
+        <div className="mt-2 space-y-2">
+          <label className="block">
+            Source kind
+            <select
+              className={controlClass}
+              value={kind}
+              onChange={(e) => setKind(e.target.value as typeof kind)}
+            >
+              <option value="statement">Statement</option>
+              <option value="investment">Investment</option>
+              <option value="transaction-email">Transaction email</option>
+            </select>
+          </label>
+          <label className="block">
+            Source ids (comma/space separated)
+            <textarea
+              className={controlClass}
+              value={idsText}
+              onChange={(e) => setIdsText(e.target.value)}
+              rows={3}
+            />
+          </label>
+          <p className="text-sm text-muted-foreground">
+            Removes listed sources&apos; bytes + raw content. Approved records, dedup evidence,
+            shared attachments and Gmail originals preserved. Per-item retry.
+          </p>
+          <div className="flex gap-2">
+            <Button variant="outline" disabled={busy} onClick={() => setConfirmBulk(true)}>
+              Delete listed sources
+            </Button>
+            {confirmBulk && (
+              <Button variant="destructive" disabled={busy} onClick={() => void bulkDelete()}>
+                Confirm bulk delete
+              </Button>
+            )}
+            {confirmBulk && (
+              <Button variant="outline" onClick={() => setConfirmBulk(false)}>
+                Cancel
+              </Button>
+            )}
+          </div>
+        </div>
+      </details>
+    </section>
+  );
+}

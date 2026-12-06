@@ -640,7 +640,11 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
               "SELECT 1 FROM panam.statement_imports WHERE attachment_id=$1 AND source_deleted_at IS NULL LIMIT 1",
               [attachmentId],
             );
-            if (!referenced.rowCount)
+            const investmentReferenced = await client.query(
+              "SELECT 1 FROM panam.investment_imports WHERE attachment_id=$1 AND source_deleted_at IS NULL LIMIT 1",
+              [attachmentId],
+            );
+            if (!referenced.rowCount && !investmentReferenced.rowCount)
               await client.query("DELETE FROM panam.email_import_attachments WHERE id=$1", [
                 attachmentId,
               ]);

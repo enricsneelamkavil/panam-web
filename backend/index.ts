@@ -28,6 +28,7 @@ import { financialImports } from "./financial-imports";
 import { transactionEmailReview } from "./transaction-email-review";
 import { statementImports } from "./statement-imports";
 import { investmentImports } from "./investment-imports";
+import { retentionService, retentionBulkSchema } from "./import-retention";
 
 const apiHeaders = {
   "Cache-Control": "private, no-store",
@@ -67,6 +68,7 @@ export function createApi(env: BackendEnvironment) {
   const transactionReviews = transactionEmailReview(appDb);
   const statements = statementImports(appDb, env.keys, env.VAULT_ACTIVE_KEY_ID);
   const investmentReviews = investmentImports(appDb, env.keys, env.VAULT_ACTIVE_KEY_ID);
+  const retention = retentionService(appDb);
 
   async function authRequest(request: Request, path: string, body?: Record<string, unknown>) {
     const headers = new Headers();
@@ -142,6 +144,9 @@ export function createApi(env: BackendEnvironment) {
       "POST /api/google/gmail",
       "GET /api/integrations/google/callback",
       "POST /api/google/gmail/check",
+      "GET /api/financial-imports/retention/storage",
+      "POST /api/financial-imports/retention/cleanup",
+      "POST /api/financial-imports/retention/bulk-delete",
     ]);
     const objectId =
       method === "GET" ? path.match(/^\/api\/objects\/([a-f0-9-]+)$/i)?.[1] : undefined;
@@ -295,6 +300,36 @@ export function createApi(env: BackendEnvironment) {
         gmailConnection(vaultDb, ownerId, subject),
       ]);
       return json({ ...state, connection, email: session.user.email });
+    }
+
+    // B5.1a authenticated owner-scoped retention maintenance + bulk source deletion.
+    const retentionRoute =
+      method === "GET" && path === "/api/financial-imports/retention/storage"
+        ? "storage"
+        : method === "POST" && path === "/api/financial-imports/retention/cleanup"
+          ? "cleanup"
+          : method === "POST" && path === "/api/financial-imports/retention/bulk-delete"
+            ? "bulk-delete"
+            : null;
+    if (retentionRoute) {
+      const { ownerId } = await currentOwner(authDb, session);
+      if (request.headers.get("x-panam-workspace-owner") !== ownerId)
+        throw new HttpError(409, "The signed-in workspace changed.");
+      if (retentionRoute === "storage") return json(await retention.storageUsage(ownerId));
+      if (retentionRoute === "cleanup") {
+        const body = z
+          .object({
+            dryRun: z.boolean().optional(),
+            graceHours: z.number().nonnegative().optional(),
+            limit: z.number().int().positive().max(200).optional(),
+          })
+          .safeParse(await request.json().catch(() => ({})));
+        if (!body.success) throw new HttpError(400, "Check cleanup options.");
+        return json(await retention.cleanup(ownerId, body.data));
+      }
+      const input = retentionBulkSchema.safeParse(await request.json().catch(() => null));
+      if (!input.success) throw new HttpError(400, "Check bulk deletion.");
+      return json(await retention.bulkDeleteSources(ownerId, input.data.kind, input.data.ids));
     }
 
     if (migration) {
