@@ -244,3 +244,17 @@ Staged transaction extraction, review and ledger posting have synthetic verifica
 | Verification gates §7             |       |      | ☐ green ☐ blocked              |
 
 **Historical:** original feature-parity sign-off preserved at `docs/archive/11-feature-parity-checklist.md`.
+
+## B5.3b — Hosted Synthetic Functional Acceptance (protected preview; not full acceptance)
+
+Protected preview `https://panam-b2-preview-fundesigns-projects.vercel.app`, commit `c092a02787c2a2269f7347cb8d2a0b5b8295bc17`, Vercel `dpl_Dv2j1AzPEHtKhWgpXor4e4S76vtT`, Neon `panamb2`=5, isolated `panam_b1_dev`, migrations `001`–`013`. Synthetic-only. **Not a full hosted acceptance claim.** Detail + defects + manual actions: `docs/14-known-issues.md` §B5.3b.
+
+| Area | Result |
+| --- | --- |
+| 1 Auth + isolation (guest/session/logout/protected; 2 profiles same owner; separate owner; unauthorized denied; Gmail locked) | **passed hosted** (some **untested/blocked**: Google-linked `POST /api/google/link`, `POST /api/google/gmail`, `/api/google/gmail/check`, social sign-in → manual owner) |
+| 2 Transaction email (synthetic staged, no Gmail) | **blocked hosted** (Google-linked + seeded `panam.email_import_*`; `locked`); local PG two-device not re-run |
+| 3 Statements | **partial**: upload/duplicate/non-PDF/password-consent/no-secret-leak/delete passed; **`unlock`→`malformed` (defect D-B53B-1)** → remember/replace/reuse/approve/extraction/exact-balance **failed/blocked** |
+| 4 Reconciliation | **partial**: `/api/financial-imports/reconcile` reachable; full cases **blocked hosted** |
+| 5 Retention | **passed hosted** (individual+bulk source delete; logical/object accounting; dry-run; no provider delete); shared-attachment/approved-preserve **untested**; provider-level → B5.3c |
+| 6 Browser | **partial**: Chromium (hosted B2 sync + smoke) + **WebKit mobile iPhone 13** smoke; no FP-1.2 |
+| 7 Security | protection preserved; temp credentials **revoked**; no secrets; synthetic; nothing unexecuted marked passed |
