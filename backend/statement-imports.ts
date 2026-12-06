@@ -247,13 +247,13 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
         const stored = await withOwner(db, owner, async (client) => {
           const row = (
             await client.query<{ filename: string; bytes: Buffer; sha256: string }>(
-              "SELECT filename,bytes,encode(sha256,'hex') sha256 FROM panam.email_import_attachments WHERE id=$1 AND message_id=$2",
+              "SELECT filename,bytes,sha256 FROM panam.email_import_attachments WHERE id=$1 AND message_id=$2",
               [input.data.attachmentId, input.data.messageId],
             )
           ).rows[0];
           if (!row) throw new HttpError(404, "Statement attachment not found.");
           const linked = await client.query(
-            "SELECT 1 FROM panam.email_import_messages m JOIN panam.email_import_matches x ON x.owner_id=m.owner_id AND x.message_id=m.id JOIN panam.email_import_tasks t USING(owner_id,run_id,rule_id) WHERE m.id=$1 AND x.owner_id=$2 AND t.kind='statement'",
+            "SELECT 1 FROM panam.email_import_messages m JOIN panam.email_import_matches x ON x.owner_id=m.owner_id AND x.message_id=m.id JOIN panam.email_import_tasks t ON t.owner_id=x.owner_id AND t.run_id=x.run_id AND t.rule_id=x.rule_id WHERE m.id=$1 AND x.owner_id=$2 AND t.kind='statement'",
             [input.data.messageId, owner],
           );
           if (!linked.rowCount) throw new HttpError(404, "Statement attachment not found.");
@@ -590,7 +590,10 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
       return withOwner(db, owner, async (client) => {
         if (input.operation === "delete") {
           // No statement or password required; owner isolation is enforced by RLS + owner filter.
-          await client.query("DELETE FROM panam.statement_passwords WHERE id=$1 AND owner_id=$2", [input.id, owner]);
+          await client.query("DELETE FROM panam.statement_passwords WHERE id=$1 AND owner_id=$2", [
+            input.id,
+            owner,
+          ]);
           return { deleted: true };
         }
         const unlock = (
@@ -717,7 +720,8 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
     },
     async listPasswords(owner: string) {
       return withOwner(db, owner, async (client) => {
-        const rows = (await client.query(`${passwordMetadataSql} ORDER BY p.updated_at DESC, p.id`)).rows;
+        const rows = (await client.query(`${passwordMetadataSql} ORDER BY p.updated_at DESC, p.id`))
+          .rows;
         return { credentials: rows };
       });
     },

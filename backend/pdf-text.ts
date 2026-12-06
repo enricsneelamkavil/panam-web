@@ -27,11 +27,17 @@ export async function extractStatementPdf(
     for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
       const page = await pdf.getPage(pageNumber);
       const content = await page.getTextContent();
-      parts.push(
-        content.items
-          .map((item) => ("str" in item && typeof item.str === "string" ? item.str : ""))
-          .join(" "),
-      );
+      // Preserve source line breaks: the statement parser matches line-anchored
+      // labels and one transaction per line. pdf.js flags the last item of each
+      // printed line with hasEOL; items within a line stay space-separated.
+      const text = content.items
+        .map((item) => {
+          const value = "str" in item && typeof item.str === "string" ? item.str : "";
+          const eol = "hasEOL" in item && item.hasEOL ? "\n" : "";
+          return value + eol;
+        })
+        .join(" ");
+      parts.push(text);
       if (parts.join("\n").length > 2_000_000) return { status: "malformed" };
     }
     return { status: "ok", text: parts.join("\n").trim(), pageCount: pdf.numPages };
