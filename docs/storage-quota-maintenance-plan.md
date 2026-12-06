@@ -150,7 +150,7 @@ Documented in `docs/14-known-issues.md`. Existing `docs/11-web-product-acceptanc
 ### Enforcement coverage
 **Existing `readBoundedBody`,`readBoundedJson`,`maxPdf`,`4MiB`,`400_000`,`4194304`,`24MiB`,`512KiB`,`numPages`,`WORKSPACE_LIMIT`,`413`,`429`,`rateLimit`,`one_active_email_run`,`lockWorkspace` preserved.** New per-owner hard/soft atop. 
 - **`statement-imports` `POST /api/financial-imports/statements/source`** (manual + staged): `lockWorkspace` + duplicate `prior` + **`assertStorageQuota(sourceDocumentBytes; staged attachment incoming=0 no double; manual `source_bytes` incoming=bytes.length; duplicate→no charge; not yet-persisted→no reserve; `source_deleted_at`/`delete-source`→recover)`.** 
-- **artwork (`backend/sync.ts`,`backend/workspace.ts` `panam.objects artwork`):** `assertStorageQuota(artworkBytes; existing `object_key` `ready` no incoming; new `image.bytes.length`; shared no double; `400_000`; not ledger).** 
+- **artwork (`backend/sync.ts` `artworkWriter` `panam.objects artwork`):** `assertStorageQuota`. **(`backend/workspace.ts` artwork path NOT separately hooked; see limitations.)**  `assertStorageQuota(artworkBytes; existing `object_key` `ready` no incoming; new `image.bytes.length`; shared no double; `400_000`; not ledger).** 
 - **`panam.objects pending`/temporary + `migration_chunks`.** `temporary`. 
 - **(source-document `panam.objects source_document`.)** 
 - **Concurrency + race safety:** `lockWorkspace`/`pg_advisory_xact_lock`, `withOwner`, `FOR UPDATE`, `trackedWrites`, `commitWorkspaceCommand`, `ON CONFLICT`, recheck; **usage recomputed + check + write under same txn + owner lock.** 
