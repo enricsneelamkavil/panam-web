@@ -248,3 +248,9 @@ Shared lifecycle reuse (`backend/import-retention.ts` + existing `statement-impo
 User controls Financial Imports `retention-controls.tsx`; authenticated owner `retention/{storage,cleanup,bulk-delete}`; confirmation; storage usage (not provider backups); retry.
 
 Bounded retry-safe dry-run cleanup; concurrency-safe; no scheduler/new infra; `GET/POST /api/financial-imports/retention/...`; scheduling deployment requirement. See `docs/14-known-issues.md`.
+
+## B4.4a — Transaction and statement reconciliation
+
+No parallel reconciliation engine; investment + FP-1.2 + key rotation paused; no model/migration change. 
+
+`backend/reconciliation.ts` `reconcile` + read-only `POST /api/financial-imports/reconcile` (authenticated owner, RLS, no mutation) reuses B4.1 `duplicates`/`reference_key`, B4.2 `approveLine` + `reconcileStatement`, `matchRefund`, `commitWorkspaceCommand`, `lockWorkspace`, `hasQueuedWorkspaceChanges`, retained post-deletion dedup (B5.1a). Cross-source duplicate classification; explicit confirmation to link; no silent overwrite; no auto balance adjustment; no parser expansion; specialized workflows retained. Synthetic + real-isolated-PG `backend/reconciliation.test.ts` + B4.1/B4.2 regression. See `docs/14-known-issues.md`. 
