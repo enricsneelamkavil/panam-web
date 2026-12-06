@@ -224,12 +224,18 @@ export function AppShell({ children }: { children: ReactNode }) {
             </nav>
           ))}
           <button
-            className="flex w-full items-center justify-center gap-3 px-3 py-2 text-sm text-muted-foreground lg:justify-start"
+            className={cn(
+              "flex w-full items-center gap-3 px-3 py-2 text-sm text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+              sidebarCollapsed ? "justify-center px-2 lg:justify-center lg:px-2" : "justify-center lg:justify-start",
+            )}
             onClick={() => setPanel("more")}
             aria-label="More destinations"
+            title="More destinations"
           >
             <Menu size={16} />
-            <span className="hidden lg:inline">More destinations</span>
+            <span className={cn("hidden lg:inline", sidebarCollapsed && "lg:hidden")}>
+              More destinations
+            </span>
           </button>
         </div>
       </aside>

@@ -7,6 +7,7 @@ import {
   SlidersHorizontal,
   type LucideIcon,
 } from "lucide-react";
+import { cn } from "@/lib/utils";
 import type { Transaction } from "@/domain/models/entities";
 import { isIncomeLike, isTransferLike, isExpenseLike } from "@/domain/models/enums";
 import { paymentMethodLabel } from "@/domain/services/payment-method";
@@ -76,6 +77,10 @@ export function ActivityRow({
   );
 }
 
+/** Shared table-like grid template for header + rows (7 desktop columns). */
+export const transactionRowGridClass =
+  "grid min-w-0 items-center gap-3 sm:grid-cols-[2rem_minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,0.9fr)_minmax(0,1.2fr)_minmax(0,0.8fr)_minmax(6rem,0.8fr)]";
+
 export type TransactionDirection = "debit" | "credit" | "transfer" | "adjustment";
 
 /**
@@ -131,6 +136,7 @@ export function TransactionRow({
   paymentIcon?: ReactNode;
   transaction: Transaction;
   context?: string;
+  /** Retained for callers; information is shown in columns. */
   amount: number;
   hidden?: boolean;
   onOpen?: () => void;
@@ -146,8 +152,9 @@ export function TransactionRow({
   const amountText = hidden ? "••••" : sign + displayAmount(amount);
   const amountColor =
     direction === "debit" ? "text-destructive" : direction === "credit" ? "text-primary" : "";
+  void context;
   const method = paymentMethodText(t);
-  const category = categoryName || TYPE_LABEL[t.type];
+  const expenseType = TYPE_LABEL[t.type] ?? "—";
   const href = `/flow/detail/?id=${encodeURIComponent(t.id)}`;
 
   return (
@@ -159,46 +166,30 @@ export function TransactionRow({
           onOpen();
         }
       }}
-      className="group flex min-w-0 items-center gap-3 py-2.5 hover:bg-muted/60 sm:px-2"
+      className={cn(transactionRowGridClass, "group py-2.5 hover:bg-muted/60 sm:px-2")}
     >
-      {/* 1. Transaction direction */}
-      <span
-        aria-label={meta.label}
-        title={meta.label}
-        className={`grid size-8 shrink-0 place-items-center rounded-md bg-muted ${meta.color}`}
-      >
+      {/* 1. Direction */}
+      <span aria-label={meta.label} title={meta.label} className={`grid size-8 shrink-0 place-items-center rounded-md bg-muted ${meta.color}`}>
         <DirectionIcon size={16} aria-hidden="true" />
       </span>
-      {/* 2. Transaction name + category */}
-      <span className="min-w-0 flex-1 basis-0">
-        <span className="flex min-w-0 items-center gap-1.5">
-          <span className="block truncate text-sm font-medium" title={title}>
-            {title}
-          </span>
-        </span>
-        <span className="block min-w-0 truncate text-xs text-muted-foreground">
-          {categoryIcon ? (
-            <span className="mr-1 inline-block align-middle">{categoryIcon}</span>
-          ) : null}
-          {category}
-          {context ? <span> · {context}</span> : null}
-        </span>
+      {/* 2. Transaction name */}
+      <span className="min-w-0 truncate text-sm font-medium" title={title}>{title}</span>
+      {/* 3. Category */}
+      <span className="flex min-w-0 items-center gap-1.5 truncate text-xs text-muted-foreground">
+        {categoryIcon ? <span className="shrink-0">{categoryIcon}</span> : null}
+        <span className="truncate">{categoryName || "—"}</span>
       </span>
-      {/* 3. Account icon + account name */}
-      <span className="hidden min-w-0 shrink-0 items-center gap-1.5 sm:flex sm:w-[22%]">
+      {/* 4. Expense type */}
+      <span className="min-w-0 truncate text-xs text-muted-foreground">{expenseType}</span>
+      {/* 5. Account icon + name */}
+      <span className="flex min-w-0 items-center gap-1.5">
         {accountIcon ?? paymentIcon ?? null}
         <span className="truncate text-xs text-muted-foreground">{accountName ?? ""}</span>
       </span>
-      {/* 4. Payment method (text; no UPI app icons) */}
-      <span className="hidden shrink-0 truncate text-xs text-muted-foreground sm:block sm:w-[14%]">
-        {method}
-      </span>
-      {/* 5. Amount */}
-      <span
-        className={`money ml-auto shrink-0 text-right text-sm font-semibold whitespace-nowrap tabular-nums sm:w-24 ${amountColor}`}
-      >
-        {amountText}
-      </span>
+      {/* 6. Payment method */}
+      <span className="truncate text-xs text-muted-foreground">{method}</span>
+      {/* 7. Amount */}
+      <span className={`money text-right text-sm font-semibold tabular-nums whitespace-nowrap ${amountColor}`}>{amountText}</span>
     </Link>
   );
 }

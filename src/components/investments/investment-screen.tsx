@@ -1,29 +1,22 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { FinancialMetric, PageHeader, controlClass, DataState } from "../ui/finance";
-import { RecordLine, BalanceBand, FormPanel, listClass } from "../ui/workspace";
+import { BalanceBand, FormPanel } from "../ui/workspace";
 import { InvestmentForm } from "./investment-form";
 import { instrumentLabel } from "./instrument-label";
-import type { Investment, InvestmentOccurrence, InstrumentType } from "@/domain/models/entities";
+import type { Investment, InvestmentOccurrence } from "@/domain/models/entities";
 import { formatPaise } from "@/domain/money";
 import {
   investmentsRepository,
   investmentOccurrencesRepository,
 } from "@/data/repositories/investments";
 import { investedValueMinor, investmentReturns } from "@/domain/services/investment";
+import Link from "next/link";
 import { useRepoContext } from "@/state/use-repo-context";
+import { categoryColor } from "../master-data/category-icon";
+import { PaymentIdentity } from "../ui/payment-identity";
 
-const INSTRUMENTS: InstrumentType[] = [
-  "mutualFund",
-  "stock",
-  "epf",
-  "gold",
-  "silver",
-  "chitFund",
-  "recurringDeposit",
-  "platinum",
-  "other",
-];
+
 
 export function InvestmentScreen() {
   const ctx = useRepoContext();
@@ -80,6 +73,8 @@ export function InvestmentScreen() {
       ),
     0,
   );
+    const currentValueOf = (i: Investment) =>
+    i.currentValueMinor ?? investedValueMinor(i, occ.filter((o) => o.parentId === i.id));
   const totalCurrent = investments.reduce(
     (s, i) =>
       s +
@@ -91,22 +86,11 @@ export function InvestmentScreen() {
     0,
   );
   const unvalued = investments.filter((i) => i.currentValueMinor === undefined).length;
-  const allocation = INSTRUMENTS.map((type) => ({
-    type,
-    total: investments
-      .filter((i) => i.instrumentType === type)
-      .reduce(
-        (sum, i) =>
-          sum +
-          investedValueMinor(
-            i,
-            occ.filter((o) => o.parentId === i.id),
-          ),
-        0,
-      ),
-  }))
-    .filter((g) => g.total !== 0)
-    .sort((a, b) => b.total - a.total);
+  const allocation = investments
+    .map((i) => ({ id: i.id, name: i.name, value: currentValueOf(i) }))
+    .filter((g) => g.value !== 0)
+    .sort((a, b) => b.value - a.value);
+  const allocationTotal = totalCurrent;
   return (
     <section className="space-y-5">
       <PageHeader title="Investments" context="Portfolio">
@@ -131,9 +115,38 @@ export function InvestmentScreen() {
               }
               value={formatPaise(totalCurrent)}
             />
+            <div className="min-w-[12rem] grow basis-full space-y-2 pt-1">
+              <p className="text-xs font-medium text-muted-foreground">Portfolio allocation</p>
+              {allocationTotal > 0 && allocation.length > 0 ? (
+                <>
+                  <div className="flex h-3 w-full overflow-hidden rounded-full border bg-muted" role="img" aria-label="Portfolio allocation segments">
+                    {allocation.map((g) => {
+                      const pct = (Math.max(0, g.value) / allocationTotal) * 100;
+                      return <span key={g.id} className="h-full shrink-0" style={{ width: `${pct}%`, backgroundColor: investmentColor(g.id) }} title={`${g.name} ${formatPercent(pct)}`} />;
+                    })}
+                  </div>
+                  <ul className="max-h-24 space-y-0.5 overflow-auto text-xs">
+                    {allocation.map((g) => {
+                      const pct = (Math.max(0, g.value) / allocationTotal) * 100;
+                      return (
+                        <li key={g.id} className="flex min-w-0 items-center justify-between gap-2">
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ backgroundColor: investmentColor(g.id) }} />
+                            <span className="truncate">{g.name}</span>
+                          </span>
+                          <span className="money shrink-0 text-muted-foreground">{formatPaise(g.value)} · {formatPercent(pct)}</span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </>
+              ) : (
+                <p className="text-xs text-muted-foreground">No current portfolio value to allocate.</p>
+              )}
+            </div>
           </BalanceBand>
-          <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-            <section className="space-y-3">
+          <div className="w-full">
+            <section className="w-full space-y-3">
               <h2 className="font-semibold">Holdings</h2>
               <div className="flex flex-wrap gap-2">
                 <input
@@ -162,60 +175,56 @@ export function InvestmentScreen() {
                   }
                 />
               )}
-              <ul className={listClass}>
-                {rows.map((i) => {
-                  const schedule = occ.filter((o) => o.parentId === i.id);
-                  const returns = investmentReturns(i, schedule);
-                  return (
-                    <li key={i.id}>
-                      <RecordLine
-                        href={`/investments/detail/?id=${i.id}`}
-                        title={i.name}
-                        description={`${instrumentLabel[i.instrumentType]} · ${i.isRecurring ? "Recurring" : "One-time"}${i.isPaused ? " · Paused" : ""}`}
-                        amount={formatPaise(investedValueMinor(i, schedule))}
-                        caption="Invested"
-                      />
-                      <p className="px-4 pb-3 text-xs text-muted-foreground">
-                        {returns
-                          ? `Valuation ${formatPaise(returns.currentValueMinor)} · Valuation return ${formatPaise(returns.absoluteReturnMinor)}${returns.percent === null ? "" : ` (${returns.percent.toFixed(2)}%)`}`
-                          : "No valuation recorded"}
-                      </p>
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-            <aside className="rounded-lg border bg-card p-5">
-              <h2 className="font-semibold">Allocation at cost</h2>
-              <p className="mb-3 text-xs text-muted-foreground">Contributions by instrument</p>
-              {allocation.map((g) => (
-                <div key={g.type} className="space-y-1 py-2">
-                  <div className="flex justify-between gap-2 text-sm">
-                    <span>{instrumentLabel[g.type]}</span>
-                    <span className="money">{formatPaise(g.total)}</span>
+              <div className="divide-y rounded-lg border bg-card empty:hidden">
+                {rows.length > 0 && (
+                  <div className={`${investmentRowGridClass} hidden border-b px-4 py-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground sm:grid`} aria-hidden="true">
+                    <span>Name</span><span>Type</span><span className="text-right">Invested</span><span className="text-right">Current</span><span className="text-right">Returns</span>
                   </div>
-                  {totalInvested > 0 && (
-                    <progress
-                      aria-label={instrumentLabel[g.type]}
-                      className="h-1 w-full accent-primary"
-                      max={totalInvested}
-                      value={g.total}
-                    />
-                  )}
-                </div>
-              ))}
-              {!allocation.length && (
-                <p className="text-sm text-muted-foreground">No invested amounts yet.</p>
-              )}
-              {unvalued > 0 && (
-                <p className="mt-4 border-t pt-3 text-xs text-muted-foreground">
-                  {unvalued} without a valuation. Returns appear only for valued holdings.
-                </p>
-              )}
-            </aside>
+                )}
+                <ul>
+                  {rows.map((i) => {
+                    const schedule = occ.filter((o) => o.parentId === i.id);
+                    const invested = investedValueMinor(i, schedule);
+                    const current = currentValueOf(i);
+                    const returns = investmentReturns(i, schedule);
+                    const positive = returns ? returns.absoluteReturnMinor >= 0 : true;
+                    return (
+                      <li key={i.id} className="divide-y">
+                        <Link href={`/investments/detail/?id=${i.id}`} className={`${investmentRowGridClass} group py-2.5 hover:bg-muted/60 sm:px-2 px-4`}>
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ backgroundColor: investmentColor(i.id) }} />
+                            <PaymentIdentity name={i.name} image={undefined} />
+                            <span className="truncate text-sm font-medium">{i.name}</span>
+                          </span>
+                          <span className="truncate text-xs text-muted-foreground">{instrumentLabel[i.instrumentType]}</span>
+                          <span className="money text-right text-sm tabular-nums">{formatPaise(invested)}</span>
+                          <span className="money text-right text-sm tabular-nums">{formatPaise(current)}</span>
+                          <span className={`money text-right text-sm font-semibold tabular-nums ${returns ? (positive ? "text-primary" : "text-destructive") : ""}`}>
+                            {returns ? `${formatPaise(returns.absoluteReturnMinor)}${returns.percent === null ? "" : ` (${returns.percent.toFixed(2)}%)`}` : "—"}
+                          </span>
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            </section>
           </div>
         </>
       )}
     </section>
   );
 }
+
+/** Stable per-investment color (identity, not instrument); reload/filter/sort stable. */
+function investmentColor(id: string): string {
+  let h = 0;
+  for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return categoryColor(h);
+}
+function formatPercent(n: number): string {
+  return `${n.toFixed(2)}%`;
+}
+/** Shared listing-row styles (lightweight; mirrors Transactions). */
+export const investmentRowGridClass =
+  "grid min-w-0 items-center gap-3 sm:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_minmax(5rem,0.8fr)_minmax(5rem,0.8fr)_minmax(6rem,0.9fr)]";
