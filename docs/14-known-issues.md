@@ -403,3 +403,17 @@ Unique synthetic `B53B-*` fixtures; existing synthetic workspaces not modified (
 **Hosted expected-vs-actual (actual hosted API on protected preview, same synthetic fixtures incl. `e2e/fixtures/panam-b31-q7k4m2.pdf` + synthetic `encryptedPdf`; no passwords/`unlockToken`/secrets printed):** valid unencrypted → `unlocked` (was `malformed`); encrypted no password → `password-required`; incorrect synthetic password → `incorrect-password`; correct synthetic password → `unlocked` + `canRemember=true` + `unlockToken` present (not printed); genuinely malformed (`%PDF-`+broken) → `malformed`. **D-B53B-1 resolved local + hosted.** Previously-blocked section-3 items (remember/replace/reuse/`approve`, `fieldProvenance`, exact balances, cross-device) are no longer blocked by `malformed`; downstream hosted `approve` still needs synthetic cloud workspace + account + category (not re-run; not claiming full B5.3b re-pass). 
 **Security preserved:** synthetic only; no doc/password/secret in logs; `unlockToken` not printed; protection `sso=all_except_custom_domains`, `protectionBypassCount=0`, unauth→302; temp verification credentials revoked; `PANAM_GMAIL_VERIFICATION=locked`; no production; no git push. 
 **Remaining limitations:** downstream hosted `approve` not re-run; actual provider-level storage (B5.3c); synthetic Google-linked owner; etc. unchanged.
+
+## B5.3b.2b follow-up / deferred UX (documentation only; NOT implemented)
+
+- **Cloud workspace initialization should be automatic for new users**; **local-only status should be explicit** in UI. 
+- **Existing local-data migration should retain explicit confirmation** (`/backup` Preview migration → "Confirm synthetic" → Upload; no silent re-create/publish/clear). 
+- **Context:** B5.3b.2b proved local-only + unpublished `panam.*` + `migration_runs=0` + not-enrolled `panam-cloud-<owner>` + `initialDigestKey` unset → silent absence of cloud sync; `CloudSyncStatus` returns null when `!isDownloadedWorkspace`. **No fix implemented.**
+
+## B5.3b.2a (resumed) — workspace verification FAILED; seeding NOT executed
+
+Confirmed owner `f288c378-a6cb-4045-8280-f69cd1b39aa4`; **committed cloud workspace now exists** (`panam.migration_runs` `initial_committed`, digest; `receipt` non-null; cloud copy opened; `migration_runs≥1`). 
+**BUT actual records do NOT match confirmed B5.3b.2a synthetic setup.** `panam.accounts`: `Bank` bank **1202300** + `Card` creditCard **23300** (not `B53B2 Bank` **75000** / `B53B2 Card` **25000**); **21 preset categories**, no `B53B2 Food`/`B53B2 Salary`; no `B53B2 Manual Expense` **25000**; `panam.transactions` = expense 23300 (card) + expense 11200 (bank) + adjustment 1213500 (bank). **Not `b53b2-*`.** 
+**Per "Stop if the workspace verification fails": no `scripts/seed-b53b2-synthetic.mjs` dry-run/seed; no `email_import_*`; no ledger/account/category mutation; no balance change; `b53b2a` not seeded; nothing retained for B5.3b.3; no schema change; no production; `PANAM_GMAIL_VERIFICATION=locked`; protection preserved.** 
+**Actual verified mappings (not renamed/replaced/duplicated; informational only):** bank `32ecf7c3-223b-4102-b7d5-8b1c87afae49`, card `4c07c989-4bb5-425e-81d8-f57019129247`, preset category `00a8a32e-f990-4df9-98ac-92e935183fb3`; migration receipt `4a1d872e-5ee9-42c4-b0e2-edcf55a324f0`. 
+**Remaining blocker:** confirmed B53B2 synthetic records not present for `f288c378…`. 
