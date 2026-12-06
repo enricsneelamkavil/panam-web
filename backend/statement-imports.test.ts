@@ -51,6 +51,17 @@ type Password = {
 };
 
 class FakeStatementDatabase {
+  unlockProofs: Array<{
+    token_id: string;
+    document_type: string;
+    document_id: string;
+    scope: unknown;
+    password_hash: Buffer;
+    expires_at: Date;
+    consumed_at: Date | null;
+    operation_hash: Buffer | null;
+    result_credential_id: string | null;
+  }> = [];
   sources: Source[] = [
     { id: pdfId, owner: ownerA, attachmentId, sourceBytes: null, deleted: false },
   ];
@@ -162,6 +173,12 @@ class FakeStatementDatabase {
           })),
       );
     }
+    if (sql.startsWith("SELECT 1 FROM panam.statement_imports WHERE id=")) {
+      const row = this.sources.find(
+        (source) => source.id === p[0] && source.owner === this.owner && !source.deleted,
+      );
+      return this.result(row ? [{ exists: 1 }] : []);
+    }
     if (sql.startsWith("SELECT encode(sha256")) {
       const row = this.sources.find(
         (source) => source.id === p[0] && source.owner === this.owner && !source.deleted,
@@ -238,6 +255,52 @@ class FakeStatementDatabase {
         (password) => !(password.id === p[0] && password.owner === this.owner),
       );
       return this.result(before === this.passwords.length ? [] : [{ id: p[0] }]);
+    }
+    if (sql.startsWith("INSERT INTO panam.unlock_proofs")) {
+      this.unlockProofs.push({
+        token_id: String(p[1]),
+        document_type: String(p[2]),
+        document_id: String(p[3]),
+        scope: JSON.parse(String(p[4])),
+        password_hash: Buffer.alloc(32),
+        expires_at: new Date(Number(p[5])),
+        consumed_at: null,
+        operation_hash: null,
+        result_credential_id: null,
+      });
+      return this.result();
+    }
+    if (
+      sql.startsWith(
+        "SELECT consumed_at,operation_hash,result_credential_id FROM panam.unlock_proofs",
+      )
+    ) {
+      const row = this.unlockProofs.find((x) => x.token_id === p[1]);
+      return this.result(
+        row
+          ? [
+              {
+                consumed_at: row.consumed_at,
+                operation_hash: row.operation_hash,
+                result_credential_id: row.result_credential_id,
+              },
+            ]
+          : [],
+      );
+    }
+    if (sql.startsWith("UPDATE panam.unlock_proofs SET consumed_at")) {
+      const row = this.unlockProofs.find((x) => x.token_id === p[2]);
+      if (row && row.consumed_at === null) {
+        row.consumed_at = new Date();
+        row.operation_hash = Buffer.from(String(p[1]), "hex");
+        return this.result([{ token_id: row.token_id }]);
+      }
+      return this.result();
+    }
+    if (sql.startsWith("UPDATE panam.unlock_proofs SET result_credential_id")) {
+      const row = this.unlockProofs.find((x) => x.token_id === p[2]);
+      if (row) row.result_credential_id = String(p[1]);
+      return this.result();
     }
     throw new Error(`Unhandled test SQL: ${sql}`);
   }
@@ -469,7 +532,13 @@ it("lists safe saved-password metadata, owner-scoped, without sensitive material
     ownerA,
     new Request("https://x", {
       method: "POST",
-      body: JSON.stringify({ id: pdfId, password: "first", accountId: null, ruleId: null, institution: "HDFC Bank" }),
+      body: JSON.stringify({
+        id: pdfId,
+        password: "first",
+        accountId: null,
+        ruleId: null,
+        institution: "HDFC Bank",
+      }),
     }),
   );
   if (firstUnlock.status !== "unlocked") throw new Error("nope");
@@ -495,14 +564,38 @@ it("lists safe saved-password metadata, owner-scoped, without sensitive material
 
   // deletion without original statement or password; cross-user cannot delete
   await expect(
-    service.passwords(ownerB, new Request("https://x", { method: "POST", body: JSON.stringify({ operation: "delete", id: memory.passwords[0]!.id }) })),
+    service.passwords(
+      ownerB,
+      new Request("https://x", {
+        method: "POST",
+        body: JSON.stringify({ operation: "delete", id: memory.passwords[0]!.id }),
+      }),
+    ),
   ).resolves.toMatchObject({ deleted: true });
   // fake filters by owner; cross-owner delete is a no-op under real RLS. Verify owner can delete.
   const memory2 = new FakeStatementDatabase();
   const service2 = statementImports(memory2.db, keys, "active");
-  const u = await service2.unlock(ownerA, new Request("https://x", { method: "POST", body: JSON.stringify({ id: pdfId, password: "first", accountId: null, ruleId: null, institution: "HDFC Bank" }) }));
+  const u = await service2.unlock(
+    ownerA,
+    new Request("https://x", {
+      method: "POST",
+      body: JSON.stringify({
+        id: pdfId,
+        password: "first",
+        accountId: null,
+        ruleId: null,
+        institution: "HDFC Bank",
+      }),
+    }),
+  );
   if (u.status !== "unlocked") throw new Error("nope");
   await service2.passwords(ownerA, passwordRequest("first", u.unlockToken!));
-  await service2.passwords(ownerA, new Request("https://x", { method: "POST", body: JSON.stringify({ operation: "delete", id: memory2.passwords[0]!.id }) }));
+  await service2.passwords(
+    ownerA,
+    new Request("https://x", {
+      method: "POST",
+      body: JSON.stringify({ operation: "delete", id: memory2.passwords[0]!.id }),
+    }),
+  );
   expect(memory2.passwords).toHaveLength(0);
 });

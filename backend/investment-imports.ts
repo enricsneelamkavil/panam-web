@@ -25,7 +25,7 @@ import {
 } from "../src/domain/import/investmentDocument";
 import { HttpError } from "./auth";
 import { withOwner } from "./db";
-import { openStatementPassword } from "./statement-imports";
+import { issuePasswordProof, openStatementPassword } from "./statement-imports";
 import { commitWorkspaceCommand } from "./sync";
 import {
   decode,
@@ -73,7 +73,6 @@ function containsCredentialField(value: unknown): boolean {
 }
 
 export function investmentImports(db: Pool, keys: Record<string, string>, activeKeyId: string) {
-  void activeKeyId;
   return {
     async source(owner: string, request: Request) {
       const body = await readBoundedBody(request, maxPdfBytes + 64 * 1024);
@@ -214,10 +213,26 @@ export function investmentImports(db: Pool, keys: Record<string, string>, active
           ),
         );
       if (attempts.length === 0) return { status: "password-required" as const };
+      const scope = { accountId, ruleId, institutionKey: instKey(institution) };
       for (const attempt of attempts.slice(0, 5)) {
         const result = await extractStatementPdf(source, attempt || undefined);
         if (result.status === "ok")
-          return { status: "unlocked" as const, text: result.text, pageCount: result.pageCount };
+          return {
+            status: "unlocked" as const,
+            text: result.text,
+            pageCount: result.pageCount,
+            canRemember: true,
+            // B4.3b.1: appropriate unlock proof (document type 'investment'; cannot cross to statements).
+            unlockToken: await issuePasswordProof(
+              db,
+              owner,
+              "investment",
+              id,
+              attempt,
+              scope,
+              keys[activeKeyId] ?? "",
+            ),
+          };
         if (result.status === "malformed") return { status: "malformed" as const };
       }
       return {

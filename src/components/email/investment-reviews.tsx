@@ -239,6 +239,7 @@ export function InvestmentReviews({ client, ownerId }: { client: Client; ownerId
           busy={busy}
           onChanged={reloadNow}
           onError={setError}
+          ownerId={ownerId}
           client={client}
         />
       ))}
@@ -304,7 +305,6 @@ export function InvestmentReviews({ client, ownerId }: { client: Client; ownerId
             ))}
           </ul>
         )}
-        {/* Remember-save after investment unlock is a reported backend blocker (see docs); reading + managing existing credentials is supported. */}
       </details>
     </section>
   );
@@ -316,6 +316,7 @@ function InvestmentCard({
   busy,
   onChanged,
   onError,
+  ownerId,
   client,
 }: {
   imp: InvestmentImportView;
@@ -323,6 +324,7 @@ function InvestmentCard({
   busy: boolean;
   onChanged: () => void;
   onError: (m: string) => void;
+  ownerId: string;
   client: Client;
 }) {
   const [password, setPassword] = useState("");
@@ -336,6 +338,10 @@ function InvestmentCard({
   const [approving, setApproving] = useState(false);
   const [mapping, setMapping] = useState<Record<string, string>>({});
   const [outcomes, setOutcomes] = useState<InvestmentOutcome[]>([]);
+  // B4.3b.1 remember-password (reuse existing encrypted credential vault + management)
+  const [unlockToken, setUnlockToken] = useState<string | null>(null);
+  const [lastUsedPassword, setLastUsedPassword] = useState<string | null>(null);
+  const [rememberNote, setRememberNote] = useState("");
 
   const meta = imp.metadata;
   const status = imp.sourceDeletedAt
@@ -387,6 +393,10 @@ function InvestmentCard({
       setMalformed(false);
       setSessionUnlocked(true);
       setRawText(result.text);
+      // B4.3b.1 capture successful-unlock proof + verified password for optional remember.
+      setUnlockToken(result.unlockToken ?? null);
+      setLastUsedPassword(result.canRemember && password ? password : null);
+      setRememberNote("");
       // conservative extraction; correct + save via backend `extract`
       const parsed = extractInvestmentDocument(result.text, investments);
       await client.json(z.unknown(), `${ENDPOINT}/extract`, {
@@ -409,6 +419,38 @@ function InvestmentCard({
       setUnlockError(e instanceof Error ? e.message : "Could not unlock.");
     } finally {
       setUnlocking(false);
+    }
+  }
+
+  async function rememberPassword() {
+    if (!unlockToken || !lastUsedPassword) return;
+    setRememberNote("");
+    try {
+      const r = await fetch(PASSWORDS_ENDPOINT, {
+        method: "POST",
+        headers: { "X-Panam-Workspace-Owner": ownerId, "content-type": "application/json" },
+        body: JSON.stringify({
+          operation: "save",
+          statementId: imp.id,
+          documentType: "investment",
+          unlockToken,
+          confirmedUnlocked: true,
+          accountId: null,
+          ruleId: null,
+          institutionKey: meta?.institution ?? null,
+          password: lastUsedPassword,
+        }),
+      });
+      if (!r.ok) {
+        const b = (await r.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(b?.error ?? "Could not remember password.");
+      }
+      // single-use proof consumed; clear; original password not retained
+      setUnlockToken(null);
+      setLastUsedPassword(null);
+      setRememberNote("Password remembered securely.");
+    } catch (e) {
+      setRememberNote(e instanceof Error ? e.message : "Could not remember password.");
     }
   }
 
@@ -489,14 +531,26 @@ function InvestmentCard({
               This source is malformed and cannot be parsed.
             </p>
           )}
-          {/* Remember-password control reusing existing credential management.
-              Blocked for investment sources: backend investment `unlock` does not return
-              `unlockToken`, and B4.2 `passwords save` requires a `statement_imports` row. */}
-          {sessionUnlocked && (
+          {/* Remember-password after successful unlocking; reuses existing encrypted credential
+              vault + saved-password management. Explicit consent; single-use proof; no plaintext. */}
+          {sessionUnlocked && unlockToken && lastUsedPassword && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="outline" disabled={busy} onClick={() => void rememberPassword()}>
+                Remember password securely
+              </Button>
+              <span className="text-sm text-muted-foreground">
+                Explicit consent; encrypted server-side; never shown.
+              </span>
+            </div>
+          )}
+          {sessionUnlocked && !lastUsedPassword && (
             <p className="text-sm text-muted-foreground">
-              Remember-password for investment sources: existing saved credentials are applied
-              automatically; saving a new remembered investment password is a reported backend
-              blocker. Manage saved passwords under <em>Statement review → Saved passwords</em>.
+              A remembered saved password is applied automatically. Manage saved credentials below.
+            </p>
+          )}
+          {rememberNote && (
+            <p role="status" className="text-sm text-muted-foreground">
+              {rememberNote}
             </p>
           )}
         </div>

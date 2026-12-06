@@ -97,6 +97,7 @@ const passwordInput = z.discriminatedUnion("operation", [
     operation: z.literal("save"),
     id: uuid.optional(),
     statementId: uuid,
+    documentType: z.enum(["statement", "investment"]).default("statement"),
     unlockToken: z.string().min(1).max(2048),
     confirmedUnlocked: z.literal(true),
     accountId: z.string().max(512).nullable(),
@@ -158,24 +159,60 @@ export function openStatementPassword(
   }
 }
 
-function passwordProof(owner: string, statementId: string, password: string, key: string) {
+/** B4.3b.1: unlock-proof document type; proofs cannot cross document types. */
+export type PdfDocumentType = "statement" | "investment";
+/** B4.3b.1: applicable scope bound into the proof. */
+export type UnlockScope = {
+  accountId: string | null;
+  ruleId: string | null;
+  institutionKey: string | null;
+};
+export const emptyScope: UnlockScope = { accountId: null, ruleId: null, institutionKey: null };
+const normScope = (s: Partial<UnlockScope> | null | undefined): UnlockScope => ({
+  accountId: s?.accountId ?? null,
+  ruleId: s?.ruleId ?? null,
+  institutionKey: s?.institutionKey ? institutionKey(s.institutionKey) : null,
+});
+export const normalizeUnlockScope = normScope;
+
+const passwordHashOf = (password: string, key: string) =>
+  createHmac("sha256", key).update(password).digest("hex");
+
+function passwordProof(
+  owner: string,
+  documentType: PdfDocumentType,
+  documentId: string,
+  password: string,
+  scope: UnlockScope,
+  key: string,
+  tokenId: string,
+  expiresAt: number,
+) {
   const payload = Buffer.from(
     JSON.stringify({
       owner,
-      statementId,
-      passwordHash: createHmac("sha256", key).update(password).digest("hex"),
-      expiresAt: Date.now() + 5 * 60_000,
+      documentType,
+      documentId,
+      // keep legacy field name for proof payload readers; bound to same value
+      statementId: documentId,
+      scope: normScope(scope),
+      passwordHash: passwordHashOf(password, key),
+      tokenId,
+      expiresAt,
     }),
   ).toString("base64url");
   const signature = createHmac("sha256", key).update(payload).digest("base64url");
   return `${payload}.${signature}`;
 }
 
+/** Pure HMAC verification (signature + expiry + owner + type + id + password + scope). */
 function verifyPasswordProof(
   token: string,
   owner: string,
-  statementId: string,
+  documentType: PdfDocumentType,
+  documentId: string,
   password: string,
+  scope: UnlockScope,
   key: string,
 ) {
   try {
@@ -186,19 +223,123 @@ function verifyPasswordProof(
     if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return false;
     const value = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
       owner: string;
-      statementId: string;
+      documentType?: string;
+      documentId?: string;
+      statementId?: string;
+      scope?: UnlockScope;
       passwordHash: string;
       expiresAt: number;
     };
+    const id = value.documentId ?? value.statementId;
+    const valueType = value.documentType ?? "statement"; // legacy statement proofs
+    const valueScope = normScope(value.scope ?? null);
+    const wantScope = normScope(scope);
     return (
       value.owner === owner &&
-      value.statementId === statementId &&
+      valueType === documentType &&
+      id === documentId &&
       value.expiresAt > Date.now() &&
-      value.passwordHash === createHmac("sha256", key).update(password).digest("hex")
+      value.passwordHash === passwordHashOf(password, key) &&
+      // scope binding (applicable scope); legacy proofs without scope allowed only when saving unscoped
+      valueScope.accountId === wantScope.accountId &&
+      valueScope.ruleId === wantScope.ruleId &&
+      valueScope.institutionKey === wantScope.institutionKey
     );
   } catch {
     return false;
   }
+}
+
+/** Issue a short-lived signed proof AND persist server-side single-use authorization. */
+export async function issuePasswordProof(
+  db: Pool,
+  owner: string,
+  documentType: PdfDocumentType,
+  documentId: string,
+  password: string,
+  scope: UnlockScope,
+  key: string,
+) {
+  const tokenId = randomUUID();
+  const expiresAt = Date.now() + 5 * 60_000;
+  const token = passwordProof(
+    owner,
+    documentType,
+    documentId,
+    password,
+    scope,
+    key,
+    tokenId,
+    expiresAt,
+  );
+  await withOwner(db, owner, async (client) => {
+    await client.query(
+      "INSERT INTO panam.unlock_proofs(owner_id,token_id,document_type,document_id,scope,password_hash,expires_at) VALUES($1,$2,$3,$4,$5,decode($6,'hex'),to_timestamp($7/1000.0))",
+      [
+        owner,
+        tokenId,
+        documentType,
+        documentId,
+        JSON.stringify(normScope(scope)),
+        createHashHex(password, key),
+        expiresAt,
+      ],
+    );
+  });
+  return token;
+}
+function createHashHex(password: string, key: string) {
+  return createHmac("sha256", key).update(password).digest("hex");
+}
+
+function proofTokenId(token: string): string | null {
+  try {
+    const [payload] = token.split(".");
+    if (!payload) return null;
+    const v = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
+      tokenId?: string;
+    };
+    return typeof v.tokenId === "string" ? v.tokenId : null;
+  } catch {
+    return null;
+  }
+}
+
+async function consumeUnlockProof(
+  client: PoolClient,
+  owner: string,
+  token: string,
+  operationHash: string,
+): Promise<{ retry: boolean; resultCredentialId?: string }> {
+  const tokenId = proofTokenId(token);
+  if (!tokenId) throw new HttpError(409, "Invalid unlock proof.");
+  const row = (
+    await client.query<{
+      consumed_at: Date | null;
+      operation_hash: Buffer | null;
+      result_credential_id: string | null;
+    }>(
+      "SELECT consumed_at,operation_hash,result_credential_id FROM panam.unlock_proofs WHERE owner_id=$1 AND token_id=$2 FOR UPDATE",
+      [owner, tokenId],
+    )
+  ).rows[0];
+  if (!row) throw new HttpError(409, "Invalid unlock proof.");
+  if (row.consumed_at) {
+    // retry after interrupted response vs replay after credential deletion; NEVER re-apply.
+    if (row.operation_hash && Buffer.from(row.operation_hash).toString("hex") === operationHash) {
+      return row.result_credential_id
+        ? { retry: true, resultCredentialId: row.result_credential_id }
+        : { retry: true };
+    }
+    throw new HttpError(409, "Unlock proof already used.");
+  }
+  // atomic claim; concurrency-safe
+  const claimed = await client.query(
+    "UPDATE panam.unlock_proofs SET consumed_at=clock_timestamp(),operation_hash=decode($2,'hex') WHERE owner_id=$1 AND token_id=$3 AND consumed_at IS NULL",
+    [owner, operationHash, tokenId],
+  );
+  if (!claimed.rowCount) throw new HttpError(409, "Unlock proof already used.");
+  return { retry: false };
 }
 
 const passwordMetadataSql = `SELECT p.id, p.account_id AS "accountId", a.name AS "accountName",
@@ -359,15 +500,29 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
       if (attempts.length === 0) return { status: "password-required" as const };
       for (const attempt of attempts.slice(0, 5)) {
         const result = await extractStatementPdf(source, attempt.password || undefined);
-        if (result.status === "ok")
+        if (result.status === "ok") {
+          const scope: UnlockScope = {
+            accountId: accountId ?? null,
+            ruleId: ruleId ?? null,
+            institutionKey: institutionKey(institution),
+          };
           return {
             status: "unlocked" as const,
             text: result.text,
             pageCount: result.pageCount,
             rememberedPasswordId: attempt.id,
             canRemember: true,
-            unlockToken: passwordProof(owner, id, attempt.password, keys[activeKeyId] ?? ""),
+            unlockToken: await issuePasswordProof(
+              db,
+              owner,
+              "statement",
+              id,
+              attempt.password,
+              scope,
+              keys[activeKeyId] ?? "",
+            ),
           };
+        }
         if (result.status === "malformed") return { status: "malformed" as const };
       }
       return {
@@ -596,25 +751,43 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
           ]);
           return { deleted: true };
         }
+        const documentType = input.documentType ?? "statement";
+        const sourceTable =
+          documentType === "investment" ? "panam.investment_imports" : "panam.statement_imports";
         const unlock = (
-          await client.query<{ sha256: string }>(
-            "SELECT encode(sha256,'hex') sha256 FROM panam.statement_imports WHERE id=$1 AND source_deleted_at IS NULL",
+          await client.query(
+            `SELECT 1 FROM ${sourceTable} WHERE id=$1 AND source_deleted_at IS NULL`,
             [input.statementId],
           )
         ).rows[0];
-        if (!unlock) throw new HttpError(404, "Statement source not found.");
+        if (!unlock)
+          throw new HttpError(
+            404,
+            documentType === "investment"
+              ? "Investment source not found."
+              : "Statement source not found.",
+          );
+        // scope binding computed before verification
+        const scope = {
+          accountId: input.accountId,
+          ruleId: input.ruleId,
+          institutionKey: institutionKey(input.institutionKey),
+        };
+        const unlockKey = keys[activeKeyId] ?? "";
         if (
           !verifyPasswordProof(
             input.unlockToken,
             owner,
+            documentType,
             input.statementId,
             input.password,
-            keys[activeKeyId] ?? "",
+            scope,
+            unlockKey,
           )
         )
           throw new HttpError(
             409,
-            "Unlock the statement successfully and confirm before remembering its password.",
+            "Unlock the document successfully and confirm before remembering its password.",
           );
         if (input.accountId) {
           const found = await client.query(
@@ -630,14 +803,35 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
           );
           if (!found.rowCount) throw new HttpError(400, "Choose an existing statement rule.");
         }
-        const scope = {
-          accountId: input.accountId,
-          ruleId: input.ruleId,
-          institutionKey: institutionKey(input.institutionKey),
-        };
         await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
           `${owner}:statement-password:${JSON.stringify(scope)}`,
         ]);
+        // B4.3b.1: single-use authorization + retry-safe idempotent + replay-after-delete protection.
+        const operationHash = digest(
+          JSON.stringify([
+            "save",
+            documentType,
+            input.id ?? null,
+            input.statementId,
+            scope,
+            passwordHashOf(input.password, unlockKey),
+          ]),
+        );
+        const consumed = await consumeUnlockProof(client, owner, input.unlockToken, operationHash);
+        if (consumed.retry && consumed.resultCredentialId) {
+          const meta = await passwordMetadata(client, consumed.resultCredentialId).catch(
+            () => null,
+          );
+          if (meta)
+            return {
+              saved: true,
+              credential: { id: consumed.resultCredentialId, ...(meta as object) },
+            };
+          // credential no longer exists -> rejected; never recreated.
+          throw new HttpError(409, "Unlock proof already used; re-unlock to retry.");
+        }
+        if (consumed.retry)
+          throw new HttpError(409, "Unlock proof already used; re-unlock to retry.");
         const encrypted = sealStatementPassword(
           owner,
           scope,
@@ -703,6 +897,12 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
             );
           }
         }
+        await client
+          .query(
+            "UPDATE panam.unlock_proofs SET result_credential_id=$2 WHERE owner_id=$1 AND token_id=$3",
+            [owner, savedId, proofTokenId(input.unlockToken)],
+          )
+          .catch(() => {});
         // Safe metadata only; no plaintext, ciphertext, key material or unlock token.
         const base = {
           id: savedId,

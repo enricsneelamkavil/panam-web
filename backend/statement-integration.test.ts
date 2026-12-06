@@ -1381,8 +1381,8 @@ it("password replacement requires valid successful-unlock proof; expired + repla
     ).status,
   ).toBe(409);
 
-  // replayed proof is NOT single-use: a still-valid token replayed as an explicit no-id
-  // `save` re-creates exactly one credential in the same scope (never duplicates); it is not automatic unlock.
+  // B4.3b.1 single-use: a successful save CONSUMES authorization. Retry after interrupted
+  // response is retry-safe/idempotent; REPLAY AFTER DELETION cannot recreate a deleted credential.
   await one.request(`${STATEMENTS}/passwords`, post({ operation: "delete", id: credentialId }));
   const replayNoId = await one.request(
     `${STATEMENTS}/passwords`,
@@ -1397,7 +1397,7 @@ it("password replacement requires valid successful-unlock proof; expired + repla
       password: NEW_PASSWORD,
     }),
   );
-  expect(replayNoId.status).toBe(200);
+  expect(replayNoId.status).toBe(409); // single-use proof already consumed; not re-created
   expect(
     (
       await operator.query(
@@ -1405,7 +1405,7 @@ it("password replacement requires valid successful-unlock proof; expired + repla
         [one.ownerId, bank],
       )
     ).rows[0].n,
-  ).toBe(1);
+  ).toBe(0); // deleted credential NOT recreated
   // replayed proof cannot cross owners
   expect(
     (

@@ -92,7 +92,13 @@ export type InvestmentImportView = z.infer<typeof investmentSchema>;
 export const investmentsSchema = z.object({ imports: z.array(investmentSchema) });
 
 export const investmentUnlockResultSchema = z.discriminatedUnion("status", [
-  z.object({ status: z.literal("unlocked"), text: z.string(), pageCount: z.number() }),
+  z.object({
+    status: z.literal("unlocked"),
+    text: z.string(),
+    pageCount: z.number(),
+    canRemember: z.boolean().optional(),
+    unlockToken: z.string().optional(),
+  }),
   z.object({ status: z.literal("password-required") }),
   z.object({ status: z.literal("incorrect-password") }),
   z.object({ status: z.literal("malformed") }),
