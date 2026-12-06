@@ -2,7 +2,6 @@
 
 import { PaymentIdentity } from "../ui/payment-identity";
 import { CategoryIcon } from "../master-data/category-icon";
-import { settingsRepository } from "@/data/repositories/settings";
 import { addDays, addMonths, startOfMonth, endOfMonth, toLocalDate } from "@/domain/dates";
 import { ChipPopover, FilterChip } from "../ui/filter-chip";
 import { useSearchParams } from "next/navigation";
@@ -11,6 +10,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import type { Account, Category, Transaction, TransactionType } from "@/domain/models/entities";
 import { effectiveAmount } from "@/domain/models/enums";
+import { paymentMethodLabel } from "@/domain/services/payment-method";
 import { Search } from "lucide-react";
 import { controlClass as inputClass, PageHeader, DataState } from "@/components/ui/finance";
 import { ContextPanel } from "@/components/ui/context-panel";
@@ -67,7 +67,6 @@ export function FlowScreen({
   const { revision, openEntry } = useTransactionWorkspace();
   const [refresh, setRefresh] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
-  const [logos, setLogos] = useState<Record<string, string>>({});
   const filterCount = [
     typeFilter !== "all",
     accountFilter !== "all",
@@ -94,11 +93,10 @@ export function FlowScreen({
     if (!ctx) return;
     let cancelled = false;
     async function run() {
-      const [txs, a, c, settings] = await Promise.all([
+      const [txs, a, c] = await Promise.all([
         transactionsRepository(ctx!).list(),
         accountsRepository(ctx!).list(),
         categoriesRepository(ctx!).list(),
-        settingsRepository(ctx!).get(),
       ]);
       if (cancelled) return;
       setTransactions(
@@ -106,7 +104,6 @@ export function FlowScreen({
       );
       setAccounts(a);
       setCategories(c);
-      setLogos(settings.upiLogos ?? {});
       setStatus("ready");
     }
     void run().catch(() => {
@@ -186,9 +183,10 @@ export function FlowScreen({
       primary,
       t.paidByPersonId && "Paid by someone else",
       t.upiApp,
-      t.paymentMethodsRaw || t.paymentMethod,
       ...(t.additionalPaymentMethods ?? []).map((m) =>
-        [accountName(m.accountId), m.upiApp, m.method, m.detail].filter(Boolean).join(" / "),
+        [accountName(m.accountId), m.upiApp, paymentMethodLabel(m.method), m.detail]
+          .filter(Boolean)
+          .join(" / "),
       ),
       (categoryScope ?? categories.find((c) => c.id === t.categoryId))?.name,
     ]
@@ -409,14 +407,13 @@ export function FlowScreen({
                           <CategoryIcon name={category.icon} colorIndex={category.colorIndex} />
                         )
                       }
-                      paymentIcon={
-                        <>
-                          {t.upiApp && <PaymentIdentity name={t.upiApp} image={logos[t.upiApp]} />}{" "}
-                          {account && (
-                            <PaymentIdentity name={account.name} image={account.logoImage} />
-                          )}
-                        </>
+                      categoryName={category?.name}
+                      accountIcon={
+                        account ? (
+                          <PaymentIdentity name={account.name} image={account.logoImage} />
+                        ) : undefined
                       }
+                      accountName={account?.name}
                       transaction={t}
                       amount={effectiveAmount(t)}
                       onOpen={() => setSelected(t.id)}

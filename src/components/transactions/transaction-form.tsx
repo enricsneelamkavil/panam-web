@@ -30,7 +30,7 @@ import { formatPaise, parseRupees, type Paise } from "@/domain/money";
 import { toLocalDate, startOfLocalDayInstant } from "@/domain/dates";
 import { matchRefund } from "@/domain/import/refundMatcher";
 import { buildSplitPlan, splitEqually } from "@/domain/services/split";
-import { PAYMENT_METHOD_LABEL, compatibleAccounts } from "@/domain/services/payment-method";
+import { paymentMethodLabel, compatibleAccounts } from "@/domain/services/payment-method";
 import { accountsRepository } from "@/data/repositories/accounts";
 import { categoriesRepository } from "@/data/repositories/categories";
 import { transactionsRepository } from "@/data/repositories/transactions";
@@ -550,7 +550,7 @@ export function TransactionForm({
                     className={`flex h-10 items-center gap-2 rounded-md border px-3 text-sm ${paymentMethod === method ? "border-foreground/30 bg-accent font-semibold" : "bg-card"}`}
                   >
                     <Icon size={16} />
-                    {method === "netBanking" ? "Bank" : PAYMENT_METHOD_LABEL[method]}
+                    {paymentMethodLabel(method)}
                   </button>
                 );
               })}

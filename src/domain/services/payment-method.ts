@@ -19,6 +19,14 @@ export const PAYMENT_METHOD_LABEL: Record<PaymentMethod, string> = {
 };
 
 /**
+ * Display label for a payment method, reusing the same mapping + casing as the
+ * payment method selector. `netBanking` renders as "Bank" in the selector.
+ */
+export function paymentMethodLabel(method: PaymentMethod): string {
+  return method === "netBanking" ? "Bank" : PAYMENT_METHOD_LABEL[method];
+}
+
+/**
  * Payment-method/account compatibility is a UX guardrail only; persistence does
  * not reject incompatible methods (`docs/05-business-logic.md` §3.2).
  */
@@ -40,9 +48,6 @@ export function isPaymentMethodCompatible(method: PaymentMethod, account: Accoun
   }
 }
 
-export function compatibleAccounts(
-  method: PaymentMethod,
-  accounts: readonly Account[],
-): Account[] {
+export function compatibleAccounts(method: PaymentMethod, accounts: readonly Account[]): Account[] {
   return accounts.filter((account) => isPaymentMethodCompatible(method, account));
 }
