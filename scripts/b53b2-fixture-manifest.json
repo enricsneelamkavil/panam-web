@@ -1,0 +1,88 @@
+{
+  "milestone": "B5.3b.2",
+  "purpose": "Reusable isolated synthetic fixtures for remaining B5.3b hosted acceptance. Non-secret. No real data.",
+  "tag": "b53b2-<tag>",
+  "target": {
+    "project": "snowy-water-81475825",
+    "branch": "br-icy-star-biwr5ffz",
+    "database": "panam_b1_dev",
+    "operator": "panam_b1_dev_owner",
+    "function": "panamb2",
+    "bucket": "panam-private",
+    "production": false,
+    "gmail_verification": "locked"
+  },
+  "synthetic_owner": {
+    "kind": "synthetic-owner",
+    "google_linked": "REQUIRES_REAL_GOOGLE_LINK (not fabricated); see docs/b53b2-fixtures.md",
+    "fixture_email_domain": "example.invalid",
+    "note": "owner uuid is non-secret; obtained via real POST /api/auth/sign-in/anonymous on isolated DB"
+  },
+  "synthetic_workspace": {
+    "executable_reference": ".vercel/b2-hosted-sync.mjs (hosted-verified synthetic cloud workspace + baseline)",
+    "fixture": "b53b2",
+    "accounts": [
+      { "id": "b53b2-bank", "type": "bank", "name": "B53B2 Bank", "balanceMinor_paise": 100000, "note": "₹1000.00 opening" },
+      { "id": "b53b2-card", "type": "creditCard", "name": "B53B2 Card", "balanceMinor_paise": 25000, "note": "₹250.00 opening DEBT; card balance inverted positive=debt" }
+    ],
+    "categories": [
+      { "id": "b53b2-food", "name": "B53B2 Food", "kind": "expense" },
+      { "id": "b53b2-salary", "name": "B53B2 Salary", "kind": "income" }
+    ],
+    "existing_manual_transactions": [
+      { "id": "b53b2-manual-1", "type": "expense", "amountMinor_paise": 25000, "accountId": "b53b2-bank", "categoryId": "b53b2-food", "localDate": "2026-12-06", "note": "B53B2 synthetic manual expense" }
+    ],
+    "duplicate_reconciliation_sources": [
+      { "kind": "duplicate", "matches": "b53b2-manual-1", "amountMinor_paise": 25000, "localDate": "2026-12-06", "expect": "no duplicate ledger entry; explicit link or duplicate flag; no silent overwrite; no balance adjustment" },
+      { "kind": "ambiguous", "amountMinor_paise": 25000, "localDate": "2026-12-06", "expect": "ambiguous match; not auto-applied" },
+      { "kind": "stale-decision", "expect": "stale rejected; re-read current version" },
+      { "kind": "balance-discrepancy", "expect": "surfaced; no silent balance adjustment" }
+    ],
+    "exact_expected_paise": {
+      "bank_opening": 100000,
+      "bank_after_manual_1": 75000,
+      "card_opening_debt": 25000,
+      "note": "all integer paise; no floats; card debt inverted; reconciliation must not change baseline without explicit approval"
+    }
+  },
+  "synthetic_financial_import_fixtures": {
+    "email": [
+      { "id": "bank-debit", "expect": "expense 25000 paise bank 4321" },
+      { "id": "bank-credit", "expect": "income/refund 10000 paise bank 4321" },
+      { "id": "card-purchase", "expect": "expense 25000 paise card 9988" },
+      { "id": "card-refund", "expect": "refund 10000 paise card 9988" },
+      { "id": "duplicate", "expect": "duplicate detection; no dup txn" },
+      { "id": "ambiguous", "expect": "ambiguous; not auto-applied" },
+      { "id": "overlap", "expect": "overlapping statement; reconcile no dup" },
+      { "id": "card-payment", "expect": "card payment/transfer workflow; NOT plain expense; specialized safeguard" },
+      { "id": "transfer", "expect": "transfer workflow; NOT plain expense; no double-count" },
+      { "id": "emi", "expect": "EMI workflow; NOT plain expense; specialized safeguard" }
+    ],
+    "pdfs": {
+      "unencrypted_bank": "e2e/fixtures/panam-b31-q7k4m2.pdf (synthetic; sha256 source integrity)",
+      "unencrypted_credit_card": "generated synthetic (unlock-proofs pattern); not committed",
+      "encrypted_bank": "generated synthetic PDF + synthetic password (backend/unlock-proofs.test.ts `encryptedPdf`); NOT committed; password never printed",
+      "encrypted_credit_card": "generated synthetic PDF + synthetic password; NOT committed; password never printed",
+      "password_env": "B53B_SYNTHETIC_PDF_PASSWORD (synthetic; never printed; not a real credential)",
+      "malformed": "%PDF- + broken body -> malformed",
+      "shared_attachment": "one synthetic attachment referenced by multiple sources; shared protection; no duplicate physical row; not provider-deleted",
+      "balance_discrepancy": "statement closing != computed; surfaced; no silent adjustment"
+    },
+    "statement_source": "POST /api/financial-imports/statements/source (manual multipart OR staged messageId+attachmentId); PANAM_GMAIL_VERIFICATION=locked; no live Gmail"
+  },
+  "staged_email_seeding": {
+    "script": "scripts/seed-b53b2-synthetic.mjs",
+    "tables": ["panam.email_import_rules", "panam.email_import_runs", "panam.email_import_tasks", "panam.email_import_messages", "panam.email_import_attachments", "panam.email_import_matches"],
+    "no_ledger_seeding": true,
+    "no_schema_migration": true,
+    "idempotent": true,
+    "dry_run": "--dry-run",
+    "cleanup": "--cleanup",
+    "owner_required": "--owner <uuid>",
+    "opt_in_env": "PANAM_B53B2_ALLOW_ISOLATED=1",
+    "target_project_env": "PANAM_B53B2_TARGET_PROJECT=snowy-water-81475825",
+    "synthetic_google_subject_placeholder": "b53b2-<tag>-synthetic-subject (NOT a real Google subject/token)"
+  },
+  "cross_owner": { "separate_synthetic_owner": true, "expect": "401/403/404/409; no cross-owner visibility; no cross-owner delete" },
+  "secrets": "no secrets in manifest; passwords/synthetic-pdf-password never printed; unlockToken not printed; operator URL not printed; Gmail locked"
+}
