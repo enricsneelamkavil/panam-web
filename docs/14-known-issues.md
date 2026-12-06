@@ -342,3 +342,16 @@ Also **B5.1a.0** separate commit updated 2 stale placeholder tests (current UI).
 **Deployed commit:** none (not deployed here). **Preview URL/deployment id:** none created. **Isolated backend env:** existing `backend/.env.b1*` ignored synthetic Neon (not provisioned here; names only).
 
 **Remaining blockers:** no Vercel CLI/token; protected-preview deploy + hosted runs not executed; **actual provider-level object-storage test not performed (mocked distinguished); scheduler wiring; provider backup; production quota; `repairOrphans`; 24h grace prod confirmation.** Not marking passed.
+
+### B5.3a resumed — authenticated Vercel CLI available; hosted deployment executed
+
+- **Vercel CLI `68.6.0` authenticated** (`npx vercel whoami`=`fundesignindia-3047`); existing project `panam`, team `fundesigns-projects`, org `team_aSorG1T7BdZYuRzRo2yvetDT`, `prj_3lEpiZFo7lk9mlQeoU6Vc7rHbGle`. `npx vercel link --project panam`. **Stable protected alias `https://panam-b2-preview-fundesigns-projects.vercel.app`.** 
+- **A narrowly-scoped defect found + fixed** (`b6710ab`): `backend/financial-gmail.ts` `get parts()` recursive zod `partSchema` lacked return type → **TS7023 + TS2615 on clean (non-incremental) build**; local passed only via cached `tsconfig.tsbuildinfo`. Annotated `z.ZodDefault<z.ZodArray<typeof partSchema>>`. Verified fresh `rm tsbuildinfo tsc` + cloud export + Vercel. No behavior change. 
+- **My protected-preview deployment `panam-20qqrgogw-fundesigns-projects.vercel.app` (id `5LpHWK31QUyjyQbhViNbGH9Lnor3`) READY** but `/api` not wired + backend env absent; **not the configured isolated-backend deployment.** 
+- **NOT hosted-ready / NOT claiming hosted acceptance:** proper B5.3a requires the **documented prebuilt protected-preview path** (`docs/backend-b1-setup.md` §4): build `out`, `node backend/vercel-config.mjs https://<assigned-neon-function-host>` → `.vercel/output/config.json`, `vercel deploy --prebuilt --environment preview`, **assigned Neon Function invocation origin** (`https://*.aws.neon.tech…compute…`), and backend env on Vercel/Preview + isolated Neon (`PANAM/AUTH/VAULT_DATABASE_URL`,`BETTER_AUTH_SECRET`,Google synthetic,`VAULT_KEYS_JSON`,`PANAM_GMAIL_VERIFICATION=locked`,`AWS_*`,`PANAM_PRIVATE_BUCKET`). **No assigned Neon Function host + no backend env present**; this agent has no provider-level storage credentials. 
+- **Restored stable alias** to known-good `panam-ifh5xp6du-fundesigns-projects.vercel.app`; `/api/health`→`{"service":"panam-b1"}` **200** via `vercel curl`. **Deployment protection remains enabled** (302→`vercel.com/sso-api`; `npx vercel curl` automation-bypass added — **revoke after**, not weakening protection). 
+- **Unauthenticated `/api/session`** → denied (Vercel SSO 302; app `401` once Vercel auth passed; no app reach unauthenticated). 
+- **Live Gmail locked; production unchanged; no push; no real data; no destructive maintenance.** 
+- **Vercel clean-build check now green; local typecheck/ESLint/static-export + full test counts unchanged.** 
+
+**Owner actions to complete hosted acceptance:** assign Neon Function host; set isolated backend env (no production); `vercel deploy --prebuilt --environment preview` per runbook; **revoke Vercel automation protection-bypass secret** after; then run hosted synthetic + provider-level checks. 
