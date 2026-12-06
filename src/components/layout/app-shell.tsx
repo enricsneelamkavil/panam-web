@@ -208,7 +208,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
         <main
           id="main"
-          className="mx-auto w-full max-w-6xl flex-1 px-4 pt-6 pb-24 md:px-6 md:pb-10 lg:px-8"
+          className="w-full flex-1 px-4 pt-6 pb-24 md:px-6 md:pb-10 lg:px-8"
           aria-busy={appInit.status === "loading" || appInit.restoring}
         >
           {pwa.offline ? (

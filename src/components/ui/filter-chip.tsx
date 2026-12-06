@@ -70,7 +70,7 @@ export function ChipPopover({
         className={
           iconOnly
             ? "inline-flex size-9 items-center justify-center rounded-md hover:bg-muted"
-            : "inline-flex h-9 max-w-full items-center gap-2 rounded-md border bg-card px-3 text-sm font-medium hover:bg-muted"
+            : "inline-flex h-9 max-w-full items-center gap-2 rounded-md border bg-card px-3 text-sm font-medium hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
         }
       >
         {triggerContent ?? (
@@ -83,7 +83,7 @@ export function ChipPopover({
       </button>
       {open && (
         <div
-          className={`z-20 mt-1 max-h-72 overflow-auto rounded-md border bg-card p-1 shadow-md ${inline ? "" : `absolute max-w-[90vw] ${iconOnly ? "right-0 w-32" : `w-56 ${alignRight ? "right-0" : "left-0"}`}`}`}
+          className={`z-20 mt-1 max-h-72 overflow-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md ${inline ? "" : `absolute max-w-[90vw] ${iconOnly ? "right-0 w-32" : `w-56 ${alignRight ? "right-0" : "left-0"}`}`}`}
         >
           {children(close)}
         </div>

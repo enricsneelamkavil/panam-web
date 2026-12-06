@@ -204,7 +204,7 @@ export function FlowScreen({
   const chip = `${inputClass} max-w-full !py-1.5`;
   const selectedRecord = selected ? transactions.find((t) => t.id === selected) : undefined;
   return (
-    <section className="max-w-5xl space-y-5">
+    <section className="w-full space-y-5">
       {renderHeader ? (
         renderHeader(status === "ready" ? transactions : null)
       ) : (

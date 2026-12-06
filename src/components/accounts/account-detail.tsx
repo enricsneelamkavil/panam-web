@@ -24,8 +24,10 @@ import { runUnitOfWork } from "@/data/repositories/unit-of-work";
 import { parseRouteReference } from "@/lib/route-reference";
 import { useRepoContext } from "@/state/use-repo-context";
 
+import { Pencil, Trash2 } from "lucide-react";
+
 import { PaymentIdentity } from "../ui/payment-identity";
-import { FormPanel } from "@/components/ui/workspace";
+import { ContextPanel } from "@/components/ui/context-panel";
 import { AccountEdit } from "./account-edit";
 import { TransactionRow } from "@/components/transactions/transaction-row";
 import { ACCOUNT_TYPE_LABEL, CARD_NETWORK_LABEL } from "./account-types";
@@ -47,6 +49,7 @@ export function AccountDetail() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
   const id = reference.status === "ok" ? reference.values.id : null;
@@ -113,7 +116,7 @@ export function AccountDetail() {
   }
   if (status === "error") {
     return (
-      <section className="w-full max-w-3xl space-y-4">
+      <section className="w-full space-y-4">
         <p role="alert" className="text-sm text-muted-foreground">
           {errorMessage}
         </p>
@@ -160,7 +163,7 @@ export function AccountDetail() {
     isCard && today ? feeWaiverStatus(account, transactions, cardPayments, today) : null;
 
   return (
-    <section className="w-full max-w-3xl space-y-6">
+    <section className="w-full space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
           <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
@@ -177,20 +180,47 @@ export function AccountDetail() {
             <p className="text-xs text-muted-foreground">A positive balance is money owed.</p>
           ) : null}
         </div>
-        <div className="flex flex-wrap gap-2">
-          <FormPanel secondary label="Edit account" onChange={() => setReloadKey((k) => k + 1)}>
-            {(actions) => <AccountEdit {...actions} />}
-          </FormPanel>
+        <div className="flex flex-wrap items-center gap-2">
           {isCard && (
-            <Button asChild>
+            <Button asChild variant="outline">
               <Link href={`/cards/detail/?id=${account.id}`}>Card statement</Link>
             </Button>
           )}
-          <Button asChild variant="outline">
-            <Link href="/accounts/">Back</Link>
+          {/* Compact icon-only Edit + Delete; preserve edit flow + deletion confirmation + safeguards */}
+          <Button
+            type="button"
+            size="icon"
+            variant="outline"
+            aria-label="Edit account"
+            title="Edit account"
+            onClick={() => setEditOpen(true)}
+          >
+            <Pencil className="size-4" aria-hidden="true" />
+          </Button>
+          <Button
+            type="button"
+            size="icon"
+            variant="destructive"
+            aria-label="Delete account"
+            title="Delete account"
+            onClick={() => setConfirmDelete(true)}
+          >
+            <Trash2 className="size-4" aria-hidden="true" />
           </Button>
         </div>
       </div>
+
+      {editOpen ? (
+        <ContextPanel title="Edit account" onClose={() => setEditOpen(false)}>
+          <AccountEdit
+            onSaved={() => {
+              setEditOpen(false);
+              setReloadKey((k) => k + 1);
+            }}
+            onCancel={() => setEditOpen(false)}
+          />
+        </ContextPanel>
+      ) : null}
 
       {errorMessage ? (
         <p role="alert" className="text-sm text-destructive">
@@ -275,45 +305,26 @@ export function AccountDetail() {
         </p>
       </section>
 
-      <details className="border-t py-3">
-        <summary className="cursor-pointer text-sm text-muted-foreground">Delete account</summary>
-        <Card className="mt-3">
-          <CardHeader>
-            <CardTitle className="text-base">Delete account</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3 text-sm">
-            <p className="text-muted-foreground">
-              Transactions stay in your history, but their link to this account is removed. Deleting
-              the account cannot be undone.
-            </p>
-            {deleteError && <p role="alert">{deleteError}</p>}
-            {confirmDelete ? (
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  type="button"
-                  variant="destructive"
-                  disabled={deleting}
-                  onClick={() => void onDelete()}
-                >
-                  {deleting ? "Deleting…" : "Confirm delete"}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={deleting}
-                  onClick={() => setConfirmDelete(false)}
-                >
-                  Cancel
-                </Button>
-              </div>
-            ) : (
-              <Button type="button" variant="destructive" onClick={() => setConfirmDelete(true)}>
-                Delete account
-              </Button>
-            )}
-          </CardContent>
-        </Card>
-      </details>
+      {confirmDelete ? (
+        <div role="alertdialog" aria-label="Confirm delete account" className="rounded-lg border border-destructive/40 bg-card p-4 space-y-3">
+          <p className="font-medium">Delete account</p>
+          <p className="text-sm text-muted-foreground">
+            Transactions stay in your history, but their link to this account is removed. Deleting
+            the account cannot be undone.
+          </p>
+          {deleteError && <p role="alert" className="text-sm text-destructive">{deleteError}</p>}
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="destructive" disabled={deleting} onClick={() => void onDelete()}>
+              {deleting ? "Deleting…" : "Confirm delete"}
+            </Button>
+            <Button type="button" variant="outline" disabled={deleting} onClick={() => setConfirmDelete(false)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      ) : deleteError ? (
+        <p role="alert" className="text-sm text-destructive">{deleteError}</p>
+      ) : null}
     </section>
   );
 }
@@ -329,7 +340,7 @@ function Row({ label, value }: { label: string; value: string }) {
 
 function ReferencePanel({ title, message }: { title: string; message: string }) {
   return (
-    <section className="w-full max-w-3xl space-y-4">
+    <section className="w-full space-y-4">
       <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
       <p className="text-sm text-muted-foreground">{message}</p>
       <Button asChild variant="outline">

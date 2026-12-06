@@ -1,23 +1,33 @@
 import { ChevronDown } from "lucide-react";
 import type { ReactNode } from "react";
 
+import { BackButton } from "@/components/ui/back-button";
+
 export const controlClass =
-  "min-w-0 rounded-md border bg-card px-3 py-2 text-sm focus-visible:ring-2 focus-visible:ring-ring";
+  "min-w-0 rounded-md border bg-card px-3 py-2 text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50";
 
 export function PageHeader({
   title,
   context,
   children,
+  back,
 }: {
   title: string;
   context: string;
   children?: ReactNode;
+  /** Optional back navigation placed immediately left of the title section. */
+  back?: { href?: string; label?: string; onClick?: () => void };
 }) {
   return (
     <header className="flex flex-wrap items-end justify-between gap-3">
-      <div>
-        <p className="mb-1 text-xs font-medium tracking-normal text-muted-foreground">{context}</p>
-        <h1 className="text-2xl font-semibold tracking-normal">{title}</h1>
+      <div className="flex min-w-0 items-end gap-3">
+        {back ? (
+          <BackButton href={back.href} label={back.label ?? "Back"} onClick={back.onClick} className="mb-0.5" />
+        ) : null}
+        <div className="min-w-0">
+          <p className="mb-1 text-xs font-medium tracking-normal text-muted-foreground">{context}</p>
+          <h1 className="text-2xl font-semibold tracking-normal">{title}</h1>
+        </div>
       </div>
       {children}
     </header>
