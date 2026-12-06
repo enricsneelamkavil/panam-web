@@ -5,6 +5,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { z } from "zod";
 
 import { TransactionEmailReviews } from "./transaction-email-reviews";
+import { StatementReviews, STAGED_STATEMENT_EVENT } from "./statement-reviews";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/finance";
 import {
@@ -281,6 +282,23 @@ function Results({
                   Download {file.filename}
                 </Button>
               ))}
+              {source.associations.some((match) => match.kind === "statement") &&
+                source.attachments.map((file) => (
+                  <Button
+                    className="h-auto max-w-full break-all whitespace-normal"
+                    size="sm"
+                    key={`staged-${file.id}`}
+                    onClick={() =>
+                      window.dispatchEvent(
+                        new CustomEvent(STAGED_STATEMENT_EVENT, {
+                          detail: { messageId: source.id, attachmentId: file.id },
+                        }),
+                      )
+                    }
+                  >
+                    Add {file.filename} to statement review
+                  </Button>
+                ))}
             </div>
             {body?.id === source.id && (
               <pre className="max-h-64 overflow-auto rounded bg-muted p-3 break-words whitespace-pre-wrap">
@@ -674,6 +692,7 @@ function ImportsWorkspace({ ownerId }: { ownerId: string }) {
               lastFetch={state.history[0]?.id}
             />
           )}
+          {client && <StatementReviews client={client} ownerId={ownerId} />}
           <section className="admin-section space-y-3" aria-labelledby="financial-history">
             <h2 className="font-semibold" id="financial-history">
               Import history

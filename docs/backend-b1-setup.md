@@ -295,3 +295,20 @@ node scripts/generate-sw-precache.mjs
 ```
 
 The SQL migration was applied and rechecked using the isolated loopback `panam_b1_b41` test database. This checkpoint produced two focused files/nine passing tests, clean TypeScript and targeted ESLint, and a successful 64-route static export. The default Turbopack build was blocked by the sandbox worker-port restriction; the webpack static-export build succeeded. These checks do not replace B3 hosted/live verification, B4.2b UI acceptance, real Postgres approval/concurrency acceptance or statement-format coverage beyond the stated parser boundary.
+
+## B4.2b statement review UI verification
+
+Statement review is added to the cloud Financial Imports screen (`/email`, `StatementReviews`); it reuses B4.2a. Keep Gmail fetching locked and use only synthetic PDFs/statements. No backend change is made; no live Gmail, no real financial statements.
+
+On pinned Node 24.15.0, run focused checks, TypeScript, targeted ESLint and the static export, plus the focused UI tests and synthetic desktop/mobile Playwright smoke:
+
+```sh
+node_modules/.bin/vitest run src/components/email/statement-reviews.test.tsx src/domain/import/statementParser.test.ts src/domain/import/statementReconciler.test.ts
+npm run typecheck
+node_modules/.bin/eslint src/components/email/statement-reviews.tsx src/components/email/statement-reviews.test.tsx src/lib/statement-review.ts src/components/email/financial-imports.tsx e2e/statement-reviews.spec.ts
+NEXT_PUBLIC_PANAM_CLOUD_AUTH=true node_modules/.bin/next build --webpack
+node scripts/generate-sw-precache.mjs
+NEXT_PUBLIC_PANAM_CLOUD_AUTH=true node_modules/.bin/playwright test e2e/statement-reviews.spec.ts
+```
+
+Focused UI tests cover loading, empty, actionable error, statement-card fields, unknown-as-Unknown, incomplete extraction, saved-password section without rendering passwords, source-deletion confirmation preserving approved ledger transactions, blocking incomplete lines, and per-line backend approval failures. The Playwright smoke runs on Chromium (desktop) and mobile Safari (iPhone 13) with a synthetic statement fixture, checking layout (no horizontal overflow), unknown fields, individual + bulk approval, saved-passwords section, and source-removal confirmation. Backend B4.2a synthetic tests remain authoritative for approval safeguards, encryption and source deletion. A saved-password listing endpoint is not provided by B4.2a (reported blocker; backend not rewritten). These checks do not replace B4.2a backend tests, B3 hosted/live verification, real-Postgres acceptance or statement-format coverage.

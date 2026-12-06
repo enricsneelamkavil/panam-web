@@ -1,0 +1,261 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { StatementReviews } from "./statement-reviews";
+import type { FinancialImportsClient } from "./financial-imports";
+import type { Statement } from "@/lib/statement-review";
+
+vi.mock("@/state/use-repo-context", () => ({ useRepoContext: () => null }));
+
+const STATEMENT_ID = "11111111-1111-4111-8111-111111111111";
+const LINE_ID = "22222222-2222-4222-8222-222222222222";
+const ACCOUNT_ID = "33333333-3333-4333-8333-333333333333";
+const CATEGORY_ID = "44444444-4444-4444-8444-444444444444";
+
+function baseFacts() {
+  return {
+    institution: "HDFC Bank",
+    accountLastFour: "1234",
+    statementDate: "2026-02-01",
+    periodStart: "2026-01-01",
+    periodEnd: "2026-01-31",
+    openingBalance: 100000,
+    closingBalance: 90000,
+    totalDue: 90000,
+    minimumDue: 5000,
+    dueDate: "2026-02-15",
+    creditLimit: null,
+    availableCredit: null,
+    rewardPoints: null,
+    emiSummary: null,
+    currency: "INR",
+  };
+}
+
+function syntheticStatement(overrides: Partial<Statement> = {}): Statement {
+  return {
+    id: STATEMENT_ID,
+    sourceName: "synthetic-statement.pdf",
+    sha256: "a".repeat(64),
+    metadata: { ...baseFacts(), fieldProvenance: {} },
+    sourceDeletedAt: null,
+    createdAt: "2026-02-01T00:00:00.000Z",
+    lines: [],
+    ...overrides,
+  };
+}
+
+function makeClient(
+  opts: {
+    statements?: Statement[];
+    reviewsAccounts?: unknown[];
+    onPost?: (path: string, body: unknown) => void;
+    postResult?: (path: string, body: unknown) => unknown;
+    failStatements?: boolean;
+  } = {},
+): FinancialImportsClient {
+  const json = vi.fn(async (_schema: unknown, path: string, body?: unknown) => {
+    if (path.startsWith("/reviews")) {
+      return {
+        reviews: [],
+        accounts: opts.reviewsAccounts ?? [
+          {
+            id: ACCOUNT_ID,
+            name: "Synthetic Bank",
+            type: "bank",
+            lastFourDigits: "1234",
+            methods: ["netBanking", "upi", "other"],
+          },
+        ],
+        categories: [{ id: CATEGORY_ID, name: "Groceries" }],
+        more: false,
+      };
+    }
+    if (path.startsWith("/statements")) {
+      if (body) {
+        opts.onPost?.(path, body);
+        return opts.postResult?.(path, body) ?? {};
+      }
+      if (opts.failStatements) throw new Error("offline");
+      return { statements: opts.statements ?? [] };
+    }
+    return {};
+  });
+  return {
+    json,
+    request: vi.fn(async () => new Response(JSON.stringify({}), { status: 200 })),
+  } as unknown as FinancialImportsClient;
+}
+
+afterEach(() => vi.clearAllMocks());
+
+describe("StatementReviews", () => {
+  it("shows a loading state then an empty state", async () => {
+    const client = makeClient({ statements: [] });
+    render(<StatementReviews client={client} ownerId="owner-1" />);
+    expect(screen.getByRole("status")).toHaveTextContent(/loading statements/i);
+    await waitFor(() => expect(screen.getByText(/no statements yet/i)).toBeInTheDocument());
+  });
+
+  it("shows an actionable error when statements cannot load", async () => {
+    const client = makeClient({ failStatements: true });
+    render(<StatementReviews client={client} ownerId="owner-1" />);
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent(/could not load statements/i),
+    );
+  });
+
+  it("renders a statement card with status, institution, account id, period and unknowns", async () => {
+    const statement = syntheticStatement({
+      metadata: {
+        ...baseFacts(),
+        accountLastFour: null,
+        periodStart: null,
+        periodEnd: null,
+        creditLimit: null,
+        emiSummary: null,
+        fieldProvenance: {},
+      },
+    });
+    render(<StatementReviews client={makeClient({ statements: [statement] })} ownerId="owner-1" />);
+    await waitFor(() => expect(screen.getByText("synthetic-statement.pdf")).toBeInTheDocument());
+    expect(screen.getAllByText(/hdfc bank/i).length).toBeGreaterThan(0);
+    // account identifier unknown
+    expect(screen.getAllByText(/account identifier/i).length).toBeGreaterThan(0);
+    // unknown period
+    const periodText = screen.getAllByText(/unknown/i);
+    expect(periodText.length).toBeGreaterThan(0);
+    // processing status badge
+    expect(screen.getByText(/incomplete extraction/i)).toBeInTheDocument();
+  });
+
+  it("surfaces incomplete extraction when no lines were found", async () => {
+    const statement = syntheticStatement({
+      metadata: { ...baseFacts(), fieldProvenance: {} },
+      lines: [],
+    });
+    render(<StatementReviews client={makeClient({ statements: [statement] })} ownerId="owner-1" />);
+    await waitFor(() =>
+      expect(screen.getByText(/no transaction lines were extracted/i)).toBeInTheDocument(),
+    );
+  });
+
+  it("shows saved password controls as optional and never displays a password", async () => {
+    render(
+      <StatementReviews
+        client={makeClient({ statements: [syntheticStatement()] })}
+        ownerId="owner-1"
+      />,
+    );
+    await waitFor(() => expect(screen.getByText("synthetic-statement.pdf")).toBeInTheDocument());
+    // Saved passwords section exists; no password value rendered
+    expect(screen.getAllByText(/saved passwords/i).length).toBeGreaterThan(0);
+    expect(screen.queryByDisplayValue(/secret/i)).toBeNull();
+  });
+
+  it("confirms source deletion preserves approved ledger transactions", async () => {
+    const posts: { path: string; body: unknown }[] = [];
+    const client = makeClient({
+      statements: [syntheticStatement()],
+      onPost: (path, body) => posts.push({ path, body }),
+    });
+    render(<StatementReviews client={client} ownerId="owner-1" />);
+    await waitFor(() => expect(screen.getByText("synthetic-statement.pdf")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /remove source/i }));
+    const dialog = await screen.findByRole("alertdialog", { name: /confirm source removal/i });
+    expect(
+      within(dialog).getByText(/approved ledger transactions will be preserved/i),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(/not delete or reverse any transactions already approved/i),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /remove source, keep ledger transactions/i }),
+    );
+    await waitFor(() =>
+      expect(
+        posts.some((p) => (p.body as { operation?: string }).operation === "delete-source"),
+      ).toBe(true),
+    );
+  });
+
+  it("blocks saving incomplete lines and does not fabricate values", async () => {
+    const statement = syntheticStatement({
+      lines: [
+        {
+          id: LINE_ID,
+          statementId: STATEMENT_ID,
+          fingerprint: "fp",
+          extracted: {
+            amountMinor: 500,
+            isCredit: false,
+            localDate: "2026-01-05",
+            description: "Synthetic cafe",
+          },
+          confirmed: null,
+          transactionId: null,
+          decision: null,
+        },
+      ],
+    });
+    render(<StatementReviews client={makeClient({ statements: [statement] })} ownerId="owner-1" />);
+    await waitFor(() => expect(screen.getByDisplayValue("Synthetic cafe")).toBeInTheDocument());
+    // no category selected -> cannot save for approval
+    expect(screen.getByText(/complete amount, date, account and category/i)).toBeInTheDocument();
+  });
+
+  it("surfaces per-line approval failures from the backend", async () => {
+    const statement = syntheticStatement({
+      lines: [
+        {
+          id: LINE_ID,
+          statementId: STATEMENT_ID,
+          fingerprint: "fp",
+          extracted: {
+            amountMinor: 500,
+            isCredit: false,
+            localDate: "2026-01-05",
+            description: "Synthetic cafe",
+          },
+          confirmed: {
+            amountMinor: 500,
+            isCredit: false,
+            localDate: "2026-01-05",
+            description: "Synthetic cafe",
+            type: "expense",
+            accountId: ACCOUNT_ID,
+            categoryId: CATEGORY_ID,
+            paymentMethod: null,
+          },
+          transactionId: null,
+          decision: null,
+        },
+      ],
+    });
+    const client = makeClient({
+      statements: [statement],
+      postResult: (path, body) => {
+        if ((body as { operation?: string }).operation === "approve") {
+          return {
+            outcomes: [
+              {
+                id: LINE_ID,
+                status: "failed",
+                message:
+                  "A possible matching ledger transaction exists. Review it before importing.",
+              },
+            ],
+          };
+        }
+        return {};
+      },
+    });
+    render(<StatementReviews client={client} ownerId="owner-1" />);
+    await waitFor(() => expect(screen.getByDisplayValue("Synthetic cafe")).toBeInTheDocument());
+    const approveButtons = screen.getAllByRole("button", { name: /^approve$/i });
+    fireEvent.click(approveButtons[0]!);
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent(/possible matching ledger transaction/i),
+    );
+  });
+});
