@@ -30,6 +30,7 @@ import { statementImports } from "./statement-imports";
 import { investmentImports } from "./investment-imports";
 import { retentionService, retentionBulkSchema } from "./import-retention";
 import { reconciliationService } from "./reconciliation";
+import { objectStorageLifecycle } from "./object-storage-lifecycle";
 
 const apiHeaders = {
   "Cache-Control": "private, no-store",
@@ -62,6 +63,7 @@ export function createApi(env: BackendEnvironment) {
   });
 
   const media = { client: storage, bucket: env.PANAM_PRIVATE_BUCKET };
+  const objectStorage = objectStorageLifecycle(appDb, media);
   const workspaces = workspaceService(appDb, media);
   const sync = syncService(appDb, media);
   const staging = stagedMigration(appDb, media);
@@ -147,6 +149,9 @@ export function createApi(env: BackendEnvironment) {
       "GET /api/integrations/google/callback",
       "POST /api/google/gmail/check",
       "POST /api/financial-imports/reconcile",
+      "GET /api/financial-imports/retention/objects/storage",
+      "POST /api/financial-imports/retention/objects/maintenance",
+      "GET /api/financial-imports/retention/objects/orphans",
       "GET /api/financial-imports/retention/storage",
       "POST /api/financial-imports/retention/cleanup",
       "POST /api/financial-imports/retention/bulk-delete",
@@ -342,6 +347,48 @@ export function createApi(env: BackendEnvironment) {
           ...(d.description !== undefined ? { description: d.description } : {}),
         }),
       );
+    }
+
+    // B5.1a.1 authenticated owner-scoped object-storage lifecycle + orphan maintenance + storage usage.
+    // No production cleanup execution; no cross-owner; no unrestricted bucket-wide; dry-run default.
+    if (path.startsWith("/api/financial-imports/retention/objects")) {
+      const { ownerId } = await currentOwner(authDb, session);
+      if (request.headers.get("x-panam-workspace-owner") !== ownerId)
+        throw new HttpError(409, "The signed-in workspace changed.");
+      if (method === "GET" && path === "/api/financial-imports/retention/objects/storage")
+        return json(await objectStorage.storageUsage(ownerId));
+      if (method === "POST" && path === "/api/financial-imports/retention/objects/maintenance") {
+        const body = z
+          .object({
+            dryRun: z.boolean().optional(),
+            graceHours: z.number().nonnegative().optional(),
+            limit: z.number().int().positive().max(200).optional(),
+            cursor: z.string().optional(),
+          })
+          .safeParse(await request.json().catch(() => ({})));
+        if (!body.success) throw new HttpError(400, "Check object maintenance options.");
+        const d = body.data;
+        return json(
+          await objectStorage.runMaintenance(ownerId, {
+            ...(d.dryRun !== undefined ? { dryRun: d.dryRun } : {}),
+            ...(d.graceHours !== undefined ? { graceHours: d.graceHours } : {}),
+            ...(d.limit !== undefined ? { limit: d.limit } : {}),
+            ...(d.cursor !== undefined ? { cursor: d.cursor } : {}),
+          }),
+        );
+      }
+      if (method === "GET" && path === "/api/financial-imports/retention/objects/orphans") {
+        const q = url.searchParams;
+        return json(
+          await objectStorage.inventoryAndOrphans(ownerId, {
+            ...(q.get("cursor") ? { cursor: q.get("cursor")! } : {}),
+            ...(q.get("limit")
+              ? { limit: Math.min(200, Math.max(1, Number(q.get("limit")))) }
+              : {}),
+          }),
+        );
+      }
+      throw new HttpError(404, "Endpoint not found.");
     }
 
     // B5.1a authenticated owner-scoped retention maintenance + bulk source deletion.
