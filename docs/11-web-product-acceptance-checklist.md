@@ -295,3 +295,33 @@ Seeding adds no ledger. Baseline bank **1202300**, card **23300**, `panam.transa
 
 ### Final reconciliation (independently verified now; not full acceptance)
 bank **1202300**; card **23300**; `panam.transactions`=3; `email_import_*` `12/12/2`; no `statement_imports`; no `statement_passwords`; `cross_owner_leak=0`; unchanged by seeding. 
+
+## B5.3c — Actual Hosted Object Storage Verification (isolated Neon private bucket `panam-private`; `panamb2`=8; `dpl_Dv2j1AzPEHtKhWgpXor4e4S76vtT`; commit `9ae1fa8`→this)
+
+**B5.3b.3 blocked/untested preserved; `b53b2a` retained.** Reuse `backend/object-storage-lifecycle.ts`, `backend/import-retention.ts`, `Storage`/`S3Client`, `backend/neon.ts`, retention endpoints; `OBJECT_GRACE_HOURS=24`, `OBJECT_PAGE_LIMIT=200`. **No production; no existing object deletion; no bucket-wide; no clock change; no schema; no provider cleanup; no scheduler/quota; no infra; no deploy; no push; no real data; `locked`; protection.** No secrets/signed URLs/unsanitized. **Operator-level provider access ≠ app-level authorization.**
+
+### Actual provider verified (real Neon S3-compatible provider; NOT mocked) — own unique `b53c-*` synthetic namespace; small synthetic bytes
+- **bucket `panam-private` private** (`neon buckets list access=private`; anonymous `GetObject`/`ListObjectsV2` **denied** `InvalidAccessKeyId`; authenticated ok). 
+- **upload + retrieval + exact byte length + SHA256 match + `HeadObject` `ContentLength`.** 
+- **actual provider inventory + pagination** (`ListObjectsV2`,`Prefix`,`MaxKeys=1`,`NextContinuationToken`,`ContinuationToken`, own-namespace only). 
+- **missing-object** `NotFound` sanitized. **repeated `DeleteObject` safe; head→missing; retry.** **cleanup own namespace `remaining=0`; not bucket-wide.** 
+- **operator creds** `AWS_*`/endpoint/region + `forcePathStyle`; not printed. 
+
+### App-level authorization (source-verified; NOT hosted-executed as owner)
+`GET /api/objects/...`, `lockWorkspace`, `withOwner`, **RLS + `owner_id` + `object_key` owner prefix**; `physicalDelete key.startsWith(owner+'/')` `denied-cross-owner`; `references` owner; `x-panam-workspace-owner`; **not printed signed URLs.** Cross-owner app denied. `GetObjectCommand` presigned owner. 
+
+### Object lifecycle `objectStorageLifecycle.inventoryAndOrphans` / `physicalDelete` / `runMaintenance` (source + reused local mocked+PG; app-level hosted NOT executed)
+24h grace `OBJECT_GRACE_HOURS=24`, `recent`; `pending` active; `PROTECTED_PREFIXES migration/recovery/checkpoint/backup/temp`; **shared + cross-kind preserved**; `referenced`; provider-only orphan vs db-managed; `status ready|pending|expired`; `byteLength`. 
+- `runMaintenance dryRun default true`; `inventoryAndOrphans mutated:false`. 
+- **`physicalDelete` `dryRun` default; rechecks under `lockWorkspace`; `references`; `recent`; `activeUpload`; `protectedKey`; `stillRef`; commit DB metadata first then `DeleteObjectCommand`; `object-storage-error-retry`; missing safe.** 
+- **Created scenarios `b53c-*` + provider-only `b53c-*`:** actual provider-only + missing tested; **active-referenced/pending/shared/age-24h NOT fabricated.** **Age-dependent (recent-within-grace vs expired-past-24h; active vs expired) DEFERRED** (no clock change; can't force; no weakening). 
+- **`panam.objects` DB vs provider:** `panam.objects ready` byte sum + `ListObjectsV2`; `referencedLogicalBytes`,`physicalObjectBytes`,`providerBackupsNotMeasured`. DB + provider **separate failure domains**. 
+
+### Cleanup safety
+**Dry-run no mutation**; active/shared/pending/recent/migration protected; **recheck prevents unsafe delete.** **`runMaintenance(dryRun:false)` NOT invoked** (can't guarantee restriction to exclusively-created; also can't app-auth). **`physicalDelete` restricted-deletion path verified at provider level separately.** **No provider-level deletion of existing; no provider backup erase.** **Retained `b53b2a`.** 
+
+### Storage accounting
+actual **`panam.objects` ready count=1 bytes=68** for `f288c378…`; my `b53c-*` before/after + cleanup `remaining=0`; referenced vs orphaned source; not provider backups. **No provider total-storage-quota claim.** 
+
+### Remaining production requirements
+scheduler; production quota (per-owner bytes/count; not invented); provider backup retention/purge; **`repairOrphans` NOT implemented**; 24h grace prod confirmation; production deploy + auth; actual provider-level test on production-equivalent target. 

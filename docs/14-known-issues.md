@@ -449,3 +449,34 @@ Expected calculated paise (not asserted executed) in acceptance checklist §B5.3
 
 ### Local commit
 `7561f8d` + this docs commit. No push. 
+
+## B5.3c — Actual Hosted Object Storage Verification (isolated `panam-private`; `panamb2`=8; no provider cleanup executed)
+
+**No code change; no new defect proven; no schema/prod/push; no existing object deletion; no bucket-wide; no provider backup erase; no scheduler/quota; no FP-1.2/investment; `locked`; protection.** B5.3b.3 blocked/untested preserved; `b53b2a` retained. Reuse `backend/object-storage-lifecycle.ts`, `backend/import-retention.ts`, `Storage`, `neon.ts`, retention. 
+
+### Actual provider PASSED (not mocked; operator-level; own `b53c-*` namespace; cleaned `remaining=0`)
+`panam-private` **private**; anonymous denied; `PutObject`/`GetObject`/`HeadObject`; byte length; **SHA256**; `ListObjectsV2`+pagination; `NextContinuationToken`; missing `NotFound`; `DeleteObject`; repeated delete safe; missing-after; not bucket-wide. 
+
+### Source-verified app-level (NOT hosted-executed as owner)
+owner `${owner}/`; `withOwner`+RLS; `lockWorkspace`; `key.startsWith(owner+'/')` `denied-cross-owner`; `references` shared/cross-kind; `panam.objects`; `panam_b1_app`; `GetObjectCommand` presigned owner; `x-panam-workspace-owner`; `PANAM_PRIVATE_BUCKET=panam-private`. 
+
+### Lifecycle / cleanup safety source + reused local evidence; app-level hosted NOT executed
+24h `OBJECT_GRACE_HOURS=24`; `OBJECT_PAGE_LIMIT=200`; `recent`; `pending`; `PROTECTED_PREFIXES`; `orphanReason`; `protectedReason`; `dryRun` default; `inventoryAndOrphans` `mutated=false`; `physicalDelete` recheck + commit-metadata-first + `DeleteObjectCommand` + `object-storage-error-retry` + missing safe + `protected`/`protected-recheck`; `runMaintenance`. 
+**`runMaintenance(dryRun:false)` NOT invoked (can't guarantee exclusively-created restriction; no app session).** 
+
+### Passed / blocked / deferred (not marking unexecuted passed)
+PASSED: actual provider upload/retrieve/sha256/length/private/pagination/missing/repeated-delete + cleanup-own + operator-vs-app distinction + source safeguards + `panam.objects` counts. 
+BLOCKED: app-level `GET/POST retention/objects/*` hosted as owner; `runMaintenance` app; `physicalDelete(dryRun:false)` app; cross-owner app; shared/approved retention hosted. 
+DEFERRED: age-24h `recent`-vs-expired; active vs expired; eligible expired-unreferenced (no clock change; not fabricated); pending; provider-failure injection; interrupted retry actual; `provider-only` app; **`repairOrphans` NOT implemented.** 
+
+### Storage accounting
+actual provider + `panam.objects`; `referencedLogicalBytes`/`physicalObjectBytes`; `providerBackupsNotMeasured`; no provider backup deletion claim; no production total-quota. 
+
+### Remaining synthetic objects / cleanup
+my `b53c-*` cleaned `remaining=0`; no existing touched; `b53b2a` retained; no provider objects; no bucket-wide. 
+
+### Remaining production blockers
+scheduler; quota; provider backup; `repairOrphans`; 24h grace prod; production deploy + auth; **`repairOrphans` NOT implemented**; no production. 
+
+### Local commit
+`9ae1fa8` + this docs commit. No push. 
