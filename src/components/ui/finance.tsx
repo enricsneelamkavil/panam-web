@@ -19,15 +19,10 @@ export function PageHeader({
   back?: { href?: string; label?: string; onClick?: () => void };
 }) {
   return (
-    <header className="flex flex-wrap items-end justify-between gap-3">
-      <div className="flex min-w-0 items-end gap-3">
+    <header className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex min-w-0 items-center gap-3">
         {back ? (
-          <BackButton
-            href={back.href}
-            label={back.label ?? "Back"}
-            onClick={back.onClick}
-            className="mb-0.5 -ml-4 md:-ml-6 lg:-ml-8"
-          />
+          <BackButton href={back.href} label={back.label ?? "Back"} onClick={back.onClick} />
         ) : null}
         <div className="min-w-0">
           <p className="mb-1 text-xs font-medium tracking-normal text-muted-foreground">

@@ -4,7 +4,7 @@ import { CloudSyncStatus } from "./cloud-sync-status";
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Menu, Plus, PanelsTopLeft } from "lucide-react";
+import { Menu, Plus, PanelsTopLeft, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { ContextPanel } from "@/components/ui/context-panel";
@@ -45,7 +45,7 @@ function NavLink({
     <Link
       href={item.href}
       aria-current={active ? "page" : undefined}
-      title={compact ? item.label : undefined}
+      title={item.label}
       className={cn(
         "group flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
         compact && "justify-center px-2 lg:justify-start lg:px-3",
@@ -55,7 +55,9 @@ function NavLink({
       )}
     >
       <Icon className="size-4 shrink-0" aria-hidden="true" />
-      <span className={cn(compact && "sr-only lg:not-sr-only")}>{item.label}</span>
+      <span className={cn(compact && "sr-only lg:not-sr-only", compact && "lg:sr-only")}>
+        {item.label}
+      </span>
     </Link>
   );
 }
@@ -89,6 +91,25 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pwa = usePWA();
   const [panel, setPanel] = useState<"add" | "more" | null>(null);
   const [revision, setRevision] = useState(0);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  useEffect(() => {
+    try {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setSidebarCollapsed(window.localStorage.getItem("panam:sidebar-collapsed") === "1");
+    } catch {
+      /* local preference only */
+    }
+  }, []);
+  const toggleSidebar = () =>
+    setSidebarCollapsed((v) => {
+      const next = !v;
+      try {
+        window.localStorage.setItem("panam:sidebar-collapsed", next ? "1" : "0");
+      } catch {
+        /* noop */
+      }
+      return next;
+    });
   const openEntry = () => setPanel("add");
   const groups = [
     ["Workspace", primaryNav],
@@ -149,7 +170,14 @@ export function AppShell({ children }: { children: ReactNode }) {
   }
 
   return (
-    <div className="min-h-dvh md:grid md:grid-cols-[5rem_minmax(0,1fr)] lg:grid-cols-[14rem_minmax(0,1fr)]">
+    <div
+      className={cn(
+        "min-h-dvh md:grid",
+        sidebarCollapsed
+          ? "md:grid-cols-[5rem_minmax(0,1fr)] lg:grid-cols-[5rem_minmax(0,1fr)]"
+          : "md:grid-cols-[5rem_minmax(0,1fr)] lg:grid-cols-[14rem_minmax(0,1fr)]",
+      )}
+    >
       <AppLockController />
       <a
         href="#main"
@@ -163,7 +191,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <span className="lg:hidden">
             <Wordmark compact />
           </span>
-          <span className="hidden lg:inline-flex">
+          <span className={cn("hidden lg:inline-flex", sidebarCollapsed && "lg:hidden")}>
             <Wordmark />
           </span>
         </div>
@@ -172,6 +200,20 @@ export function AppShell({ children }: { children: ReactNode }) {
           <Plus />
           <span className="hidden lg:inline">Add transaction</span>
         </Button>
+        <button
+          type="button"
+          onClick={toggleSidebar}
+          aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          aria-pressed={sidebarCollapsed}
+          title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          className="hidden size-9 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none md:grid"
+        >
+          {sidebarCollapsed ? (
+            <PanelLeftOpen className="size-5" aria-hidden="true" />
+          ) : (
+            <PanelLeftClose className="size-5" aria-hidden="true" />
+          )}
+        </button>
         <div className="w-full space-y-5 overflow-y-auto">
           {groups.slice(0, 3).map(([label, links]) => (
             <nav key={label} aria-label={label} className="space-y-0.5">
@@ -179,7 +221,12 @@ export function AppShell({ children }: { children: ReactNode }) {
                 {label}
               </p>
               {links.map((item) => (
-                <NavLink key={item.href} item={item} pathname={pathname} compact />
+                <NavLink
+                  key={item.href}
+                  item={item}
+                  pathname={pathname}
+                  compact={sidebarCollapsed}
+                />
               ))}
             </nav>
           ))}

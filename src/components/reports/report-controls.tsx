@@ -15,7 +15,7 @@ export function ReportViews<T extends string>({
           size="sm"
           key={view}
           aria-pressed={view === selected}
-          variant={view === selected ? "secondary" : "ghost"}
+          variant={view === selected ? "secondary" : "outline"}
           onClick={() => onSelect(view)}
         >
           {view}

@@ -130,7 +130,7 @@ export function PeopleScreen() {
             size="sm"
             key={d}
             aria-pressed={direction === d}
-            variant={direction === d ? "secondary" : "ghost"}
+            variant={direction === d ? "secondary" : "outline"}
             onClick={() => setDirection(d)}
           >
             {d}

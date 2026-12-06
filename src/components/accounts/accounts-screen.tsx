@@ -159,6 +159,7 @@ function FilterButton({
       size="sm"
       aria-pressed={active}
       variant={active ? "default" : "outline"}
+      className={active ? undefined : "border bg-card hover:bg-muted"}
       onClick={onClick}
     >
       {children}

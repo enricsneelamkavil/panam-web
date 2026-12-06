@@ -18,7 +18,7 @@ export function BackButton({
   onClick?: (() => void) | undefined;
   className?: string | undefined;
 }) {
-  const cls = `inline-flex size-9 shrink-0 items-center justify-center rounded-md border bg-card text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 ${className}`;
+  const cls = `inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-input bg-card text-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 ${className}`;
   const inner = <ChevronLeft className="size-5" aria-hidden="true" />;
   if (href) {
     return (

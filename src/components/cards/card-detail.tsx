@@ -221,7 +221,7 @@ function Inner() {
           <Button
             key={tab}
             size="sm"
-            variant={view === tab ? "secondary" : "ghost"}
+            variant={view === tab ? "secondary" : "outline"}
             aria-pressed={view === tab}
             onClick={() => setView(tab)}
           >

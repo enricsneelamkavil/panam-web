@@ -70,7 +70,7 @@ export function SettingsScreen() {
             <button
               key={g}
               aria-pressed={group === g}
-              className={`rounded-md px-3 py-2 text-left text-sm ${group === g ? "bg-accent font-semibold" : "text-muted-foreground hover:bg-muted"}`}
+              className={`rounded-md px-3 py-2 text-left text-sm ${group === g ? "bg-accent font-semibold" : "bg-card text-muted-foreground hover:bg-muted"}`}
               onClick={() => {
                 location.hash = g.toLowerCase().replaceAll(" ", "-");
                 setGroup(g);
