@@ -39,6 +39,21 @@ const apiHeaders = {
 };
 const recoverySchema = z.object({ code: z.string().regex(/^[A-Za-z0-9_-]{43}$/) });
 
+/**
+ * S1.2 reversible backend containment. When `PANAM_BACKEND_CONTAINMENT=true`,
+ * reject ALL application requests with a generic 503 BEFORE authentication,
+ * database access, OAuth callbacks, workspace sync, Gmail, vault, or maintenance.
+ * No public bypass / client override; no sensitive detail in the response.
+ * Optional `/api/health` (no sensitive processing / no DB) is the only exception.
+ * Invalid containment configuration fails closed (treated as containment ON).
+ */
+function containmentEnabled(env: BackendEnvironment): boolean {
+  return env.PANAM_BACKEND_CONTAINMENT === true;
+}
+function containmentResponse(): Response {
+  return json({ error: "Service temporarily unavailable." }, 503);
+}
+
 function json(value: unknown, status = 200) {
   return Response.json(value, { status, headers: apiHeaders });
 }
@@ -105,6 +120,12 @@ export function createApi(env: BackendEnvironment) {
     const method = request.method;
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/$/, "");
+    if (containmentEnabled(env)) {
+      // optional minimal health: no sensitive processing, no database access
+      if (method === "GET" && path === "/api/health")
+        return json({ service: "panam-b1", status: "contained" });
+      return containmentResponse();
+    }
     if (method === "POST" && request.headers.get("origin") !== env.APP_ORIGIN) {
       throw new HttpError(403, "Request origin is invalid.");
     }
@@ -562,6 +583,13 @@ export function createApi(env: BackendEnvironment) {
   return {
     async fetch(request: Request) {
       try {
+        if (containmentEnabled(env)) {
+          const url = new URL(request.url);
+          const path = url.pathname.replace(/\/$/, "");
+          if (request.method === "GET" && path === "/api/health")
+            return json({ service: "panam-b1", status: "contained" });
+          return containmentResponse();
+        }
         return await route(request);
       } catch (error) {
         if (error instanceof HttpError) return json({ error: error.message }, error.status);
@@ -578,7 +606,15 @@ export function createApi(env: BackendEnvironment) {
 let api: ReturnType<typeof createApi> | undefined;
 const panamFunction = {
   fetch(request: Request) {
-    api ??= createApi(backendEnvironment(process.env));
+    const env = backendEnvironment(process.env);
+    if (containmentEnabled(env)) {
+      const url = new URL(request.url);
+      const path = url.pathname.replace(/\/$/, "");
+      if (request.method === "GET" && path === "/api/health")
+        return json({ service: "panam-b1", status: "contained" });
+      return containmentResponse();
+    }
+    api ??= createApi(env);
     return api.fetch(request);
   },
 };

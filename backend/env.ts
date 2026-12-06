@@ -33,6 +33,7 @@ const schema = z
     AWS_ACCESS_KEY_ID: z.string().min(1),
     AWS_SECRET_ACCESS_KEY: z.string().min(1),
     PANAM_GMAIL_VERIFICATION: verificationConfig.optional(),
+    PANAM_BACKEND_CONTAINMENT: z.enum(["true", "false"]).optional(),
     PANAM_PRIVATE_BUCKET: z.string().min(1),
     VAULT_KEYS_JSON: z.string(),
     VAULT_ACTIVE_KEY_ID: z.string().min(1),
@@ -68,7 +69,10 @@ export function backendEnvironment(input: Record<string, string | undefined>) {
   } catch {
     throw new Error("Invalid VAULT_KEYS_JSON or VAULT_ACTIVE_KEY_ID.");
   }
-  return { ...env, keys };
+  const containment = parsed.data.PANAM_BACKEND_CONTAINMENT;
+  if (containment !== undefined && containment !== "true" && containment !== "false")
+    throw new Error("Invalid PANAM_BACKEND_CONTAINMENT; expected true or false.");
+  return { ...env, keys, PANAM_BACKEND_CONTAINMENT: containment === "true" };
 }
 
 export type BackendEnvironment = ReturnType<typeof backendEnvironment>;

@@ -13,6 +13,8 @@ const names = [
   "VAULT_KEYS_JSON",
   "VAULT_ACTIVE_KEY_ID",
   "PANAM_PRIVATE_BUCKET",
+  "PANAM_GMAIL_VERIFICATION",
+  "PANAM_BACKEND_CONTAINMENT",
 ] as const;
 
 export default defineConfig({
