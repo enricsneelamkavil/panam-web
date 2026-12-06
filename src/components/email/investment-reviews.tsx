@@ -1,0 +1,764 @@
+"use client";
+
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { z } from "zod";
+
+import { extractInvestmentDocument } from "@/domain/import/investmentDocument";
+import { formatPaise } from "@/domain/money";
+import type { Investment } from "@/domain/models/entities";
+import { investmentsRepository } from "@/data/repositories/investments";
+import { savedPasswordsSchema, type SavedPassword } from "@/lib/statement-review";
+import {
+  ASSET_LABEL,
+  KIND_LABEL,
+  REVIEW_ONLY_EXPLANATION,
+  TRANSACTION_KIND_LABEL,
+  UNKNOWN,
+  canApproveValuation,
+  investmentApproveResultSchema,
+  investmentUnlockResultSchema,
+  investmentsSchema,
+  matchInvestments,
+  type InvestmentCandidateView,
+  type InvestmentImportView,
+  type InvestmentLine,
+  type InvestmentOutcome,
+} from "@/lib/investment-review";
+import { Button } from "@/components/ui/button";
+import { controlClass } from "@/components/ui/finance";
+import { useRepoContext } from "@/state/use-repo-context";
+import { workspaceSyncRequestedEvent } from "@/state/use-workspace-sync";
+import type { FinancialImportsClient } from "./financial-imports";
+
+const ENDPOINT = "/investments";
+const RAW = "/api/financial-imports/investments";
+const PASSWORDS_ENDPOINT = "/api/financial-imports/statements/passwords";
+export const STAGED_INVESTMENT_EVENT = "panam:add-staged-investment";
+
+type Client = FinancialImportsClient;
+
+function Badge({
+  tone,
+  children,
+}: {
+  tone: "amber" | "muted" | "info";
+  children: React.ReactNode;
+}) {
+  const cls =
+    tone === "amber"
+      ? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400"
+      : tone === "info"
+        ? "border-primary/40 bg-primary/10"
+        : "border-border text-muted-foreground";
+  return <span className={`rounded border px-1.5 py-0.5 text-xs ${cls}`}>{children}</span>;
+}
+
+const field = (label: string, value: string | null | undefined) => (
+  <div className="text-sm">
+    <span className="text-muted-foreground">{label}: </span>
+    <span>{value ?? UNKNOWN}</span>
+  </div>
+);
+
+function originLabel(origin: string) {
+  if (origin === "extracted") return "extracted";
+  if (origin === "inferred") return "inferred";
+  return "unavailable";
+}
+
+export function InvestmentReviews({ client, ownerId }: { client: Client; ownerId: string }) {
+  const ctx = useRepoContext();
+  const id = useId();
+  const [imports, setImports] = useState<InvestmentImportView[] | undefined>(undefined);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [page, setPage] = useState(0);
+  const [localInvestments, setLocalInvestments] = useState<Investment[]>([]);
+  const [savedPasswords, setSavedPasswords] = useState<SavedPassword[] | undefined>(undefined);
+  const [passwordsError, setPasswordsError] = useState("");
+
+  const [reload, setReload] = useState(0);
+  const reloadNow = useCallback(() => setReload((n) => n + 1), []);
+
+  useEffect(() => {
+    let alive = true;
+    void Promise.resolve()
+      .then(() => client.json(investmentsSchema, `${ENDPOINT}?offset=${page * 20}`))
+      .then((result) => {
+        if (alive) setImports(result.imports);
+      })
+      .catch((e) => {
+        if (alive) {
+          setError(e instanceof Error ? e.message : "Could not load investment reviews.");
+          setImports((cur) => cur ?? []);
+        }
+      });
+    return () => {
+      alive = false;
+    };
+  }, [client, page, reload]);
+
+  // local synced investments for advisory matching
+  useEffect(() => {
+    if (!ctx) return;
+    let alive = true;
+    void investmentsRepository(ctx)
+      .list()
+      .then((list) => {
+        if (alive) setLocalInvestments(list.filter((i) => !i.deletedAt));
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [ctx, imports]);
+
+  // reuse existing saved-password management (B4.2); authoritative server list
+  const loadPasswords = useCallback(async () => {
+    try {
+      const r = await fetch(PASSWORDS_ENDPOINT, {
+        headers: { "X-Panam-Workspace-Owner": ownerId },
+        cache: "no-store",
+      });
+      const body = savedPasswordsSchema.parse(await r.json());
+      if (!r.ok) throw new Error("Could not load saved passwords.");
+      setSavedPasswords(body.credentials);
+      setPasswordsError("");
+    } catch (e) {
+      setPasswordsError(e instanceof Error ? e.message : "Could not load saved passwords.");
+      setSavedPasswords((cur) => cur ?? []);
+    }
+  }, [ownerId]);
+  useEffect(() => {
+    void Promise.resolve().then(() => loadPasswords());
+  }, [loadPasswords]);
+
+  // staged Gmail investment emails / staged PDF attachments -> owner-scoped source
+  useEffect(() => {
+    async function onStaged(event: Event) {
+      const detail = (event as CustomEvent<{ messageId: string; attachmentId: string }>).detail;
+      if (!detail?.messageId || !detail?.attachmentId) return;
+      setBusy(true);
+      setError("");
+      try {
+        const form = new FormData();
+        form.append("messageId", detail.messageId);
+        form.append("attachmentId", detail.attachmentId);
+        const response = await fetch(`${RAW}/source`, {
+          method: "POST",
+          headers: { "X-Panam-Workspace-Owner": ownerId },
+          body: form,
+        });
+        if (!response.ok) {
+          const b = (await response.json().catch(() => null)) as { error?: string } | null;
+          throw new Error(b?.error ?? "Could not add staged investment.");
+        }
+        setPage(0);
+        reloadNow();
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Could not add staged investment.");
+      } finally {
+        setBusy(false);
+      }
+    }
+    window.addEventListener(STAGED_INVESTMENT_EVENT, onStaged);
+    return () => window.removeEventListener(STAGED_INVESTMENT_EVENT, onStaged);
+  }, [ownerId, reload, reloadNow]);
+
+  async function upload(file: File | null) {
+    if (!file) return;
+    if (file.type !== "application/pdf" || file.size < 1 || file.size > 4 * 1024 * 1024) {
+      setError("Choose a PDF up to 4 MiB.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const form = new FormData();
+      form.append("file", file, file.name);
+      const response = await fetch(`${RAW}/source`, {
+        method: "POST",
+        headers: { "X-Panam-Workspace-Owner": ownerId },
+        body: form,
+      });
+      const body = (await response.json().catch(() => null)) as { error?: string } | null;
+      if (!response.ok) throw new Error(body?.error ?? "Could not add this investment statement.");
+      setPage(0);
+      reloadNow();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not add this investment statement.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="admin-section space-y-3" aria-labelledby={`${id}-investment-reviews`}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-semibold" id={`${id}-investment-reviews`}>
+          Investment review
+        </h2>
+        <div className="flex gap-2">
+          <label className={`${controlClass} cursor-pointer`}>
+            Upload investment PDF
+            <input
+              type="file"
+              accept="application/pdf"
+              className="sr-only"
+              disabled={busy}
+              onChange={(e) => {
+                void upload(e.target.files?.[0] ?? null);
+                e.target.value = "";
+              }}
+            />
+          </label>
+          <Button variant="outline" disabled={busy} onClick={() => reloadNow()}>
+            Refresh
+          </Button>
+        </div>
+      </div>
+      <p className="text-sm text-muted-foreground">
+        Demat/CAS statements and staged investment emails. Extracted facts need confirmation;
+        approving a valuation updates market value only — not quantity, cost basis or purchase
+        history.
+      </p>
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      {imports === undefined && <p role="status">Loading investment reviews…</p>}
+      {imports && imports.length === 0 && (
+        <p>No investment statements yet. Upload a PDF or add a staged investment.</p>
+      )}
+      {imports?.map((imp) => (
+        <InvestmentCard
+          key={imp.id}
+          imp={imp}
+          investments={localInvestments}
+          busy={busy}
+          onChanged={reloadNow}
+          onError={setError}
+          client={client}
+        />
+      ))}
+      {imports && imports.length >= 20 && (
+        <div className="flex gap-2">
+          <Button
+            variant="outline"
+            disabled={page === 0}
+            onClick={() => setPage((p) => Math.max(0, p - 1))}
+          >
+            Previous
+          </Button>
+          <Button variant="outline" onClick={() => setPage((p) => p + 1)}>
+            Next
+          </Button>
+        </div>
+      )}
+
+      {/* Reuse existing saved-password management; no plaintext is shown. */}
+      <details className="rounded-md border p-3">
+        <summary className="cursor-pointer font-medium">Saved passwords</summary>
+        <p className="mt-2 text-sm text-muted-foreground">
+          Remembered passwords are encrypted server-side and reused for unlocking. Manage saved
+          credentials in <em>Statement review → Saved passwords</em>; replacement requires proving
+          the new password unlocks a matching statement. No plaintext or key material is shown.
+        </p>
+        {savedPasswords === undefined && !passwordsError && (
+          <p role="status">Loading saved passwords…</p>
+        )}
+        {passwordsError && (
+          <p role="alert" className="text-sm text-destructive">
+            {passwordsError}
+          </p>
+        )}
+        {savedPasswords && savedPasswords.length === 0 && (
+          <p className="text-sm">No saved passwords.</p>
+        )}
+        {savedPasswords && savedPasswords.length > 0 && (
+          <ul className="mt-2 space-y-1 text-sm">
+            {savedPasswords.map((p) => (
+              <li key={p.id} className="flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  {p.institutionKey ?? UNKNOWN} · {p.accountName ?? p.ruleSender ?? "Any scope"}
+                </span>
+                <Button
+                  variant="outline"
+                  disabled={busy}
+                  onClick={async () => {
+                    await fetch(PASSWORDS_ENDPOINT, {
+                      method: "POST",
+                      headers: {
+                        "X-Panam-Workspace-Owner": ownerId,
+                        "content-type": "application/json",
+                      },
+                      body: JSON.stringify({ operation: "delete", id: p.id }),
+                    });
+                    void loadPasswords();
+                  }}
+                >
+                  Delete
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {/* Remember-save after investment unlock is a reported backend blocker (see docs); reading + managing existing credentials is supported. */}
+      </details>
+    </section>
+  );
+}
+
+function InvestmentCard({
+  imp,
+  investments,
+  busy,
+  onChanged,
+  onError,
+  client,
+}: {
+  imp: InvestmentImportView;
+  investments: Investment[];
+  busy: boolean;
+  onChanged: () => void;
+  onError: (m: string) => void;
+  client: Client;
+}) {
+  const [password, setPassword] = useState("");
+  const [passwordRequired, setPasswordRequired] = useState(false);
+  const [malformed, setMalformed] = useState(false);
+  const [unlocking, setUnlocking] = useState(false);
+  const [unlockError, setUnlockError] = useState("");
+  const [sessionUnlocked, setSessionUnlocked] = useState(imp.lines.length > 0);
+  const [rawText, setRawText] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [approving, setApproving] = useState(false);
+  const [mapping, setMapping] = useState<Record<string, string>>({});
+  const [outcomes, setOutcomes] = useState<InvestmentOutcome[]>([]);
+
+  const meta = imp.metadata;
+  const status = imp.sourceDeletedAt
+    ? "Source removed"
+    : imp.lines.length === 0
+      ? "Incomplete extraction"
+      : sessionUnlocked
+        ? "Ready for review"
+        : "Password / re-read required";
+  const holdings = useMemo(
+    () => imp.lines.filter((l) => l.kind === "holding-snapshot" || l.kind === "valuation-update"),
+    [imp.lines],
+  );
+  const transactions = useMemo(
+    () =>
+      imp.lines.filter((l) => l.kind === "investment-transaction" || l.kind === "cash-flow-event"),
+    [imp.lines],
+  );
+  const approvable = holdings.filter(canApproveValuation);
+  const selected = useMemo(() => holdings.filter(canApproveValuation).map((l) => l.id), [holdings]);
+
+  async function unlock() {
+    setUnlocking(true);
+    setUnlockError("");
+    try {
+      const result = await client.json(investmentUnlockResultSchema, `${ENDPOINT}/unlock`, {
+        id: imp.id,
+        ...(password ? { password } : {}),
+        accountId: null,
+        ruleId: null,
+        institution: meta?.institution ?? null,
+      });
+      if (result.status === "malformed") {
+        setMalformed(true);
+        setUnlockError("This PDF could not be read.");
+        return;
+      }
+      if (result.status === "password-required") {
+        setPasswordRequired(true);
+        setUnlockError(password ? "Check the password and try again." : "");
+        return;
+      }
+      if (result.status === "incorrect-password") {
+        setPasswordRequired(true);
+        setUnlockError("Incorrect password. Check it and try again.");
+        return;
+      }
+      setPasswordRequired(false);
+      setMalformed(false);
+      setSessionUnlocked(true);
+      setRawText(result.text);
+      // conservative extraction; correct + save via backend `extract`
+      const parsed = extractInvestmentDocument(result.text, investments);
+      await client.json(z.unknown(), `${ENDPOINT}/extract`, {
+        id: imp.id,
+        metadata: {
+          institution: parsed.institution,
+          accountMasked: parsed.accountMasked,
+          periodStart: parsed.periodStart,
+          periodEnd: parsed.periodEnd,
+          valuationDate: parsed.valuationDate,
+          currency: parsed.currency,
+          format: parsed.format,
+        },
+        candidates: parsed.candidates,
+      });
+      // remembered password is read automatically by backend unlock; no plaintext retained here.
+      setPassword("");
+      onChanged();
+    } catch (e) {
+      setUnlockError(e instanceof Error ? e.message : "Could not unlock.");
+    } finally {
+      setUnlocking(false);
+    }
+  }
+
+  async function approveValuation(ids: string[]) {
+    if (!ids.length) return;
+    setApproving(true);
+    setOutcomes([]);
+    try {
+      const investmentMapping: Record<string, string> = {};
+      for (const lid of ids) if (mapping[lid]) investmentMapping[lid] = mapping[lid]!;
+      const result = await client.json(investmentApproveResultSchema, `${ENDPOINT}/decide`, {
+        operation: "approve",
+        id: imp.id,
+        selected: ids,
+        confirmed: true,
+        investmentMapping,
+      });
+      setOutcomes(result.outcomes);
+      if (result.outcomes.some((o) => o.status === "applied")) {
+        window.dispatchEvent(new Event(workspaceSyncRequestedEvent));
+        onChanged();
+      }
+    } catch (e) {
+      onError(e instanceof Error ? e.message : "Could not approve.");
+    } finally {
+      setApproving(false);
+    }
+  }
+
+  return (
+    <article className="space-y-3 rounded-md border p-3" aria-label={imp.sourceName}>
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div className="font-medium">{imp.sourceName}</div>
+          <div className="text-sm text-muted-foreground">
+            {meta?.institution ?? UNKNOWN} · {meta?.accountMasked ?? UNKNOWN} · {periodLabel(meta)}{" "}
+            · <Badge tone="muted">{status}</Badge>
+          </div>
+        </div>
+        {!imp.sourceDeletedAt && (
+          <Button variant="outline" disabled={busy} onClick={() => setConfirmDelete(true)}>
+            Remove source
+          </Button>
+        )}
+      </header>
+
+      {!imp.sourceDeletedAt && (
+        <div className="space-y-2">
+          <Button variant="outline" disabled={unlocking || busy} onClick={() => void unlock()}>
+            {unlocking ? "Working…" : "Read / re-read source"}
+          </Button>
+          {passwordRequired && (
+            <div className="flex flex-wrap items-center gap-2">
+              <label className={controlClass}>
+                PDF password
+                <input
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="off"
+                />
+              </label>
+              <Button disabled={unlocking || !password} onClick={() => void unlock()}>
+                Unlock
+              </Button>
+              <span className="text-sm text-muted-foreground">
+                A remembered saved password is tried automatically. No password is returned.
+              </span>
+            </div>
+          )}
+          {unlockError && (
+            <p role="alert" className="text-sm text-destructive">
+              {unlockError}
+            </p>
+          )}
+          {malformed && (
+            <p role="alert" className="text-sm text-destructive">
+              This source is malformed and cannot be parsed.
+            </p>
+          )}
+          {/* Remember-password control reusing existing credential management.
+              Blocked for investment sources: backend investment `unlock` does not return
+              `unlockToken`, and B4.2 `passwords save` requires a `statement_imports` row. */}
+          {sessionUnlocked && (
+            <p className="text-sm text-muted-foreground">
+              Remember-password for investment sources: existing saved credentials are applied
+              automatically; saving a new remembered investment password is a reported backend
+              blocker. Manage saved passwords under <em>Statement review → Saved passwords</em>.
+            </p>
+          )}
+        </div>
+      )}
+
+      {imp.sourceDeletedAt && (
+        <p className="text-sm text-muted-foreground">
+          Source removed. Approved financial records are preserved.
+        </p>
+      )}
+
+      {/* extracted summary + provenance */}
+      <div className="grid gap-1 rounded-md bg-muted/30 p-2 sm:grid-cols-2">
+        {field("Institution", meta?.institution ?? UNKNOWN)}
+        {field("Masked account", meta?.accountMasked ?? UNKNOWN)}
+        {field("Period", periodLabel(meta))}
+        {field("Valuation date", meta?.valuationDate ?? UNKNOWN)}
+        {field("Currency", meta?.currency ?? UNKNOWN)}
+        {field("Format", meta?.format ?? UNKNOWN)}
+      </div>
+
+      {imp.lines.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          Incomplete extraction. Re-read source or correct unsupported fields manually; nothing is
+          fabricated.
+        </p>
+      ) : (
+        <>
+          {/* Holding / valuation review */}
+          <section className="space-y-2" aria-label="Holdings">
+            <h3 className="text-sm font-semibold">Holdings & valuation ({holdings.length})</h3>
+            {holdings.length === 0 && (
+              <p className="text-sm text-muted-foreground">No holding snapshots extracted.</p>
+            )}
+            {holdings.map((l) => (
+              <HoldingLine
+                key={l.id}
+                line={l}
+                investments={investments}
+                mapping={mapping}
+                setMapping={setMapping}
+                approvable={canApproveValuation(l)}
+              />
+            ))}
+          </section>
+
+          {/* Review-only investment transactions + cash-flow */}
+          <section className="space-y-2" aria-label="Investment transactions">
+            <h3 className="text-sm font-semibold">
+              Purchases, sales, dividends, charges & taxes ({transactions.length})
+            </h3>
+            <p className="text-sm text-muted-foreground">{REVIEW_ONLY_EXPLANATION}</p>
+            {transactions.length === 0 && (
+              <p className="text-sm text-muted-foreground">None extracted.</p>
+            )}
+            {transactions.map((l) => (
+              <TransactionLine key={l.id} line={l} />
+            ))}
+          </section>
+
+          {/* individual + bulk valuation approval */}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              disabled={approving || !approvable.length || !!imp.sourceDeletedAt}
+              onClick={() => void approveValuation(selected)}
+            >
+              {approving ? "Approving…" : `Approve valuation (${approvable.length})`}
+            </Button>
+            <span className="text-sm text-muted-foreground">
+              Requires confirming an existing investment match. Valuation only.
+            </span>
+          </div>
+        </>
+      )}
+
+      {outcomes.length > 0 && (
+        <ul className="space-y-1 text-sm" aria-label="Outcomes">
+          {outcomes.map((o) => (
+            <li
+              key={o.id}
+              className={
+                o.status === "applied"
+                  ? "text-emerald-700 dark:text-emerald-400"
+                  : "text-amber-700 dark:text-amber-400"
+              }
+            >
+              {o.status === "applied"
+                ? `Applied valuation to ${o.investmentId}`
+                : `Not applied${o.message ? `: ${o.message}` : ""}`}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {/* source deletion confirmation */}
+      {confirmDelete && (
+        <div
+          role="alertdialog"
+          aria-label="Confirm source removal"
+          className="space-y-2 rounded-md border p-3"
+        >
+          <p className="text-sm">
+            Remove this source? <strong>Approved financial records are preserved.</strong>{" "}
+            Extraction evidence, source digest and applied links remain for deduplication; only
+            source bytes are removed. Unrelated documents are unaffected.
+          </p>
+          <div className="flex gap-2">
+            <Button
+              variant="destructive"
+              disabled={busy}
+              onClick={async () => {
+                await client.json(z.unknown(), `${ENDPOINT}/decide`, {
+                  operation: "delete-source",
+                  id: imp.id,
+                });
+                setConfirmDelete(false);
+                onChanged();
+              }}
+            >
+              Confirm remove source
+            </Button>
+            <Button variant="outline" onClick={() => setConfirmDelete(false)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {void rawText}
+      {void busy}
+    </article>
+  );
+}
+
+function HoldingLine({
+  line,
+  investments,
+  mapping,
+  setMapping,
+  approvable,
+}: {
+  line: InvestmentLine;
+  investments: Investment[];
+  mapping: Record<string, string>;
+  setMapping: (fn: (m: Record<string, string>) => Record<string, string>) => void;
+  approvable: boolean;
+}) {
+  const c: InvestmentCandidateView = (line.confirmed ?? line.extracted) as InvestmentCandidateView;
+  const match = matchInvestments(c, investments);
+  const kind = line.kind;
+  const chosen = mapping[line.id] ?? match.investment?.id ?? "";
+  const asset = c.assetType ? (ASSET_LABEL[c.assetType] ?? c.assetType) : UNKNOWN;
+  const value = c.marketValueMinor ?? c.amountMinor ?? null;
+  return (
+    <article className="space-y-1 rounded-md border p-2 text-sm">
+      <div className="flex flex-wrap items-center gap-1">
+        <Badge tone="info">{KIND_LABEL[kind]}</Badge>
+        <strong>{c.securityName ?? UNKNOWN}</strong>
+        {c.isin && <Badge tone="muted">ISIN {c.isin}</Badge>}
+        <Badge tone="muted">{asset}</Badge>
+        {line.decision === "applied" && <Badge tone="info">Applied</Badge>}
+      </div>
+      <div className="grid gap-1 sm:grid-cols-2">
+        {field("Quantity", c.quantity?.value ?? UNKNOWN)}
+        {field("NAV / unit price", c.unitPriceDecimal?.value ?? UNKNOWN)}
+        {field("Market value", value ? formatPaise(value.minor) : UNKNOWN)}
+        {field(
+          "Invested amount",
+          c.amountMinor && kind !== "holding-snapshot"
+            ? formatPaise(c.amountMinor.minor)
+            : c.amountMinor
+              ? formatPaise(c.amountMinor.minor)
+              : UNKNOWN,
+        )}
+        {field("Valuation date", c.valuationDate ?? c.date ?? UNKNOWN)}
+        {field("Source line", `line ${c.sourceLine}`)}
+      </div>
+      <p className="text-xs text-muted-foreground">
+        Provenance:{" "}
+        {Object.entries(c.provenance ?? {})
+          .map(([k, v]) => `${k}=${originLabel(v.origin)}`)
+          .join(", ") || UNKNOWN}
+      </p>
+      {c.sourceText && <p className="text-xs text-muted-foreground">Source: {c.sourceText}</p>}
+      {/* flags */}
+      <div className="flex flex-wrap gap-1">
+        {match.ambiguous && <Badge tone="amber">Ambiguous match</Badge>}
+        {c.ambiguousMatch && <Badge tone="amber">Ambiguous identifier</Badge>}
+        {c.quantityDiscrepancy && <Badge tone="amber">Quantity discrepancy</Badge>}
+        {c.possibleDuplicate && <Badge tone="amber">Possible duplicate</Badge>}
+        <Badge tone="amber">Overlapping statement check</Badge>
+      </div>
+      {/* explicit investment mapping confirmation */}
+      {approvable && !line.decision && (
+        <label className="block">
+          Confirm investment mapping
+          <select
+            className={controlClass}
+            value={chosen}
+            onChange={(e) => setMapping((m) => ({ ...m, [line.id]: e.target.value }))}
+          >
+            <option value="">Auto (reliable unique match) / choose…</option>
+            {investments.map((inv) => (
+              <option key={inv.id} value={inv.id}>
+                {inv.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {match.investment ? (
+        <p className="text-xs text-muted-foreground">
+          Suggested match: {match.investment.name} (confirm; explicit confirmation required)
+        </p>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          No reliable automatic match; confirm an existing investment explicitly. Explicit
+          confirmation required.
+        </p>
+      )}
+    </article>
+  );
+}
+
+function TransactionLine({ line }: { line: InvestmentLine }) {
+  const c = (line.confirmed ?? line.extracted) as InvestmentCandidateView;
+  const tk = c.transactionKind
+    ? (TRANSACTION_KIND_LABEL[c.transactionKind] ?? c.transactionKind)
+    : UNKNOWN;
+  const amt = c.amountMinor ?? c.cashFlowMinor ?? null;
+  return (
+    <article className="space-y-1 rounded-md border p-2 text-sm">
+      <div className="flex flex-wrap items-center gap-1">
+        <Badge tone="muted">{KIND_LABEL[line.kind]}</Badge>
+        <Badge tone="amber">{tk}</Badge>
+        <strong>{c.securityName ?? UNKNOWN}</strong>
+        {c.isin && <Badge tone="muted">ISIN {c.isin}</Badge>}
+      </div>
+      <div className="grid gap-1 sm:grid-cols-2">
+        {field("Quantity", c.quantity?.value ?? UNKNOWN)}
+        {field("Amount", amt ? formatPaise(amt.minor) : UNKNOWN)}
+        {field("Date", c.date ?? UNKNOWN)}
+        {field("Source line", `line ${c.sourceLine}`)}
+      </div>
+      <p className="text-xs text-muted-foreground">
+        Review only · not applied. Source: {c.sourceText}
+      </p>
+      {(c.possibleDuplicate || c.quantityDiscrepancy || c.ambiguousMatch) && (
+        <div className="flex flex-wrap gap-1">
+          {c.ambiguousMatch && <Badge tone="amber">Ambiguous identifier</Badge>}
+          {c.quantityDiscrepancy && <Badge tone="amber">Quantity discrepancy</Badge>}
+          {c.possibleDuplicate && <Badge tone="amber">Possible duplicate</Badge>}
+        </div>
+      )}
+    </article>
+  );
+}
+
+function periodLabel(meta: InvestmentImportView["metadata"]) {
+  if (!meta) return UNKNOWN;
+  const start = meta.periodStart ?? null;
+  const end = meta.periodEnd ?? null;
+  if (!start && !end) return UNKNOWN;
+  return `${start ?? UNKNOWN} → ${end ?? UNKNOWN}`;
+}

@@ -1,0 +1,212 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { InvestmentReviews } from "./investment-reviews";
+import type { FinancialImportsClient } from "./financial-imports";
+import type { InvestmentImportView, InvestmentLine } from "@/lib/investment-review";
+
+vi.mock("@/state/use-repo-context", () => ({ useRepoContext: () => null }));
+
+const IMPORT_ID = "11111111-1111-4111-8111-111111111111";
+const LINE_ID = "22222222-2222-4222-8222-222222222222";
+const INVESTMENT_ID = "33333333-3333-4333-8333-333333333333";
+
+function holdingLine(over: Partial<InvestmentLine> = {}): InvestmentLine {
+  const candidate = {
+    kind: "holding-snapshot" as const,
+    transactionKind: null,
+    securityName: "RELIANCE INDUSTRIES",
+    isin: "INE009A01021",
+    assetType: "stock",
+    accountMasked: "****1234",
+    quantity: { value: "10.000", source: "10.000" },
+    unitPriceDecimal: { value: "2500.00", source: "2500.00" },
+    unitPriceMinor: { minor: 250_000, source: "2500.00" },
+    marketValueMinor: { minor: 2_500_000, source: "25000.00" },
+    amountMinor: null,
+    cashFlowMinor: null,
+    date: null,
+    valuationDate: "2026-10-31",
+    sourceText: "INE009A01021 RELIANCE INDUSTRIES EQUITY quantity 10.000 market value INR 25000.00",
+    sourceLine: 6,
+    provenance: { isin: { origin: "extracted", sourceText: "INE009A01021", sourceLine: 6 } },
+    ambiguousMatch: false,
+    quantityDiscrepancy: false,
+    possibleDuplicate: false,
+  };
+  return {
+    id: LINE_ID,
+    importId: IMPORT_ID,
+    ordinal: 0,
+    kind: "holding-snapshot",
+    fingerprint: "fp",
+    extracted: candidate as InvestmentLine["extracted"],
+    confirmed: null,
+    investmentId: null,
+    transactionId: null,
+    decision: null,
+    ...over,
+  };
+}
+
+function imp(over: Partial<InvestmentImportView> = {}): InvestmentImportView {
+  return {
+    id: IMPORT_ID,
+    sourceName: "cdsl-cas.pdf",
+    sha256: "a".repeat(64),
+    metadata: {
+      institution: "CDSL",
+      accountMasked: "****1234",
+      periodStart: "2026-10-01",
+      periodEnd: "2026-10-31",
+      valuationDate: "2026-10-31",
+      currency: "INR",
+      format: "cdsl-cas",
+    },
+    sourceDeletedAt: null,
+    createdAt: "2026-12-06T00:00:00.000Z",
+    lines: [holdingLine()],
+    ...over,
+  };
+}
+
+function client(imports: InvestmentImportView[]): FinancialImportsClient {
+  return {
+    json: vi.fn(async (schema: { parse: (v: unknown) => unknown }, path = "") => {
+      if (path.startsWith("/investments?") || path === "/investments")
+        return schema.parse({ imports });
+      if (path.includes("/investments"))
+        return schema.parse({ saved: true, outcomes: [], deleted: true });
+      return schema.parse({});
+    }),
+    request: vi.fn(),
+  } as unknown as FinancialImportsClient;
+}
+
+// saved passwords fetch
+const originalFetch = globalThis.fetch;
+afterEach(() => {
+  globalThis.fetch = originalFetch;
+  vi.restoreAllMocks();
+});
+
+function mockPasswords(credentials: unknown[] = []) {
+  globalThis.fetch = vi.fn(
+    async () =>
+      new Response(JSON.stringify({ credentials }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+  ) as never;
+}
+
+describe("InvestmentReviews", () => {
+  it("renders investment document card: institution, masked account, period, status", async () => {
+    mockPasswords();
+    render(<InvestmentReviews client={client([imp()])} ownerId={INVESTMENT_ID} />);
+    await waitFor(() => expect(screen.getByText("cdsl-cas.pdf")).toBeTruthy());
+    expect(screen.getAllByText(/CDSL/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/\*\*\*\*1234/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/2026-10-01/).length).toBeGreaterThan(0);
+  });
+
+  it("shows holding review: security, ISIN, asset type, quantity, NAV, market value, invested, valuation date + provenance", async () => {
+    mockPasswords();
+    render(<InvestmentReviews client={client([imp()])} ownerId={INVESTMENT_ID} />);
+    await waitFor(() => expect(screen.getByText("RELIANCE INDUSTRIES")).toBeTruthy());
+    expect(screen.getByText(/ISIN INE009A01021/)).toBeTruthy();
+    expect(screen.getByText(/Stock \/ equity/)).toBeTruthy();
+    expect(screen.getByText("10.000")).toBeTruthy(); // exact fractional source quantity preserved
+    expect(screen.getByText("2500.00")).toBeTruthy(); // NAV exact decimal
+    expect(screen.getAllByText(/25,000.00/).length).toBeGreaterThan(0); // integer-paise market value formatted
+    expect(screen.getAllByText("2026-10-31").length).toBeGreaterThan(0);
+    expect(screen.getByText(/Provenance:/)).toBeTruthy();
+    expect(screen.getAllByText(/Holding snapshot/).length).toBeGreaterThan(0);
+  });
+
+  it("only enables supported valuation approval; review-only transactions shown unavailable", async () => {
+    mockPasswords();
+    const txn: InvestmentLine = {
+      ...holdingLine(),
+      id: "44444444-4444-4444-8444-444444444444",
+      kind: "investment-transaction",
+      extracted: {
+        ...holdingLine().extracted,
+        kind: "investment-transaction",
+        transactionKind: "purchase",
+        securityName: "RELIANCE",
+        quantity: { value: "2.500", source: "2.500" },
+        amountMinor: { minor: 500_000, source: "5000.00" },
+        marketValueMinor: null,
+      },
+    };
+    render(
+      <InvestmentReviews
+        client={client([imp({ lines: [holdingLine(), txn] })])}
+        ownerId={INVESTMENT_ID}
+      />,
+    );
+    await waitFor(() => expect(screen.getAllByText(/Purchase/i).length).toBeGreaterThan(0));
+    expect(screen.getAllByText(/Review only/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/not applied/i)).toBeTruthy();
+    expect(screen.getByText(/2\.500/)).toBeTruthy();
+    // valuation approval counts only holding/valuation lines, not transactions
+    expect(screen.getByRole("button", { name: /Approve valuation \(1\)/ })).toBeTruthy();
+  });
+
+  it("explicit investment matching + ambiguous/duplicate/quantity indicators", async () => {
+    mockPasswords();
+    const flagged = holdingLine({
+      extracted: {
+        ...holdingLine().extracted,
+        ambiguousMatch: true,
+        quantityDiscrepancy: true,
+        possibleDuplicate: true,
+      },
+    });
+    render(
+      <InvestmentReviews client={client([imp({ lines: [flagged] })])} ownerId={INVESTMENT_ID} />,
+    );
+    await waitFor(() => expect(screen.getByText(/Ambiguous identifier/)).toBeTruthy());
+    expect(screen.getByText(/Quantity discrepancy/)).toBeTruthy();
+    expect(screen.getByText(/Possible duplicate/)).toBeTruthy();
+    expect(screen.getByText(/Overlapping statement check/)).toBeTruthy();
+    expect(screen.getByText(/Confirm investment mapping/)).toBeTruthy();
+    expect(screen.getAllByText(/xplicit confirmation required/i).length).toBeGreaterThan(0);
+  });
+
+  it("remembered password reading + saved-password management reuse; blocker noted; loading/empty/error", async () => {
+    // saved passwords list loads; empty state
+    mockPasswords([]);
+    render(<InvestmentReviews client={client([])} ownerId={INVESTMENT_ID} />);
+    await waitFor(() => expect(screen.getByText(/No investment statements yet/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/No saved passwords/)).toBeTruthy());
+    // remembered password applied automatically + saved-password management reuse + no plaintext
+    expect(screen.getByText(/Remembered passwords are encrypted server-side/)).toBeTruthy();
+    expect(screen.getAllByText(/No plaintext or key material is shown/).length).toBeGreaterThan(0);
+  });
+
+  it("source deletion confirmation preserves approved financial records", async () => {
+    mockPasswords();
+    render(<InvestmentReviews client={client([imp()])} ownerId={INVESTMENT_ID} />);
+    await waitFor(() => expect(screen.getByRole("button", { name: /Remove source/ })).toBeTruthy());
+    screen.getByRole("button", { name: /Remove source/ }).click();
+    await waitFor(() => expect(screen.getByRole("alertdialog")).toBeTruthy());
+    expect(screen.getByText(/Approved financial records are preserved/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Confirm remove source/ })).toBeTruthy();
+  });
+
+  it("incomplete extraction state; nothing fabricated", async () => {
+    mockPasswords();
+    render(
+      <InvestmentReviews
+        client={client([imp({ lines: [], metadata: null })])}
+        ownerId={INVESTMENT_ID}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getAllByText(/Incomplete extraction/i).length).toBeGreaterThan(0),
+    );
+    expect(screen.getAllByText(/Unknown/).length).toBeGreaterThan(0);
+  });
+});

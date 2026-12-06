@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import { TransactionEmailReviews } from "./transaction-email-reviews";
 import { StatementReviews, STAGED_STATEMENT_EVENT } from "./statement-reviews";
+import { InvestmentReviews } from "./investment-reviews";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/finance";
 import {
@@ -693,6 +694,7 @@ function ImportsWorkspace({ ownerId }: { ownerId: string }) {
             />
           )}
           {client && <StatementReviews client={client} ownerId={ownerId} />}
+          {client && <InvestmentReviews client={client} ownerId={ownerId} />}
           <section className="admin-section space-y-3" aria-labelledby="financial-history">
             <h2 className="font-semibold" id="financial-history">
               Import history
