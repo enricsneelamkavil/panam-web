@@ -28,7 +28,7 @@ const partSchema = z.object({
   mimeType: z.string().default(""),
   headers: z.array(headerSchema).default([]),
   body: partBody.optional(),
-  get parts() {
+  get parts(): z.ZodDefault<z.ZodArray<typeof partSchema>> {
     return z.array(partSchema).default([]);
   },
 });
