@@ -1,6 +1,6 @@
 "use client";
 import { WorkspaceField as Field } from "../ui/workspace";
-import Link from "next/link";
+import { BackButton } from "@/components/ui/back-button";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 
@@ -172,7 +172,7 @@ function Inner({ onSaved, onCancel }: Partial<import("../ui/workspace").PanelAct
           </Button>
         ) : (
           <Button asChild variant="outline">
-            <Link href={`/lending/detail/?id=${encodeURIComponent(id)}`}>Back to person</Link>
+            <BackButton href={`/lending/detail/?id=${encodeURIComponent(id)}`} label="Back to person" />
           </Button>
         )}
       </div>

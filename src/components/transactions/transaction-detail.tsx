@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { BackButton } from "@/components/ui/back-button";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 
@@ -280,7 +281,7 @@ function Panel({ title, message }: { title: string; message: string }) {
       <h1 className="text-2xl font-semibold">{title}</h1>
       <p className="text-sm text-muted-foreground">{message}</p>
       <Button asChild variant="outline">
-        <Link href="/flow/">Back to transactions</Link>
+        <BackButton href="/flow/" label="Back to transactions" />
       </Button>
     </section>
   );

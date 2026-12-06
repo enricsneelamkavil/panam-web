@@ -1,5 +1,6 @@
 "use client";
 import { BalanceBand, listClass } from "../ui/workspace";
+import { BackButton } from "@/components/ui/back-button";
 import { FinancialMetric } from "../ui/finance";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -115,7 +116,7 @@ function Inner() {
   return (
     <section className="w-full space-y-4">
       <Button asChild variant="outline">
-        <Link href="/emi/">Back</Link>
+        <BackButton href="/emi/" label="Back to EMI" />
       </Button>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>

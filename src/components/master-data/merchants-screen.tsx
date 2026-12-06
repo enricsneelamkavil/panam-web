@@ -1,6 +1,7 @@
 "use client";
 
 import { PageHeader } from "../ui/finance";
+import { BackButton } from "@/components/ui/back-button";
 import { TransactionRow } from "../transactions/transaction-row";
 import Link from "next/link";
 import { Suspense, useEffect, useMemo, useState } from "react";
@@ -95,7 +96,7 @@ function Inner() {
     return (
       <section className="w-full space-y-4">
         <Button asChild variant="outline">
-          <Link href="/settings/merchants/">Back</Link>
+          <BackButton href="/settings/merchants/" label="Back to merchants" />
         </Button>
         <PageHeader title={nameParam} context="Merchants" />
         <p className="text-sm text-muted-foreground">

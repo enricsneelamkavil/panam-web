@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { BackButton } from "@/components/ui/back-button";
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 
@@ -98,7 +98,7 @@ function ReferencePanel({ title, message }: { title: string; message: string }) 
       <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
       <p className="text-sm text-muted-foreground">{message}</p>
       <Button asChild variant="outline">
-        <Link href="/accounts/">Back to Accounts</Link>
+        <BackButton href="/accounts/" label="Back to accounts" />
       </Button>
     </section>
   );

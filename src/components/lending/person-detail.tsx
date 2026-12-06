@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { BackButton } from "@/components/ui/back-button";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 
@@ -93,7 +94,7 @@ function Inner() {
   return (
     <section className="w-full space-y-4">
       <Button asChild variant="outline">
-        <Link href="/lending/">Back</Link>
+        <BackButton href="/lending/" label="Back to people" />
       </Button>
       <PageHeader title={person.name} context="People">
         <div className="flex flex-wrap gap-2">

@@ -1,5 +1,6 @@
 "use client";
 import { listClass } from "../ui/workspace";
+import { BackButton } from "@/components/ui/back-button";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
@@ -141,7 +142,7 @@ function Inner() {
   return (
     <section className="w-full space-y-4">
       <Button asChild variant="outline">
-        <Link href="/recurring/">Back</Link>
+        <BackButton href="/recurring/" label="Back to commitments" />
       </Button>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>

@@ -1,6 +1,7 @@
 "use client";
 
 import { ImageField, PaymentIdentity } from "../ui/payment-identity";
+import { BackButton } from "@/components/ui/back-button";
 import { controlClass, DataState, PageHeader } from "../ui/finance";
 import { TransactionRow } from "../transactions/transaction-row";
 import Link from "next/link";
@@ -137,7 +138,7 @@ function Inner() {
     return (
       <section className="w-full space-y-4">
         <Button asChild variant="outline">
-          <Link href="/settings/upi-apps/">Back</Link>
+          <BackButton href="/settings/upi-apps/" label="Back to UPI apps" />
         </Button>
         <PageHeader title={appParam} context="UPI apps" />
         <ImageField
