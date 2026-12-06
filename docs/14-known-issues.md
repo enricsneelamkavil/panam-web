@@ -417,3 +417,35 @@ Confirmed owner `f288c378-a6cb-4045-8280-f69cd1b39aa4`; **committed cloud worksp
 **Per "Stop if the workspace verification fails": no `scripts/seed-b53b2-synthetic.mjs` dry-run/seed; no `email_import_*`; no ledger/account/category mutation; no balance change; `b53b2a` not seeded; nothing retained for B5.3b.3; no schema change; no production; `PANAM_GMAIL_VERIFICATION=locked`; protection preserved.** 
 **Actual verified mappings (not renamed/replaced/duplicated; informational only):** bank `32ecf7c3-223b-4102-b7d5-8b1c87afae49`, card `4c07c989-4bb5-425e-81d8-f57019129247`, preset category `00a8a32e-f990-4df9-98ac-92e935183fb3`; migration receipt `4a1d872e-5ee9-42c4-b0e2-edcf55a324f0`. 
 **Remaining blocker:** confirmed B53B2 synthetic records not present for `f288c378…`. 
+
+## B5.3b.3 — Remaining Hosted Functional Acceptance (synthetic; `panamb2`=8; `dpl_Dv2j1AzPEHtKhWgpXor4e4S76vtT`)
+
+**No code change; no new defect proven; no schema/prod/Gmail/vault/provider/push; no FP-1.2/investment.** `PANAM_GMAIL_VERIFICATION=locked`; protection `all_except_custom_domains`, `protectionBypassCount=0`. 
+**Prior defects resolved:** **D-B53B-1** (hosted pdfjs `malformed`→WorkerMessageHandler fix, `panamb2`=8, B5.3b.1 `cf27471`); **cloud-workspace not published/enrolled** (B5.3b.2b; now `migration_runs initial_committed`+`panam-cloud-<owner>`); **B53B2 names/openings superseded** (B5.3b.2c actual synthetic baseline). 
+
+### Previously deferred → now executable (not marked passed until evidence)
+B5.3b §3 `saveExtraction`/`fieldProvenance`/`approve`, `approveLine`, §4 reconciliation, §3/§4 saved-password, §5 shared/approved retention — **no longer blocked by D-B53B-1**; **still require owner authenticated browser** (not fabricated). 
+
+### Passed (independently accessible + reused evidence)
+baseline/ownership/isolation; staged `b53b2a` `12/12/2`+sha256+`target_id`; **source-level `approveLine` safeguards + dup + idempotency + specialized**; `reviewInput`; `emailDraft`; `commitWorkspaceCommand`; `reconcile` endpoint; `panam.statement_passwords` AES-GCM; `unlockToken` single-use; `confirmedUnlocked`; `unlock-proofs` **4/4**; hosted B5.3b.1 statement unlock; B2 hosted sync convergence + baseline preserved. 
+
+### Blocked / untested (owner browser; NOT passed)
+`linkedSubject`+non-guest hosted `financialImport`; `reviews` `save|approve|ignore`; exact-paise + balances; statement `source/extract/decide`+`approve`; saved-password remember/reuse/replace/delete+replay hosted; `reconcile` execution + explicit link + ambiguous + stale; two-profile convergence; retention after approved; specialized hosted routing; shared-attachment. **One consolidated manual checklist** below (not per-action stops). 
+
+### Consolidated manual checklist (owner authenticated as `f288c378-a6cb-4045-8280-f69cd1b39aa4`, protected preview, synthetic only; no session tokens shared; `locked`; protection on)
+**Send back:** page, action, fixture, UI result, `panam.transactions` +1/0, bank/card before→after (paise), `unlockToken` NOT shared, password NOT shared, `GET /api/financial-imports/reviews`, `/api/workspace`, `/api/sync/pull`, screenshots (no secrets). 
+1. `/financial-imports`, `/login`→synthetic Google. `GET /api/financial-imports/reviews`. 
+2. **Transaction emails** `b53b2-b53b2a-gmail-bank-debit|bank-credit|card-purchase|card-refund` (+`duplicate`,`ambiguous`,`overlap`,`card-payment`,`transfer`,`emi`): `fieldProvenance`, suggestions, correct account/category/amount, `approve` individual+bulk, repeat→no dup; balances. `duplicate`→11200 bank `0f371534`. specialized→matching workflow. 
+3. **Statements** `b53b2-b53b2a-gmail-stmt-bank|stmt-card` + attached PDF (+generated synthetic encrypted): `POST statements/source`,`unlock`,`save`,`decide`,`approve`; `fieldProvenance`; summary; discrepancy; corrected mapping; individual+bulk; dup/overlap; exact bank/card. 
+4. **Saved password** synthetic: `unlock`→`confirmedUnlocked` remember; list no secret; reload; auto reuse; replacement after unlock; `operation=delete`; deleted no longer auto; **consumed proof can't recreate**; cross-owner. 
+5. **Reconcile** `POST /api/financial-imports/reconcile`: `duplicate` vs `0f371534`; explicit link no dup; ambiguous; stale; discrepancy; refund; no silent adjustment; atomic; two-profile sync; independent balance calc; retry no dup. 
+6. **Retention** last synthetic `b53b2a`: individual `delete-source`; bounded bulk; approved+dedup retained; shared attachment until final ref; cross-owner denied; no provider. 
+
+### Remaining production blockers (not B5.3b.3 acceptance)
+B5.3c provider-level object storage + provider orphan cleanup + provider backup; scheduler; production quota; `repairOrphans`; 24h grace prod; production deployment + auth; `repairOrphans` NOT implemented; no production. 
+
+### Expected vs actual + reconciliation
+Expected calculated paise (not asserted executed) in acceptance checklist §B5.3b.3. **Actual now:** bank **1202300**, card **23300**, `panam.transactions`=3, `b53b2a` `12/12/2`, `statement_imports=0`, `statement_passwords=0`, `cross_owner_leak=0`. 
+
+### Local commit
+`7561f8d` + this docs commit. No push. 
