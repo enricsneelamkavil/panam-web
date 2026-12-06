@@ -123,3 +123,56 @@ no app impl now. Per-upload `413`/`400`; per-owner total; concurrent `FOR UPDATE
 
 ## Known-issues / acceptance update
 Documented in `docs/14-known-issues.md`. Existing `docs/11-web-product-acceptance-checklist.md` B5.3b.3/B5.3c unchanged. **No code change.** 
+
+---
+
+## B5.4b — Per-Owner Storage Quota Enforcement (IMPLEMENTED; no schema change; no migration)
+
+**Owner superseded B5.4a "1 GiB source hard"** (source bytes consume PostgreSQL; project DB allowance ~1 GB). 
+
+### Revised provisional limits (centralized configurable; **not permanent**; **per-owner ≠ project-wide**)
+`backend/storage-quota.ts` `DEFAULT_QUOTA` + `storageQuotaConfig()` (env overrides `PANAM_QUOTA_*`; **not per-request bypass**):
+- **Individual PDF `maxPdfBytes=4 MiB`** (existing; not changed). **Individual artwork `MAX_ARTWORK_BYTES=400_000`** (existing; not changed). 
+- **Retained source documents: 50 MiB soft / 100 MiB hard per owner.** 
+- **Artwork: 16 MiB soft / 32 MiB hard per owner.** 
+- **Temporary uploads: 32 MiB per owner; preserve existing temporary count limits** (`panam.objects pending`, `pending` count, `migration_uploads`/`migration_chunks`, `OBJECT_*`, `MIGRATION_*`; `7d` `migration_uploads` `touched_at`). 
+- **Concurrent financial import runs: existing 1** (`one_active_email_run`, `lockWorkspace`). 
+- **Migration upload 24 MiB; chunks 512 KiB** (existing). **Cleanup grace 24 h `OBJECT_GRACE_HOURS`.** 
+- **Per-owner quotas do NOT guarantee project-wide Neon Free capacity** (1 GB Postgres/project + 20 GB total, 5 GB object/project, 5 GB egress; provider fails at limits regardless). 
+
+### Implementation (`backend/storage-quota.ts`; `no any`; no schema change; no parallel accounting; no ledger effect)
+- `evaluateQuota(category,current,incoming,cfg)` pure. `ownerStorageUsage(client,owner)`. `assertStorageQuota(client,owner,delta,cfg)`. 
+- **Accounting (actual persisted bytes; no double-count same physical bytes; count separate persisted copies):** `panam.objects byte_length` by `purpose`+`status` (artwork/source_document `ready`; `pending`→temp); `panam.statement_imports.source_bytes`; `panam.investment_imports.source_bytes`; `panam.email_import_attachments.bytes`; `panam.migration_chunks`; `panam.source_documents`→`panam.objects`. `panam.source_documents` has no bytes col. 
+- **`panam.source_documents` + `panam.objects source_document`.** 
+- **Shared references** not double-counted per physical row; not deleted. **Duplicate** `sha256`/`UNIQUE`/`prior` not double-counted. 
+- **No double-count same physical bytes; separate persisted copies counted.** 
+
+### Enforcement coverage
+**Existing `readBoundedBody`,`readBoundedJson`,`maxPdf`,`4MiB`,`400_000`,`4194304`,`24MiB`,`512KiB`,`numPages`,`WORKSPACE_LIMIT`,`413`,`429`,`rateLimit`,`one_active_email_run`,`lockWorkspace` preserved.** New per-owner hard/soft atop. 
+- **`statement-imports` `POST /api/financial-imports/statements/source`** (manual + staged): `lockWorkspace` + duplicate `prior` + **`assertStorageQuota(sourceDocumentBytes; staged attachment incoming=0 no double; manual `source_bytes` incoming=bytes.length; duplicate→no charge; not yet-persisted→no reserve; `source_deleted_at`/`delete-source`→recover)`.** 
+- **artwork (`backend/sync.ts`,`backend/workspace.ts` `panam.objects artwork`):** `assertStorageQuota(artworkBytes; existing `object_key` `ready` no incoming; new `image.bytes.length`; shared no double; `400_000`; not ledger).** 
+- **`panam.objects pending`/temporary + `migration_chunks`.** `temporary`. 
+- **(source-document `panam.objects source_document`.)** 
+- **Concurrency + race safety:** `lockWorkspace`/`pg_advisory_xact_lock`, `withOwner`, `FOR UPDATE`, `trackedWrites`, `commitWorkspaceCommand`, `ON CONFLICT`, recheck; **usage recomputed + check + write under same txn + owner lock.** 
+- **Replacement:** only **net delta** (`evaluateQuota` `incoming` net; remove old + add new; `input.id` replacement; existing artwork `object_key` no incoming). 
+- **Pending / interrupted / failed:** `pending` counted as temp; `object-storage-error-retry`; `consumed.retry`; `pending` protected; no partial; **failed/interrupted does NOT permanently consume (txn rollback + `pending` cleanup + not counted as retained); no reservation leak; no schema.** 
+- **Source deletion + quota recovery:** `delete-source`/`retention bulk`/`cleanup`/`physicalDelete`/`source_deleted_at`/`source_bytes=NULL`; usage recomputed; **retains sha/fingerprint/dedup/ledger; no ledger delete; no balance adjustment; source deletion allowed even over-limit.** 
+- **Existing over-limit users:** read/export/sync existing + delete; `evaluateQuota` `incoming<=0→ok`; `assertStorageQuota` `incoming<=0` skip; **not retroactively blocked; no auto-delete; `receipt`/sync intact.** 
+- **Ledger NOT counted/trimmed; ordinary financial operations NOT blocked by source quota; no auto source/credential/financial deletion.** 
+- **Clear sanitized errors:** `HttpError(413, QUOTA_ERROR)`, display-safe; no secret. Soft warning via `softExceeded`. 
+- **UX (existing storage management `cloud-workspace-panel`, `retention/storage`, `retention/objects/storage`, `storageUsage`):** current logical usage + soft/hard (reuse `referencedLogicalBytes`,`physicalObjectBytes`,`OwnerStorageUsage`); `retention/objects/*`. **(Not new UI implemented.)** 
+
+### Remaining bypass risks / limitations (honest)
+- **`ownerStorageUsage` isn't a single atomic pre-persist reservation across DB+provider; source bytes in Postgres + `panam.objects` provider are separate; reservation uses `lockWorkspace`.** **No new persistent reservation model added (no schema change).** Concurrency relies on `lockWorkspace`. 
+- **Dynamic `import("./storage-quota")`.** 
+- **Per-owner totals NOT a project-wide capacity guarantee; Neon Free provider limits can still reject.** 
+- **NOT all conceivable write paths hardened in one place.** `email_import_attachments` ingestion (Gmail `locked`; existing `4194304`; not quota-hooked in B5.4b), `panam.source_documents`+`panam.objects` `source_document`, `migration` staging `migration_uploads`+`migration_chunks`, recovery, `panam.objects` other, `WORKSPACE_LIMIT`, `panam.objects` provider + DB. **`runMaintenance` provider `DeleteObjectCommand`.** No `repairOrphans`. 
+- **No scheduled maintenance; no automatic source deletion; no document binary migration; no sync/tombstone compaction; no recovery deletion; no provider backup claim.** `panam.source_documents` no bytes. 
+
+### Focused verification (executed; small configurable test limits; `backend/storage-quota.test.ts`; no huge fixtures)
+`evaluateQuota`: below-limit ✔; **exact-limit boundary `<=hard` ✔; above rejected ✔; soft warn w/o hard ✔; net incoming + replacement-delta ✔; incoming≤0/deletion/over-limit-readable `ok` ✔; category artwork/temp/source ✔; configurable env + invalid→default ✔; 1GiB-not-used ✔.** `assertStorageQuota` skips `incoming≤0`, throws `413`. `lockWorkspace`. 
+**targeted `npx vitest run storage-quota statement-imports object-storage-lifecycle sync`** ✔; **`tsc` ✔; `eslint` ✔; `npm run build` ✔.** 
+**Concurrent-PG-level + owner-isolation + shared + failed-pending + deletion-recovery full integration NOT separately re-executed (design via `lockWorkspace`; existing `object-storage-lifecycle`/`statement`/`sync` suites; not claiming new hosted).** No schema migration; no provider; no production. 
+
+### Exclusions honored
+no scheduler; no auto source delete; no doc binary migration; no sync/tombstone compaction; no recovery deletion; no production; no live Gmail; no real data; no investment; no FP-1.2; no vault rotation; no deploy; no push; no schema change. **Deferred acceptance + `b53b2a` unchanged.** 

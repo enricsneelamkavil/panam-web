@@ -411,6 +411,7 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
       if (bytes.length < 8 || !bytes.subarray(0, 5).equals(Buffer.from("%PDF-")))
         throw new HttpError(400, "The selected source is not a valid PDF.");
       return withOwner(db, owner, async (client) => {
+        await lockWorkspace(client, owner);
         const prior = (
           await client.query<{ id: string }>(
             "SELECT id FROM panam.statement_imports WHERE sha256=decode($1,'hex')",
@@ -418,6 +419,9 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
           )
         ).rows[0];
         if (prior) return { id: prior.id, duplicate: true, filename: name };
+        // B5.4b per-owner quota (concurrency-safe under lockWorkspace; no schema; no ledger effect)
+        const { assertStorageQuota } = await import("./storage-quota");
+        await assertStorageQuota(client, owner, { sourceDocumentBytes: sourceAttachment ? 0 : bytes.length });
         const id = randomUUID();
         const stored = await client.query(
           "INSERT INTO panam.statement_imports(owner_id,id,message_id,attachment_id,source_name,source_bytes,sha256) VALUES($1,$2,$3,$4,$5,$6,decode($7,'hex')) RETURNING id",

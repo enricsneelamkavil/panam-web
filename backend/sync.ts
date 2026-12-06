@@ -87,6 +87,9 @@ function artworkWriter(client: PoolClient, storage: Storage, owner: string) {
       [owner, objectKey],
     );
     if (existing.rows[0]) return existing.rows[0].id;
+    // B5.4b per-owner artwork quota (under caller lockWorkspace; no schema; no ledger effect; no double-count shared)
+    const { assertStorageQuota } = await import("./storage-quota");
+    await assertStorageQuota(client, owner, { artworkBytes: image.bytes.length });
     const id = randomUUID();
     await storage.client.send(
       new PutObjectCommand({
