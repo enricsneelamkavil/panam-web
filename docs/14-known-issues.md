@@ -505,3 +505,12 @@ scheduler; quota; provider backup; `repairOrphans`; 24h grace prod; production d
 Added `workspace` artwork, investment source, migration chunk hooks + `email_import_messages.body`. `GET retention/objects/quota`. quota UI. **No schema.** 
 **NOT separately hooked / exempt / risks:** provider `PutObject` before `panam.objects` INSERT (no cross-provider atomic; `object-storage-error-retry`+orphan+`pending`; no `repairOrphans`); `migration_uploads.start`,`email_import_*` ingestion not separately `assertStorageQuota`-hooked; `PROTECTED_PREFIXES` recovery/migration NOT deleted + counted; `panam.objects pending`; per-owner not project-wide. **Persistent reservation / cross-provider atomic would need schema + approval → not added.** Gmail `locked`. no investment feature. 
 **Real PG `storage-quota-integration` 4** + targeted; `retention-quota`; `tsc`+`eslint`+`npm run build`. coverage matrix `docs/storage-quota-maintenance-plan.md` §B5.4b.1. 
+
+## B5.4c — Bounded Scheduled Maintenance Infrastructure (`backend/maintenance.ts`; not scheduled; no schema)
+
+**`runBoundedMaintenance`.** reuse `objectStorageLifecycle`,`retention`,`staged-migration`,`unlock_proofs`,`lockWorkspace`,`withOwner`,`physicalDelete`,`inventoryAndOrphans`,`OBJECT_GRACE_HOURS=24`,`OBJECT_PAGE_LIMIT`,`PROTECTED_PREFIXES`,`object-storage-error-retry`. no parallel; no schema. 
+**Scope** expired unlock proofs; abandoned `migration_uploads`(7d)+`migration_chunks`; unreferenced temp; eligible orphans; previously-failed provider deletions. **Never** delete ledger/accounts/categories/active docs/email/`statement_passwords`/referenced artwork/recovery/sync/tombstones/active+resumable/`PROTECTED`. **24h grace.** 
+**dry-run DEFAULT; explicit `allowDestructive` + `maintenanceAuthorized(PANAM_MAINTENANCE_SECRET)`; no public unauth; no new endpoint; `pg_try_advisory_lock`; `lockWorkspace`; recheck; bounded; paginated; owner; repeatable; sanitized; no frontend creds.** 
+**Provider-after-metadata `object-storage-error-retry`+provider-only+retry; NOT cross-provider atomic; no persistent deletion journal/schema; `repairOrphans` NOT.** 
+**`backend/maintenance.test.ts` 3** PG+mock; `tsc`+`eslint`+`npm run build`. 
+**Remaining before activation:** scheduler; `PANAM_MAINTENANCE_SECRET`; monitoring; persistent deletion journal; `repairOrphans`; provider backup; prod; grace; no scheduler activated. docs §B5.4c. 

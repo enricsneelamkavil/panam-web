@@ -234,3 +234,48 @@ no scheduler; no auto source delete; no doc binary migration; no sync/tombstone 
 links `object_id`→`panam.objects`; no bytes col; physical `panam.objects source_document`. 
 
 ### No schema changes. No schema approval needed. No auto delete. No scheduler. No provider delete. 
+
+---
+
+## B5.4c — Bounded Scheduled Maintenance Infrastructure (`backend/maintenance.ts`; **NOT scheduled; NOT activated; no destructive hosted**)
+
+**No parallel cleanup; reuse `objectStorageLifecycle`,`retentionService`,`staged-migration`,`panam.unlock_proofs`,`lockWorkspace`,`withOwner`,`physicalDelete`,`inventoryAndOrphans`,`PROTECTED_PREFIXES`,`OBJECT_GRACE_HOURS=24`,`OBJECT_PAGE_LIMIT`,`object-storage-error-retry`,`consumeUnlockProof`.** No schema; no new infra/paid; no production. **Gmail `locked`.** No `repairOrphans`. 
+
+### `runBoundedMaintenance(db, storage, opts)`
+**dry-run DEFAULT; explicit `dryRun:false` + `allowDestructive:true` + `maintenanceAuthorized`.** `effectiveDryRun`. 
+
+### Maintenance scope (only)
+- **expired unlock proofs** `panam.unlock_proofs` beyond existing retry window (`expires_at + grace`; `expires_at<proofCutoff`; `ORDER BY expires_at LIMIT`; `owner`; **`DELETE` recheck `expires_at<proofCutoff`; consumed retry-safe not weakened; `result_credential_id` not recreated; NEVER `panam.statement_passwords`**). 
+- **abandoned temporary migration uploads** `panam.migration_uploads touched_at < 7d`; `migration_chunks` `ON DELETE CASCADE`; protected; no active/resumable; `clearExpired`. 
+- **unreferenced temporary objects** `panam.objects pending` + `migration` temp; not active; `recent`. 
+- **eligible orphaned objects** `inventoryAndOrphans` + `physicalDelete`; **24h `OBJECT_GRACE_HOURS`; recheck `references`/`protected`/`recent`/`activeUpload`/`stillRef` under `lockWorkspace`; owner `key.startsWith(owner+'/')`.** 
+- **previously failed provider deletions** `object-storage-error-retry`, `provider-only orphan`, `pending`, `retry discovery`, `retry-safe`, `missing safe`, restart; `providerRetryPending`. 
+
+**NEVER deletes:** `panam.transactions`,`panam.accounts`,`panam.categories`; active imported docs; `panam.email_import_messages`+`email_import_attachments` active; `panam.source_documents`+`panam.objects source_document` referenced; saved PDF passwords `panam.statement_passwords`; referenced artwork `panam.account_artwork`,`panam.upi_logos`,`panam.objects artwork`; **recovery checkpoints + `PROTECTED_PREFIXES`**; sync history `panam.sync_changes`,`command_receipts`,`sync_tombstones`,`syncLog`,`owner_sync_state`; active/resumable uploads; `panam.objects pending` protected. 
+
+### Execution
+- **Dedicated server-side auth:** `PANAM_MAINTENANCE_SECRET` (env name only; **never printed; never frontend; no `x-panam-workspace-owner`-only for maintenance**). `maintenanceAuthorized` constant-time + `allowDestructive`. **No public unauthenticated execution; NO new public endpoint.** (existing app `retention/objects/maintenance`,`retention/cleanup` protected owner + dry-run default + `lockWorkspace`; NOT used for auto.) 
+- **dry-run default; explicit destructive auth; bounded `maxOwners≤25`,`maxObjects≤200`,`maxRows≤500`,`maxMs≤60s`,`graceHours=24`,`LIMIT`; `ContinuationToken`,`nextCursor`,`ORDER BY`,`next`; `pagination`.** 
+- **owner isolation; per-owner `lockWorkspace`; concurrent protection `pg_try_advisory_lock(PANAM_MAINTENANCE_ADVISORY_LOCK_KEY=196881)` + `pg_advisory_unlock`.** 
+- **reference recheck immediately before deletion; safe repeated + concurrent; sanitized structured `MaintenanceRunResult`/`MaintenancePlanResult`; `sanitize`.** 
+- **`MAINTENANCE_GRACE_HOURS=24`.** 
+
+### Failure recovery
+**`physicalDelete` DB metadata first then `DeleteObjectCommand`; separate domains; `object-storage-error-retry`; provider-only orphan + `inventoryAndOrphans`; `retry`; `pending`; missing safe; restart retry; `providerRetryPending`.** **NOT atomic cross-provider; NO persistent deletion journal added; NO schema; `repairOrphans` NOT implemented; unsafe paths disabled.** **Provider backup NOT erased.** 
+
+### Focused verification (`backend/maintenance.test.ts`; disposable PG; mocked provider; no hosted destructive)
+**3 passed.** unauthorized `maintenanceAuthorized`; dry-run no mutation; unauthorized destructive no mutation; **concurrent `pg_try_advisory_lock` skipped;** owner isolation; **interrupted safe retry; bounded; safe repeated; expired-proof cleanup (1→0→0); `panam.transactions` + `panam.statement_passwords` unchanged; no `repairOrphans`.** **actual provider separately B5.3c (not hosted here).** `tsc`+`eslint`+`npm run build`. 
+
+### Operational documentation
+- **Scheduler (proposal; NOT activated):** external `cron`/CI daily (recommend **daily** initially) calling a **server-side wrapper** `runBoundedMaintenance`, **dry-run first**, then authorized destructive. No new infra; no paid. **NOT activated.** 
+- **Env vars (names only; no values; no frontend):** `PANAM_MAINTENANCE_SECRET`, `PANAM_GMAIL_VERIFICATION=locked`, existing `PANAM_DATABASE_URL`,`AUTH_DATABASE_URL`,`VAULT_DATABASE_URL`,`AWS_*`,`PANAM_PRIVATE_BUCKET`,`APP_ORIGIN`,`BETTER_AUTH_URL`,`VAULT_*`. **`PANAM_MAINTENANCE_SECRET` server-only.** 
+- **Auth setup:** dedicated random secret in backend secrets only; `maintenanceAuthorized(env, provided, allowDestructive)`; `allowDestructive:true` explicit; not exposed frontend; `PANAM_MAINTENANCE_SECRET` not printed. 
+- **Frequency:** daily recommended; bounded; not activated. 
+- **Batch/execution limits:** `maxOwners 25`,`maxObjects 200`,`maxRows 500`,`maxMs 60000`,`graceHours 24`,`OBJECT_PAGE_LIMIT 200`,`nextCursor`,`ORDER BY`,`LIMIT`. 
+- **Monitoring/failure reporting:** `MaintenanceRunResult`,`results`,`error` sanitized,`removed*`,`providerRetryPending`,`protected`,`scanned`,`nextCursor`,`concurrentSkipped`,`authorized`,`note`; `object-storage-error-retry`. 
+- **Manual dry-run:** `runBoundedMaintenance(..., { dryRun:true, ... })`; no mutation. 
+- **Activation:** owner decision; set `PANAM_MAINTENANCE_SECRET`; `dryRun→review`; `allowDestructive` + secret; scheduler external; monitor. **NOT activated.** 
+- **Emergency disable:** stop scheduler; unset `PANAM_MAINTENANCE_SECRET`; `allowDestructive:false`; `dryRun:true`; `pg_advisory_unlock`; **no provider bucket-wide; retain evidence.** 
+
+### Remaining blockers before activation
+no persistent deletion journal/schema reservation; cross-provider atomic; `repairOrphans`; scheduler; monitoring/alerts; provider backup; production; owner `PANAM_MAINTENANCE_SECRET`; `24h grace prod`. 
