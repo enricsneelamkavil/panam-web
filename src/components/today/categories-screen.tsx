@@ -51,7 +51,7 @@ export function CategoriesScreen() {
     };
   }, [ctx]);
   return (
-    <section className="w-full max-w-3xl space-y-4">
+    <section className="w-full space-y-4">
       <PageHeader title="Category breakdown" context="Overview" />
       <p className="text-sm text-muted-foreground">
         Net expense {formatPaise(net)} · uncategorized {formatPaise(uncat)}.

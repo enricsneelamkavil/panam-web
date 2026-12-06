@@ -48,9 +48,7 @@ function fixture(): Record<string, unknown> {
   return loadFixture("backup-v1-full.json") as Record<string, unknown>;
 }
 
-async function importFixture(
-  db: Parameters<typeof importV1Backup>[0],
-): Promise<void> {
+async function importFixture(db: Parameters<typeof importV1Backup>[0]): Promise<void> {
   const result = await importV1Backup(db, fixture(), { now: () => NOW });
   if (!result.ok) throw new Error(`fixture import failed: ${result.error.message}`);
 }
@@ -63,9 +61,13 @@ describe("v1 export → re-import (roadmap round trip)", () => {
       await importFixture(a.db);
       const exported = await exportV1Backup(a.db, { now: EXPORTED_AT });
 
-      const reimported = await importV1Backup(b.db, JSON.parse(exported) as Record<string, unknown>, {
-        now: () => NOW,
-      });
+      const reimported = await importV1Backup(
+        b.db,
+        JSON.parse(exported) as Record<string, unknown>,
+        {
+          now: () => NOW,
+        },
+      );
       expect(reimported.ok).toBe(true);
       if (!reimported.ok) return;
 

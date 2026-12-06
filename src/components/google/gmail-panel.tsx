@@ -146,7 +146,7 @@ export function GmailPanel({
     }
   }
   return (
-    <section className="mb-6 max-w-4xl space-y-3 text-sm">
+    <section className="mb-6 space-y-3 text-sm">
       <PageHeader
         title={mode === "statement" ? "Statement import" : "Transaction import"}
         context="Integrations · Gmail"

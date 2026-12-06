@@ -22,10 +22,17 @@ export function PageHeader({
     <header className="flex flex-wrap items-end justify-between gap-3">
       <div className="flex min-w-0 items-end gap-3">
         {back ? (
-          <BackButton href={back.href} label={back.label ?? "Back"} onClick={back.onClick} className="mb-0.5" />
+          <BackButton
+            href={back.href}
+            label={back.label ?? "Back"}
+            onClick={back.onClick}
+            className="mb-0.5 -ml-4 md:-ml-6 lg:-ml-8"
+          />
         ) : null}
         <div className="min-w-0">
-          <p className="mb-1 text-xs font-medium tracking-normal text-muted-foreground">{context}</p>
+          <p className="mb-1 text-xs font-medium tracking-normal text-muted-foreground">
+            {context}
+          </p>
           <h1 className="text-2xl font-semibold tracking-normal">{title}</h1>
         </div>
       </div>

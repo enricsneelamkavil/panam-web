@@ -229,11 +229,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 function identityKeyed(rows: readonly unknown[]): boolean {
   return (
     rows.length > 0 &&
-    rows.every(
-      (row) =>
-        isPlainObject(row) &&
-        typeof (row.id ?? row.backupID) === "string",
-    )
+    rows.every((row) => isPlainObject(row) && typeof (row.id ?? row.backupID) === "string")
   );
 }
 

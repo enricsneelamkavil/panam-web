@@ -153,7 +153,7 @@ export function AppLockOverlay({ children }: { children: ReactNode }) {
           aria-modal="true"
           aria-labelledby="lock-title"
         >
-          <section className="w-full max-w-md space-y-3 rounded-lg border bg-card p-7">
+          <section className="w-full space-y-3 rounded-lg border bg-card p-7">
             <h1 id="lock-title" className="text-xl font-semibold">
               Panam is locked
             </h1>

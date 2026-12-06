@@ -21,7 +21,7 @@ export function PlaceholderPage({
   className,
 }: PlaceholderPageProps) {
   return (
-    <section className={cn("w-full max-w-3xl", className)} data-phase={phase}>
+    <section className={cn("w-full", className)} data-phase={phase}>
       <PageHeader title={title} context="Not available yet" />
       <p className="my-4 text-sm text-muted-foreground">{description}</p>
       <div className="report-fold text-xs text-muted-foreground">

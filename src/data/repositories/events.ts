@@ -50,7 +50,10 @@ export async function syncEvent(ctx: RepoContext, draft: Draft<MoneyEvent>): Pro
 }
 
 /** Deletes every event projected from the given source ids. */
-export async function removeEventsFor(ctx: RepoContext, sourceIds: readonly UUID[]): Promise<number> {
+export async function removeEventsFor(
+  ctx: RepoContext,
+  sourceIds: readonly UUID[],
+): Promise<number> {
   if (sourceIds.length === 0) return 0;
   let removed = 0;
   for (const id of sourceIds) {

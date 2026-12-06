@@ -50,7 +50,9 @@ export function createRepoContext(db: PanamDatabase, options: RepoOptions = {}):
  * `unit-of-work.test.ts`).
  */
 export function write<T>(ctx: RepoContext, fn: () => Promise<T> | T): Promise<T> {
-  return isCloudDatabase(ctx.db) ? recordCloudWrite(ctx.db, fn) : ctx.db.transaction("rw", [...ALL_STORES], fn);
+  return isCloudDatabase(ctx.db)
+    ? recordCloudWrite(ctx.db, fn)
+    : ctx.db.transaction("rw", [...ALL_STORES], fn);
 }
 
 /**

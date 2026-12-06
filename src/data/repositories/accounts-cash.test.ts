@@ -19,9 +19,9 @@ describe("only one cash account (FP-AC-003)", () => {
     await withTestDatabase(async (db) => {
       const accounts = accountsRepository(ctxFor(db));
       await accounts.create({ name: "Cash", type: "cash", balanceMinor: 0 });
-      await expect(accounts.create({ name: "Cash 2", type: "cash", balanceMinor: 0 })).rejects.toMatchObject(
-        { code: "account.cash-exists" },
-      );
+      await expect(
+        accounts.create({ name: "Cash 2", type: "cash", balanceMinor: 0 }),
+      ).rejects.toMatchObject({ code: "account.cash-exists" });
       expect((await accounts.listByType("cash")).length).toBe(1);
     });
   });

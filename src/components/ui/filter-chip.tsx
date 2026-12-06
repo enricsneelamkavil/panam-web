@@ -70,7 +70,7 @@ export function ChipPopover({
         className={
           iconOnly
             ? "inline-flex size-9 items-center justify-center rounded-md hover:bg-muted"
-            : "inline-flex h-9 max-w-full items-center gap-2 rounded-md border bg-card px-3 text-sm font-medium hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+            : "inline-flex h-9 max-w-full items-center gap-2 rounded-md border bg-card px-3 text-sm font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
         }
       >
         {triggerContent ?? (

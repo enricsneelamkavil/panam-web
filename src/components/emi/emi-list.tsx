@@ -37,7 +37,7 @@ export function EmiList() {
     };
   }, [ctx]);
   return (
-    <section className="max-w-5xl space-y-5">
+    <section className="space-y-5">
       <PageHeader title="EMIs" context="Commitments">
         <Button asChild>
           <Link href="/cards/detail/emi/new/">New EMI</Link>

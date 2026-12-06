@@ -90,7 +90,7 @@ export function PeopleScreen() {
     }
   }
   return (
-    <section className="max-w-4xl space-y-5">
+    <section className="space-y-5">
       <PageHeader title="People" context="Lending & borrowing">
         <Button
           onClick={() => {

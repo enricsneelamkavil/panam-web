@@ -38,7 +38,7 @@ export function LoanScreen() {
     };
   }, [ctx]);
   return (
-    <section className="max-w-5xl space-y-5">
+    <section className="space-y-5">
       <PageHeader title="Loans" context="Commitments">
         <Button asChild>
           <Link href="/loans/new/">Add loan</Link>

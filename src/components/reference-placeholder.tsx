@@ -46,7 +46,7 @@ function ReferencePanel({
   backLabel: string;
 }) {
   return (
-    <section className="w-full max-w-3xl">
+    <section className="w-full">
       <div className="mb-6 space-y-2">
         <PageHeader title={title} context="Not available yet" />
         <p className="text-sm text-muted-foreground">{message}</p>
@@ -70,7 +70,7 @@ function ReferencePanel({
 
 function LoadingPanel({ title, route, status }: { title: string; route: string; status: string }) {
   return (
-    <section aria-busy="true" className="w-full max-w-3xl">
+    <section aria-busy="true" className="w-full">
       <div className="mb-6 space-y-2">
         <p className="text-xs text-muted-foreground">{route}</p>
         <PageHeader title={title} context="Not available yet" />

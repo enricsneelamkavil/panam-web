@@ -46,7 +46,9 @@ export function isCardNetwork(value: string): value is CardNetwork {
 }
 
 function invalidDay(field: string): Result<never> {
-  return err(validationError(`account.${field}.invalid`, `${field} must be a whole number 1–31.`, field));
+  return err(
+    validationError(`account.${field}.invalid`, `${field} must be a whole number 1–31.`, field),
+  );
 }
 
 function checkDay(value: number | undefined, field: string): Result<number | undefined> {
@@ -58,7 +60,13 @@ function checkDay(value: number | undefined, field: string): Result<number | und
 function checkPaiseNonNeg(value: Paise | undefined, field: string): Result<Paise | undefined> {
   if (value === undefined) return ok(undefined);
   if (!isPaise(value) || value < 0) {
-    return err(validationError(`account.${field}.invalid`, `${field} must be a whole, non-negative amount.`, field));
+    return err(
+      validationError(
+        `account.${field}.invalid`,
+        `${field} must be a whole, non-negative amount.`,
+        field,
+      ),
+    );
   }
   return ok(value);
 }
@@ -83,7 +91,10 @@ export function validateAccountDraft(input: AccountDraftInput): Result<Draft<Acc
 
   const isCard = input.type === "creditCard";
 
-  const creditLimit = checkPaiseNonNeg(isCard ? input.creditLimitMinor : undefined, "creditLimitMinor");
+  const creditLimit = checkPaiseNonNeg(
+    isCard ? input.creditLimitMinor : undefined,
+    "creditLimitMinor",
+  );
   if (!creditLimit.ok) return creditLimit;
   const annualFee = checkPaiseNonNeg(isCard ? input.annualFeeMinor : undefined, "annualFeeMinor");
   if (!annualFee.ok) return annualFee;
@@ -97,7 +108,10 @@ export function validateAccountDraft(input: AccountDraftInput): Result<Draft<Acc
   if (!statementDay.ok) return statementDay;
   const dueDay = checkDay(isCard ? input.dueDay : undefined, "dueDay");
   if (!dueDay.ok) return dueDay;
-  const statementFetchDay = checkDay(isCard ? input.statementFetchDay : undefined, "statementFetchDay");
+  const statementFetchDay = checkDay(
+    isCard ? input.statementFetchDay : undefined,
+    "statementFetchDay",
+  );
   if (!statementFetchDay.ok) return statementFetchDay;
 
   let network: CardNetwork | undefined;
@@ -113,7 +127,11 @@ export function validateAccountDraft(input: AccountDraftInput): Result<Draft<Acc
     const value = input.feeYearStartDate.trim();
     if (!isLocalDate(value)) {
       return err(
-        validationError("account.feeYearStartDate.invalid", "Fee-year start must be a valid date.", "feeYearStartDate"),
+        validationError(
+          "account.feeYearStartDate.invalid",
+          "Fee-year start must be a valid date.",
+          "feeYearStartDate",
+        ),
       );
     }
     feeYearStartDate = value;

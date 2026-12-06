@@ -13,7 +13,7 @@ import { settingsRepository } from "@/data/repositories/settings";
 import { peopleRepository } from "@/data/repositories/people";
 import { CategoryIcon } from "../master-data/category-icon";
 import { PaymentIdentity } from "../ui/payment-identity";
-import { PAYMENT_METHOD_LABEL } from "@/domain/services/payment-method";
+import { paymentMethodLabel } from "@/domain/services/payment-method";
 import { transactionsRepository } from "@/data/repositories/transactions";
 import { runUnitOfWork } from "@/data/repositories/unit-of-work";
 import { parseRouteReference } from "@/lib/route-reference";
@@ -138,7 +138,7 @@ export function TransactionInspector({
     );
   };
   return (
-    <section className={`transaction-panel w-full max-w-3xl space-y-6 ${onDone ? "mx-auto" : ""}`}>
+    <section className={`transaction-panel w-full space-y-6`}>
       <div className="space-y-1">
         {!onDone && (
           <Link href="/flow/" className="text-sm text-primary">
@@ -174,7 +174,7 @@ export function TransactionInspector({
         <dt>Payment method</dt>
         <dd>
           {transaction.paymentMethod
-            ? PAYMENT_METHOD_LABEL[transaction.paymentMethod]
+            ? paymentMethodLabel(transaction.paymentMethod)
             : "Not specified"}
         </dd>
         {transaction.upiApp && (
@@ -237,7 +237,7 @@ export function TransactionInspector({
             className="col-span-2 flex flex-wrap items-center justify-between gap-2 border-t pt-3"
           >
             <dt>
-              {PAYMENT_METHOD_LABEL[m.method]}
+              {paymentMethodLabel(m.method)}
               {m.detail && ` · ${m.detail}`}
             </dt>
             <dd>
@@ -276,7 +276,7 @@ export function TransactionInspector({
 
 function Panel({ title, message }: { title: string; message: string }) {
   return (
-    <section className="max-w-3xl space-y-3">
+    <section className="space-y-3">
       <h1 className="text-2xl font-semibold">{title}</h1>
       <p className="text-sm text-muted-foreground">{message}</p>
       <Button asChild variant="outline">

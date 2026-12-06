@@ -555,16 +555,20 @@ function StatementCard({
     if (!unlockToken || !lastUsedPassword) return;
     setRememberNote("");
     try {
-      const saved = await client.json(savedPasswordResultSchema, `${STATEMENT_ENDPOINT}/passwords`, {
-        operation: "save",
-        statementId: statement.id,
-        unlockToken,
-        confirmedUnlocked: true,
-        accountId: rememberScope.accountId,
-        ruleId: rememberScope.ruleId,
-        institutionKey: rememberScope.institutionKey,
-        password: lastUsedPassword,
-      });
+      const saved = await client.json(
+        savedPasswordResultSchema,
+        `${STATEMENT_ENDPOINT}/passwords`,
+        {
+          operation: "save",
+          statementId: statement.id,
+          unlockToken,
+          confirmedUnlocked: true,
+          accountId: rememberScope.accountId,
+          ruleId: rememberScope.ruleId,
+          institutionKey: rememberScope.institutionKey,
+          password: lastUsedPassword,
+        },
+      );
       setRememberNote("Password saved. It is encrypted on the server and never shown again.");
       setRememberedPasswordId(saved.credential.id);
       onSavedPassword(saved.credential);
@@ -590,17 +594,21 @@ function StatementCard({
         setUnlockError("Enter the new password; it must unlock this statement before replacing.");
         return;
       }
-      const saved = await client.json(savedPasswordResultSchema, `${STATEMENT_ENDPOINT}/passwords`, {
-        operation: "save",
-        id: rememberedPasswordId,
-        statementId: statement.id,
-        unlockToken: result.unlockToken,
-        confirmedUnlocked: true,
-        accountId: rememberScope.accountId,
-        ruleId: rememberScope.ruleId,
-        institutionKey: rememberScope.institutionKey,
-        password,
-      });
+      const saved = await client.json(
+        savedPasswordResultSchema,
+        `${STATEMENT_ENDPOINT}/passwords`,
+        {
+          operation: "save",
+          id: rememberedPasswordId,
+          statementId: statement.id,
+          unlockToken: result.unlockToken,
+          confirmedUnlocked: true,
+          accountId: rememberScope.accountId,
+          ruleId: rememberScope.ruleId,
+          institutionKey: rememberScope.institutionKey,
+          password,
+        },
+      );
       setRememberedPasswordId(saved.credential.id);
       onSavedPassword(saved.credential);
       setRememberNote("Saved password replaced.");
@@ -1052,7 +1060,7 @@ function StatementCard({
 
       {/* Account mapping */}
       {!locked && (
-        <div className="max-w-md">
+        <div>
           <Choice
             title="Account for this statement"
             value={accountId ?? ""}
@@ -1570,10 +1578,11 @@ function SavedPasswordsPanel({
       <summary className="cursor-pointer font-medium">Saved passwords</summary>
       <div className="mt-2 space-y-2 text-sm">
         <p className="text-muted-foreground">
-          Passwords are encrypted on the server (AES-256-GCM) and never returned to this device. Saving
-          requires confirming a successful unlock. Replacement requires proving the new password unlocks
-          a matching statement. Deletion does not require the original statement or password. Saved
-          passwords are kept in your account and available on any authenticated device.
+          Passwords are encrypted on the server (AES-256-GCM) and never returned to this device.
+          Saving requires confirming a successful unlock. Replacement requires proving the new
+          password unlocks a matching statement. Deletion does not require the original statement or
+          password. Saved passwords are kept in your account and available on any authenticated
+          device.
         </p>
         {error ? (
           <p role="alert" className="text-destructive">
@@ -1591,7 +1600,12 @@ function SavedPasswordsPanel({
             {entries.map((entry) => (
               <li key={entry.id} className="flex flex-wrap items-center justify-between gap-2 p-2">
                 <span className="break-words">{savedPasswordLabel(entry)}</span>
-                <Button type="button" size="sm" variant="outline" onClick={() => onRemove(entry.id)}>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => onRemove(entry.id)}
+                >
                   Delete
                 </Button>
               </li>
@@ -1607,13 +1621,15 @@ function savedPasswordLabel(entry: SavedPassword): string {
   const parts: string[] = [];
   parts.push(entry.institutionKey ? `Institution ${entry.institutionKey}` : "Any institution");
   if (entry.accountId) {
-    parts.push(
-      `Account ${entry.accountName ? `${entry.accountName} ` : ""}${entry.accountId}`,
-    );
+    parts.push(`Account ${entry.accountName ? `${entry.accountName} ` : ""}${entry.accountId}`);
   } else {
     parts.push("Any account");
   }
-  parts.push(entry.ruleId ? `Rule ${entry.ruleSender ? `${entry.ruleSender} ` : ""}${entry.ruleId}` : "Any rule");
+  parts.push(
+    entry.ruleId
+      ? `Rule ${entry.ruleSender ? `${entry.ruleSender} ` : ""}${entry.ruleId}`
+      : "Any rule",
+  );
   const when = entry.updatedAt ?? entry.createdAt;
   if (when) parts.push(`Updated ${when}`);
   return parts.join(" · ");
@@ -1768,7 +1784,9 @@ export function StatementReviews({
       });
       await loadPasswords();
     } catch (error) {
-      setPasswordsError(error instanceof Error ? error.message : "Could not remove saved password.");
+      setPasswordsError(
+        error instanceof Error ? error.message : "Could not remove saved password.",
+      );
     }
   }
 

@@ -288,11 +288,18 @@ describe("StatementReviews saved passwords", () => {
     expect(screen.getAllByText(/account/i).length).toBeGreaterThan(0);
     // no sensitive material rendered
     expect(screen.queryByDisplayValue(/secret/i)).toBeNull();
-    expect(document.body.textContent?.toLowerCase()).not.toMatch(/ciphertext|nonce|key_id|unlocktoken/);
+    expect(document.body.textContent?.toLowerCase()).not.toMatch(
+      /ciphertext|nonce|key_id|unlocktoken/,
+    );
   });
 
   it("shows loading then empty saved-passwords state", async () => {
-    render(<StatementReviews client={makeClient({ statements: [], savedPasswords: [] })} ownerId="owner-1" />);
+    render(
+      <StatementReviews
+        client={makeClient({ statements: [], savedPasswords: [] })}
+        ownerId="owner-1"
+      />,
+    );
     await waitFor(() => expect(screen.getByText(/no saved passwords/i)).toBeInTheDocument());
   });
 });

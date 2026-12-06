@@ -6,7 +6,27 @@ describe("category seeding FP-MD-004", () => {
     expect(CATEGORY_PRESET_COUNT).toBe(21);
     expect(CATEGORY_PRESETS.length).toBe(21);
     expect(CATEGORY_PRESETS.map((c) => c.name)).toEqual([
-      "Meal","Snacks","Cafe Hop","Utility Bill","Insurance","Investment","Fuel","Family","Vehicle","Donation","Gadgets","Dress","Gym","Medical","Self Transfer","Lent Money","Accessories","Movie","Subscription","Travel","Credit Card Bill",
+      "Meal",
+      "Snacks",
+      "Cafe Hop",
+      "Utility Bill",
+      "Insurance",
+      "Investment",
+      "Fuel",
+      "Family",
+      "Vehicle",
+      "Donation",
+      "Gadgets",
+      "Dress",
+      "Gym",
+      "Medical",
+      "Self Transfer",
+      "Lent Money",
+      "Accessories",
+      "Movie",
+      "Subscription",
+      "Travel",
+      "Credit Card Bill",
     ]);
     const drafts = presetCategoryDrafts(0);
     expect(drafts.length).toBe(21);

@@ -377,14 +377,18 @@ export function dailySpend(
 }
 
 /** Spend by payment method; excluded transfers/lending/card-settlements are not counted. */
-export function paymentMethodBreakdown(transactions: readonly Transaction[]): { name: string; amountMinor: Paise }[] {
+export function paymentMethodBreakdown(
+  transactions: readonly Transaction[],
+): { name: string; amountMinor: Paise }[] {
   const totals = new Map<string, Paise>();
   for (const transaction of transactions) {
     if (isExcludedFromFlow(transaction) || !isExpenseLike(transaction.type)) continue;
     const name = transaction.paymentMethod ?? "other";
     totals.set(name, (totals.get(name) ?? 0) + effectiveAmount(transaction));
   }
-  return [...totals.entries()].map(([name, amountMinor]) => ({ name, amountMinor })).sort((a, b) => b.amountMinor - a.amountMinor || a.name.localeCompare(b.name));
+  return [...totals.entries()]
+    .map(([name, amountMinor]) => ({ name, amountMinor }))
+    .sort((a, b) => b.amountMinor - a.amountMinor || a.name.localeCompare(b.name));
 }
 
 /** Cumulative spend this month vs last month, day-aligned (FP-AN-011). */
@@ -395,7 +399,9 @@ export function cumulativeSpendThisMonthVsLastMonth(
   const currentPeriod = monthPeriod(today);
   const previousPeriod = previousMonthPeriods(today, 1)[0];
   const currentDaily = dailySpend(transactions, currentPeriod);
-  const previousDaily = previousPeriod ? dailySpend(transactions, previousPeriod) : new Map<LocalDate, Paise>();
+  const previousDaily = previousPeriod
+    ? dailySpend(transactions, previousPeriod)
+    : new Map<LocalDate, Paise>();
   const elapsed = Math.max(1, parseLocalDate(today).day);
   const result: { day: number; currentMinor: Paise; previousMinor: Paise }[] = [];
   let currentTotal = 0;

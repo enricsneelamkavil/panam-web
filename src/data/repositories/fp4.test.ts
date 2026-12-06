@@ -15,13 +15,30 @@ describe("FP-4 credit cards + EMI", () => {
       const ctx = createRepoContext(db, { deviceId: "t", now: () => 1_772_000_000_000 });
       const accounts = accountsRepository(ctx);
       // seed Credit Card Bill
-      await categoriesRepository(ctx).create({ name: "Credit Card Bill", icon: "CreditCard", isPreset: true, colorIndex: 20 });
-      const card = await accounts.create({ name: "Visa", type: "creditCard", balanceMinor: 10_000, network: "visa" });
+      await categoriesRepository(ctx).create({
+        name: "Credit Card Bill",
+        icon: "CreditCard",
+        isPreset: true,
+        colorIndex: 20,
+      });
+      const card = await accounts.create({
+        name: "Visa",
+        type: "creditCard",
+        balanceMinor: 10_000,
+        network: "visa",
+      });
       const bank = await accounts.create({ name: "Bank", type: "bank", balanceMinor: 100_000 });
 
       const result = await recordCardPayment(ctx, {
-        type: "billPayment", amountMinor: 5_000, feeAmountMinor: 100, extraUnloggedAmountMinor: 500,
-        date: "2026-01-15", note: "pay", cardId: card.id, sourceAccountId: bank.id, occurredAt: 1_772_000_000_000,
+        type: "billPayment",
+        amountMinor: 5_000,
+        feeAmountMinor: 100,
+        extraUnloggedAmountMinor: 500,
+        date: "2026-01-15",
+        note: "pay",
+        cardId: card.id,
+        sourceAccountId: bank.id,
+        occurredAt: 1_772_000_000_000,
       });
       expect(result.ok).toBe(true);
       if (!result.ok) return;
@@ -51,9 +68,15 @@ describe("FP-4 credit cards + EMI", () => {
       const accounts = accountsRepository(ctx);
       const card = await accounts.create({ name: "Visa", type: "creditCard", balanceMinor: 0 });
       const created = await createEmiWithSchedule(ctx, {
-        name: "TV", accountId: card.id, principalAmountMinor: 120_000, monthlyAmountMinor: 10_000, tenureMonths: 12, startDate: "2026-01-01",
+        name: "TV",
+        accountId: card.id,
+        principalAmountMinor: 120_000,
+        monthlyAmountMinor: 10_000,
+        tenureMonths: 12,
+        startDate: "2026-01-01",
       });
-      expect(created.ok).toBe(true); if (!created.ok) return;
+      expect(created.ok).toBe(true);
+      if (!created.ok) return;
       const emiId = created.value.emi.id;
       expect(created.value.installments).toBe(12);
       // principal informational; no auto card balance
@@ -62,7 +85,13 @@ describe("FP-4 credit cards + EMI", () => {
       expect(inst.length).toBe(12);
 
       const today = toLocalDate(1_772_000_000_000);
-      const paid = await recordEmiInstallmentPayment(ctx, { emi: created.value.emi, installmentId: inst[0]!.id, actualAmountMinor: 10_000, today, occurredAt: 1_772_000_000_000 });
+      const paid = await recordEmiInstallmentPayment(ctx, {
+        emi: created.value.emi,
+        installmentId: inst[0]!.id,
+        actualAmountMinor: 10_000,
+        today,
+        occurredAt: 1_772_000_000_000,
+      });
       expect(paid.ok).toBe(true);
       // expense on card increases debt once; one linked tx
       expect((await accounts.get(card.id))!.balanceMinor).toBe(10_000);
@@ -74,10 +103,18 @@ describe("FP-4 credit cards + EMI", () => {
       expect(unpaid.ok).toBe(true);
       expect((await accounts.get(card.id))!.balanceMinor).toBe(0);
       expect((await emiInstallmentsRepository(ctx).get(inst[0]!.id))?.isPaid).toBe(false);
-      expect((await emiInstallmentsRepository(ctx).get(inst[0]!.id))?.linkedTransactionId).toBeUndefined();
+      expect(
+        (await emiInstallmentsRepository(ctx).get(inst[0]!.id))?.linkedTransactionId,
+      ).toBeUndefined();
 
       // delete cascades installments; linked transactions independent
-      await recordEmiInstallmentPayment(ctx, { emi: created.value.emi, installmentId: inst[1]!.id, actualAmountMinor: 10_000, today, occurredAt: 1_772_000_000_000 });
+      await recordEmiInstallmentPayment(ctx, {
+        emi: created.value.emi,
+        installmentId: inst[1]!.id,
+        actualAmountMinor: 10_000,
+        today,
+        occurredAt: 1_772_000_000_000,
+      });
       const repo = creditCardEmisRepository(ctx);
       const removed = await repo.remove(emiId);
       expect(removed.deleted).toBe(true);

@@ -18,7 +18,10 @@ export type RecordLendingInput = {
   readonly isSplitDerived?: boolean;
 };
 
-export async function recordLendingEntry(ctx: RepoContext, input: RecordLendingInput): Promise<Result<{ entry: LendingEntry; transactionId: UUID | null }>> {
+export async function recordLendingEntry(
+  ctx: RepoContext,
+  input: RecordLendingInput,
+): Promise<Result<{ entry: LendingEntry; transactionId: UUID | null }>> {
   const planned = createLendingEntry({ ...input });
   if (!planned.ok) return planned;
   try {
@@ -43,38 +46,61 @@ export async function recordLendingEntry(ctx: RepoContext, input: RecordLendingI
     });
     return ok(outcome);
   } catch (thrown) {
-    const appError: AppError = toAppError(thrown, { kind: "storage", code: "storage.unavailable", message: "Lending entry could not be saved. Your local data has not been changed." });
+    const appError: AppError = toAppError(thrown, {
+      kind: "storage",
+      code: "storage.unavailable",
+      message: "Lending entry could not be saved. Your local data has not been changed.",
+    });
     return err(appError);
   }
 }
 
-export async function settleUpAtomic(ctx: RepoContext, input: Parameters<typeof settleUp>[0]): Promise<Result<{ entry: LendingEntry; transactionId: UUID | null; plan: SettleUpPlan }>> {
+export async function settleUpAtomic(
+  ctx: RepoContext,
+  input: Parameters<typeof settleUp>[0],
+): Promise<Result<{ entry: LendingEntry; transactionId: UUID | null; plan: SettleUpPlan }>> {
   const planned = settleUp(input);
   if (!planned.ok) return planned;
   try {
     const outcome = await runUnitOfWork(ctx, async (uow) => {
       const tx = await uow.transactions.create(planned.value.transaction);
-      const entry = await uow.lendingEntries.create({ ...planned.value.entry, linkedTransactionId: tx.id });
+      const entry = await uow.lendingEntries.create({
+        ...planned.value.entry,
+        linkedTransactionId: tx.id,
+      });
       await uow.rebuildEvents();
       return { entry, transactionId: tx.id, plan: planned.value };
     });
     return ok(outcome);
   } catch (thrown) {
-    const appError: AppError = toAppError(thrown, { kind: "storage", code: "storage.unavailable", message: "Settlement could not be saved. Your local data has not been changed." });
+    const appError: AppError = toAppError(thrown, {
+      kind: "storage",
+      code: "storage.unavailable",
+      message: "Settlement could not be saved. Your local data has not been changed.",
+    });
     return err(appError);
   }
 }
 
-export async function removeLendingEntry(ctx: RepoContext, id: UUID): Promise<Result<{ id: UUID }>> {
+export async function removeLendingEntry(
+  ctx: RepoContext,
+  id: UUID,
+): Promise<Result<{ id: UUID }>> {
   try {
     const outcome = await runUnitOfWork(ctx, async (uow) => {
       const entry = await uow.lendingEntries.get(id);
       if (!entry) throw new Error("lending entry not found");
-      if (entry.sourceTransactionId) throw new Error("split-derived lending entry is read-only; delete source transaction instead");
+      if (entry.sourceTransactionId)
+        throw new Error(
+          "split-derived lending entry is read-only; delete source transaction instead",
+        );
       const linkedId = entry.linkedTransactionId ?? null;
       // no shared linked transaction
       if (linkedId) {
-        const shared = await uow.ctx.db.lendingEntries.where("linkedTransactionId").equals(linkedId).count();
+        const shared = await uow.ctx.db.lendingEntries
+          .where("linkedTransactionId")
+          .equals(linkedId)
+          .count();
         if (shared > 1) throw new Error("linked transaction is shared");
       }
       // remove entry first then reverse + delete linked transaction
@@ -88,7 +114,11 @@ export async function removeLendingEntry(ctx: RepoContext, id: UUID): Promise<Re
     });
     return ok(outcome);
   } catch (thrown) {
-    const appError: AppError = toAppError(thrown, { kind: "storage", code: "storage.unavailable", message: "Lending entry could not be deleted. Your local data has not been changed." });
+    const appError: AppError = toAppError(thrown, {
+      kind: "storage",
+      code: "storage.unavailable",
+      message: "Lending entry could not be deleted. Your local data has not been changed.",
+    });
     return err(appError);
   }
 }

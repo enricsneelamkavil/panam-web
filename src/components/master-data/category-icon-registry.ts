@@ -56,7 +56,8 @@ export function isValidIconSvgElement(value: unknown): value is IconSvgElement {
     if (!Array.isArray(element) || element.length < 2) return false;
     const [tag, attributes] = element as readonly unknown[];
     if (typeof tag !== "string" || tag.length === 0) return false;
-    if (typeof attributes !== "object" || attributes === null || Array.isArray(attributes)) return false;
+    if (typeof attributes !== "object" || attributes === null || Array.isArray(attributes))
+      return false;
     for (const attribute of Object.values(attributes as Record<string, unknown>)) {
       if (typeof attribute !== "string" && typeof attribute !== "number") return false;
     }
@@ -203,7 +204,10 @@ for (const option of generatedOptions) {
   grouped.set(option.group, items);
 }
 
-export const CATEGORY_ICON_GROUPS: readonly { group: CategoryIconGroup; icons: readonly CategoryIconOption[] }[] = [
+export const CATEGORY_ICON_GROUPS: readonly {
+  group: CategoryIconGroup;
+  icons: readonly CategoryIconOption[];
+}[] = [
   { group: ALL_ICONS_GROUP, icons: generatedOptions },
   ...[...grouped.entries()]
     .filter(([group]) => group !== ALL_ICONS_GROUP)
@@ -217,7 +221,10 @@ export const ALL_ICONS: readonly CategoryIconOption[] = generatedOptions;
  * Full-collection search across human-readable names, canonical names,
  * `hugeicons:*` ids, aliases and spaced/compact variants.
  */
-export function searchIcons(query: string, icons: readonly CategoryIconOption[] = generatedOptions): CategoryIconOption[] {
+export function searchIcons(
+  query: string,
+  icons: readonly CategoryIconOption[] = generatedOptions,
+): CategoryIconOption[] {
   const needle = normalizeIconSearch(query);
   if (!needle) return [...icons];
   const compact = needle.replace(/ /g, "");
@@ -226,7 +233,8 @@ export function searchIcons(query: string, icons: readonly CategoryIconOption[] 
   const strippedCompact = stripped.replace(/ /g, "");
   return icons.filter((icon) => {
     if (icon.searchText.includes(needle) || icon.searchText.includes(compact)) return true;
-    if (icon.searchText.includes(stripped) || icon.searchText.includes(strippedCompact)) return true;
+    if (icon.searchText.includes(stripped) || icon.searchText.includes(strippedCompact))
+      return true;
     return false;
   });
 }

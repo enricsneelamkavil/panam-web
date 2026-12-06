@@ -69,10 +69,17 @@ export function knownListFromNewlines(value: string): string[] {
 }
 
 export function newlinesFromList(list: readonly string[]): string {
-  return [...list].map((s) => s.trim()).filter(Boolean).join("\n");
+  return [...list]
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .join("\n");
 }
 
-export function renameMerchant(tx: Transaction, from: string, to: string): Partial<Transaction> | null {
+export function renameMerchant(
+  tx: Transaction,
+  from: string,
+  to: string,
+): Partial<Transaction> | null {
   if (norm(tx.merchantName) !== from.trim()) return null;
   const next = to.trim();
   return next.length === 0 ? { merchantName: "" } : { merchantName: next };

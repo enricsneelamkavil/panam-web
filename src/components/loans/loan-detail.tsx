@@ -4,6 +4,7 @@ import { FinancialMetric } from "../ui/finance";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
+import { BackButton } from "@/components/ui/back-button";
 import { Button } from "@/components/ui/button";
 import type { Loan, LoanInstallment } from "@/domain/models/entities";
 import { formatPaise } from "@/domain/money";
@@ -111,10 +112,8 @@ function Inner() {
   }
 
   return (
-    <section className="w-full max-w-3xl space-y-4">
-      <Button asChild variant="outline">
-        <Link href="/loans/">Back</Link>
-      </Button>
+    <section className="w-full space-y-4">
+      <BackButton href="/loans/" label="Back to loans" />
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold">{loan.name}</h1>

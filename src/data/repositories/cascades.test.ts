@@ -22,10 +22,7 @@ import {
   loansRepository,
   loanInstallmentsRepository,
 } from "./loans";
-import {
-  lendingEntriesRepository,
-  splitAllocationsRepository,
-} from "./lending";
+import { lendingEntriesRepository, splitAllocationsRepository } from "./lending";
 import { investmentsRepository, investmentOccurrencesRepository } from "./investments";
 import { peopleRepository } from "./people";
 import { recurringPaymentsRepository, recurringOccurrencesRepository } from "./recurring";
@@ -428,9 +425,7 @@ describe("parent deletes (03 §4 rows 4–7)", () => {
       const result = await payments.remove(ids.paymentId);
       expect(result).toEqual({ deleted: true, occurrencesRemoved: 1 });
       expect(await db.recurringOccurrences.count()).toBe(0);
-      expect(
-        (await db.events.toArray()).some((e) => e.sourceType === "recurring"),
-      ).toBe(false);
+      expect((await db.events.toArray()).some((e) => e.sourceType === "recurring")).toBe(false);
       await expectNoDrift(ctx);
     });
   });
@@ -444,9 +439,7 @@ describe("parent deletes (03 §4 rows 4–7)", () => {
       const result = await investments.remove(ids.investmentId);
       expect(result).toEqual({ deleted: true, occurrencesRemoved: 1 });
       expect(await db.investmentOccurrences.count()).toBe(0);
-      expect(
-        (await db.events.toArray()).some((e) => e.sourceType === "investment"),
-      ).toBe(false);
+      expect((await db.events.toArray()).some((e) => e.sourceType === "investment")).toBe(false);
       await expectNoDrift(ctx);
     });
   });
@@ -489,9 +482,7 @@ describe("parent deletes (03 §4 rows 4–7)", () => {
       expect(result).toEqual({ deleted: true, cascadedEntries: 1 });
       expect(await db.lendingEntries.get(ids.entryId)).toBeUndefined();
       expect(await db.splitAllocations.get(ids.allocationPlainId)).not.toBeNull();
-      expect(
-        (await db.events.toArray()).some((e) => e.sourceType === "lending"),
-      ).toBe(false);
+      expect((await db.events.toArray()).some((e) => e.sourceType === "lending")).toBe(false);
       await expectNoDrift(ctx);
     });
   });
@@ -508,9 +499,7 @@ describe("parent deletes (03 §4 rows 4–7)", () => {
       const allocation = await db.splitAllocations.get(ids.allocationWithEntryId);
       expect(allocation).not.toBeNull();
       expect(allocation?.lendingEntryId).toBeUndefined();
-      expect(
-        (await db.events.toArray()).some((e) => e.sourceType === "lending"),
-      ).toBe(false);
+      expect((await db.events.toArray()).some((e) => e.sourceType === "lending")).toBe(false);
       await expectNoDrift(ctx);
     });
   });

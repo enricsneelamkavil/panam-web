@@ -31,7 +31,9 @@ export type PeopleRepository = {
   put(entity: Person): Promise<void>;
   update(id: UUID, patch: Partial<Person>): Promise<Person | null>;
   /** Deletes entries + their allocations, nullifies the rest. */
-  remove(id: UUID): Promise<{ deleted: boolean; entriesRemoved: number; allocationsRemoved: number }>;
+  remove(
+    id: UUID,
+  ): Promise<{ deleted: boolean; entriesRemoved: number; allocationsRemoved: number }>;
 };
 
 export function peopleRepository(ctx: RepoContext): PeopleRepository {
@@ -91,15 +93,23 @@ export function peopleRepository(ctx: RepoContext): PeopleRepository {
 
         // Nullify every remaining reference.
         // `personId` is not a recurringPayments index (`09` §6.1).
-        await db.recurringPayments.filter((payment) => payment.personId === id).modify((payment) => {
-          delete payment.personId;
-        });
-        await db.transactions.where("paidByPersonId").equals(id).modify((transaction) => {
-          delete transaction.paidByPersonId;
-        });
-        await db.events.where("personId").equals(id).modify((event) => {
-          delete event.personId;
-        });
+        await db.recurringPayments
+          .filter((payment) => payment.personId === id)
+          .modify((payment) => {
+            delete payment.personId;
+          });
+        await db.transactions
+          .where("paidByPersonId")
+          .equals(id)
+          .modify((transaction) => {
+            delete transaction.paidByPersonId;
+          });
+        await db.events
+          .where("personId")
+          .equals(id)
+          .modify((event) => {
+            delete event.personId;
+          });
 
         await db.people.delete(id);
         return {

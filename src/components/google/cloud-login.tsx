@@ -78,7 +78,7 @@ export function CloudLogin() {
       <div className="absolute top-5 right-5">
         <ThemeToggle />
       </div>
-      <Card className="w-full max-w-md">
+      <Card className="w-full">
         <CardHeader>
           <h1 className="text-3xl font-semibold tracking-tight">Welcome to Panam</h1>
           <CardDescription>Sign in with Google or use a guest account.</CardDescription>

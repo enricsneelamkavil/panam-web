@@ -166,7 +166,7 @@ export function InvestmentForm({
     }
   }
   return (
-    <section className="w-full max-w-2xl space-y-4">
+    <section className="w-full space-y-4">
       {!onSaved && (
         <h1 className="text-2xl font-semibold">
           {mode === "create" ? "Add investment" : "Edit investment"}

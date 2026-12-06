@@ -93,7 +93,7 @@ function Inner() {
       .filter((t) => (t.merchantName?.trim() ?? "") === nameParam)
       .sort((a, b) => b.occurredAt - a.occurredAt);
     return (
-      <section className="w-full max-w-3xl space-y-4">
+      <section className="w-full space-y-4">
         <Button asChild variant="outline">
           <Link href="/settings/merchants/">Back</Link>
         </Button>
@@ -117,7 +117,7 @@ function Inner() {
   }
 
   return (
-    <section className="w-full max-w-3xl space-y-4">
+    <section className="w-full space-y-4">
       <PageHeader title="Merchants" context="Workspace settings" />
       <p className="text-sm text-muted-foreground">
         Merchants appear here when you use them on a transaction.

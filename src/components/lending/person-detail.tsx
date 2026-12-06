@@ -91,7 +91,7 @@ function Inner() {
   }
 
   return (
-    <section className="w-full max-w-3xl space-y-4">
+    <section className="w-full space-y-4">
       <Button asChild variant="outline">
         <Link href="/lending/">Back</Link>
       </Button>

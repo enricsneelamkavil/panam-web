@@ -32,7 +32,12 @@ export function captureWorkspace({ db }: RepoContext) {
 
 export const cloudWorkspaceName = cloudDatabaseName;
 
-export async function hydrateWorkspace(ownerId: string, workspace: Workspace, digest: string, checkpoint?: Checkpoint) {
+export async function hydrateWorkspace(
+  ownerId: string,
+  workspace: Workspace,
+  digest: string,
+  checkpoint?: Checkpoint,
+) {
   const db = new PanamDatabase(cloudWorkspaceName(ownerId));
   const ctx = createRepoContext(db);
   try {

@@ -82,7 +82,7 @@ export function FutureScreen() {
   if (status === "loading") return <p className="text-sm text-muted-foreground">Loading…</p>;
   if (status === "error") return <p role="alert">Outlook could not be loaded.</p>;
   return (
-    <section className="w-full max-w-4xl space-y-4">
+    <section className="w-full space-y-4">
       <PageHeader title="Financial outlook" context="Planning · next 12 months" />
       <p className="text-sm text-muted-foreground">
         Expected amounts from recorded schedules, including overdue items. Card bills and EMIs are

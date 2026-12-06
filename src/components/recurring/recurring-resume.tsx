@@ -46,7 +46,7 @@ function Inner() {
     router.push(`/recurring/detail/?id=${encodeURIComponent(id)}`);
   }
   return (
-    <section className="max-w-2xl space-y-4">
+    <section className="space-y-4">
       <h1 className="text-2xl font-semibold">Resume — {payment.name}</h1>
       <p className="text-sm text-muted-foreground">
         Restart date; clear pause; regenerate; no duplicate.

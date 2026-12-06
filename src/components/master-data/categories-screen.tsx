@@ -51,7 +51,7 @@ export function CategoriesScreen() {
   }
 
   return (
-    <section className="w-full max-w-5xl space-y-6">
+    <section className="w-full space-y-6">
       <PageHeader title="Categories" context="Workspace settings">
         <Button disabled={status !== "ready"} onClick={() => setDialog({ action: "add" })}>
           <Plus aria-hidden="true" /> Add category

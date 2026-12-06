@@ -28,6 +28,7 @@ import { Pencil, Trash2 } from "lucide-react";
 
 import { PaymentIdentity } from "../ui/payment-identity";
 import { ContextPanel } from "@/components/ui/context-panel";
+import { BackButton } from "@/components/ui/back-button";
 import { AccountEdit } from "./account-edit";
 import { TransactionRow } from "@/components/transactions/transaction-row";
 import { ACCOUNT_TYPE_LABEL, CARD_NETWORK_LABEL } from "./account-types";
@@ -306,24 +307,44 @@ export function AccountDetail() {
       </section>
 
       {confirmDelete ? (
-        <div role="alertdialog" aria-label="Confirm delete account" className="rounded-lg border border-destructive/40 bg-card p-4 space-y-3">
+        <div
+          role="alertdialog"
+          aria-label="Confirm delete account"
+          className="space-y-3 rounded-lg border border-destructive/40 bg-card p-4"
+        >
           <p className="font-medium">Delete account</p>
           <p className="text-sm text-muted-foreground">
             Transactions stay in your history, but their link to this account is removed. Deleting
             the account cannot be undone.
           </p>
-          {deleteError && <p role="alert" className="text-sm text-destructive">{deleteError}</p>}
+          {deleteError && (
+            <p role="alert" className="text-sm text-destructive">
+              {deleteError}
+            </p>
+          )}
           <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="destructive" disabled={deleting} onClick={() => void onDelete()}>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={deleting}
+              onClick={() => void onDelete()}
+            >
               {deleting ? "Deleting…" : "Confirm delete"}
             </Button>
-            <Button type="button" variant="outline" disabled={deleting} onClick={() => setConfirmDelete(false)}>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={deleting}
+              onClick={() => setConfirmDelete(false)}
+            >
               Cancel
             </Button>
           </div>
         </div>
       ) : deleteError ? (
-        <p role="alert" className="text-sm text-destructive">{deleteError}</p>
+        <p role="alert" className="text-sm text-destructive">
+          {deleteError}
+        </p>
       ) : null}
     </section>
   );
@@ -343,9 +364,7 @@ function ReferencePanel({ title, message }: { title: string; message: string }) 
     <section className="w-full space-y-4">
       <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
       <p className="text-sm text-muted-foreground">{message}</p>
-      <Button asChild variant="outline">
-        <Link href="/accounts/">Back to Accounts</Link>
-      </Button>
+      <BackButton href="/accounts/" label="Back to accounts" />
     </section>
   );
 }

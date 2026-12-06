@@ -8,8 +8,20 @@ const quota = { current: 5, soft: 4, hard: 8, remaining: 3, softExceeded: true, 
 const client = {
   json: vi.fn(async (schema: unknown, path: string) => {
     if (path === "/retention/objects/quota")
-      return { sourceDocument: { ...quota }, artwork: { ...quota, current: 0, softExceeded: false }, temporary: { ...quota, current: 0, soft: 8, hard: 8 }, individualPdfBytes: 4194304, individualArtworkBytes: 400000 };
-    return { statementSourceBytes: 0, investmentSourceBytes: 0, stagedAttachmentBytes: 0, stagedEmailBodyBytes: 0, totalBytes: 0 };
+      return {
+        sourceDocument: { ...quota },
+        artwork: { ...quota, current: 0, softExceeded: false },
+        temporary: { ...quota, current: 0, soft: 8, hard: 8 },
+        individualPdfBytes: 4194304,
+        individualArtworkBytes: 400000,
+      };
+    return {
+      statementSourceBytes: 0,
+      investmentSourceBytes: 0,
+      stagedAttachmentBytes: 0,
+      stagedEmailBodyBytes: 0,
+      totalBytes: 0,
+    };
   }),
   request: vi.fn(),
   owner: "owner",

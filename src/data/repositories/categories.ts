@@ -89,20 +89,29 @@ export function categoriesRepository(ctx: RepoContext): CategoriesRepository {
 
         const inUse = await usage(id);
 
-        await db.transactions.where("categoryId").equals(id).modify((transaction) => {
-          delete transaction.categoryId;
-        });
-        await db.recurringPayments.where("categoryId").equals(id).modify((payment) => {
-          delete payment.categoryId;
-        });
+        await db.transactions
+          .where("categoryId")
+          .equals(id)
+          .modify((transaction) => {
+            delete transaction.categoryId;
+          });
+        await db.recurringPayments
+          .where("categoryId")
+          .equals(id)
+          .modify((payment) => {
+            delete payment.categoryId;
+          });
         await db.cardPayments
           .filter((payment) => payment.extraAmountCategoryId === id)
           .modify((payment) => {
             delete payment.extraAmountCategoryId;
           });
-        await db.events.where("categoryId").equals(id).modify((event) => {
-          delete event.categoryId;
-        });
+        await db.events
+          .where("categoryId")
+          .equals(id)
+          .modify((event) => {
+            delete event.categoryId;
+          });
 
         await db.categories.delete(id);
         return { deleted: true, inUse };

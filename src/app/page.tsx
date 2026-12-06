@@ -15,7 +15,7 @@ export default function HomePage() {
 
   return (
     <main className="grid min-h-dvh place-items-center px-6">
-      <div className="max-w-sm space-y-4 text-center">
+      <div className="space-y-4 text-center">
         <p className="text-sm text-muted-foreground">Opening Panam…</p>
         <Button asChild>
           <Link href="/today/">Continue to Today</Link>

@@ -10,11 +10,12 @@ import { runIntegrityCheck, type IntegrityReport } from "./integrity";
 import type { RepoContext } from "./run";
 import { isCloudDatabase } from "./sync-outbox";
 
-const cloudCopyError = () => err<AppError>({
-  kind: "storage", code: "storage.cloud-copy",
-  message: "Open the original device workspace to restore or reset local data.",
-});
-
+const cloudCopyError = () =>
+  err<AppError>({
+    kind: "storage",
+    code: "storage.cloud-copy",
+    message: "Open the original device workspace to restore or reset local data.",
+  });
 
 export type BackupFormat = "v1" | "v2";
 export type BackupSummary = {
@@ -50,8 +51,12 @@ export function backupRepository(ctx: RepoContext): BackupRepository {
         formats: ["v2", "v1"],
       };
     },
-    async integrity() { return runIntegrityCheck(ctx); },
-    async restore(raw) { return isCloudDatabase(ctx.db) ? cloudCopyError() : restoreBackup(ctx.db, raw); },
+    async integrity() {
+      return runIntegrityCheck(ctx);
+    },
+    async restore(raw) {
+      return isCloudDatabase(ctx.db) ? cloudCopyError() : restoreBackup(ctx.db, raw);
+    },
     async reset() {
       if (isCloudDatabase(ctx.db)) return cloudCopyError();
       const name = ctx.db.name;

@@ -77,9 +77,10 @@ export function AppInitProvider({
   const [repoContext, setRepoContext] = useState<RepoContext | null>(null);
   const [attempt, setAttempt] = useState(0);
   const cloudSettings = useLiveQuery(
-    () => repoContext && isCloudDatabase(repoContext.db)
-      ? settingsRepository(repoContext).get()
-      : Promise.resolve(undefined),
+    () =>
+      repoContext && isCloudDatabase(repoContext.db)
+        ? settingsRepository(repoContext).get()
+        : Promise.resolve(undefined),
     [repoContext],
   );
   const currentSettings = cloudSettings ?? settings;
@@ -165,7 +166,10 @@ export function AppInitProvider({
         setOnboardingCompleted(completed);
         setStatus("ready");
         // Optional Google/external work is detached after local readiness; no silent success.
-        if (runOnOpenIntegrations && !cancelled) void processOnOpenIntegrations(uow.ctx).catch(() => { /* no app crash; no silent success */ });
+        if (runOnOpenIntegrations && !cancelled)
+          void processOnOpenIntegrations(uow.ctx).catch(() => {
+            /* no app crash; no silent success */
+          });
       } catch {
         if (!cancelled) {
           setStatus("error");
@@ -185,8 +189,24 @@ export function AppInitProvider({
   }, [attempt, databaseName, deviceId, pauseOnOpenJobs, openDatabaseFn, preserveCategorySnapshot]);
 
   const logout = useCallback(async (): Promise<Result<void>> => {
-    const ctx = repoContextRef.current; if(!ctx) return err(safeStorageError("app.not-initialized","Local storage is not ready."));
-    try { const next=await runUnitOfWork(ctx,(uow)=>uow.settings.update({onboardingCompleted:false})); setSettings(next); setOnboardingCompleted(false); return ok(undefined); } catch(thrown){return err(toAppError(thrown,{kind:"storage",code:"app.logout-failed",message:"Could not return to onboarding; local data unchanged."}));}
+    const ctx = repoContextRef.current;
+    if (!ctx) return err(safeStorageError("app.not-initialized", "Local storage is not ready."));
+    try {
+      const next = await runUnitOfWork(ctx, (uow) =>
+        uow.settings.update({ onboardingCompleted: false }),
+      );
+      setSettings(next);
+      setOnboardingCompleted(false);
+      return ok(undefined);
+    } catch (thrown) {
+      return err(
+        toAppError(thrown, {
+          kind: "storage",
+          code: "app.logout-failed",
+          message: "Could not return to onboarding; local data unchanged.",
+        }),
+      );
+    }
   }, []);
 
   const completeOnboarding = useCallback(async (): Promise<Result<void>> => {

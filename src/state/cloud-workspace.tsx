@@ -164,7 +164,7 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
     );
   }
   return (
-    <main className="mx-auto grid min-h-dvh max-w-md content-center gap-4 px-6">
+    <main className="grid min-h-dvh content-center gap-4 px-6">
       {error ? (
         <>
           <p role="alert">{error}</p>

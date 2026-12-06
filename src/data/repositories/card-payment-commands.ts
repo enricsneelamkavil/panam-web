@@ -6,7 +6,10 @@ import { err, ok, toAppError, type AppError, type Result } from "@/lib/result";
 import { runUnitOfWork, type UnitOfWork } from "./unit-of-work";
 import type { RepoContext } from "./run";
 
-export type RecordCardPaymentInput = Omit<CardPaymentInput, "cardId" | "sourceCategoryId" | "extraAmountCategoryId"> & {
+export type RecordCardPaymentInput = Omit<
+  CardPaymentInput,
+  "cardId" | "sourceCategoryId" | "extraAmountCategoryId"
+> & {
   readonly cardId: UUID;
   readonly sourceCategoryId?: UUID;
   readonly extraAmountCategoryId?: UUID;
@@ -18,7 +21,10 @@ export type CardPaymentCommandOutcome = {
   readonly feeTransactionId: UUID | null;
 };
 
-async function creditCardBillCategoryId(uow: UnitOfWork, fallback?: UUID): Promise<UUID | undefined> {
+async function creditCardBillCategoryId(
+  uow: UnitOfWork,
+  fallback?: UUID,
+): Promise<UUID | undefined> {
   if (fallback) return fallback;
   const categories = await uow.categories.list();
   return categories.find((c) => c.name === "Credit Card Bill")?.id;
@@ -35,7 +41,12 @@ export async function recordCardPayment(
   }
   if (input.sourceAccountId) {
     const source = await ctx.db.accounts.get(input.sourceAccountId);
-    if (!source) return err({ kind: "not-found", code: "source.not-found", message: "Source account not found." });
+    if (!source)
+      return err({
+        kind: "not-found",
+        code: "source.not-found",
+        message: "Source account not found.",
+      });
   }
 
   try {
@@ -47,7 +58,9 @@ export async function recordCardPayment(
       const sourceTransaction = plan.value.sourceTransaction
         ? await uow.transactions.create(plan.value.sourceTransaction)
         : null;
-      const feeTransaction = plan.value.feeTransaction ? await uow.transactions.create(plan.value.feeTransaction) : null;
+      const feeTransaction = plan.value.feeTransaction
+        ? await uow.transactions.create(plan.value.feeTransaction)
+        : null;
 
       const payment = await uow.cardPayments.create({
         type,
@@ -58,7 +71,9 @@ export async function recordCardPayment(
         note: input.note,
         cardId: input.cardId,
         ...(input.sourceAccountId ? { sourceAccountId: input.sourceAccountId } : {}),
-        ...(input.extraAmountCategoryId ? { extraAmountCategoryId: input.extraAmountCategoryId } : {}),
+        ...(input.extraAmountCategoryId
+          ? { extraAmountCategoryId: input.extraAmountCategoryId }
+          : {}),
         ...(sourceTransaction ? { sourceTransactionId: sourceTransaction.id } : {}),
         ...(feeTransaction ? { feeTransactionId: feeTransaction.id } : {}),
         // FP-CC-018: no separate card transaction is created; `cardTransactionId` not assigned.
@@ -82,7 +97,10 @@ export async function recordCardPayment(
   }
 }
 
-export async function reverseCardPayment(ctx: RepoContext, paymentId: UUID): Promise<Result<{ paymentId: UUID }>> {
+export async function reverseCardPayment(
+  ctx: RepoContext,
+  paymentId: UUID,
+): Promise<Result<{ paymentId: UUID }>> {
   try {
     const outcome = await runUnitOfWork(ctx, async (uow) => {
       const payment = await uow.cardPayments.get(paymentId);

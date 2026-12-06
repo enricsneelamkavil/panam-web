@@ -4,7 +4,8 @@
 
 @font-face {
   font-family: Geist;
-  src: url("../../node_modules/next/dist/next-devtools/server/font/geist-latin.woff2") format("woff2");
+  src: url("../../node_modules/next/dist/next-devtools/server/font/geist-latin.woff2")
+    format("woff2");
   font-weight: 100 900;
   font-display: swap;
 }
@@ -271,4 +272,29 @@
   .context-panel {
     padding-bottom: calc(1.25rem + env(safe-area-inset-bottom));
   }
+}
+
+/* Enhancement 11.1: native <select> matches shared filter-chip visual language.
+   Consistent custom chevron, background, border, typography, radius, padding.
+   Intrinsic width preserved; form dropdowns keep width:100% via inputClass. */
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: var(--card);
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%23717971' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='m6 9 6 6 6-6'/></svg>");
+  background-position: right 0.6rem center;
+  background-repeat: no-repeat;
+  background-size: 1rem;
+  padding-right: 2rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+select:hover {
+  background-color: var(--muted);
+}
+select:disabled {
+  pointer-events: none;
+  opacity: 0.5;
 }

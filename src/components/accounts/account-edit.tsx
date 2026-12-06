@@ -94,7 +94,7 @@ export function AccountEdit(actions: Partial<import("@/components/ui/workspace")
 
 function ReferencePanel({ title, message }: { title: string; message: string }) {
   return (
-    <section className="w-full max-w-3xl space-y-4">
+    <section className="w-full space-y-4">
       <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
       <p className="text-sm text-muted-foreground">{message}</p>
       <Button asChild variant="outline">

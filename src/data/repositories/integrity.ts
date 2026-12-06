@@ -96,7 +96,7 @@ const EVENT_SOURCE_TABLE: Record<string, StoreName> = {
  * Checkpoint 2D Task 1: every table is read **once** (cached); no table is
  * re-read per foreign key. Detection is byte-for-byte identical (same FK plan,
  * same targets, same ordering); only I/O reduced. `events` reused for its own
- * source check. No schema change. 
+ * source check. No schema change.
  */
 export async function scanOrphans(db: PanamDatabase): Promise<OrphanRef[]> {
   // one read per table; reused for targets + row scan + events source check
@@ -113,7 +113,10 @@ export async function scanOrphans(db: PanamDatabase): Promise<OrphanRef[]> {
   for (const plan of FK_PLAN) {
     if (!targets.has(plan.target)) {
       const rows = await rowsOf(plan.target);
-      targets.set(plan.target, new Set(rows.map((row) => String(row.id)).filter((id) => id.length > 0)));
+      targets.set(
+        plan.target,
+        new Set(rows.map((row) => String(row.id)).filter((id) => id.length > 0)),
+      );
     }
   }
 
@@ -145,7 +148,8 @@ export async function scanOrphans(db: PanamDatabase): Promise<OrphanRef[]> {
     const target = typeof sourceType === "string" ? EVENT_SOURCE_TABLE[sourceType] : undefined;
     if (!target) continue;
     // target tables already cached where in FK_PLAN; otherwise read once
-    const targetIds = targets.get(target) ?? new Set((await rowsOf(target)).map((row) => String(row.id)));
+    const targetIds =
+      targets.get(target) ?? new Set((await rowsOf(target)).map((row) => String(row.id)));
     if (typeof sourceId !== "string" || !targetIds.has(sourceId)) {
       orphans.push({
         table: "events",

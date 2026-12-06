@@ -104,7 +104,7 @@ export function ReplayScreen() {
   if (status === "error") return <p role="alert">Monthly Replay could not be loaded.</p>;
   if (!replay) return null;
   return (
-    <section className="w-full max-w-4xl space-y-4">
+    <section className="w-full space-y-4">
       <PageHeader context="Monthly Replay" title={monthLabel(replay.monthStart)} />
       <div className="flex flex-wrap items-center gap-2">
         <Button

@@ -63,7 +63,8 @@ export const V1_STORES = {
   splitAllocations: "id, transactionId, personId, lendingEntryId, [transactionId+personId]",
   recurringPayments:
     "id, name, cadence, isActive, isPaused, accountId, categoryId, [isActive+isPaused]",
-  recurringOccurrences: "id, parentId, dueDate, isPaid, isBounced, [parentId+dueDate], [isPaid+dueDate]",
+  recurringOccurrences:
+    "id, parentId, dueDate, isPaid, isBounced, [parentId+dueDate], [isPaid+dueDate]",
   investments: "id, instrumentType, name, isRecurring, isActive, isPaused",
   investmentOccurrences:
     "id, parentId, dueDate, isContributed, isBounced, isPaused, " +
@@ -127,7 +128,10 @@ export type SchemaDefinition = {
 export const SCHEMA_VERSIONS: readonly SchemaDefinition[] = [{ version: 1, stores: V1_STORES }];
 
 /** Applies schema definitions to a Dexie instance in ascending version order. */
-export function applySchema(db: Dexie, versions: readonly SchemaDefinition[] = SCHEMA_VERSIONS): void {
+export function applySchema(
+  db: Dexie,
+  versions: readonly SchemaDefinition[] = SCHEMA_VERSIONS,
+): void {
   const ordered = [...versions].sort((a, b) => a.version - b.version);
   if (ordered.length === 0) throw new Error("schema requires at least one version");
   for (const definition of ordered) {

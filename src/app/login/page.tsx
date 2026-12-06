@@ -64,7 +64,7 @@ function LocalLogin() {
   if (appInit.status === "error") {
     return (
       <main className="grid min-h-dvh place-items-center px-6 py-12">
-        <div className="max-w-md space-y-4 text-center" role="alert">
+        <div className="space-y-4 text-center" role="alert">
           <h1 className="text-2xl font-semibold tracking-tight">Could not open local data</h1>
           <p className="text-sm text-muted-foreground">
             {appInit.errorMessage ?? "Local storage could not be opened."} Your local data has not
@@ -83,7 +83,7 @@ function LocalLogin() {
       <div className="absolute top-5 right-5">
         <ThemeToggle />
       </div>
-      <Card className="w-full max-w-md border-0 bg-transparent shadow-none">
+      <Card className="w-full border-0 bg-transparent shadow-none">
         <CardHeader className="space-y-3">
           <span className="grid size-10 place-items-center rounded-md bg-primary font-semibold text-primary-foreground">
             P

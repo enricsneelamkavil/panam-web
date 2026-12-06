@@ -200,7 +200,7 @@ export function StatementImportScreen({
     if (result.failed.length) setError(JSON.stringify(result.failed));
   }
   return (
-    <section id="local-review" className="w-full max-w-4xl space-y-4">
+    <section id="local-review" className="w-full space-y-4">
       <h2 className="text-lg font-semibold">{title}</h2>
       <p className="text-sm text-muted-foreground">
         Open a PDF or paste its text. Review the extracted dates, amounts and possible matches

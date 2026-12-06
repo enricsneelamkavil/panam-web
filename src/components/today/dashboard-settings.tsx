@@ -6,13 +6,7 @@ import { runUnitOfWork } from "@/data/repositories/unit-of-work";
 import { useAppInit } from "@/state/app-init";
 import { useRepoContext } from "@/state/use-repo-context";
 
-const SECTIONS = [
-  "summary",
-  "dues",
-  "spending",
-  "loans",
-  "replay",
-] as const;
+const SECTIONS = ["summary", "dues", "spending", "loans", "replay"] as const;
 
 export function DashboardSettings() {
   const ctx = useRepoContext();
@@ -56,7 +50,7 @@ export function DashboardSettings() {
     app.reload();
   }
   return (
-    <section className="w-full max-w-2xl space-y-4">
+    <section className="w-full space-y-4">
       <PageHeader title="Dashboard layout" context="Workspace settings" />
       <p className="text-sm text-muted-foreground">
         Choose which sections appear on Overview and the order you see them.

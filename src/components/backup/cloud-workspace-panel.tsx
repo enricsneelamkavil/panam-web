@@ -10,12 +10,13 @@ import {
   hydrateWorkspace,
 } from "@/data/repositories/cloud-workspace";
 import { downloadedWorkspaceSelected } from "@/data/repositories/local-workspace";
+import { validateWorkspace, workspaceReport, workspaceText } from "@/data/cloud/workspace";
 import {
-  validateWorkspace,
-  workspaceReport,
-  workspaceText,
-} from "@/data/cloud/workspace";
-import { MIGRATION_CHUNK_BYTES, MIGRATION_MAX_BYTES, migrationProgress, sha256 } from "@/data/cloud/migration";
+  MIGRATION_CHUNK_BYTES,
+  MIGRATION_MAX_BYTES,
+  migrationProgress,
+  sha256,
+} from "@/data/cloud/migration";
 import { checkpointSchema } from "@/data/cloud/sync";
 import { readCloudSession } from "@/lib/cloud-session";
 import { useAppInit } from "@/state/app-init";
@@ -206,20 +207,29 @@ export function CloudWorkspacePanel() {
                     }),
                   );
                   const received = new Set(stage.received);
-                  for (let offset = 0; !stage.committed && offset < bytes.length; offset += MIGRATION_CHUNK_BYTES) {
+                  for (
+                    let offset = 0;
+                    !stage.committed && offset < bytes.length;
+                    offset += MIGRATION_CHUNK_BYTES
+                  ) {
                     const ordinal = offset / MIGRATION_CHUNK_BYTES;
                     if (received.has(ordinal)) continue;
-                    setPending(`Uploading chunk ${ordinal + 1} of ${Math.ceil(bytes.length / MIGRATION_CHUNK_BYTES)}…`);
+                    setPending(
+                      `Uploading chunk ${ordinal + 1} of ${Math.ceil(bytes.length / MIGRATION_CHUNK_BYTES)}…`,
+                    );
                     const body = bytes.slice(offset, offset + MIGRATION_CHUNK_BYTES);
                     await api(`${endpoint}/${digest}/chunks/${ordinal}`, {
-                      method: "POST", body,
+                      method: "POST",
+                      body,
                       headers: { ...headers, "X-Panam-Chunk-SHA256": await sha256(body) },
                     });
                   }
                   setPending("Reconciling workspace…");
-                  const result = stage.committed ?? committed.parse(
-                    await api(`${endpoint}/${digest}/publish`, { method: "POST", headers }),
-                  );
+                  const result =
+                    stage.committed ??
+                    committed.parse(
+                      await api(`${endpoint}/${digest}/publish`, { method: "POST", headers }),
+                    );
                   setStatus({ ownerId, committed: result });
                   setPreview(null);
                   setMessage(

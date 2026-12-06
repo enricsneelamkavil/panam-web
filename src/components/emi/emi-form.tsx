@@ -106,7 +106,7 @@ export function EmiForm({
   }
 
   return (
-    <section className="w-full max-w-2xl space-y-4">
+    <section className="w-full space-y-4">
       <h1 className="text-2xl font-semibold">{mode === "create" ? "New EMI" : "Edit EMI"}</h1>
       <p className="text-sm text-muted-foreground">
         Principal is informational; no auto card balance. All installments generated upfront

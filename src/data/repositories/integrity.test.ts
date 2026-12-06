@@ -9,12 +9,7 @@ import type { PanamDatabase } from "@/data/db/schema";
 import { withTestDatabase } from "@/data/testing/harness";
 
 import { accountsRepository } from "./accounts";
-import {
-  findDuplicateIds,
-  findDuplicateKeys,
-  runIntegrityCheck,
-  scanOrphans,
-} from "./integrity";
+import { findDuplicateIds, findDuplicateKeys, runIntegrityCheck, scanOrphans } from "./integrity";
 import { createRepoContext, type RepoContext } from "./run";
 import { transactionsRepository } from "./transactions";
 
@@ -116,24 +111,101 @@ describe("runIntegrityCheck", () => {
       // build a valid paid recurring occurrence linked to a real transaction
       const transactions = transactionsRepository(ctx);
       const tx = await transactions.create({
-        amountMinor: 100, occurredAt: NOW, localDate: "2026-12-01", note: "", type: "expense",
-        accountId: bank.id, isSplit: false, isLendingRepayment: false, isCardPaymentSettlement: false,
+        amountMinor: 100,
+        occurredAt: NOW,
+        localDate: "2026-12-01",
+        note: "",
+        type: "expense",
+        accountId: bank.id,
+        isSplit: false,
+        isLendingRepayment: false,
+        isCardPaymentSettlement: false,
       });
-      await db.recurringPayments.put({ id: "rp", name: "x", expectedAmountMinor: 100, cadence: "monthly", startDate: "2026-01-01", isSubscription: false, isActive: true, autopayEnabled: false, isIncome: false, isPaused: false, createdAt: NOW, updatedAt: NOW, deviceId: "t" });
-      await db.recurringOccurrences.put({ id: "ro", parentId: "rp", dueDate: "2026-12-01", expectedAmountMinor: 100, isPaid: true, paidDate: "2026-12-01", isBounced: false, linkedTransactionId: tx.id, createdAt: NOW, updatedAt: NOW, deviceId: "t" });
+      await db.recurringPayments.put({
+        id: "rp",
+        name: "x",
+        expectedAmountMinor: 100,
+        cadence: "monthly",
+        startDate: "2026-01-01",
+        isSubscription: false,
+        isActive: true,
+        autopayEnabled: false,
+        isIncome: false,
+        isPaused: false,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deviceId: "t",
+      });
+      await db.recurringOccurrences.put({
+        id: "ro",
+        parentId: "rp",
+        dueDate: "2026-12-01",
+        expectedAmountMinor: 100,
+        isPaid: true,
+        paidDate: "2026-12-01",
+        isBounced: false,
+        linkedTransactionId: tx.id,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deviceId: "t",
+      });
 
       // inject orphans across several FKs + an event source
-      await db.transactions.put({ id: "tx-orphan-acct", amountMinor: 1, occurredAt: NOW, localDate: "2026-12-01", note: "", type: "expense", accountId: "ghost", isSplit: false, isLendingRepayment: false, isCardPaymentSettlement: false, createdAt: NOW, updatedAt: NOW, deviceId: "t" });
-      await db.recurringOccurrences.put({ id: "ro2", parentId: "ghost-rp", dueDate: "2026-12-01", expectedAmountMinor: 1, isPaid: true, isBounced: false, linkedTransactionId: "ghost-tx", createdAt: NOW, updatedAt: NOW, deviceId: "t" });
-      await db.events.put({ id: "stray", type: "expense", amountMinor: 1, occurredAt: NOW, localDate: "2026-12-01", note: "", isSplit: false, sourceType: "transaction", sourceId: "nope", tokens: [], createdAt: NOW, updatedAt: NOW, deviceId: "t" });
+      await db.transactions.put({
+        id: "tx-orphan-acct",
+        amountMinor: 1,
+        occurredAt: NOW,
+        localDate: "2026-12-01",
+        note: "",
+        type: "expense",
+        accountId: "ghost",
+        isSplit: false,
+        isLendingRepayment: false,
+        isCardPaymentSettlement: false,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deviceId: "t",
+      });
+      await db.recurringOccurrences.put({
+        id: "ro2",
+        parentId: "ghost-rp",
+        dueDate: "2026-12-01",
+        expectedAmountMinor: 1,
+        isPaid: true,
+        isBounced: false,
+        linkedTransactionId: "ghost-tx",
+        createdAt: NOW,
+        updatedAt: NOW,
+        deviceId: "t",
+      });
+      await db.events.put({
+        id: "stray",
+        type: "expense",
+        amountMinor: 1,
+        occurredAt: NOW,
+        localDate: "2026-12-01",
+        note: "",
+        isSplit: false,
+        sourceType: "transaction",
+        sourceId: "nope",
+        tokens: [],
+        createdAt: NOW,
+        updatedAt: NOW,
+        deviceId: "t",
+      });
 
       const reads: Record<string, number> = {};
       const origTable = db.table.bind(db);
       const spy = vi.spyOn(db, "table").mockImplementation((name: string, ...rest: unknown[]) => {
         // count table reads; only count toArray calls on returned table
-        const table = (origTable as (n: string, ...r: unknown[]) => { toArray: () => Promise<unknown[]> })(name, ...rest);
+        const table = (
+          origTable as (n: string, ...r: unknown[]) => { toArray: () => Promise<unknown[]> }
+        )(name, ...rest);
         const origToArray = table.toArray.bind(table);
-        table.toArray = () => { reads[name] = (reads[name] ?? 0) + 1; return origToArray(); };
+        table.toArray = () => {
+          reads[name] = (reads[name] ?? 0) + 1;
+          return origToArray();
+        };
         return table as ReturnType<typeof db.table>;
       });
 
@@ -141,10 +213,32 @@ describe("runIntegrityCheck", () => {
       spy.mockRestore();
 
       // equivalent findings: all injected orphans found; valid rows not flagged
-      expect(orphans.some((o) => o.table === "transactions" && o.field === "accountId" && o.targetId === "ghost")).toBe(true);
-      expect(orphans.some((o) => o.table === "recurringOccurrences" && o.field === "parentId" && o.targetId === "ghost-rp")).toBe(true);
-      expect(orphans.some((o) => o.table === "recurringOccurrences" && o.field === "linkedTransactionId" && o.targetId === "ghost-tx")).toBe(true);
-      expect(orphans.some((o) => o.table === "events" && o.field === "sourceId" && o.targetId === "nope")).toBe(true);
+      expect(
+        orphans.some(
+          (o) => o.table === "transactions" && o.field === "accountId" && o.targetId === "ghost",
+        ),
+      ).toBe(true);
+      expect(
+        orphans.some(
+          (o) =>
+            o.table === "recurringOccurrences" &&
+            o.field === "parentId" &&
+            o.targetId === "ghost-rp",
+        ),
+      ).toBe(true);
+      expect(
+        orphans.some(
+          (o) =>
+            o.table === "recurringOccurrences" &&
+            o.field === "linkedTransactionId" &&
+            o.targetId === "ghost-tx",
+        ),
+      ).toBe(true);
+      expect(
+        orphans.some(
+          (o) => o.table === "events" && o.field === "sourceId" && o.targetId === "nope",
+        ),
+      ).toBe(true);
       expect(orphans.some((o) => o.targetId === tx.id)).toBe(false); // valid link not flagged
       // no repeated reads: transactions read once, events once
       expect(reads["transactions"] ?? 0).toBe(1);

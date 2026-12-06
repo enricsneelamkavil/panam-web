@@ -17,7 +17,12 @@ export function eventsRepository(ctx: RepoContext): EventsRepository {
       const q = token.trim().toLowerCase();
       if (q === "") return ctx.db.events.toArray();
       const all = await ctx.db.events.toArray();
-      return all.filter((e) => e.tokens.some((t) => t.toLowerCase().includes(q)) || e.note.toLowerCase().includes(q) || (e.merchant ?? "").toLowerCase().includes(q));
+      return all.filter(
+        (e) =>
+          e.tokens.some((t) => t.toLowerCase().includes(q)) ||
+          e.note.toLowerCase().includes(q) ||
+          (e.merchant ?? "").toLowerCase().includes(q),
+      );
     },
   };
 }

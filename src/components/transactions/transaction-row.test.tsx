@@ -71,11 +71,7 @@ describe("paymentMethodText reuses selector label mapping; no lowercase enums", 
     expect(paymentMethodText(transaction({ paymentMethod: "other" }))).toBe("Other");
   });
   it("falls back to raw source label, then empty; no lowercase internal enum", () => {
-    expect(
-      paymentMethodText(transaction({ paymentMethodsRaw: "UPI" })),
-    ).toBe("UPI");
-    expect(
-      paymentMethodText(transaction({})),
-    ).toBe("");
+    expect(paymentMethodText(transaction({ paymentMethodsRaw: "UPI" }))).toBe("UPI");
+    expect(paymentMethodText(transaction({}))).toBe("");
   });
 });

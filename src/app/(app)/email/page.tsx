@@ -6,7 +6,7 @@ import { UpstoxPanel } from "@/components/google/upstox-panel";
 export const metadata = { title: "Integrations" };
 export default function Page() {
   return (
-    <section className="mx-auto max-w-3xl space-y-5">
+    <section className="space-y-5">
       {cloudAuthEnabled ? (
         <FinancialImports />
       ) : (

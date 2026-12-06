@@ -29,7 +29,8 @@ export function CategoryDetail() {
 function CategoryReference() {
   const reference = parseRouteReference(useSearchParams().toString(), FIELDS);
   if (reference.status === "missing") return <DataState error message="Missing category ID." />;
-  if (reference.status === "invalid" || !reference.values.id) return <DataState error message="Invalid category ID." />;
+  if (reference.status === "invalid" || !reference.values.id)
+    return <DataState error message="Invalid category ID." />;
   return <CategoryWorkspace key={reference.values.id} id={reference.values.id} />;
 }
 

@@ -19,7 +19,9 @@ describe("validateAccountDraft", () => {
     expect(validateAccountDraft({ name: "A", type: "bank", balanceMinor: 1.5 }).ok).toBe(false);
     expect(validateAccountDraft({ name: "A", type: "bank", balanceMinor: 100 }).ok).toBe(true);
     // credit card positive = debt; signed allowed
-    expect(validateAccountDraft({ name: "Card", type: "creditCard", balanceMinor: 5000 }).ok).toBe(true);
+    expect(validateAccountDraft({ name: "Card", type: "creditCard", balanceMinor: 5000 }).ok).toBe(
+      true,
+    );
   });
 
   it("validates card days 1–31", () => {
@@ -49,13 +51,28 @@ describe("validateAccountDraft", () => {
       expect(card.value.lastFourDigits).toBe("1234");
     }
     expect(
-      validateAccountDraft({ name: "Card", type: "creditCard", balanceMinor: 0, network: "x" as never }).ok,
+      validateAccountDraft({
+        name: "Card",
+        type: "creditCard",
+        balanceMinor: 0,
+        network: "x" as never,
+      }).ok,
     ).toBe(false);
     expect(
-      validateAccountDraft({ name: "Card", type: "creditCard", balanceMinor: 0, feeYearStartDate: "2026-13-01" }).ok,
+      validateAccountDraft({
+        name: "Card",
+        type: "creditCard",
+        balanceMinor: 0,
+        feeYearStartDate: "2026-13-01",
+      }).ok,
     ).toBe(false);
 
-    const bank = validateAccountDraft({ name: "B", type: "bank", balanceMinor: 0, network: "visa" });
+    const bank = validateAccountDraft({
+      name: "B",
+      type: "bank",
+      balanceMinor: 0,
+      network: "visa",
+    });
     expect(bank.ok).toBe(true);
     if (bank.ok) expect(bank.value.network).toBe("visa");
   });

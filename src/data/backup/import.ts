@@ -174,7 +174,6 @@ function writeFailure(thrown: unknown): AppError {
   };
 }
 
-
 function isAppError(thrown: unknown): thrown is AppError {
   return (
     typeof thrown === "object" &&

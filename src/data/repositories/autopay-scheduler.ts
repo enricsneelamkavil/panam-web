@@ -11,7 +11,10 @@ import { settingsRepository } from "./settings";
 const JOB_ID = "autopay";
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 
-export async function processOnOpenAutopay(ctx: RepoContext, now = ctx.now()): Promise<{ recurring: number; investments: number; skipped: boolean }> {
+export async function processOnOpenAutopay(
+  ctx: RepoContext,
+  now = ctx.now(),
+): Promise<{ recurring: number; investments: number; skipped: boolean }> {
   const db = ctx.db;
   const settings = await settingsRepository(ctx).get();
   const today = toLocalDate(now);
@@ -29,25 +32,52 @@ export async function processOnOpenAutopay(ctx: RepoContext, now = ctx.now()): P
   });
   if (!claimed) return { recurring: 0, investments: 0, skipped: true };
 
-  const [recurringOccurrences, recurringPayments, investmentOccurrences, investments] = await Promise.all([
-    db.recurringOccurrences.toArray(), db.recurringPayments.toArray(), db.investmentOccurrences.toArray(), db.investments.toArray(),
-  ]);
-  const plan = buildAutopayPlan(recurringOccurrences, recurringPayments, investmentOccurrences, investments, today);
+  const [recurringOccurrences, recurringPayments, investmentOccurrences, investments] =
+    await Promise.all([
+      db.recurringOccurrences.toArray(),
+      db.recurringPayments.toArray(),
+      db.investmentOccurrences.toArray(),
+      db.investments.toArray(),
+    ]);
+  const plan = buildAutopayPlan(
+    recurringOccurrences,
+    recurringPayments,
+    investmentOccurrences,
+    investments,
+    today,
+  );
 
-  let recurring = 0; let investmentsCount = 0;
+  let recurring = 0;
+  let investmentsCount = 0;
   for (const item of plan.recurring) {
     const result = await recordRecurringPayment(ctx, {
-      occurrenceId: item.occurrence.id, payment: item.payment, actualAmountMinor: item.amountMinor,
-      today, occurredAt: now, paidOn: item.dueDate,
+      occurrenceId: item.occurrence.id,
+      payment: item.payment,
+      actualAmountMinor: item.amountMinor,
+      today,
+      occurredAt: now,
+      paidOn: item.dueDate,
     });
-    if (result.ok && (result.value.status === "recorded" || result.value.status === "no-transaction")) recurring += 1;
+    if (
+      result.ok &&
+      (result.value.status === "recorded" || result.value.status === "no-transaction")
+    )
+      recurring += 1;
   }
   for (const item of plan.investments) {
     const result = await recordInvestmentContribution(ctx, {
-      occurrenceId: item.occurrence.id, investment: item.investment, actualAmountMinor: item.amountMinor,
-      today, occurredAt: now, contributedOn: item.dueDate,
+      occurrenceId: item.occurrence.id,
+      investment: item.investment,
+      actualAmountMinor: item.amountMinor,
+      today,
+      occurredAt: now,
+      contributedOn: item.dueDate,
     });
-    if (result.ok && (result.value.status === "recorded" || result.value.status === "no-transaction")) investmentsCount += 1;
+    if (
+      result.ok &&
+      (result.value.status === "recorded" || result.value.status === "no-transaction")
+    )
+      investmentsCount += 1;
   }
   return { recurring, investments: investmentsCount, skipped: false };
 }

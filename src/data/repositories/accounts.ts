@@ -80,45 +80,76 @@ export function accountsRepository(ctx: RepoContext): AccountsRepository {
         const account = await db.accounts.get(id);
         if (!account) return false;
 
-        await db.transactions.where("accountId").equals(id).modify((t) => {
-          delete t.accountId;
-        });
-        await db.transactions.where("toAccountId").equals(id).modify((t) => {
-          delete t.toAccountId;
-        });
         await db.transactions
-          .filter((transaction) => transaction.additionalPaymentMethods?.some((method) => method.accountId === id) ?? false)
+          .where("accountId")
+          .equals(id)
+          .modify((t) => {
+            delete t.accountId;
+          });
+        await db.transactions
+          .where("toAccountId")
+          .equals(id)
+          .modify((t) => {
+            delete t.toAccountId;
+          });
+        await db.transactions
+          .filter(
+            (transaction) =>
+              transaction.additionalPaymentMethods?.some((method) => method.accountId === id) ??
+              false,
+          )
           .modify((transaction) => {
             for (const method of transaction.additionalPaymentMethods ?? []) {
               if (method.accountId === id) delete method.accountId;
             }
           });
-        await db.events.where("accountId").equals(id).modify((e) => {
-          delete e.accountId;
-        });
+        await db.events
+          .where("accountId")
+          .equals(id)
+          .modify((e) => {
+            delete e.accountId;
+          });
         // `toAccountId` is not an events index (`09` §6.1) — filtered scan.
-        await db.events.filter((e) => e.toAccountId === id).modify((e) => {
-          delete e.toAccountId;
-        });
-        await db.recurringPayments.where("accountId").equals(id).modify((p) => {
-          delete p.accountId;
-        });
+        await db.events
+          .filter((e) => e.toAccountId === id)
+          .modify((e) => {
+            delete e.toAccountId;
+          });
+        await db.recurringPayments
+          .where("accountId")
+          .equals(id)
+          .modify((p) => {
+            delete p.accountId;
+          });
         // `accountId` is not an investments/loans index (`09` §6.1).
-        await db.investments.filter((i) => i.accountId === id).modify((i) => {
-          delete i.accountId;
-        });
-        await db.loans.filter((l) => l.accountId === id).modify((l) => {
-          delete l.accountId;
-        });
-        await db.creditCardEMIs.where("accountId").equals(id).modify((e) => {
-          delete e.accountId;
-        });
-        await db.cardPayments.where("cardId").equals(id).modify((p) => {
-          delete p.cardId;
-        });
-        await db.cardPayments.where("sourceAccountId").equals(id).modify((p) => {
-          delete p.sourceAccountId;
-        });
+        await db.investments
+          .filter((i) => i.accountId === id)
+          .modify((i) => {
+            delete i.accountId;
+          });
+        await db.loans
+          .filter((l) => l.accountId === id)
+          .modify((l) => {
+            delete l.accountId;
+          });
+        await db.creditCardEMIs
+          .where("accountId")
+          .equals(id)
+          .modify((e) => {
+            delete e.accountId;
+          });
+        await db.cardPayments
+          .where("cardId")
+          .equals(id)
+          .modify((p) => {
+            delete p.cardId;
+          });
+        await db.cardPayments
+          .where("sourceAccountId")
+          .equals(id)
+          .modify((p) => {
+            delete p.sourceAccountId;
+          });
 
         await db.accounts.delete(id);
         return true;
@@ -127,12 +158,15 @@ export function accountsRepository(ctx: RepoContext): AccountsRepository {
   };
 }
 
-
 /**
  * FP-AC-003: at most one cash account. Throws inside the transaction so the
  * enclosing `UnitOfWork` aborts; nothing is persisted.
  */
-async function assertSingleCash(db: RepoContext["db"], type: AccountType, selfId: UUID): Promise<void> {
+async function assertSingleCash(
+  db: RepoContext["db"],
+  type: AccountType,
+  selfId: UUID,
+): Promise<void> {
   if (type !== "cash") return;
   const cashAccounts = await db.accounts.where("type").equals("cash").toArray();
   if (cashAccounts.some((account) => account.id !== selfId)) {

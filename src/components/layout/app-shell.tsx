@@ -71,7 +71,7 @@ function InitState({
 }) {
   return (
     <section
-      className="mx-auto max-w-md space-y-3 py-12 text-center"
+      className="space-y-3 py-12 text-center"
       role={busy ? "status" : "alert"}
       aria-busy={busy}
       aria-live="polite"
@@ -103,7 +103,10 @@ export function AppShell({ children }: { children: ReactNode }) {
       .sort((a, b) => b.href.length - a.href.length)[0] ?? null;
 
   const onboardingRedirect =
-    !cloudAuthEnabled && appInit.status === "ready" && !appInit.onboardingCompleted && !appInit.restoring;
+    !cloudAuthEnabled &&
+    appInit.status === "ready" &&
+    !appInit.onboardingCompleted &&
+    !appInit.restoring;
 
   useEffect(() => {
     if (onboardingRedirect) {
@@ -126,7 +129,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     );
   } else if (appInit.status === "error") {
     content = (
-      <section className="mx-auto max-w-md space-y-4 py-12 text-center" role="alert">
+      <section className="space-y-4 py-12 text-center" role="alert">
         <h1 className="text-xl font-semibold tracking-tight">Could not open local data</h1>
         <p className="text-sm text-muted-foreground">
           {appInit.errorMessage ?? "Local storage could not be opened."} Your local data has not

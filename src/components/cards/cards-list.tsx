@@ -39,7 +39,7 @@ export function CardsList() {
   }, [ctx, version]);
   const cards = accounts?.filter((a) => a.type === "creditCard") ?? [];
   return (
-    <section className="max-w-5xl space-y-5">
+    <section className="space-y-5">
       <PageHeader title="Credit cards" context="Statements & repayments">
         {accounts && (
           <FormPanel label="Add credit card" onChange={() => refresh((v) => v + 1)}>
