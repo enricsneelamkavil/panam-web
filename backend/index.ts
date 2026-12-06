@@ -26,6 +26,7 @@ import {
 import { verificationScope } from "./gmail-verification";
 import { financialImports } from "./financial-imports";
 import { transactionEmailReview } from "./transaction-email-review";
+import { statementImports } from "./statement-imports";
 
 const apiHeaders = {
   "Cache-Control": "private, no-store",
@@ -63,6 +64,7 @@ export function createApi(env: BackendEnvironment) {
   const staging = stagedMigration(appDb, media);
   const imports = financialImports(appDb);
   const transactionReviews = transactionEmailReview(appDb);
+  const statements = statementImports(appDb, env.keys, env.VAULT_ACTIVE_KEY_ID);
 
   async function authRequest(request: Request, path: string, body?: Record<string, unknown>) {
     const headers = new Headers();
@@ -146,6 +148,14 @@ export function createApi(env: BackendEnvironment) {
       path.match(
         /^\/api\/workspace\/migration\/(start|[a-f0-9]{64}\/(?:chunks\/\d+|publish)|cleanup\/(?:initial|sync))$/,
       )?.[1];
+    const statementRoute =
+      method === "GET"
+        ? path.match(/^\/api\/financial-imports\/statements$/)
+        : method === "POST"
+          ? path.match(
+              /^\/api\/financial-imports\/statements\/(source|extract|decide|source-info|unlock|passwords)$/,
+            )
+          : null;
     const financialImport =
       method === "GET"
         ? (path.match(/^\/api\/financial-imports\/(reviews)$/) ??
@@ -153,18 +163,46 @@ export function createApi(env: BackendEnvironment) {
         : method === "POST"
           ? path.match(/^\/api\/financial-imports\/(connect|rule|start|step|stop|reviews)$/)
           : null;
-    if (!objectId && !migration && !financialImport && !protectedRoutes.has(`${method} ${path}`))
+    if (
+      !objectId &&
+      !migration &&
+      !financialImport &&
+      !statementRoute &&
+      !protectedRoutes.has(`${method} ${path}`)
+    )
       throw new HttpError(404, "Endpoint not found.");
     if (!session) throw new HttpError(401, "Sign in to continue.");
 
-    if (financialImport) {
+    if (financialImport || statementRoute) {
       const { ownerId, guest } = await currentOwner(authDb, session);
-      if (guest)
+      if (financialImport && guest)
         throw new HttpError(403, "Link Google from your profile to use Financial Imports.");
       if (request.headers.get("x-panam-workspace-owner") !== ownerId)
         throw new HttpError(409, "The signed-in workspace changed.");
+      if (statementRoute) {
+        const offset = z.coerce
+          .number()
+          .int()
+          .min(0)
+          .max(100_000)
+          .safeParse(url.searchParams.get("offset") ?? "0");
+        if (!offset.success) throw new HttpError(400, "Invalid history page.");
+        if (method === "GET") return json(await statements.list(ownerId, offset.data));
+        const operation = statementRoute[1];
+        if (operation === "source") return json(await statements.source(ownerId, request));
+        if (operation === "source-info") {
+          const input = z
+            .object({ attachmentId: z.uuid() })
+            .parse(await request.json().catch(() => null));
+          return json(await transactionReviews.source(ownerId, input.attachmentId));
+        }
+        if (operation === "extract") return json(await statements.saveExtraction(ownerId, request));
+        if (operation === "decide") return json(await statements.decide(ownerId, request));
+        if (operation === "unlock") return json(await statements.unlock(ownerId, request));
+        if (operation === "passwords") return json(await statements.passwords(ownerId, request));
+      }
       const subject = await linkedSubject(authDb, session.user.id);
-      const action = financialImport[1];
+      const action = financialImport?.[1];
       const offset = z.coerce
         .number()
         .int()

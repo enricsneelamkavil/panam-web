@@ -1,0 +1,813 @@
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHmac,
+  randomBytes,
+  randomUUID,
+  timingSafeEqual,
+} from "node:crypto";
+import type { Pool, PoolClient } from "pg";
+import { z } from "zod";
+
+import { startOfLocalDayInstant } from "../src/domain/dates";
+import type { Account, Transaction, TransactionType } from "../src/domain/models/entities";
+import { isPaise } from "../src/domain/money";
+import { applyTransaction } from "../src/domain/services/balance";
+import { isPaymentMethodCompatible, PAYMENT_METHODS } from "../src/domain/services/payment-method";
+import { payloadSchema } from "../src/data/backup/v2";
+import type { Change } from "../src/data/cloud/sync";
+import { HttpError } from "./auth";
+import { withOwner } from "./db";
+import { commitWorkspaceCommand } from "./sync";
+import {
+  decode,
+  digest,
+  lockWorkspace,
+  readBoundedBody,
+  receipt,
+  workspaceCheckpoint,
+} from "./workspace";
+import { extractStatementPdf } from "./pdf-text";
+
+const uuid = z.uuid();
+const maxPdfBytes = 4 * 1024 * 1024;
+const statementFacts = z
+  .object({
+    institution: z.string().nullable(),
+    accountLastFour: z
+      .string()
+      .regex(/^\d{4}$/)
+      .nullable(),
+    statementDate: z.iso.date().nullable(),
+    periodStart: z.iso.date().nullable(),
+    periodEnd: z.iso.date().nullable(),
+    openingBalance: z.int().nullable(),
+    closingBalance: z.int().nullable(),
+    totalDue: z.int().nullable(),
+    minimumDue: z.int().nullable(),
+    dueDate: z.iso.date().nullable(),
+    creditLimit: z.int().nullable(),
+    availableCredit: z.int().nullable(),
+    rewardPoints: z.int().nullable(),
+    emiSummary: z.string().max(500).nullable(),
+    currency: z.string().nullable(),
+  })
+  .passthrough();
+const statementLine = z
+  .object({
+    amountMinor: z.int().positive(),
+    isCredit: z.boolean(),
+    localDate: z.iso.date(),
+    description: z.string().max(500),
+    lastFourDigits: z
+      .string()
+      .regex(/^\d{4}$/)
+      .optional(),
+    sourceText: z.string().max(5000).optional(),
+    sourceLine: z.int().positive().optional(),
+  })
+  .passthrough();
+const fieldEvidence = z.object({
+  origin: z.enum(["extracted", "inferred", "user-confirmed", "unavailable"]),
+  sourceText: z.string().max(5000).nullable(),
+  sourceLine: z.int().positive().nullable(),
+});
+const fieldProvenance = z.record(z.string().max(100), fieldEvidence);
+const statementDraft = statementLine.extend({
+  type: z.enum(["income", "expense", "refund", "interest", "dividend", "taxAndFee"]),
+  accountId: z.string().min(1).max(512),
+  categoryId: z.string().min(1).max(512),
+  paymentMethod: z.enum(PAYMENT_METHODS).nullable(),
+});
+const reviewInput = z.discriminatedUnion("operation", [
+  z.object({
+    operation: z.literal("save"),
+    id: uuid,
+    facts: statementFacts,
+    fieldProvenance: fieldProvenance.optional(),
+    confirmedFields: z.array(z.string().max(100)).max(100).optional(),
+    lines: z.array(statementLine).max(2000),
+  }),
+  z.object({ operation: z.literal("approve"), id: uuid, selected: z.array(uuid).min(1).max(100) }),
+  z.object({ operation: z.literal("ignore"), id: uuid, selected: z.array(uuid).min(1).max(2000) }),
+  z.object({ operation: z.literal("delete-source"), id: uuid }),
+]);
+const passwordInput = z.discriminatedUnion("operation", [
+  z.object({
+    operation: z.literal("save"),
+    id: uuid.optional(),
+    statementId: uuid,
+    unlockToken: z.string().min(1).max(2048),
+    confirmedUnlocked: z.literal(true),
+    accountId: z.string().max(512).nullable(),
+    ruleId: uuid.nullable(),
+    institutionKey: z.string().max(100).nullable(),
+    password: z.string().min(1).max(256),
+  }),
+  z.object({ operation: z.literal("delete"), id: uuid }),
+]);
+function containsCredentialField(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(containsCredentialField);
+  if (!value || typeof value !== "object") return false;
+  return Object.entries(value).some(
+    ([key, item]) =>
+      /password|secret|credential|access.?token/i.test(key) || containsCredentialField(item),
+  );
+}
+export const institutionKey = (value: string | null) =>
+  value
+    ?.trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9.-]/g, "")
+    .slice(0, 100) || null;
+
+export function sealStatementPassword(
+  owner: string,
+  scope: { accountId: string | null; ruleId: string | null; institutionKey: string | null },
+  password: string,
+  keyId: string,
+  keyValue: string,
+) {
+  const key = Buffer.from(keyValue, "base64url");
+  if (key.length !== 32) throw new Error("Invalid statement credential key.");
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, nonce);
+  cipher.setAAD(Buffer.from(JSON.stringify([owner, scope])));
+  const ciphertext = Buffer.concat([cipher.update(password, "utf8"), cipher.final()]);
+  return { nonce, tag: cipher.getAuthTag(), ciphertext, keyId };
+}
+
+export function openStatementPassword(
+  owner: string,
+  scope: { accountId: string | null; ruleId: string | null; institutionKey: string | null },
+  record: { key_id: string; nonce: Buffer; tag: Buffer; ciphertext: Buffer },
+  keys: Record<string, string>,
+) {
+  try {
+    const key = Buffer.from(keys[record.key_id] ?? "", "base64url");
+    if (key.length !== 32) throw new Error("Missing key");
+    const decipher = createDecipheriv("aes-256-gcm", key, record.nonce);
+    decipher.setAAD(Buffer.from(JSON.stringify([owner, scope])));
+    decipher.setAuthTag(record.tag);
+    return Buffer.concat([decipher.update(record.ciphertext), decipher.final()]).toString("utf8");
+  } catch {
+    throw new HttpError(
+      422,
+      "A saved statement password is no longer usable. Replace or delete it.",
+    );
+  }
+}
+
+function passwordProof(owner: string, statementId: string, password: string, key: string) {
+  const payload = Buffer.from(
+    JSON.stringify({
+      owner,
+      statementId,
+      passwordHash: createHmac("sha256", key).update(password).digest("hex"),
+      expiresAt: Date.now() + 5 * 60_000,
+    }),
+  ).toString("base64url");
+  const signature = createHmac("sha256", key).update(payload).digest("base64url");
+  return `${payload}.${signature}`;
+}
+
+function verifyPasswordProof(
+  token: string,
+  owner: string,
+  statementId: string,
+  password: string,
+  key: string,
+) {
+  try {
+    const [payload, signature] = token.split(".");
+    if (!payload || !signature) return false;
+    const expected = createHmac("sha256", key).update(payload).digest();
+    const actual = Buffer.from(signature, "base64url");
+    if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return false;
+    const value = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
+      owner: string;
+      statementId: string;
+      passwordHash: string;
+      expiresAt: number;
+    };
+    return (
+      value.owner === owner &&
+      value.statementId === statementId &&
+      value.expiresAt > Date.now() &&
+      value.passwordHash === createHmac("sha256", key).update(password).digest("hex")
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function statementImports(db: Pool, keys: Record<string, string>, activeKeyId: string) {
+  return {
+    async source(owner: string, request: Request) {
+      const body = await readBoundedBody(request, maxPdfBytes + 64 * 1024);
+      let form: FormData;
+      try {
+        form = await new Request(request.url, {
+          method: "POST",
+          headers: request.headers,
+          body,
+        }).formData();
+      } catch {
+        throw new HttpError(400, "Choose a valid PDF file or staged statement attachment.");
+      }
+      const file = form.get("file"),
+        messageId = form.get("messageId"),
+        attachmentId = form.get("attachmentId");
+      let bytes: Buffer,
+        name: string,
+        sha: string,
+        sourceMessage: string | null = null,
+        sourceAttachment: string | null = null;
+      if (file instanceof File) {
+        if (file.type !== "application/pdf" || file.size < 1 || file.size > maxPdfBytes)
+          throw new HttpError(413, "Choose a PDF up to 4 MiB.");
+        bytes = Buffer.from(await file.arrayBuffer());
+        name = file.name.slice(0, 2048).replaceAll("\u0000", "");
+        sha = digest(bytes);
+      } else {
+        const input = z
+          .object({ messageId: uuid, attachmentId: uuid })
+          .safeParse({ messageId, attachmentId });
+        if (!input.success) throw new HttpError(400, "Choose a staged statement attachment.");
+        const stored = await withOwner(db, owner, async (client) => {
+          const row = (
+            await client.query<{ filename: string; bytes: Buffer; sha256: string }>(
+              "SELECT filename,bytes,encode(sha256,'hex') sha256 FROM panam.email_import_attachments WHERE id=$1 AND message_id=$2",
+              [input.data.attachmentId, input.data.messageId],
+            )
+          ).rows[0];
+          if (!row) throw new HttpError(404, "Statement attachment not found.");
+          const linked = await client.query(
+            "SELECT 1 FROM panam.email_import_messages m JOIN panam.email_import_matches x ON x.owner_id=m.owner_id AND x.message_id=m.id JOIN panam.email_import_tasks t USING(owner_id,run_id,rule_id) WHERE m.id=$1 AND x.owner_id=$2 AND t.kind='statement'",
+            [input.data.messageId, owner],
+          );
+          if (!linked.rowCount) throw new HttpError(404, "Statement attachment not found.");
+          return row;
+        });
+        bytes = stored.bytes;
+        name = stored.filename;
+        sha = stored.sha256;
+        sourceMessage = input.data.messageId;
+        sourceAttachment = input.data.attachmentId;
+        if (digest(bytes) !== sha)
+          throw new HttpError(503, "Statement attachment integrity check failed.");
+      }
+      if (bytes.length < 8 || !bytes.subarray(0, 5).equals(Buffer.from("%PDF-")))
+        throw new HttpError(400, "The selected source is not a valid PDF.");
+      return withOwner(db, owner, async (client) => {
+        const prior = (
+          await client.query<{ id: string }>(
+            "SELECT id FROM panam.statement_imports WHERE sha256=decode($1,'hex')",
+            [sha],
+          )
+        ).rows[0];
+        if (prior) return { id: prior.id, duplicate: true, filename: name };
+        const id = randomUUID();
+        const stored = await client.query(
+          "INSERT INTO panam.statement_imports(owner_id,id,message_id,attachment_id,source_name,source_bytes,sha256) VALUES($1,$2,$3,$4,$5,$6,decode($7,'hex')) RETURNING id",
+          [owner, id, sourceMessage, sourceAttachment, name, sourceAttachment ? null : bytes, sha],
+        );
+        return { id: stored.rows[0].id, duplicate: false, filename: name };
+      });
+    },
+    async unlock(owner: string, request: Request) {
+      const parsed = z
+        .object({
+          id: uuid,
+          password: z.string().max(256).optional(),
+          accountId: z.string().nullable(),
+          ruleId: uuid.nullable(),
+          institution: z.string().nullable(),
+        })
+        .safeParse(await request.json().catch(() => null));
+      if (!parsed.success) throw new HttpError(400, "Check the statement unlock request.");
+      const { id, password, accountId, ruleId, institution } = parsed.data;
+      const source = await withOwner(db, owner, async (client) => {
+        const row = (
+          await client.query<{
+            source_bytes: Buffer | null;
+            attachment_id: string | null;
+            source_deleted_at: Date | null;
+            sha256: string;
+          }>(
+            "SELECT source_bytes,attachment_id,source_deleted_at,encode(sha256,'hex') sha256 FROM panam.statement_imports WHERE id=$1",
+            [id],
+          )
+        ).rows[0];
+        if (!row || row.source_deleted_at) throw new HttpError(404, "Statement source not found.");
+        const bytes =
+          row.source_bytes ??
+          (row.attachment_id
+            ? (
+                await client.query<{ bytes: Buffer }>(
+                  "SELECT bytes FROM panam.email_import_attachments WHERE id=$1",
+                  [row.attachment_id],
+                )
+              ).rows[0]?.bytes
+            : null);
+        if (!bytes) throw new HttpError(404, "Statement source file is unavailable.");
+        if (digest(bytes) !== row.sha256)
+          throw new HttpError(503, "Statement attachment integrity check failed.");
+        return bytes;
+      });
+      const saved = await withOwner(
+        db,
+        owner,
+        async (client) =>
+          (
+            await client.query(
+              "SELECT * FROM panam.statement_passwords WHERE (account_id IS NULL OR account_id=$1) AND (rule_id IS NULL OR rule_id=$2) AND (institution_key IS NULL OR institution_key=$3) ORDER BY (account_id IS NOT NULL)::int+(rule_id IS NOT NULL)::int+(institution_key IS NOT NULL)::int DESC,updated_at DESC LIMIT 4",
+              [accountId, ruleId, institutionKey(institution)],
+            )
+          ).rows,
+      );
+      const unencrypted = await extractStatementPdf(source);
+      if (unencrypted.status === "ok")
+        return {
+          status: "unlocked" as const,
+          text: unencrypted.text,
+          pageCount: unencrypted.pageCount,
+          rememberedPasswordId: null,
+          canRemember: false,
+        };
+      if (unencrypted.status === "malformed") return { status: "malformed" as const };
+      const attempts: Array<{ password: string; id: string | null }> = [];
+      if (password) attempts.push({ password, id: null });
+      for (const row of saved) {
+        const scope = {
+          accountId: row.account_id,
+          ruleId: row.rule_id,
+          institutionKey: row.institution_key,
+        };
+        attempts.push({ password: openStatementPassword(owner, scope, row, keys), id: row.id });
+      }
+      if (attempts.length === 0) return { status: "password-required" as const };
+      for (const attempt of attempts.slice(0, 5)) {
+        const result = await extractStatementPdf(source, attempt.password || undefined);
+        if (result.status === "ok")
+          return {
+            status: "unlocked" as const,
+            text: result.text,
+            pageCount: result.pageCount,
+            rememberedPasswordId: attempt.id,
+            canRemember: true,
+            unlockToken: passwordProof(owner, id, attempt.password, keys[activeKeyId] ?? ""),
+          };
+        if (result.status === "malformed") return { status: "malformed" as const };
+      }
+      return {
+        status: password ? ("incorrect-password" as const) : ("password-required" as const),
+      };
+    },
+    async saveExtraction(owner: string, request: Request) {
+      const body = await request.json().catch(() => null);
+      const input = z
+        .object({
+          id: uuid,
+          facts: statementFacts,
+          fieldProvenance: fieldProvenance.optional(),
+          lines: z.array(statementLine).max(2000),
+        })
+        .safeParse(body);
+      if (!input.success) throw new HttpError(400, "Check the extracted statement.");
+      if (containsCredentialField(input.data))
+        throw new HttpError(
+          400,
+          "Credential values cannot be stored with statement extraction data.",
+        );
+      return withOwner(db, owner, async (client) => {
+        const exists = await client.query(
+          "SELECT 1 FROM panam.statement_imports WHERE id=$1 AND source_deleted_at IS NULL",
+          [input.data.id],
+        );
+        if (!exists.rowCount) throw new HttpError(404, "Statement source not found.");
+        const imported = await client.query(
+          "SELECT 1 FROM panam.statement_review_lines WHERE statement_id=$1 AND decision='imported' LIMIT 1",
+          [input.data.id],
+        );
+        if (imported.rowCount)
+          throw new HttpError(
+            409,
+            "Imported statement lines are locked to preserve their ledger links.",
+          );
+        const fingerprints = new Set<string>();
+        const unique = input.data.lines.filter((line) => {
+          const fp = digest(
+            JSON.stringify([
+              line.localDate,
+              line.amountMinor,
+              line.isCredit,
+              line.description.trim().toLowerCase(),
+            ]),
+          );
+          if (fingerprints.has(fp)) return false;
+          fingerprints.add(fp);
+          return true;
+        });
+        await client.query("UPDATE panam.statement_imports SET metadata=$2 WHERE id=$1", [
+          input.data.id,
+          {
+            ...input.data.facts,
+            ...(input.data.fieldProvenance ? { fieldProvenance: input.data.fieldProvenance } : {}),
+          },
+        ]);
+        await client.query("DELETE FROM panam.statement_review_lines WHERE statement_id=$1", [
+          input.data.id,
+        ]);
+        for (const [ordinal, line] of unique.entries())
+          await client.query(
+            "INSERT INTO panam.statement_review_lines(owner_id,statement_id,ordinal,fingerprint,extracted) VALUES($1,$2,$3,$4,$5)",
+            [owner, input.data.id, ordinal, digest(JSON.stringify(line)), line],
+          );
+        return { saved: true, lines: unique.length };
+      });
+    },
+    async list(owner: string, offset: number) {
+      return withOwner(db, owner, async (client) => {
+        const imports = await client.query(
+          'SELECT id,source_name AS "sourceName",encode(sha256,\'hex\') AS sha256,metadata,source_deleted_at AS "sourceDeletedAt",created_at AS "createdAt" FROM panam.statement_imports ORDER BY created_at DESC LIMIT 20 OFFSET $1',
+          [offset],
+        );
+        const ids = imports.rows.map((row) => row.id);
+        const rows = ids.length
+          ? (
+              await client.query(
+                'SELECT id,statement_id AS "statementId",fingerprint,extracted,confirmed,transaction_id AS "transactionId",decision FROM panam.statement_review_lines WHERE statement_id=ANY($1::uuid[]) ORDER BY ordinal',
+                [ids],
+              )
+            ).rows
+          : [];
+        return {
+          statements: imports.rows.map((item) => ({
+            ...item,
+            lines: rows.filter((line) => line.statementId === item.id),
+          })),
+        };
+      });
+    },
+    async decide(owner: string, request: Request) {
+      const parsed = reviewInput.safeParse(await request.json().catch(() => null));
+      if (!parsed.success) throw new HttpError(400, "Check statement review changes.");
+      const input = parsed.data;
+      if (containsCredentialField(input))
+        throw new HttpError(400, "Credential values cannot be stored with statement review data.");
+      if (input.operation === "delete-source")
+        return withOwner(db, owner, async (client) => {
+          const source = (
+            await client.query<{ attachment_id: string | null }>(
+              "SELECT attachment_id FROM panam.statement_imports WHERE id=$1 FOR UPDATE",
+              [input.id],
+            )
+          ).rows[0];
+          if (!source) throw new HttpError(404, "Statement source not found.");
+          const attachmentId = source.attachment_id;
+          await client.query(
+            "UPDATE panam.statement_imports SET source_deleted_at=coalesce(source_deleted_at,clock_timestamp()),attachment_id=NULL,source_bytes=NULL WHERE id=$1",
+            [input.id],
+          );
+          if (attachmentId) {
+            const referenced = await client.query(
+              "SELECT 1 FROM panam.statement_imports WHERE attachment_id=$1 AND source_deleted_at IS NULL LIMIT 1",
+              [attachmentId],
+            );
+            if (!referenced.rowCount)
+              await client.query("DELETE FROM panam.email_import_attachments WHERE id=$1", [
+                attachmentId,
+              ]);
+          }
+          // The transaction commits metadata and bytes together. Hash, extracted facts, line fingerprints,
+          // decisions, and ledger links remain available for deduplication and audit.
+          return { deleted: true };
+        });
+      if (input.operation === "approve") {
+        const outcomes = [] as {
+          id: string;
+          status: "imported" | "failed";
+          transactionId?: string;
+          message?: string;
+        }[];
+        for (const lineId of input.selected) {
+          try {
+            outcomes.push(
+              await withOwner(db, owner, async (client) =>
+                approveLine(client, owner, input.id, lineId),
+              ),
+            );
+          } catch (error) {
+            outcomes.push({
+              id: lineId,
+              status: "failed",
+              message:
+                error instanceof HttpError
+                  ? error.message
+                  : "Could not approve this statement transaction. Refresh and retry.",
+            });
+          }
+        }
+        return { outcomes };
+      }
+      return withOwner(db, owner, async (client) => {
+        const statement = (
+          await client.query<{ metadata: unknown; source_deleted_at: Date | null }>(
+            "SELECT metadata,source_deleted_at FROM panam.statement_imports WHERE id=$1",
+            [input.id],
+          )
+        ).rows[0];
+        if (!statement) throw new HttpError(404, "Statement not found.");
+        if (input.operation === "save") {
+          if (statement.source_deleted_at)
+            throw new HttpError(409, "Restore the source before editing extracted fields.");
+          const imported = await client.query(
+            "SELECT 1 FROM panam.statement_review_lines WHERE statement_id=$1 AND decision='imported' LIMIT 1",
+            [input.id],
+          );
+          if (imported.rowCount)
+            throw new HttpError(
+              409,
+              "Imported statement lines are locked to preserve their ledger links.",
+            );
+          const priorProvenance =
+            (statement.metadata as Record<string, unknown> | null)?.fieldProvenance ?? {};
+          const editedProvenance = input.fieldProvenance ?? fieldProvenance.parse(priorProvenance);
+          const provenance = Object.fromEntries(
+            Object.entries(editedProvenance).map(([field, evidence]) => [
+              field,
+              input.confirmedFields?.includes(field)
+                ? { ...evidence, origin: "user-confirmed" as const }
+                : evidence,
+            ]),
+          );
+          await client.query("UPDATE panam.statement_imports SET metadata=$2 WHERE id=$1", [
+            input.id,
+            { ...input.facts, fieldProvenance: provenance },
+          ]);
+          await client.query("DELETE FROM panam.statement_review_lines WHERE statement_id=$1", [
+            input.id,
+          ]);
+          for (const [ordinal, line] of input.lines.entries())
+            await client.query(
+              "INSERT INTO panam.statement_review_lines(owner_id,statement_id,ordinal,fingerprint,extracted,confirmed) VALUES($1,$2,$3,$4,$5,$6)",
+              [owner, input.id, ordinal, digest(JSON.stringify(line)), line, line],
+            );
+        }
+        if (input.operation === "ignore") {
+          const updated = await client.query(
+            "UPDATE panam.statement_review_lines SET decision='ignored' WHERE statement_id=$1 AND id=ANY($2::uuid[]) AND decision IS NULL",
+            [input.id, input.selected],
+          );
+          if (!updated.rowCount) {
+            const owned = await client.query(
+              "SELECT 1 FROM panam.statement_review_lines WHERE statement_id=$1 AND id=ANY($2::uuid[])",
+              [input.id, input.selected],
+            );
+            if (owned.rowCount !== input.selected.length)
+              throw new HttpError(404, "Some statement lines were not found.");
+          }
+          return { ignored: input.selected.length };
+        }
+        return { saved: true };
+      });
+    },
+    async passwords(owner: string, request: Request) {
+      const parsed = passwordInput.safeParse(await request.json().catch(() => null));
+      if (!parsed.success) throw new HttpError(400, "Check password association.");
+      const input = parsed.data;
+      return withOwner(db, owner, async (client) => {
+        if (input.operation === "delete") {
+          await client.query("DELETE FROM panam.statement_passwords WHERE id=$1", [input.id]);
+          return { deleted: true };
+        }
+        const unlock = (
+          await client.query<{ sha256: string }>(
+            "SELECT encode(sha256,'hex') sha256 FROM panam.statement_imports WHERE id=$1 AND source_deleted_at IS NULL",
+            [input.statementId],
+          )
+        ).rows[0];
+        if (!unlock) throw new HttpError(404, "Statement source not found.");
+        if (
+          !verifyPasswordProof(
+            input.unlockToken,
+            owner,
+            input.statementId,
+            input.password,
+            keys[activeKeyId] ?? "",
+          )
+        )
+          throw new HttpError(
+            409,
+            "Unlock the statement successfully and confirm before remembering its password.",
+          );
+        if (input.accountId) {
+          const found = await client.query(
+            "SELECT 1 FROM panam.accounts WHERE id=$1 AND type IN('bank','creditCard') AND deleted_at_ms IS NULL",
+            [input.accountId],
+          );
+          if (!found.rowCount) throw new HttpError(400, "Choose an existing bank or card account.");
+        }
+        if (input.ruleId) {
+          const found = await client.query(
+            "SELECT 1 FROM panam.email_import_rules WHERE id=$1 AND kind='statement'",
+            [input.ruleId],
+          );
+          if (!found.rowCount) throw new HttpError(400, "Choose an existing statement rule.");
+        }
+        const scope = {
+          accountId: input.accountId,
+          ruleId: input.ruleId,
+          institutionKey: institutionKey(input.institutionKey),
+        };
+        await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
+          `${owner}:statement-password:${JSON.stringify(scope)}`,
+        ]);
+        const encrypted = sealStatementPassword(
+          owner,
+          scope,
+          input.password,
+          activeKeyId,
+          keys[activeKeyId] ?? "",
+        );
+        if (input.id) {
+          const collision = await client.query(
+            "SELECT 1 FROM panam.statement_passwords WHERE id<>$1 AND account_id IS NOT DISTINCT FROM $2 AND rule_id IS NOT DISTINCT FROM $3 AND institution_key IS NOT DISTINCT FROM $4 LIMIT 1",
+            [input.id, scope.accountId, scope.ruleId, scope.institutionKey],
+          );
+          if (collision.rowCount)
+            throw new HttpError(
+              409,
+              "A password is already saved for this association. Replace that entry instead.",
+            );
+          const updated = await client.query(
+            "UPDATE panam.statement_passwords SET account_id=$3,rule_id=$4,institution_key=$5,key_id=$6,nonce=$7,tag=$8,ciphertext=$9,updated_at=clock_timestamp() WHERE id=$1 AND owner_id=$2",
+            [
+              input.id,
+              owner,
+              scope.accountId,
+              scope.ruleId,
+              scope.institutionKey,
+              encrypted.keyId,
+              encrypted.nonce,
+              encrypted.tag,
+              encrypted.ciphertext,
+            ],
+          );
+          if (!updated.rowCount) throw new HttpError(404, "Saved statement password not found.");
+        } else {
+          const existing = (
+            await client.query<{ id: string }>(
+              "SELECT id FROM panam.statement_passwords WHERE account_id IS NOT DISTINCT FROM $1 AND rule_id IS NOT DISTINCT FROM $2 AND institution_key IS NOT DISTINCT FROM $3 FOR UPDATE",
+              [scope.accountId, scope.ruleId, scope.institutionKey],
+            )
+          ).rows[0];
+          if (existing)
+            await client.query(
+              "UPDATE panam.statement_passwords SET key_id=$2,nonce=$3,tag=$4,ciphertext=$5,updated_at=clock_timestamp() WHERE id=$1",
+              [existing.id, encrypted.keyId, encrypted.nonce, encrypted.tag, encrypted.ciphertext],
+            );
+          else
+            await client.query(
+              "INSERT INTO panam.statement_passwords(owner_id,account_id,rule_id,institution_key,key_id,nonce,tag,ciphertext) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
+              [
+                owner,
+                scope.accountId,
+                scope.ruleId,
+                scope.institutionKey,
+                encrypted.keyId,
+                encrypted.nonce,
+                encrypted.tag,
+                encrypted.ciphertext,
+              ],
+            );
+        }
+        return { saved: true };
+      });
+    },
+  };
+}
+
+async function approveLine(client: PoolClient, owner: string, statementId: string, lineId: string) {
+  await lockWorkspace(client, owner);
+  const row = (
+    await client.query<{
+      id: string;
+      confirmed: unknown;
+      decision: string | null;
+      transaction_id: string | null;
+    }>(
+      "SELECT id,confirmed,decision,transaction_id FROM panam.statement_review_lines WHERE statement_id=$1 AND id=$2 FOR UPDATE",
+      [statementId, lineId],
+    )
+  ).rows[0];
+  if (!row) throw new HttpError(404, "Statement line not found.");
+  if (row.decision === "imported" && row.transaction_id)
+    return { id: lineId, status: "imported" as const, transactionId: row.transaction_id };
+  if (row.decision)
+    throw new HttpError(409, "This statement line was ignored and cannot be approved.");
+  const candidate = statementDraft.safeParse(row.confirmed);
+  if (!candidate.success)
+    throw new HttpError(
+      422,
+      "Confirm the amount, direction, date, account, category and payment method before approval.",
+    );
+  const draft = candidate.data;
+  if (
+    (draft.isCredit && !["income", "refund", "interest", "dividend"].includes(draft.type)) ||
+    (!draft.isCredit && !["expense", "taxAndFee"].includes(draft.type))
+  )
+    throw new HttpError(422, "Confirm a transaction type that matches the statement direction.");
+  if (
+    /\b(?:card\s+payment|payment\s+received|payment\s+thank|autopay|auto\s*debit|emi|instal+ment|transfer\s+to|transfer\s+from|cash\s+withdrawal|loan\s+repayment)\b/i.test(
+      draft.description,
+    )
+  )
+    throw new HttpError(
+      422,
+      "Use the matching card payment, transfer, withdrawal, EMI or repayment workflow for this statement line.",
+    );
+  const duplicate = await client.query(
+    `SELECT id FROM panam.transactions WHERE deleted_at_ms IS NULL AND account_id=$1 AND amount_minor=$2
+       AND local_date BETWEEN $3::date-1 AND $3::date+1
+       AND ((type IN ('income','refund','interest','dividend') AND $4::boolean) OR
+            (type IN ('expense','taxAndFee') AND NOT $4::boolean)) LIMIT 1`,
+    [draft.accountId, draft.amountMinor, draft.localDate, draft.isCredit],
+  );
+  if (duplicate.rowCount)
+    throw new HttpError(
+      409,
+      "A possible matching ledger transaction exists. Review it before importing.",
+    );
+  const accountRow = (
+    await client.query<{ row: Record<string, unknown> }>(
+      "SELECT to_jsonb(a) AS row FROM panam.accounts a WHERE a.id=$1 AND a.deleted_at_ms IS NULL AND a.type IN ('bank','creditCard')",
+      [draft.accountId],
+    )
+  ).rows[0];
+  const account = accountRow
+    ? payloadSchema.shape.accounts.element.safeParse(decode(accountRow.row))
+    : null;
+  if (!account?.success)
+    throw new HttpError(422, "Choose an existing bank or credit card account.");
+  const category = await client.query(
+    "SELECT 1 FROM panam.categories WHERE id=$1 AND deleted_at_ms IS NULL",
+    [draft.categoryId],
+  );
+  if (!category.rowCount) throw new HttpError(422, "Choose an existing category.");
+  if (
+    draft.paymentMethod &&
+    !isPaymentMethodCompatible(draft.paymentMethod, account.data as unknown as Account)
+  )
+    throw new HttpError(422, "Choose a payment method compatible with this account.");
+  const initial = await receipt(client);
+  if (!initial) throw new HttpError(409, "Set up the cloud workspace before approving imports.");
+  const checkpoint = await workspaceCheckpoint(client, initial.id);
+  const id = randomUUID();
+  const now = Date.now();
+  const transaction = {
+    id,
+    createdAt: now,
+    updatedAt: now,
+    deviceId: "financial-imports",
+    amountMinor: draft.amountMinor,
+    type: draft.type as TransactionType,
+    localDate: draft.localDate,
+    occurredAt: startOfLocalDayInstant(draft.localDate),
+    note: draft.description,
+    merchantName: draft.description,
+    accountId: draft.accountId,
+    categoryId: draft.categoryId,
+    ...(draft.paymentMethod ? { paymentMethod: draft.paymentMethod } : {}),
+    isSplit: false,
+    isLendingRepayment: false,
+    isCardPaymentSettlement: false,
+  } satisfies Transaction;
+  const updatedAccount = applyTransaction(
+    account.data as unknown as Account,
+    transaction.amountMinor,
+    transaction.type,
+  );
+  if (!isPaise(updatedAccount.balanceMinor))
+    throw new HttpError(422, "The resulting balance exceeds the supported range.");
+  payloadSchema.shape.transactions.element.parse(transaction);
+  const changes: Change[] = [
+    { store: "transactions", id, row: { ...transaction } },
+    { store: "accounts", id: draft.accountId, row: { ...updatedAccount } },
+  ];
+  await commitWorkspaceCommand(
+    client,
+    owner,
+    checkpoint,
+    id,
+    digest(JSON.stringify([statementId, lineId, draft])),
+    changes,
+    Buffer.byteLength(JSON.stringify(changes)),
+  );
+  await client.query(
+    "UPDATE panam.statement_review_lines SET decision='imported',transaction_id=$3 WHERE statement_id=$1 AND id=$2",
+    [statementId, lineId, id],
+  );
+  return { id: lineId, status: "imported" as const, transactionId: id };
+}

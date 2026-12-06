@@ -20,6 +20,8 @@ export type StatementLineItem = {
   readonly localDate: LocalDate;
   readonly description: string;
   readonly lastFourDigits?: string;
+  readonly sourceText?: string;
+  readonly sourceLine?: number;
 };
 
 export type StatementCandidate = {

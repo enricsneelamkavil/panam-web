@@ -279,3 +279,19 @@ Local results were 41 focused parser and transaction checks, four backend checks
 Turbopack's worker-port bind was denied on this machine. The cloud static export passed with `NEXT_PUBLIC_PANAM_CLOUD_AUTH=true node_modules/.bin/next build --webpack` and `node scripts/generate-sw-precache.mjs`. A loopback Node static server served that export to a single Playwright worker after the default Python server stalled during asset loading. The browser tests used mocked APIs, while the authenticated backend test exercised real local PostgreSQL and IndexedDB sync.
 
 The owner’s B3 live rehearsal remains deferred. A future approved B4 acceptance window must verify statement PDF retrieval and SHA-256 integrity, owner-only and cross-user attachment behavior, incremental checkpoints, repeat and overlapping-rule deduplication, and visibility of rules, sources and history in independent authenticated browser profiles. See [B3 status and retention](#status-and-retention).
+
+## B4.2a statement backend verification
+
+Keep Gmail fetching locked and do not use real statement data. `backend/statement-parsing.test.ts` builds text-based unencrypted and R2-encrypted PDF fixtures in memory. `backend/statement-imports.test.ts` uses a synthetic PostgreSQL-client harness to exercise owner-bound AES-GCM, successful unlock and password reuse, replacement/deletion, the five-attempt bound, shared attachment retention, interrupted deletion rollback/retry, idempotent source removal and cross-owner rejection. These service tests do not contact Gmail, S3, hosted databases or real owner data.
+
+On pinned Node 24.15.0, run the focused checks and TypeScript/lint gates:
+
+```sh
+node_modules/.bin/vitest run --config backend/vitest.config.ts backend/statement-parsing.test.ts backend/statement-imports.test.ts
+npm run typecheck
+node_modules/.bin/eslint backend/index.ts backend/statement-imports.ts backend/pdf-text.ts backend/statement-imports.test.ts backend/statement-parsing.test.ts backend/transaction-email-review.ts src/domain/import/statementDocument.ts src/domain/import/statementParser.ts src/domain/import/statementReconciler.ts
+NEXT_PUBLIC_PANAM_CLOUD_AUTH=true node_modules/.bin/next build --webpack
+node scripts/generate-sw-precache.mjs
+```
+
+The SQL migration was applied and rechecked using the isolated loopback `panam_b1_b41` test database. This checkpoint produced two focused files/nine passing tests, clean TypeScript and targeted ESLint, and a successful 64-route static export. The default Turbopack build was blocked by the sandbox worker-port restriction; the webpack static-export build succeeded. These checks do not replace B3 hosted/live verification, B4.2b UI acceptance, real Postgres approval/concurrency acceptance or statement-format coverage beyond the stated parser boundary.

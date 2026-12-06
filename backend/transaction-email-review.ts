@@ -418,6 +418,31 @@ export function transactionEmailReview(db: Pool) {
       });
     },
 
+    async source(owner: string, id: string) {
+      return withOwner(db, owner, async (client) => {
+        const row = (
+          await client.query(
+            `SELECT m.id,m.sender,m.subject,m.received_at AS "receivedAt",m.body,m.body_format AS "bodyFormat",
+            encode(a.sha256,'hex') AS sha256,a.filename
+           FROM panam.email_import_attachments a JOIN panam.email_import_messages m
+             ON m.owner_id=a.owner_id AND m.id=a.message_id
+           WHERE a.id=$1`,
+            [id],
+          )
+        ).rows[0];
+        if (!row) throw new HttpError(404, "Statement source not found.");
+        const bytes = (
+          await client.query<{ bytes: Buffer }>(
+            "SELECT bytes FROM panam.email_import_attachments WHERE id=$1",
+            [id],
+          )
+        ).rows[0]?.bytes;
+        if (!bytes || digest(bytes) !== row.sha256)
+          throw new HttpError(503, "Statement attachment integrity check failed.");
+        return { ...row, bytes: bytes.toString("base64") };
+      });
+    },
+
     async decide(owner: string, request: Request): Promise<{ outcomes: ReviewOutcome[] }> {
       const parsed = reviewInput.safeParse(await readBoundedJson(request));
       if (!parsed.success) throw new HttpError(400, "Check the transaction review fields.");
