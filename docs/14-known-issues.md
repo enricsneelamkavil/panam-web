@@ -480,3 +480,15 @@ scheduler; quota; provider backup; `repairOrphans`; 24h grace prod; production d
 
 ### Local commit
 `9ae1fa8` + this docs commit. No push. 
+
+## B5.4a — Storage Quotas & Resource Limits Planning (planning only; no implementation)
+
+**No code/schema/infra change; no deploy; no scheduler; no provider deletion; no production; no push.** `docs/storage-quota-maintenance-plan.md`. 
+**Neon Free (verified current authoritative `neon.com/pricing`+`docs/plans`, 2026):** **1 GB Postgres/project + 20 GB total**, **5 GB object-storage/project**, **5 GB egress shared**, **100 CU-h**, `$0`, `panam-private` private; **writes past limits fail**; (0.5→1 GB Free change 2 Oct 2026; object separate). 
+**Current sanitized isolated usage:** ~13.7 MB Postgres; `panam.objects` 36/~2.4 KB; DB-bytea `email_import_attachments` ~1.3 KB; `statement_imports.source_bytes` ~3.5 KB; migrations `001`–`013`. **logical ≠ physical.** 
+**Existing limits preserved + inventoried:** PDF `maxPdfBytes=4MiB`; `numPages≤250`; artwork `400_000`; `email_import_attachments 1..4194304`; `WORKSPACE_LIMIT=4MiB`; `MIGRATION_MAX_BYTES=24MiB`+`MIGRATION_CHUNK_BYTES=512KiB`+sha256; `readBoundedBody/readBoundedJson 413`; `approve 100`/`ignore 2000`; `rateLimit` (`guest 100`,`google 100`,`consent 12`,`guest-issue 5`,`gmail-check 12`); `OBJECT_GRACE_HOURS=24`,`OBJECT_PAGE_LIMIT=200`; `statement_passwords AES-GCM`+`unlock_proofs`; `one_active_email_run`; `lockWorkspace`. 
+**`email_import_attachments` + `statement_imports.source_bytes` + `investment_imports` + `migration_chunks` are Postgres bytea; `panam.objects`+`panam-private` separate object storage.** 
+**Proposed** `PDF 4MiB`, `artwork 400KB`, per-owner source `soft256MiB/hard1GiB`, artwork `32/128MiB`, `pending 64MiB/50`, `1 active run`, bounded Fetch Everything, `migration 24MiB/512KiB`, global `warn/critical/fail`, **ledger NOT auto-deleted; no adjustment; no silent.** 
+**Maintenance** existing `runMaintenance` dry-run + `physicalDelete`,24h grace, abandoned `pending`,`unlock_proofs.expires`, unreferenced, `object-storage-error-retry`, provider-only `inventoryAndOrphans`, bounded `200`, owner isolation + `x-panam-workspace-owner` + `lockWorkspace`, **authenticated owner; no bucket-wide; no provider backup claim; `repairOrphans` NOT implemented; no scheduler; no provider delete.** Smallest viable daily authenticated external trigger proposal. 
+**Remaining production blockers:** per-owner totals not enforced; production quota; scheduler; provider backup; `repairOrphans`; 24h grace prod; production; owner decisions; `repairOrphans`. 
+**Local commit** below. No push. 
