@@ -318,6 +318,28 @@ export function objectStorageLifecycle(db: Pool, storage: Storage) {
       return { dryRun: false, plan, removed: result.removed ?? 0, results: result.results };
     },
 
+    /** B5.4b.1 per-owner quota: retained source + artwork + temporary + soft/hard + remaining; server-reported; no ledger effect. */
+    async quota(owner: string) {
+      const { ownerStorageUsage, storageQuotaConfig, evaluateQuota } = await import("./storage-quota");
+      return locked(owner, async (client) => {
+        const usage = await ownerStorageUsage(client, owner);
+        const cfg = storageQuotaConfig();
+        const wrap = (category: "source_document" | "artwork" | "temporary", current: number, soft: number, hard: number) => {
+          const check = evaluateQuota(category, current, 0, cfg);
+          return { ...check, current, soft, hard, remaining: Math.max(0, hard - current), softExceeded: current > soft, atHard: current >= hard };
+        };
+        return {
+          sourceDocument: wrap("source_document", usage.sourceDocumentBytes, cfg.sourceDocSoftBytes, cfg.sourceDocHardBytes),
+          artwork: wrap("artwork", usage.artworkBytes, cfg.artworkSoftBytes, cfg.artworkHardBytes),
+          temporary: wrap("temporary", usage.temporaryBytes, cfg.temporaryHardBytes, cfg.temporaryHardBytes),
+          individualPdfBytes: cfg.individualPdfBytes,
+          individualArtworkBytes: cfg.individualArtworkBytes,
+          usage,
+          note: "Per-owner logical; not project-wide; ledger unaffected; no auto-delete; existing over-limit retains read/export/delete.",
+        };
+      });
+    },
+
     /** storage usage: logical referenced vs physical measurable; upload limits; not provider backups. */
     async storageUsage(owner: string) {
       return locked(owner, async (client) => {

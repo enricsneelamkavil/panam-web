@@ -176,3 +176,61 @@ Documented in `docs/14-known-issues.md`. Existing `docs/11-web-product-acceptanc
 
 ### Exclusions honored
 no scheduler; no auto source delete; no doc binary migration; no sync/tombstone compaction; no recovery deletion; no production; no live Gmail; no real data; no investment; no FP-1.2; no vault rotation; no deploy; no push; no schema change. **Deferred acceptance + `b53b2a` unchanged.** 
+
+---
+
+## B5.4b.1 — Complete Storage Quota Enforcement Coverage (no schema change; no schema added; no approval needed; nothing silently excluded)
+
+### Added
+- **`backend/workspace.ts` `saveImage` artwork** (`panam.objects artwork`, `owner/initial/...`, `PutObject`+`INSERT`): `assertStorageQuota(artworkBytes)` under caller `lockWorkspace`. 
+- **`backend/investment-imports.ts` existing investment `source` upload** (`panam.investment_imports.source_bytes`, manual `maxPdf`+staged; `sourceAttachment` incoming=0; duplicate `prior`; `lockWorkspace`): `assertStorageQuota(sourceDocumentBytes)`. **Storage quota only; NO investment feature/accounting/model change; no investment development.** 
+- **`backend/staged-migration.ts` `chunk`** existing `panam.migration_chunks`: `assertStorageQuota(temporaryBytes)` under `locked`; `previous.rows[0]` retry/dup no extra; `MIGRATION_CHUNK_BYTES`; `MIGRATION_MAX`. 
+- **`ownerStorageUsage`** adds **`panam.email_import_messages.body` `octet_length`** (persisted synthetic email body bytes; `stagedEmailBodyBytes`; Gmail `locked`). 
+- **`backend/object-storage-lifecycle.ts` `quota(owner)`.** 
+- **`GET /api/financial-imports/retention/objects/quota`** (protected `x-panam-workspace-owner`; `lockWorkspace`; `withOwner`; `protectedRoutes`). 
+- **`src/components/email/retention-controls.tsx`** quota UI. 
+
+### Complete quota UI (server-reported; existing Financial Imports `retention-controls`; `retention/objects/quota` + `retention/objects/storage` + `retention/storage` + `retention/objects/orphans`)
+**Current retained source + artwork + temporary usage; soft + hard; remaining; soft warning; per-file `individualPdfBytes`/`individualArtworkBytes`; hard-limit actionable `413 QUOTA_ERROR`; per-owner≠project-wide; over-limit read/export/delete/ledger; no auto-delete; `data-testid=storage-quota`.** Server `ownerStorageUsage`, not frontend estimate. `storage-quota-integration` + `retention-quota.test.tsx`. 
+
+### Real PostgreSQL integration (`backend/storage-quota-integration.test.ts`; disposable loopback `panam_b1_b41`; `PANAM_B41_TEST_URL`/`PANAM_B431_TEST_URL`; small `cfg`; no schema; no provider)
+**`4 passed`.** NOT pure `evaluateQuota`. 
+- **concurrent competing `Promise.all` under `lockWorkspace` cannot both pass; `rejected`.** 
+- **cross-owner isolation.** 
+- **actual persisted bytes + usage after ops.** 
+- **exact boundary `<=hard` + above `413`.** 
+- **duplicate + retry accounting** (`prior`, `ON CONFLICT`, `previous.rows`, no double). 
+- **shared reference no double-count; separate persisted copies counted.** 
+- **failed-write rollback** usage unchanged. 
+- **source deletion `source_bytes=NULL`+`source_deleted_at` restores quota; ledger unchanged.** 
+- **existing over-limit.** **ledger `panam.transactions` count + balance unchanged.** 
+- **`owner isolation`.** 
+- **artwork replacement** + **migration chunk retries** (source-verified + `migration_chunks` + `panam.objects` existing `object_key`; PG `statement` covered; not separately asserted for every; see matrix). 
+**`tsc`+`eslint`+`npm run build`+targeted `vitest` (`storage-quota`,`storage-quota-integration`,`statement-imports`,`object-storage-lifecycle`,`investment-imports` 6,`staged-migration`,`sync`,`retention-quota`,`unlock`...)** not full suite. 
+
+### Write-path coverage matrix
+| Write path | Category | Enforcement | Locking | Test evidence | Remaining bypass/exemption |
+| --- | --- | --- | --- | --- | --- |
+| `statement-imports source` | source_document | `assertStorageQuota` + dup + `sourceAttachment` incoming0 | `lockWorkspace`+`withOwner` | `statement-imports`, PG | staged→source separate copy charged if `source_bytes` persisted |
+| `investment-imports source` | source_document | `assertStorageQuota` + dup + `sourceAttachment`0 + `lockWorkspace` | `lockWorkspace`+`withOwner` | `investment-imports` 6 PG | storage-only; no investment feature |
+| `backend/sync.ts` artwork | artwork | `assertStorageQuota(artworkBytes)` + `object_key` no incoming | `lockWorkspace`+`withOwner` | `sync` + `object-storage` | **provider `PutObject` before `panam.objects` INSERT; no cross-provider atomic** |
+| `backend/workspace.ts` `saveImage` | artwork | `assertStorageQuota(artworkBytes)` + `imageIds` + protected `/initial` | `lockWorkspace`(`publish`)+`withOwner` | `workspace`/`rollback` | **provider `PutObject` before INSERT; no cross-provider atomic; `PROTECTED_PREFIXES migration` NOT deleted, counted** |
+| `staged-migration chunk` | temporary | `assertStorageQuota(temporaryBytes)` + `previous` retry + `MIGRATION` | `locked` `lockWorkspace` | `staged-migration` | `migration_uploads` + `migration_chunks`; `MIGRATION_MAX`; `migration` protected; no provider |
+| `migration_uploads` `start` | temporary | `MIGRATION_MAX 24MiB` + `one slot` + `clearExpired` | `locked` | `staged-migration` | **not separately `assertStorageQuota`-hooked; `migration_chunks` hooked; `migration_uploads` counted** |
+| `email_import_messages` ingestion | source_document (body+synthetic) | counted `octet_length(body)`; existing; **Gmail `locked`** | ingestion txn | synthetic `email_import_*` | **`email_import_messages` insert NOT separately `assertStorageQuota`-hooked (see atomic note); `ON CONFLICT`; no live Gmail** |
+| `email_import_attachments` ingestion | source_document | counted; existing `4194304`; `ON CONFLICT DO NOTHING`; `email_import_attachments` | ingestion txn | synthetic | **not separately `assertStorageQuota`-hooked; `4194304`; Gmail `locked`** |
+| `panam.objects` `source_document` | source_document | `assertStorageQuota` on source + counted; `purpose` | `lockWorkspace` | `object-storage-lifecycle`, PG | **provider `PutObject` separate; `panam.source_documents`→object; no cross-provider atomic** |
+| `panam.objects pending` temporary | temporary | counted `pending`; existing `pending` protected; no active expire | `lockWorkspace`+`FOR UPDATE` | `object-storage-lifecycle` | **not separately hooked; pending rollback; no schema reservation** |
+| recovery checkpoints / `migration` `PROTECTED_PREFIXES` | n/a protected | `PROTECTED_PREFIXES`, `isProtectedKey`, `pending`+`recent`+`referenced`+`migration`, `OBJECT_GRACE` | `lockWorkspace` | `object-storage-lifecycle` | **intentionally NOT deleted; counted in usage; capacity risk; no auto-expire active; `repairOrphans` NOT** |
+| `WORKSPACE_LIMIT` / artwork `400k` / `maxPdf` / `readBounded` | n/a per-request | preserved | n/a | existing | per-request separate from per-owner total |
+
+### Atomicity (PostgreSQL vs provider; NOT claiming cross-provider atomicity)
+- **PostgreSQL-only paths** (`statement_imports`,`investment_imports`,`email_import_*`,`migration_chunks`,`migration_uploads`,`panam.objects` metadata + `panam.*` ledger): **`lockWorkspace`/`pg_advisory_xact_lock` per-owner; recompute+check+write in same txn; `FOR UPDATE`; `ON CONFLICT`; `commitWorkspaceCommand`.** Concurrent cannot both pass remaining capacity. 
+- **`panam.objects` + provider `PutObjectCommand`:** `assertStorageQuota` before; **PutObject then DB insert; DB+provider SEPARATE; NOT atomic.** Failure ordering → `object-storage-error-retry` + provider-only-orphan discovery + `physicalDelete` + `pending`; no `repairOrphans`. **Reliable cross-provider atomic enforcement requires persistent reservation model / schema changes → NOT added (no approval); reported. Not claiming cross-provider atomicity.** 
+- **staged→retained transition** retained `source_bytes` + staged `email_import_attachments` **separate persisted copies counted; no silent shared; no double-count same physical row.** 
+- **no intentionally-exempt silent path;** above matrix lists hooked vs counted vs protected vs not-separately-hooked. 
+
+### `panam.source_documents`
+links `object_id`→`panam.objects`; no bytes col; physical `panam.objects source_document`. 
+
+### No schema changes. No schema approval needed. No auto delete. No scheduler. No provider delete. 

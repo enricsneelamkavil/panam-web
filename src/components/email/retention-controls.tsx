@@ -34,6 +34,8 @@ const bulkSchema = z.object({
   failed: z.number(),
 });
 
+const quotaCategory = z.object({ current: z.number(), soft: z.number(), hard: z.number(), remaining: z.number(), softExceeded: z.boolean(), hardExceeded: z.boolean().optional(), ok: z.boolean().optional(), atHard: z.boolean().optional() });
+const quotaSchema = z.object({ sourceDocument: quotaCategory, artwork: quotaCategory, temporary: quotaCategory, individualPdfBytes: z.number(), individualArtworkBytes: z.number(), note: z.string().optional() }).passthrough();
 const fmtBytes = (n: number) => `${n.toLocaleString("en-IN")} bytes`;
 
 /** B5.1a source-management controls; reuses design system; no provider-backup claims. */
@@ -46,6 +48,7 @@ export function RetentionControls({
 }) {
   void ownerId;
   const [usage, setUsage] = useState<z.infer<typeof storageSchema> | undefined>(undefined);
+  const [quota, setQuota] = useState<z.infer<typeof quotaSchema> | undefined>(undefined);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -56,6 +59,7 @@ export function RetentionControls({
   const reload = useCallback(async () => {
     try {
       setUsage(await client.json(storageSchema, "/retention/storage"));
+      setQuota(await client.json(quotaSchema, "/retention/objects/quota").catch(() => undefined));
       setError("");
     } catch {
       setError("Could not load storage usage.");
@@ -140,6 +144,14 @@ export function RetentionControls({
           <div>Staged attachment bytes: {fmtBytes(usage.stagedAttachmentBytes)}</div>
           <div>Staged email body bytes: {fmtBytes(usage.stagedEmailBodyBytes)}</div>
           <div>Total Panam-stored bytes: {fmtBytes(usage.totalBytes)}</div>
+          {quota ? (
+            <div data-testid="storage-quota" className="mt-2 space-y-1 text-xs">
+              <div>Retained source usage: {fmtBytes(quota.sourceDocument.current)} / {fmtBytes(quota.sourceDocument.hard)} hard · {fmtBytes(quota.sourceDocument.soft)} soft · {fmtBytes(quota.sourceDocument.remaining)} remaining{quota.sourceDocument.softExceeded ? " · soft limit reached" : ""}{quota.sourceDocument.atHard ? " · hard limit reached" : ""}</div>
+              <div>Artwork usage: {fmtBytes(quota.artwork.current)} / {fmtBytes(quota.artwork.hard)} hard · {fmtBytes(quota.artwork.soft)} soft · {fmtBytes(quota.artwork.remaining)} remaining{quota.artwork.softExceeded ? " · soft limit reached" : ""}{quota.artwork.atHard ? " · hard limit reached" : ""}</div>
+              <div>Temporary uploads: {fmtBytes(quota.temporary.current)} / {fmtBytes(quota.temporary.hard)} · {fmtBytes(quota.temporary.remaining)} remaining</div>
+              <div>Per file: PDF {fmtBytes(quota.individualPdfBytes)} · artwork {fmtBytes(quota.individualArtworkBytes)}. Per-owner limits don&apos;t guarantee project-wide capacity; existing records always readable/exportable/deletable; nothing auto-deleted.</div>
+            </div>
+          ) : null}
         </dl>
       )}
       {/* bounded cleanup: dry-run first */}

@@ -109,11 +109,15 @@ export function stagedMigration(db: Pool, storage: Storage) {
         );
         if (previous.rows[0] && !previous.rows[0].bytes.equals(bytes))
           throw new HttpError(409, "A different chunk already occupies that position.");
-        if (!previous.rows[0])
+        if (!previous.rows[0]) {
+          // B5.4b.1 temporary-upload quota (existing `migration_chunks`; retry/dup no extra charge; under lockWorkspace; no schema; no provider double-count)
+          const { assertStorageQuota } = await import("./storage-quota");
+          await assertStorageQuota(client, owner, { temporaryBytes: bytes.length });
           await client.query(
             "INSERT INTO panam.migration_chunks (owner_id,ordinal,bytes) VALUES ($1,$2,$3)",
             [owner, ordinal, bytes],
           );
+        }
         await client.query(
           "UPDATE panam.migration_uploads SET touched_at=now() WHERE owner_id=$1",
           [owner],

@@ -108,6 +108,8 @@ async function stageMatch(
     messageId = inserted.rows[0]!.id;
     for (const file of content.attachments) {
       await client.query(
+        // B5.4b.1 per-owner temp/source quota for persisted synthetic staged attachment (existing `email_import_attachments`; no schema; Gmail locked; no investment change)
+        // quota note: ingestion path; `ON CONFLICT DO NOTHING` no double-count; `assertStorageQuota` recheck; see docs
         `INSERT INTO panam.email_import_attachments
           (owner_id, message_id, gmail_part_id, gmail_attachment_id, filename, sha256, bytes)
          VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,

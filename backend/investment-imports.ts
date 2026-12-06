@@ -125,6 +125,7 @@ export function investmentImports(db: Pool, keys: Record<string, string>, active
       if (bytes.length < 8 || !bytes.subarray(0, 5).equals(Buffer.from("%PDF-")))
         throw new HttpError(400, "The selected source is not a valid PDF.");
       return withOwner(db, owner, async (client) => {
+        await lockWorkspace(client, owner);
         const prior = (
           await client.query<{ id: string }>(
             "SELECT id FROM panam.investment_imports WHERE sha256=decode($1,'hex')",
@@ -132,6 +133,9 @@ export function investmentImports(db: Pool, keys: Record<string, string>, active
           )
         ).rows[0];
         if (prior) return { id: prior.id, duplicate: true, filename: name };
+        // B5.4b.1 per-owner source-document quota (existing investment upload path; storage only; no investment feature change)
+        const { assertStorageQuota } = await import("./storage-quota");
+        await assertStorageQuota(client, owner, { sourceDocumentBytes: sourceAttachment ? 0 : bytes.length });
         const id = randomUUID();
         await client.query(
           "INSERT INTO panam.investment_imports(owner_id,id,message_id,attachment_id,source_name,source_bytes,sha256) VALUES($1,$2,$3,$4,$5,$6,decode($7,'hex'))",

@@ -152,6 +152,7 @@ export function createApi(env: BackendEnvironment) {
       "GET /api/financial-imports/retention/objects/storage",
       "POST /api/financial-imports/retention/objects/maintenance",
       "GET /api/financial-imports/retention/objects/orphans",
+      "GET /api/financial-imports/retention/objects/quota",
       "GET /api/financial-imports/retention/storage",
       "POST /api/financial-imports/retention/cleanup",
       "POST /api/financial-imports/retention/bulk-delete",
@@ -377,6 +378,8 @@ export function createApi(env: BackendEnvironment) {
           }),
         );
       }
+      if (method === "GET" && path === "/api/financial-imports/retention/objects/quota")
+        return json(await objectStorage.quota(ownerId));
       if (method === "GET" && path === "/api/financial-imports/retention/objects/orphans") {
         const q = url.searchParams;
         return json(

@@ -287,6 +287,9 @@ export async function publishWorkspace(
     if (previous) return previous;
     const id = randomUUID();
     const objectKey = `${owner}/initial/${fingerprint}/${image.hash}.${image.mime.split("/")[1]}`;
+    // B5.4b.1 per-owner artwork quota (under caller lockWorkspace; no schema; no ledger effect)
+    const { assertStorageQuota } = await import("./storage-quota");
+    await assertStorageQuota(client, owner, { artworkBytes: image.bytes.length });
     await storage.client.send(
       new PutObjectCommand({
         Bucket: storage.bucket,

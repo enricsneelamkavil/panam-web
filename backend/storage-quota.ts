@@ -105,6 +105,12 @@ export async function ownerStorageUsage(client: PoolClient, owner: string): Prom
     [owner],
   );
   sourceDocs += Number(ea.rows[0]?.b ?? 0);
+  // persisted synthetic email body bytes (staged; `panam.email_import_messages.body`; separate persisted copy; Gmail locked)
+  const em = await client.query<{ b: string }>(
+    `SELECT coalesce(sum(octet_length(coalesce(body,''))),0)::bigint b FROM panam.email_import_messages WHERE owner_id=$1`,
+    [owner],
+  );
+  sourceDocs += Number(em.rows[0]?.b ?? 0);
   // temporary migration staging
   const mc = await client.query<{ b: string }>(
     `SELECT coalesce(sum(octet_length(bytes)),0)::bigint b FROM panam.migration_chunks WHERE owner_id=$1`,
