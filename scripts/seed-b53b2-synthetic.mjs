@@ -56,6 +56,9 @@ const sanitize = (s) =>
 const sha256 = (b) => createHash("sha256").update(b).digest("hex");
 
 const owner = arg("--owner");
+const mapAccount = arg("--account");   // verified actual bank/card account id (no mutation); sets email_import task/rule target_id
+const mapCard = arg("--card");
+const mapCategory = arg("--category"); // verified actual category id (no mutation); recorded mapping
 const tag = (arg("--tag", "default") || "default").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 40) || "default";
 const dryRun = has("--dry-run");
 const cleanup = has("--cleanup");
@@ -90,7 +93,7 @@ const messages = [
   m("bank-credit", "bank credit", `Rs. 100.00 credited to A/c ending 4321 on 06-12-2026 by UPI/${fixture}-REFUND. Available balance Rs. 850.00.`, "2026-12-06T07:00:00Z"),
   m("card-purchase", "card purchase", `Alert: INR 250.00 spent on Credit Card ending 9988 at ${fixture}-STORE on 06-Dec-2026.`, "2026-12-06T08:00:00Z"),
   m("card-refund", "card refund", `INR 100.00 refund credited to Credit Card ending 9988 from ${fixture}-STORE on 06-Dec-2026.`, "2026-12-06T09:00:00Z"),
-  m("duplicate", "duplicate", `Dear customer, Rs. 250.00 debited from A/c ending 4321 on 06-12-2026 to UPI/${fixture}-STORE. Available balance Rs. 750.00.`, "2026-12-06T06:00:00Z"),
+  m("duplicate", "duplicate", `Dear customer, Rs. 112.00 debited from A/c ending 4321 on 06-12-2026 to UPI/${fixture}-STORE. Available balance Rs. 1100.00.`, "2026-12-06T06:00:00Z"),
   m("ambiguous", "ambiguous", `Transaction of Rs. 250.00 on 06-12-2026. Reference ${fixture}.`, "2026-12-06T10:00:00Z"),
   m("overlap", "overlapping", `Rs. 250.00 debited from A/c ending 4321 on 06-12-2026 UPI/${fixture}-STORE; also on your statement.`, "2026-12-06T11:00:00Z"),
   m("card-payment", "card payment", `Credit Card ending 9988 payment received Rs. 100.00 on 06-12-2026.`, "2026-12-06T12:00:00Z"),
@@ -111,6 +114,14 @@ try {
   if (ident.rows[0].u !== EXPECTED_OPERATOR) die(`current_user is not ${EXPECTED_OPERATOR}.`);
   const owned = await client.query("SELECT 1 FROM panam.owners WHERE id=$1", [owner]);
   if (!owned.rowCount) die("synthetic owner not found in panam.owners.");
+  // verified actual mappings (read-only; no ledger/account/category mutation; no rename/replace)
+  const mapAccountRow = mapAccount ? (await client.query("SELECT id,type FROM panam.accounts WHERE owner_id=$1 AND id=$2 AND deleted_at_ms IS NULL", [owner, mapAccount])).rows[0] : null;
+  if (mapAccount && !mapAccountRow) die("--account not found for owner.");
+  const mapCardRow = mapCard ? (await client.query("SELECT id,type FROM panam.accounts WHERE owner_id=$1 AND id=$2 AND deleted_at_ms IS NULL", [owner, mapCard])).rows[0] : null;
+  if (mapCard && !mapCardRow) die("--card not found for owner.");
+  const mapCategoryRow = mapCategory ? (await client.query("SELECT id FROM panam.categories WHERE owner_id=$1 AND id=$2 AND deleted_at_ms IS NULL", [owner, mapCategory])).rows[0] : null;
+  if (mapCategory && !mapCategoryRow) die("--category not found for owner.");
+  const targetAccount = mapAccount ?? null;
 
   const before = (await client.query(
     "SELECT (SELECT count(*)::int FROM panam.transactions WHERE owner_id=$1) t,(SELECT count(*)::int FROM panam.accounts WHERE owner_id=$1) a,(SELECT count(*)::int FROM panam.email_import_messages WHERE owner_id=$1 AND gmail_id NOT LIKE $2) m",
@@ -137,7 +148,7 @@ try {
   } else if (dryRun) {
     console.log(JSON.stringify({
       mode: "dry-run", fixture, project: PROJECT_ID, database: EXPECTED_DATABASE, operator: EXPECTED_OPERATOR,
-      owner_verified: true, preserve_unrelated: true, preserve_before: before, mutates_nothing: true,
+      owner_verified: true, preserve_unrelated: true, preserve_before: before, mutates_nothing: true, verified_mapping: { account: mapAccountRow ?? null, card: mapCardRow ?? null, category: mapCategoryRow ?? null, no_ledger_mutation: true },
       would_insert: { email_import_rules: 2, email_import_runs: 2, email_import_tasks: 2, email_import_messages: messages.length, email_import_attachments: pdfBytes ? 2 : 0, email_import_matches: messages.length },
       note: "no ledger seeding; no Google; no schema change; Gmail locked",
     }, null, 1));
@@ -149,7 +160,7 @@ try {
       await client.query("DELETE FROM panam.email_import_tasks WHERE owner_id=$1 AND run_id IN (SELECT id FROM panam.email_import_runs WHERE owner_id=$1 AND google_subject=$2)", [owner, syntheticGoogleSubject]);
       await client.query("DELETE FROM panam.email_import_runs WHERE owner_id=$1 AND google_subject=$2", [owner, syntheticGoogleSubject]);
       const ruleTxnId = (await client.query("SELECT id FROM panam.email_import_rules WHERE owner_id=$1 AND sender=$2 AND kind='transaction'", [owner, sender])).rows[0]?.id
-        ?? (await client.query("INSERT INTO panam.email_import_rules(owner_id,sender,subject_contains,kind,enabled) VALUES($1,$2,$3,'transaction',true) RETURNING id", [owner, sender, fixture])).rows[0].id;
+        ?? (await client.query("INSERT INTO panam.email_import_rules(owner_id,sender,subject_contains,kind,target_id,enabled) VALUES($1,$2,$3,'transaction',$4,true) RETURNING id", [owner, sender, fixture, targetAccount])).rows[0].id;
       const ruleStmtId = (await client.query("SELECT id FROM panam.email_import_rules WHERE owner_id=$1 AND sender=$2 AND kind='statement'", [owner, statementSender])).rows[0]?.id
         ?? (await client.query("INSERT INTO panam.email_import_rules(owner_id,sender,subject_contains,kind,enabled) VALUES($1,$2,$3,'statement',true) RETURNING id", [owner, statementSender, fixture])).rows[0].id;
       const rv = (await client.query("SELECT gen_random_uuid() id")).rows[0].id;
@@ -157,7 +168,7 @@ try {
       const runTxn = (await client.query("INSERT INTO panam.email_import_runs(owner_id,google_subject,finished_at,status) VALUES($1,$2,clock_timestamp(),'complete') RETURNING id", [owner, syntheticGoogleSubject])).rows[0].id;
       const runStmt = (await client.query("INSERT INTO panam.email_import_runs(owner_id,google_subject,finished_at,status) VALUES($1,$2,clock_timestamp(),'complete') RETURNING id", [owner, syntheticGoogleSubject])).rows[0].id;
 
-      await client.query("INSERT INTO panam.email_import_tasks(owner_id,run_id,rule_id,rule_version,sender,subject_contains,kind,range_start,range_end,done) VALUES($1,$2,$3,$4,$5,$6,'transaction','2026-12-01T00:00:00Z','2026-12-31T00:00:00Z',true)", [owner, runTxn, ruleTxnId, rv, sender, fixture]);
+      await client.query("INSERT INTO panam.email_import_tasks(owner_id,run_id,rule_id,rule_version,sender,subject_contains,kind,target_id,range_start,range_end,done) VALUES($1,$2,$3,$4,$5,$6,'transaction',$7,'2026-12-01T00:00:00Z','2026-12-31T00:00:00Z',true)", [owner, runTxn, ruleTxnId, rv, sender, fixture, targetAccount]);
       await client.query("INSERT INTO panam.email_import_tasks(owner_id,run_id,rule_id,rule_version,sender,subject_contains,kind,range_start,range_end,done) VALUES($1,$2,$3,$4,$5,$6,'statement','2026-12-01T00:00:00Z','2026-12-31T00:00:00Z',true)", [owner, runStmt, ruleStmtId, rv, statementSender, fixture]);
 
       const msgIds = {};
@@ -200,6 +211,7 @@ try {
       const preservedLedger = verify.txn_after === before.t && verify.acct_after === before.a;
       console.log(JSON.stringify({
         mode: "seed", fixture, project: PROJECT_ID, database: EXPECTED_DATABASE, operator: EXPECTED_OPERATOR, owner,
+        verified_mapping: { account: mapAccountRow ?? null, card: mapCardRow ?? null, category: mapCategoryRow ?? null, no_ledger_mutation: true },
         verify, preserve_unrelated: true, preserved_ledger_counts: preservedLedger, before_ledger: { transactions: before.t, accounts: before.a },
         source_hash_algorithm: "sha256", source_sha256_prefix: sha ? sha.slice(0, 12) + "…" : null, synthetic_pdf_reused: pdfBytes ? FIXTURE_PDF : null,
         attachments, note: "no ledger seeded; no Google fabricated; Gmail locked; no schema change",

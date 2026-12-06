@@ -16,47 +16,197 @@
     "kind": "synthetic-owner",
     "google_linked": "REQUIRES_REAL_GOOGLE_LINK (not fabricated); see docs/b53b2-fixtures.md",
     "fixture_email_domain": "example.invalid",
-    "note": "owner uuid is non-secret; obtained via real POST /api/auth/sign-in/anonymous on isolated DB"
+    "note": "owner uuid is non-secret; obtained via real POST /api/auth/sign-in/anonymous on isolated DB",
+    "confirmed_owner_id": "f288c378-a6cb-4045-8280-f69cd1b39aa4"
   },
   "synthetic_workspace": {
-    "executable_reference": ".vercel/b2-hosted-sync.mjs (hosted-verified synthetic cloud workspace + baseline)",
-    "fixture": "b53b2",
+    "executable_reference": ".vercel/b2-hosted-sync.mjs + actual verified workspace; no rename/replace; not re-created",
+    "fixture": "b53b2a",
     "accounts": [
-      { "id": "b53b2-bank", "type": "bank", "name": "B53B2 Bank", "balanceMinor_paise": 100000, "note": "₹1000.00 opening" },
-      { "id": "b53b2-card", "type": "creditCard", "name": "B53B2 Card", "balanceMinor_paise": 25000, "note": "₹250.00 opening DEBT; card balance inverted positive=debt" }
+      {
+        "id": "32ecf7c3-223b-4102-b7d5-8b1c87afae49",
+        "type": "bank",
+        "name": "Bank",
+        "balanceMinor_paise": 1202300,
+        "note": "actual; previously documented b53b2-bank 100000->75000 SUPERSEDED"
+      },
+      {
+        "id": "4c07c989-4bb5-425e-81d8-f57019129247",
+        "type": "creditCard",
+        "name": "Card",
+        "balanceMinor_paise": 23300,
+        "note": "actual debt; previously documented b53b2-card 25000 SUPERSEDED"
+      }
     ],
     "categories": [
-      { "id": "b53b2-food", "name": "B53B2 Food", "kind": "expense" },
-      { "id": "b53b2-salary", "name": "B53B2 Salary", "kind": "income" }
+      "21 preset (actual); no expense/income `type`; previously documented b53b2-food/b53b2-salary SUPERSEDED"
     ],
     "existing_manual_transactions": [
-      { "id": "b53b2-manual-1", "type": "expense", "amountMinor_paise": 25000, "accountId": "b53b2-bank", "categoryId": "b53b2-food", "localDate": "2026-12-06", "note": "B53B2 synthetic manual expense" }
+      {
+        "id": "0f371534-01fe-4aad-86cf-f235215cd841",
+        "type": "expense",
+        "amountMinor_paise": 11200,
+        "accountId": "32ecf7c3-223b-4102-b7d5-8b1c87afae49",
+        "note": "actual synthetic; duplicate target; previously documented b53b2-manual-1 25000 SUPERSEDED"
+      }
     ],
     "duplicate_reconciliation_sources": [
-      { "kind": "duplicate", "matches": "b53b2-manual-1", "amountMinor_paise": 25000, "localDate": "2026-12-06", "expect": "no duplicate ledger entry; explicit link or duplicate flag; no silent overwrite; no balance adjustment" },
-      { "kind": "ambiguous", "amountMinor_paise": 25000, "localDate": "2026-12-06", "expect": "ambiguous match; not auto-applied" },
-      { "kind": "stale-decision", "expect": "stale rejected; re-read current version" },
-      { "kind": "balance-discrepancy", "expect": "surfaced; no silent balance adjustment" }
+      {
+        "kind": "duplicate",
+        "matches": "0f371534-01fe-4aad-86cf-f235215cd841",
+        "amountMinor_paise": 11200,
+        "localDate": "2026-12-06",
+        "expect": "no duplicate ledger entry; explicit link or duplicate flag; no silent overwrite; no balance adjustment"
+      },
+      {
+        "kind": "ambiguous",
+        "amountMinor_paise": 25000,
+        "localDate": "2026-12-06",
+        "expect": "ambiguous match; not auto-applied"
+      },
+      {
+        "kind": "stale-decision",
+        "expect": "stale rejected; re-read current version"
+      },
+      {
+        "kind": "balance-discrepancy",
+        "expect": "surfaced; no silent balance adjustment"
+      }
     ],
     "exact_expected_paise": {
-      "bank_opening": 100000,
-      "bank_after_manual_1": 75000,
-      "card_opening_debt": 25000,
-      "note": "all integer paise; no floats; card debt inverted; reconciliation must not change baseline without explicit approval"
+      "bank_baseline": 1202300,
+      "card_debt_baseline": 23300,
+      "seeding_changes_ledger": false,
+      "after_seeding_bank": 1202300,
+      "after_seeding_card_debt": 23300,
+      "no_additional_approved_ledger_transactions": true,
+      "no_balance_adjustment": true,
+      "duplicate_target": {
+        "id": "0f371534-01fe-4aad-86cf-f235215cd841",
+        "amountMinor": 11200,
+        "localDate": "2026-12-06",
+        "accountId": "32ecf7c3-223b-4102-b7d5-8b1c87afae49"
+      },
+      "note": "integer paise; no floats; card debt inverted; fixture seeding (email_import_*) does NOT change panam.* ledger; previously 100000->75000/25000 SUPERSEDED"
+    },
+    "verified_actual_baseline": {
+      "owner_id": "f288c378-a6cb-4045-8280-f69cd1b39aa4",
+      "committed_cloud_workspace": true,
+      "migration_receipt": "initial_committed",
+      "account_count": 2,
+      "category_count": 21,
+      "preset_categories": [
+        "Accessories",
+        "Cafe Hop",
+        "Credit Card Bill",
+        "Donation",
+        "Dress",
+        "Family",
+        "Fuel",
+        "Gadgets",
+        "Gym",
+        "Insurance",
+        "Investment",
+        "Lent Money",
+        "Meal",
+        "Medical",
+        "Movie",
+        "Self Transfer",
+        "Snacks",
+        "Subscription",
+        "Travel",
+        "Utility Bill",
+        "Vehicle"
+      ],
+      "transaction_count": 3,
+      "accounts": [
+        {
+          "id": "32ecf7c3-223b-4102-b7d5-8b1c87afae49",
+          "name": "Bank",
+          "type": "bank",
+          "balanceMinor_paise": 1202300
+        },
+        {
+          "id": "4c07c989-4bb5-425e-81d8-f57019129247",
+          "name": "Card",
+          "type": "creditCard",
+          "balanceMinor_paise": 23300,
+          "note": "outstanding debt; inverted positive=debt"
+        }
+      ],
+      "category_count_actual": 21,
+      "example_existing_transactions": [
+        {
+          "id": "0f371534-01fe-4aad-86cf-f235215cd841",
+          "type": "expense",
+          "amountMinor_paise": 11200,
+          "accountId": "32ecf7c3-223b-4102-b7d5-8b1c87afae49",
+          "localDate": "2026-12-06",
+          "duplicate": true
+        },
+        {
+          "id": "a3bd1b33-64aa-4418-a390-c5380805b0a6",
+          "type": "expense",
+          "amountMinor_paise": 23300,
+          "accountId": "4c07c989-4bb5-425e-81d8-f57019129247",
+          "localDate": "2026-12-06"
+        },
+        {
+          "id": "f40813cc-23ff-4c01-9395-58bbe709e72b",
+          "type": "adjustment",
+          "amountMinor_paise": 1213500,
+          "accountId": "32ecf7c3-223b-4102-b7d5-8b1c87afae49",
+          "localDate": "2026-12-06"
+        }
+      ],
+      "resolved_category_mapping": {
+        "note": "no expense/income category `type` in panam.categories; any owner category id; actual example",
+        "example": "00a8a32e-f990-4df9-98ac-92e935183fb3"
+      }
     }
   },
   "synthetic_financial_import_fixtures": {
     "email": [
-      { "id": "bank-debit", "expect": "expense 25000 paise bank 4321" },
-      { "id": "bank-credit", "expect": "income/refund 10000 paise bank 4321" },
-      { "id": "card-purchase", "expect": "expense 25000 paise card 9988" },
-      { "id": "card-refund", "expect": "refund 10000 paise card 9988" },
-      { "id": "duplicate", "expect": "duplicate detection; no dup txn" },
-      { "id": "ambiguous", "expect": "ambiguous; not auto-applied" },
-      { "id": "overlap", "expect": "overlapping statement; reconcile no dup" },
-      { "id": "card-payment", "expect": "card payment/transfer workflow; NOT plain expense; specialized safeguard" },
-      { "id": "transfer", "expect": "transfer workflow; NOT plain expense; no double-count" },
-      { "id": "emi", "expect": "EMI workflow; NOT plain expense; specialized safeguard" }
+      {
+        "id": "bank-debit",
+        "expect": "expense 25000 paise bank 4321"
+      },
+      {
+        "id": "bank-credit",
+        "expect": "income/refund 10000 paise bank 4321"
+      },
+      {
+        "id": "card-purchase",
+        "expect": "expense 25000 paise card 9988"
+      },
+      {
+        "id": "card-refund",
+        "expect": "refund 10000 paise card 9988"
+      },
+      {
+        "id": "duplicate",
+        "expect": "duplicate of actual 0f371534 (11200 paise, bank, 2026-12-06); no dup txn"
+      },
+      {
+        "id": "ambiguous",
+        "expect": "ambiguous; not auto-applied"
+      },
+      {
+        "id": "overlap",
+        "expect": "overlapping statement; reconcile no dup"
+      },
+      {
+        "id": "card-payment",
+        "expect": "card payment/transfer workflow; NOT plain expense; specialized safeguard"
+      },
+      {
+        "id": "transfer",
+        "expect": "transfer workflow; NOT plain expense; no double-count"
+      },
+      {
+        "id": "emi",
+        "expect": "EMI workflow; NOT plain expense; specialized safeguard"
+      }
     ],
     "pdfs": {
       "unencrypted_bank": "e2e/fixtures/panam-b31-q7k4m2.pdf (synthetic; sha256 source integrity)",
@@ -72,7 +222,14 @@
   },
   "staged_email_seeding": {
     "script": "scripts/seed-b53b2-synthetic.mjs",
-    "tables": ["panam.email_import_rules", "panam.email_import_runs", "panam.email_import_tasks", "panam.email_import_messages", "panam.email_import_attachments", "panam.email_import_matches"],
+    "tables": [
+      "panam.email_import_rules",
+      "panam.email_import_runs",
+      "panam.email_import_tasks",
+      "panam.email_import_messages",
+      "panam.email_import_attachments",
+      "panam.email_import_matches"
+    ],
     "no_ledger_seeding": true,
     "no_schema_migration": true,
     "idempotent": true,
@@ -81,8 +238,19 @@
     "owner_required": "--owner <uuid>",
     "opt_in_env": "PANAM_B53B2_ALLOW_ISOLATED=1",
     "target_project_env": "PANAM_B53B2_TARGET_PROJECT=snowy-water-81475825",
-    "synthetic_google_subject_placeholder": "b53b2-<tag>-synthetic-subject (NOT a real Google subject/token)"
+    "synthetic_google_subject_placeholder": "b53b2-<tag>-synthetic-subject (NOT a real Google subject/token)",
+    "verified_mapping_args": {
+      "account": "--account 32ecf7c3-223b-4102-b7d5-8b1c87afae49",
+      "card": "--card 4c07c989-4bb5-425e-81d8-f57019129247",
+      "category": "--category <actual>",
+      "note": "read-only verify owner-scoped; sets email_import task/rule target_id; NO ledger mutation; actual IDs not assumed"
+    },
+    "fixture_tag_for_b53b2a": "b53b2a"
   },
-  "cross_owner": { "separate_synthetic_owner": true, "expect": "401/403/404/409; no cross-owner visibility; no cross-owner delete" },
-  "secrets": "no secrets in manifest; passwords/synthetic-pdf-password never printed; unlockToken not printed; operator URL not printed; Gmail locked"
+  "cross_owner": {
+    "separate_synthetic_owner": true,
+    "expect": "401/403/404/409; no cross-owner visibility; no cross-owner delete"
+  },
+  "secrets": "no secrets in manifest; passwords/synthetic-pdf-password never printed; unlockToken not printed; operator URL not printed; Gmail locked",
+  "note_superseded": "B5.3b.2c: original B53B2 synthetic workspace names/openings SUPERSEDED; actual verified synthetic baseline below. Owner f288c378-a6cb-4045-8280-f69cd1b39aa4 confirms all synthetic."
 }

@@ -48,3 +48,14 @@ Script prints verify: `messages`, `matches_with_task`, `attachments`, `attachmen
 
 ## Remaining blockers
 Synthetic Google-linked synthetic owner (real Google + owner consent; not fabricated); no hosted `email_import_*` seeding without operator script; downstream hosted `approve`/reconciliation acceptance not run here; B5.3c provider-level; etc. See `docs/14-known-issues.md`.
+
+
+## B5.3b.2c — adapted to actual verified synthetic workspace (supersedes B53B2 names/openings)
+Owner `f288c378-a6cb-4045-8280-f69cd1b39aa4` confirms **all synthetic** + authorizes actual baseline. **No rename/replace/recreate/delete.** 
+- **Committed cloud workspace** `migration_runs initial_committed`. 
+- **Actual verified baseline (integer paise):** `Bank` bank `32ecf7c3-223b-4102-b7d5-8b1c87afae49` **1202300**; `Card` creditCard `4c07c989-4bb5-425e-81d8-f57019129247` **23300** debt; **21 preset categories** (no expense/income `type`; any owner id; example `00a8a32e-f990-4df9-98ac-92e935183fb3`); **3 existing transactions**. 
+- **`b53b2-bank`/`b53b2-card`/`b53b2-food`/`b53b2-salary` names + `100000→75000`/`25000`/`25000-manual` SUPERSEDED.** 
+- **Recalculated expected (seeding `panam.email_import_*` does NOT change ledger):** after seeding bank **1202300**, card **23300**, no additional approved txn, no balance adjustment; `email_import_tasks.target_id`→verified `--account`. 
+- **Duplicate target:** actual `0f371534-01fe-4aad-86cf-f235215cd841` expense **11200** bank `32ecf7c3…` `2026-12-06`; synthetic `duplicate` email matches. 
+- `scripts/seed-b53b2-synthetic.mjs` **does NOT assume predefined account/category IDs**; optional `--account/--card/--category` **read-only verify owner-scoped** + set `email_import` `target_id`; no ledger mutation. **`--tag b53b2a`.** Retain. 
+- `scripts/b53b2-fixture-manifest.json`.
