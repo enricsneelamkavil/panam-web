@@ -258,3 +258,7 @@ Protected preview `https://panam-b2-preview-fundesigns-projects.vercel.app`, com
 | 5 Retention | **passed hosted** (individual+bulk source delete; logical/object accounting; dry-run; no provider delete); shared-attachment/approved-preserve **untested**; provider-level → B5.3c |
 | 6 Browser | **partial**: Chromium (hosted B2 sync + smoke) + **WebKit mobile iPhone 13** smoke; no FP-1.2 |
 | 7 Security | protection preserved; temp credentials **revoked**; no secrets; synthetic; nothing unexecuted marked passed |
+
+
+## B5.3b.1 — D-B53B-1 hosted PDF runtime defect: RESOLVED
+Root cause: pdfjs `import(GlobalWorkerOptions.workerSrc)` pdf.worker.mjs not packaged in bundled Neon Function. Fix: register `WorkerMessageHandler` on `globalThis.pdfjsWorker`. `backend/pdf-text.ts` + `backend/pdf-text.test.ts` + `backend/pdf-worker.d.ts`. Local TS/lint/build + parser/statement/unlock-proof pass; **hosted `panamb2`=8 re-verified** unencrypted→unlocked, encrypted no-pw→password-required, incorrect→incorrect-password, correct→unlocked+unlockToken, malformed→malformed. No frontend change; migrations unchanged; `PANAM_GMAIL_VERIFICATION=locked`; protection preserved; temp creds revoked; synthetic; no production/push. Downstream hosted `approve` not re-run. Detail `docs/14-known-issues.md` §B5.3b.1.

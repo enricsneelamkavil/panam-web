@@ -1,4 +1,14 @@
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+// pdfjs-dist server-side: register WorkerMessageHandler on the main thread so the
+// bundled serverless Function never tries to dynamically import ./pdf.worker.mjs
+// (which is not packaged at runtime). No web worker is spawned; parsing stays in-process.
+import { WorkerMessageHandler } from "pdfjs-dist/legacy/build/pdf.worker.mjs";
+
+type PdfjsWorkerGlobal = typeof globalThis & {
+  pdfjsWorker?: { WorkerMessageHandler: typeof WorkerMessageHandler };
+};
+
+(globalThis as PdfjsWorkerGlobal).pdfjsWorker ??= { WorkerMessageHandler };
 
 export type PdfExtraction =
   | { status: "ok"; text: string; pageCount: number }
@@ -45,6 +55,13 @@ export async function extractStatementPdf(
     const name = error instanceof Error ? error.name : "";
     if (name === "PasswordException")
       return { status: password ? "incorrect-password" : "password-required" };
+    // sanitized diagnostic only; never log document contents or passwords
+    try {
+      const message = (error instanceof Error ? error.message : String(error))
+        .replace(/[\x00-\x1f]/g, " ")
+        .slice(0, 300);
+      console.error("[pdf-extract]", name || "unknown", message);
+    } catch { /* diagnostics must never throw */ }
     return { status: "malformed" };
   } finally {
     await task.destroy().catch(() => {});
