@@ -10,6 +10,7 @@ export default defineConfig([
   ...nextTs,
   globalIgnores([
     ".next/**",
+    ".vercel/**",
     "out/**",
     "public/ocr/**",
     "public/pdf.worker.min.mjs",

@@ -226,3 +226,36 @@ In the Milestone 3 Chromium smoke check on an isolated profile, saving a new pas
 - Investment review UI (`src/components/email/investment-reviews.tsx`, `src/lib/investment-review.ts`) on existing Financial Imports; no model/migration/backend change; no UI redesign; no live Gmail. Reuses B4.1/B4.2 components + design system. Cards, entry points, encrypted unlock, remembered saved passwords, provenance, holding review, explicit matching, ambiguous/quantity/duplicate/overlap flags, individual + bulk **valuation** approval, review-only purchases/sales/dividends/charges/taxes, source deletion w/ preservation, loading/empty/incomplete/password/error. Focused component tests + Playwright desktop+mobile; TS + targeted lint + static export.
 - **Reported blocker:** remember-password _save_ after investment unlock — investment `unlock` returns no `unlockToken`; B4.2 `passwords save` needs `statement_imports`+`unlockToken`. Reuses existing saved-password read + management. (No unplanned backend rewrite.) Deferred B4.3c.
 - Only valuation approval supported; no quantity/cost-basis/ISIN persistence; no purchase/sale/cash-flow approval; no OCR; no live. Outstanding B3 + B4.2 verification preserved.
+
+## B5.2a existing technical-debt cleanup
+
+**Investment development paused; no B4.3c M1–M9; no investment model change.**
+
+### Placeholder test failures (investigated; not weakened; not suppressed)
+
+- `src/components/placeholder-page.test.tsx` expects `scheduled for Phase 7`, but `PlaceholderPage` (`src/components/placeholder-page.tsx`) renders `context="Not available yet"`, `data-phase={phase}`, `{description}`, `{route}` — never `scheduled for ${phase}`. Real pages pass `phase="Not available yet"`. **Pre-existing test/component mismatch (test added before Calm Precision simplification).**
+- `src/components/reference-placeholder.test.tsx` expects `Reference: id=…`, but `ReferencePlaceholder` returns `<PlaceholderPage … description={description}/>`. Commit `ba63435` removed `Reference: ${…}` + simplified. **Pre-existing stale test.**
+- **No component change / no test weakening / no suppression / no removal.** Both preserved; no genuine runtime defect. Resolution would be a separate owner-approved decision (render `scheduled for` + `Reference:` vs update assertions). Not in B5.2a scope.
+
+### FP-1.2 (investigated; NOT resolved; per priority stop FP-1.2 debugging)
+
+Documented FP-1.2 remains: **4 failing E2E** (`e2e/offline-pwa.spec.ts`, Chromium + mobile-Safari: onboarding `<html> intercepts pointer events`; SW obsolete-cache `caches.keys()` race; WebKit `Load failed` / SW re-registration / cache-cleanup race); **pre-existing smoke regression** `e2e/smoke.spec.ts` "light and dark theme persists across reload" (`panam-theme=dark` stored but `dark` not applied after reload; tied to hydration/SW); **`Minified React error #418` hydration mismatch** observed `/today` + `<html> intercepts pointer events` (not fully diagnosed); **service-worker registration disabled** `SERVICE_WORKER_REGISTRATION_ENABLED=false` (`src/state/service-worker.tsx`), implementation preserved `public/sw.js`+`offline.html`+`generate-sw-precache.mjs`; FP-1.2 **not complete**, not marking passing. **Per AGENTS.md, service-worker race/WebKit debugging intentionally stopped; B5.2a does not modify FP-1.2.**
+
+### ESLint (repository-wide clean; no rules disabled; no tests removed/weakened)
+
+- **Root cause 93k+:** `npm run lint` (`eslint .`) scanned **`.vercel/`** (331 MB generated cache, `.gitignore`'d but not in `eslint.config.mjs` `globalIgnores`), producing ~93k warnings + hundreds errors in non-source artifacts. Added `.vercel/**` to `globalIgnores` (mirrors `.next`/`out`, not a lint-rule disable).
+- Fixed safe **2 errors + 4 warnings** in `src`, **no suppression**:
+  - `flow-screen.tsx`: impure `Date.now` during render → `useMemo(()=>toLocalDate((ctx?.now ?? Date.now)(),[ctx]))`.
+  - `filter-chip.tsx` `react-hooks/refs`: `close` read ref; no render-time ref read; `useCallback` + focus-restoration in `useEffect` (`wasOpen`).
+  - `transaction-form.tsx`: remove unnecessary `refundedTransactionId` `useMemo` dep.
+  - `app-lock.tsx`: add stable `setAppLockReady` to `useEffect` deps.
+  - `gmail-panel.tsx`: `messages` set-not-read → `const [, setMessages]`.
+  - `transaction-new.tsx` `StatementReconciliation`: remove unused `ctx` prop.
+  - `payment-identity.tsx` `@next/next/no-img-element`: `<img>`→`next/image` `NextImage unoptimized fill` + `relative` parent; **not** eslint-disabled; `new Image()` shadow avoided.
+- `npm run lint` → **0 problems**; TypeScript clean.
+
+### Verification counts (exact; environment-gated ≠ failures)
+
+- Frontend `vitest run src`: **406 passed / 2 failed / 408** (2 = pre-existing placeholder stale tests above; unchanged).
+- Backend `vitest --config backend/vitest.config.ts` no env: **13 passed / 40 skipped / 53**; with isolated PG (`PANAM_B41/B42/B43/B431_TEST_URL`→`panam_b1_b41`, migrations 001–013): **42 passed / 11 skipped / 53**; **0 failed**. Skipped = env-gated (`PANAM_B1_TEST_DATABASE`, `PANAM_B41/B42/B43/B431_TEST_URL`, B2 browser, etc.) not failures.
+- Cloud-enabled static export `NEXT_PUBLIC_PANAM_CLOUD_AUTH=true npm run build` passed; docs references OK.

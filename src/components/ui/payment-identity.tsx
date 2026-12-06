@@ -1,4 +1,6 @@
 "use client";
+
+import NextImage from "next/image";
 import { useState } from "react";
 import { CreditCard } from "lucide-react";
 import { Button } from "./button";
@@ -62,12 +64,15 @@ export function PaymentIdentity({
       role="img"
       aria-label={name}
       title={name}
-      className={`inline-grid shrink-0 place-items-center overflow-hidden border text-xs font-semibold ${card ? "aspect-[1.586] w-20 rounded-lg bg-gradient-to-br from-primary to-accent text-primary-foreground" : "size-7 rounded-md bg-muted text-muted-foreground"}`}
+      className={`relative inline-grid shrink-0 place-items-center overflow-hidden border text-xs font-semibold ${card ? "aspect-[1.586] w-20 rounded-lg bg-gradient-to-br from-primary to-accent text-primary-foreground" : "size-7 rounded-md bg-muted text-muted-foreground"}`}
     >
       {image ? (
-        <img
+        <NextImage
           alt=""
           src={image}
+          unoptimized
+          fill
+          sizes="80px"
           className={`size-full ${card ? "object-cover" : "object-contain"}`}
         />
       ) : card ? (

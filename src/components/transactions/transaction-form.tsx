@@ -228,7 +228,7 @@ export function TransactionForm({
       transactions.filter(
         (t) => isExpenseLike(t.type) && !isExcludedFromFlow(t) && !claimed.has(t.id),
       ),
-    [transactions, claimed, refundedTransactionId],
+    [transactions, claimed],
   );
 
   async function findOriginal() {

@@ -33,7 +33,7 @@ export function GmailPanel({
   const ctx = useRepoContext();
   const [sender, setSender] = useState(senderTerms);
   const [newerThan, setNewerThan] = useState(mode === "statement" ? "6m" : "30d");
-  const [messages, setMessages] = useState<GmailMessageSummary[]>([]);
+  const [, setMessages] = useState<GmailMessageSummary[]>([]);
   const [attachments, setAttachments] = useState<GmailAttachment[]>([]);
   const [status, setStatus] = useState("idle");
   const [error, setError] = useState<string | null>(null);

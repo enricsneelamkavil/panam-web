@@ -502,7 +502,6 @@ export function TransactionNew() {
         ) : null}
         {mode === "statement" ? (
           <StatementReconciliation
-            ctx={ctx}
             transactions={transactions}
             accounts={accounts}
             applySuggestion={applySuggestion}
@@ -601,12 +600,10 @@ function PersistedCandidateReview({
 }
 
 function StatementReconciliation({
-  ctx,
   transactions,
   accounts,
   applySuggestion,
 }: {
-  ctx: RepoContext | null;
   transactions: readonly Transaction[];
   accounts: readonly Account[];
   applySuggestion: (suggestion: SmartTransactionSuggestion) => void;

@@ -195,7 +195,7 @@ export function FlowScreen({
       .filter(Boolean)
       .join(" · ");
   }
-  const today = toLocalDate(ctx?.now() ?? Date.now());
+  const today = useMemo(() => toLocalDate((ctx?.now ?? Date.now)()), [ctx]);
   const previous = addMonths(today, -1);
   const presets = [
     ["Today", today, today],

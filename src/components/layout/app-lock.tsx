@@ -40,7 +40,7 @@ export function AppLockController() {
     return () => {
       cancelled = true;
     };
-  }, [ctx, app.status, app.settings?.biometricLockEnabled]);
+  }, [ctx, app.status, app.settings?.biometricLockEnabled, setAppLockReady]);
   useEffect(() => {
     if (!enabled) return;
     let lastActivity = Date.now();

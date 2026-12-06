@@ -1,7 +1,7 @@
 "use client";
 
 import { Check, ChevronDown } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 export function ChipPopover({
   label,
@@ -24,10 +24,8 @@ export function ChipPopover({
   const [alignRight, setAlignRight] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  const close = () => {
-    setOpen(false);
-    trigger.current?.focus();
-  };
+  // close does not read refs during render; focus restoration happens in an effect.
+  const close = useCallback(() => setOpen(false), []);
   useEffect(() => {
     if (!open) return;
     const outside = (event: PointerEvent) => {
@@ -35,6 +33,12 @@ export function ChipPopover({
     };
     document.addEventListener("pointerdown", outside);
     return () => document.removeEventListener("pointerdown", outside);
+  }, [open]);
+  // focus restoration after closing (reads ref inside effect, never during render)
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (wasOpen.current && !open) trigger.current?.focus();
+    wasOpen.current = open;
   }, [open]);
   return (
     <div
