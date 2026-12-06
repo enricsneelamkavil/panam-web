@@ -49,7 +49,9 @@ describe("ReferencePlaceholder", () => {
     expect(
       await screen.findByRole("heading", { level: 1, name: "Transaction detail" }),
     ).toBeInTheDocument();
-    expect(screen.getByText(`Reference: id=${ID}.`, { exact: false })).toBeInTheDocument();
+    // current intentionally-implemented UI: valid reference renders placeholder, no fabricated Reference id
+    expect(screen.getByText("View and edit a single transaction.")).toBeInTheDocument();
+    expect(screen.queryByText(`Reference: id=${ID}.`, { exact: false })).not.toBeInTheDocument();
   });
 
   it("renders the shared not-found state when lookup misses", async () => {

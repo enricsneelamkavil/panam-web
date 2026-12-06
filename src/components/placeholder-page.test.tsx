@@ -16,6 +16,10 @@ describe("PlaceholderPage", () => {
 
     expect(screen.getByRole("heading", { level: 1, name: "Today" })).toBeInTheDocument();
     expect(screen.getByText("/today")).toBeInTheDocument();
-    expect(screen.getByText(/scheduled for Phase 7/i)).toBeInTheDocument();
+    // current intentionally-implemented UI: not-yet-available context, phase as data attribute, description
+    expect(screen.getByText(/not available yet/i)).toBeInTheDocument();
+    expect(screen.getByText("Summary of the active period.")).toBeInTheDocument();
+    const section = screen.getByRole("heading", { level: 1, name: "Today" }).closest("section")!;
+    expect(section).toHaveAttribute("data-phase", "Phase 7");
   });
 });
