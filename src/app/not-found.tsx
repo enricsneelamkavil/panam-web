@@ -1,6 +1,4 @@
-import Link from "next/link";
-
-import { Button } from "@/components/ui/button";
+import { BackButton } from "@/components/ui/back-button";
 
 export default function NotFound() {
   return (
@@ -12,9 +10,7 @@ export default function NotFound() {
           This route does not exist. If you opened an entity detail link directly against the static
           export, see the routing note in the project README.
         </p>
-        <Button asChild>
-          <Link href="/today/">Back to Today</Link>
-        </Button>
+        <BackButton href="/today/" label="Back to Today" />
       </div>
     </main>
   );

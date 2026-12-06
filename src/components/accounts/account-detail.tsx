@@ -170,12 +170,17 @@ export function AccountDetail() {
           <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
             {ACCOUNT_TYPE_LABEL[account.type]}
           </p>
+          <div className="flex items-center gap-3">
+            <BackButton href="/accounts/" label="Back to accounts" />
+            <h1 className="min-w-0 text-2xl font-semibold tracking-tight md:text-3xl">
+              {account.name}
+            </h1>
+          </div>
           <PaymentIdentity
             name={account.name}
             image={account.type === "creditCard" ? account.cardArtwork : account.logoImage}
             card={account.type === "creditCard"}
           />
-          <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">{account.name}</h1>
           <p className="text-lg font-medium tabular-nums">{displayAmount(account.balanceMinor)}</p>
           {isCard ? (
             <p className="text-xs text-muted-foreground">A positive balance is money owed.</p>

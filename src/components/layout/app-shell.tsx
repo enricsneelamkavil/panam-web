@@ -4,7 +4,7 @@ import { CloudSyncStatus } from "./cloud-sync-status";
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Menu, Plus, PanelsTopLeft, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { Menu, Plus, PanelsTopLeft } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { ContextPanel } from "@/components/ui/context-panel";
@@ -188,32 +188,25 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       <aside className="hidden border-r border-sidebar-border bg-sidebar md:sticky md:top-0 md:flex md:h-dvh md:flex-col md:items-center md:gap-6 md:py-5 lg:items-stretch lg:px-4">
         <div className="lg:px-2">
-          <span className="lg:hidden">
-            <Wordmark compact />
-          </span>
-          <span className={cn("hidden lg:inline-flex", sidebarCollapsed && "lg:hidden")}>
-            <Wordmark />
-          </span>
+          <Wordmark
+            collapsible
+            collapsed={sidebarCollapsed}
+            onToggle={toggleSidebar}
+            compact={sidebarCollapsed}
+          />
         </div>
 
-        <Button aria-label="Add transaction" onClick={openEntry}>
-          <Plus />
-          <span className="hidden lg:inline">Add transaction</span>
-        </Button>
-        <button
-          type="button"
-          onClick={toggleSidebar}
-          aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-          aria-pressed={sidebarCollapsed}
-          title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-          className="hidden size-9 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none md:grid"
+        <Button
+          aria-label="Add transaction"
+          title="Add transaction"
+          onClick={openEntry}
+          className={cn(sidebarCollapsed && "lg:w-9 lg:justify-center lg:px-0")}
         >
-          {sidebarCollapsed ? (
-            <PanelLeftOpen className="size-5" aria-hidden="true" />
-          ) : (
-            <PanelLeftClose className="size-5" aria-hidden="true" />
-          )}
-        </button>
+          <Plus />
+          <span className={cn("hidden lg:inline", sidebarCollapsed && "lg:hidden")}>
+            Add transaction
+          </span>
+        </Button>
         <div className="w-full space-y-5 overflow-y-auto">
           {groups.slice(0, 3).map(([label, links]) => (
             <nav key={label} aria-label={label} className="space-y-0.5">

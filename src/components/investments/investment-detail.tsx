@@ -116,10 +116,8 @@ function Inner() {
   }
   return (
     <section className="w-full space-y-4">
-      <Button asChild variant="outline">
-        <Link href="/investments/">Back</Link>
-      </Button>
       <PageHeader
+        back={{ href: "/investments/", label: "Back to investments" }}
         title={inv.name}
         context={`${instrumentLabel[inv.instrumentType]} · ${inv.isRecurring ? "Recurring" : "One-time"} · Since ${inv.date}`}
       >

@@ -1,13 +1,11 @@
 "use client";
 
-import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 
 import { PageHeader } from "./ui/finance";
 import { PlaceholderPage } from "@/components/placeholder-page";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
+import { Card, CardDescription, CardHeader } from "@/components/ui/card";
 import {
   parseRouteReference,
   type ReferenceField,
@@ -48,21 +46,17 @@ function ReferencePanel({
   return (
     <section className="w-full">
       <div className="mb-6 space-y-2">
-        <PageHeader title={title} context="Not available yet" />
+        <PageHeader
+          title={title}
+          context="Not available yet"
+          back={{ href: backHref, label: backLabel }}
+        />
         <p className="text-sm text-muted-foreground">{message}</p>
       </div>
       <Card>
         <CardHeader className="space-y-1">
           <CardDescription>Return to the list and choose an available record.</CardDescription>
         </CardHeader>
-        <CardContent className="flex flex-wrap gap-3">
-          <Button asChild>
-            <Link href={backHref}>{backLabel}</Link>
-          </Button>
-          <Button asChild variant="outline">
-            <Link href="/today/">Back to Overview</Link>
-          </Button>
-        </CardContent>
       </Card>
     </section>
   );
