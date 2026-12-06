@@ -312,3 +312,18 @@ NEXT_PUBLIC_PANAM_CLOUD_AUTH=true node_modules/.bin/playwright test e2e/statemen
 ```
 
 Focused UI tests cover loading, empty, actionable error, statement-card fields, unknown-as-Unknown, incomplete extraction, saved-password section without rendering passwords, source-deletion confirmation preserving approved ledger transactions, blocking incomplete lines, and per-line backend approval failures. The Playwright smoke runs on Chromium (desktop) and mobile Safari (iPhone 13) with a synthetic statement fixture, checking layout (no horizontal overflow), unknown fields, individual + bulk approval, saved-passwords section, and source-removal confirmation. Backend B4.2a synthetic tests remain authoritative for approval safeguards, encryption and source deletion. A saved-password listing endpoint is not provided by B4.2a (reported blocker; backend not rewritten). These checks do not replace B4.2a backend tests, B3 hosted/live verification, real-Postgres acceptance or statement-format coverage.
+
+## B4.2b.1 saved-password management verification
+
+Narrowly scoped; no schema change, no encryption change, no backend rewrite of B4.2a safeguards, no live Gmail, no real statements.
+
+On pinned Node 24.15.0:
+
+```sh
+node_modules/.bin/vitest run --config backend/vitest.config.ts backend/statement-imports.test.ts backend/statement-parsing.test.ts
+node_modules/.bin/vitest run src/components/email/statement-reviews.test.tsx
+npm run typecheck
+node_modules/.bin/eslint backend/statement-imports.ts backend/index.ts backend/statement-imports.test.ts src/components/email/statement-reviews.tsx src/components/email/statement-reviews.test.tsx src/lib/statement-review.ts
+```
+
+`GET /api/financial-imports/statements/passwords` (authenticated, owner-scoped, `X-Panam-Workspace-Owner`) returns `{ credentials: [...] }`. `POST /api/financial-imports/statements/passwords` `save` returns `{ saved: true, credential }`; `delete` returns `{ deleted: true }`. No plaintext password, ciphertext, `key_id`, nonce/tag, or unlock token is returned. Focused tests cover metadata listing, creation, replacement, deletion, cross-user denial and absence of sensitive material; UI test verifies retrieval after a fresh session. `docs/14-known-issues.md` updated.

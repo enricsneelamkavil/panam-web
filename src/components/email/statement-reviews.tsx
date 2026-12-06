@@ -30,7 +30,9 @@ import {
   typeAllowedForDirection,
   UNKNOWN_LABEL,
   unlockResultSchema,
-  type SavedPasswordEntry,
+  savedPasswordResultSchema,
+  savedPasswordsSchema,
+  type SavedPassword,
   type SavedPasswordScope,
   type Statement,
   type StatementDraft,
@@ -327,7 +329,7 @@ function StatementCard({
   ruleId: string | null;
   onChanged: () => void;
   onOutcomes: (outcomes: StatementOutcome[]) => void;
-  onSavedPassword: (entry: SavedPasswordEntry) => void;
+  onSavedPassword: (entry: SavedPassword) => void;
   onRemoveSavedPassword: (id: string) => void;
   onError: (message: string) => void;
   guardApproval: () => Promise<boolean>;
@@ -553,7 +555,7 @@ function StatementCard({
     if (!unlockToken || !lastUsedPassword) return;
     setRememberNote("");
     try {
-      await client.json(z.unknown(), `${STATEMENT_ENDPOINT}/passwords`, {
+      const saved = await client.json(savedPasswordResultSchema, `${STATEMENT_ENDPOINT}/passwords`, {
         operation: "save",
         statementId: statement.id,
         unlockToken,
@@ -564,22 +566,8 @@ function StatementCard({
         password: lastUsedPassword,
       });
       setRememberNote("Password saved. It is encrypted on the server and never shown again.");
-      const refreshed = await client.json(unlockResultSchema, `${STATEMENT_ENDPOINT}/unlock`, {
-        id: statement.id,
-        accountId: rememberScope.accountId,
-        ruleId: rememberScope.ruleId,
-        institution: rememberScope.institutionKey,
-      });
-      const id = refreshed.status === "unlocked" ? refreshed.rememberedPasswordId : null;
-      if (id) {
-        onSavedPassword({
-          id,
-          scope: rememberScope,
-          scopeLabel: scopeLabel(rememberScope, accounts),
-          updatedAt: new Date().toISOString(),
-        });
-        setRememberedPasswordId(id);
-      }
+      setRememberedPasswordId(saved.credential.id);
+      onSavedPassword(saved.credential);
       setRemember(false);
     } catch (error) {
       setRememberNote(error instanceof Error ? error.message : "Could not save the password.");
@@ -602,7 +590,7 @@ function StatementCard({
         setUnlockError("Enter the new password; it must unlock this statement before replacing.");
         return;
       }
-      await client.json(z.unknown(), `${STATEMENT_ENDPOINT}/passwords`, {
+      const saved = await client.json(savedPasswordResultSchema, `${STATEMENT_ENDPOINT}/passwords`, {
         operation: "save",
         id: rememberedPasswordId,
         statementId: statement.id,
@@ -613,6 +601,8 @@ function StatementCard({
         institutionKey: rememberScope.institutionKey,
         password,
       });
+      setRememberedPasswordId(saved.credential.id);
+      onSavedPassword(saved.credential);
       setRememberNote("Saved password replaced.");
       setPassword("");
     } catch (error) {
@@ -1564,38 +1554,44 @@ function StatementAdder({
 
 function SavedPasswordsPanel({
   entries,
+  loading,
+  error,
   onRemove,
+  onRetry,
 }: {
-  entries: SavedPasswordEntry[];
+  entries: SavedPassword[] | undefined;
+  loading: boolean;
+  error: string;
   onRemove: (id: string) => void;
+  onRetry: () => void;
 }) {
   return (
     <details className="rounded-md border p-3">
       <summary className="cursor-pointer font-medium">Saved passwords</summary>
       <div className="mt-2 space-y-2 text-sm">
         <p className="text-muted-foreground">
-          Passwords are encrypted on the server (AES-256-GCM) and never returned to this device.
-          Saving requires confirming a successful unlock. Replacement requires proving the new
-          password unlocks a matching statement.
+          Passwords are encrypted on the server (AES-256-GCM) and never returned to this device. Saving
+          requires confirming a successful unlock. Replacement requires proving the new password unlocks
+          a matching statement. Deletion does not require the original statement or password. Saved
+          passwords are kept in your account and available on any authenticated device.
         </p>
-        <p className="text-xs text-muted-foreground">
-          Listing of saved entries is not exposed by the statement backend; entries below are those
-          saved or used in this session. Matching saved passwords are still applied automatically
-          when unlocking.
-        </p>
-        {entries.length === 0 ? (
-          <p>No saved passwords in this session.</p>
+        {error ? (
+          <p role="alert" className="text-destructive">
+            {error}{" "}
+            <button type="button" className="underline" onClick={onRetry}>
+              Retry
+            </button>
+          </p>
+        ) : loading && entries === undefined ? (
+          <p role="status">Loading saved passwords…</p>
+        ) : !entries || entries.length === 0 ? (
+          <p>No saved passwords.</p>
         ) : (
           <ul className="divide-y rounded border">
             {entries.map((entry) => (
               <li key={entry.id} className="flex flex-wrap items-center justify-between gap-2 p-2">
-                <span className="break-words">{entry.scopeLabel}</span>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => onRemove(entry.id)}
-                >
+                <span className="break-words">{savedPasswordLabel(entry)}</span>
+                <Button type="button" size="sm" variant="outline" onClick={() => onRemove(entry.id)}>
                   Delete
                 </Button>
               </li>
@@ -1605,6 +1601,22 @@ function SavedPasswordsPanel({
       </div>
     </details>
   );
+}
+
+function savedPasswordLabel(entry: SavedPassword): string {
+  const parts: string[] = [];
+  parts.push(entry.institutionKey ? `Institution ${entry.institutionKey}` : "Any institution");
+  if (entry.accountId) {
+    parts.push(
+      `Account ${entry.accountName ? `${entry.accountName} ` : ""}${entry.accountId}`,
+    );
+  } else {
+    parts.push("Any account");
+  }
+  parts.push(entry.ruleId ? `Rule ${entry.ruleSender ? `${entry.ruleSender} ` : ""}${entry.ruleId}` : "Any rule");
+  const when = entry.updatedAt ?? entry.createdAt;
+  if (when) parts.push(`Updated ${when}`);
+  return parts.join(" · ");
 }
 
 // ---------------------------------------------------------------------------
@@ -1631,7 +1643,8 @@ export function StatementReviews({
   const [page, setPage] = useState(0);
   const [reload, setReload] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [savedPasswords, setSavedPasswords] = useState<SavedPasswordEntry[]>([]);
+  const [savedPasswords, setSavedPasswords] = useState<SavedPassword[]>();
+  const [passwordsError, setPasswordsError] = useState("");
 
   const reloadStatements = useCallback(() => setReload((n) => n + 1), []);
 
@@ -1733,15 +1746,29 @@ export function StatementReviews({
     return () => window.removeEventListener(STAGED_STATEMENT_EVENT, onStaged);
   }, [client, reloadStatements]);
 
+  const loadPasswords = useCallback(async () => {
+    try {
+      const result = await client.json(savedPasswordsSchema, `${STATEMENT_ENDPOINT}/passwords`);
+      setSavedPasswords(result.credentials);
+      setPasswordsError("");
+    } catch {
+      setPasswordsError("Could not load saved passwords. Refresh to try again.");
+    }
+  }, [client]);
+
+  useEffect(() => {
+    void Promise.resolve().then(() => loadPasswords());
+  }, [loadPasswords, reload]);
+
   async function removeSavedPassword(id: string) {
     try {
       await client.json(z.unknown(), `${STATEMENT_ENDPOINT}/passwords`, {
         operation: "delete",
         id,
       });
-      setSavedPasswords((prev) => prev.filter((entry) => entry.id !== id));
+      await loadPasswords();
     } catch (error) {
-      setError(error instanceof Error ? error.message : "Could not remove saved password.");
+      setPasswordsError(error instanceof Error ? error.message : "Could not remove saved password.");
     }
   }
 
@@ -1789,7 +1816,10 @@ export function StatementReviews({
 
       <SavedPasswordsPanel
         entries={savedPasswords}
+        loading={savedPasswords === undefined && !passwordsError}
+        error={passwordsError}
         onRemove={(id) => void removeSavedPassword(id)}
+        onRetry={() => void loadPasswords()}
       />
 
       {error && (
@@ -1831,12 +1861,8 @@ export function StatementReviews({
               ruleId={ruleId}
               onChanged={reloadStatements}
               onOutcomes={setOutcomes}
-              onSavedPassword={(entry) =>
-                setSavedPasswords((prev) => [...prev.filter((e) => e.id !== entry.id), entry])
-              }
-              onRemoveSavedPassword={(id) =>
-                setSavedPasswords((prev) => prev.filter((e) => e.id !== id))
-              }
+              onSavedPassword={() => void loadPasswords()}
+              onRemoveSavedPassword={() => void loadPasswords()}
               onError={setError}
               guardApproval={guardApproval}
             />

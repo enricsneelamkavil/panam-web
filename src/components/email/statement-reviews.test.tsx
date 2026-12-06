@@ -49,6 +49,7 @@ function makeClient(
   opts: {
     statements?: Statement[];
     reviewsAccounts?: unknown[];
+    savedPasswords?: unknown[];
     onPost?: (path: string, body: unknown) => void;
     postResult?: (path: string, body: unknown) => unknown;
     failStatements?: boolean;
@@ -70,6 +71,9 @@ function makeClient(
         categories: [{ id: CATEGORY_ID, name: "Groceries" }],
         more: false,
       };
+    }
+    if (path === "/statements/passwords") {
+      return { credentials: opts.savedPasswords ?? [] };
     }
     if (path.startsWith("/statements")) {
       if (body) {
@@ -93,7 +97,7 @@ describe("StatementReviews", () => {
   it("shows a loading state then an empty state", async () => {
     const client = makeClient({ statements: [] });
     render(<StatementReviews client={client} ownerId="owner-1" />);
-    expect(screen.getByRole("status")).toHaveTextContent(/loading statements/i);
+    expect(screen.getByText(/loading statements/i)).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText(/no statements yet/i)).toBeInTheDocument());
   });
 
@@ -257,5 +261,38 @@ describe("StatementReviews", () => {
     await waitFor(() =>
       expect(screen.getByRole("alert")).toHaveTextContent(/possible matching ledger transaction/i),
     );
+  });
+});
+
+describe("StatementReviews saved passwords", () => {
+  it("retrieves authoritative server-backed saved credentials after a fresh session", async () => {
+    const client = makeClient({
+      statements: [],
+      savedPasswords: [
+        {
+          id: "55555555-5555-4555-8555-555555555555",
+          institutionKey: "hdfcbank",
+          accountId: ACCOUNT_ID,
+          accountName: "Synthetic Bank",
+          ruleId: null,
+          ruleSender: null,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-02T00:00:00.000Z",
+        },
+      ],
+    });
+    render(<StatementReviews client={client} ownerId="owner-1" />);
+    // authoritative list retrieved from server (not session-known)
+    await waitFor(() => expect(screen.getByText(/institution hdfcbank/i)).toBeInTheDocument());
+    expect(screen.getAllByText(/synthetic bank/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/account/i).length).toBeGreaterThan(0);
+    // no sensitive material rendered
+    expect(screen.queryByDisplayValue(/secret/i)).toBeNull();
+    expect(document.body.textContent?.toLowerCase()).not.toMatch(/ciphertext|nonce|key_id|unlocktoken/);
+  });
+
+  it("shows loading then empty saved-passwords state", async () => {
+    render(<StatementReviews client={makeClient({ statements: [], savedPasswords: [] })} ownerId="owner-1" />);
+    await waitFor(() => expect(screen.getByText(/no saved passwords/i)).toBeInTheDocument());
   });
 });

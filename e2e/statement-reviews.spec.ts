@@ -103,7 +103,8 @@ test("statement review renders on desktop and mobile with synthetic fixtures", a
     if (path === "/api/financial-imports/statements") {
       return route.fulfill({ json: { statements: [syntheticStatement] } });
     }
-    if (path.endsWith("/passwords")) return route.fulfill({ json: { saved: true } });
+    if (path === "/api/financial-imports/statements/passwords") return route.fulfill({ json: { credentials: [] } });
+    if (path.endsWith("/passwords")) return route.fulfill({ json: { saved: true, credential: {} } });
     return route.fulfill({ json: {} });
   });
 

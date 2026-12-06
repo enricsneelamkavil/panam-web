@@ -201,6 +201,16 @@ function verifyPasswordProof(
   }
 }
 
+const passwordMetadataSql = `SELECT p.id, p.account_id AS "accountId", a.name AS "accountName",
+  p.rule_id AS "ruleId", r.sender AS "ruleSender", p.institution_key AS "institutionKey",
+  p.created_at AS "createdAt", p.updated_at AS "updatedAt"
+  FROM panam.statement_passwords p
+  LEFT JOIN panam.accounts a ON a.owner_id=p.owner_id AND a.id=p.account_id
+  LEFT JOIN panam.email_import_rules r ON r.owner_id=p.owner_id AND r.id=p.rule_id`;
+async function passwordMetadata(client: PoolClient, id: string) {
+  return (await client.query(`${passwordMetadataSql} WHERE p.id=$1`, [id])).rows[0] ?? null;
+}
+
 export function statementImports(db: Pool, keys: Record<string, string>, activeKeyId: string) {
   return {
     async source(owner: string, request: Request) {
@@ -579,7 +589,8 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
       const input = parsed.data;
       return withOwner(db, owner, async (client) => {
         if (input.operation === "delete") {
-          await client.query("DELETE FROM panam.statement_passwords WHERE id=$1", [input.id]);
+          // No statement or password required; owner isolation is enforced by RLS + owner filter.
+          await client.query("DELETE FROM panam.statement_passwords WHERE id=$1 AND owner_id=$2", [input.id, owner]);
           return { deleted: true };
         }
         const unlock = (
@@ -631,6 +642,7 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
           activeKeyId,
           keys[activeKeyId] ?? "",
         );
+        let savedId: string;
         if (input.id) {
           const collision = await client.query(
             "SELECT 1 FROM panam.statement_passwords WHERE id<>$1 AND account_id IS NOT DISTINCT FROM $2 AND rule_id IS NOT DISTINCT FROM $3 AND institution_key IS NOT DISTINCT FROM $4 LIMIT 1",
@@ -656,6 +668,7 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
             ],
           );
           if (!updated.rowCount) throw new HttpError(404, "Saved statement password not found.");
+          savedId = input.id;
         } else {
           const existing = (
             await client.query<{ id: string }>(
@@ -663,16 +676,19 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
               [scope.accountId, scope.ruleId, scope.institutionKey],
             )
           ).rows[0];
-          if (existing)
+          if (existing) {
             await client.query(
               "UPDATE panam.statement_passwords SET key_id=$2,nonce=$3,tag=$4,ciphertext=$5,updated_at=clock_timestamp() WHERE id=$1",
               [existing.id, encrypted.keyId, encrypted.nonce, encrypted.tag, encrypted.ciphertext],
             );
-          else
+            savedId = existing.id;
+          } else {
+            savedId = randomUUID();
             await client.query(
-              "INSERT INTO panam.statement_passwords(owner_id,account_id,rule_id,institution_key,key_id,nonce,tag,ciphertext) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
+              "INSERT INTO panam.statement_passwords(owner_id,id,account_id,rule_id,institution_key,key_id,nonce,tag,ciphertext) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",
               [
                 owner,
+                savedId,
                 scope.accountId,
                 scope.ruleId,
                 scope.institutionKey,
@@ -682,8 +698,27 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
                 encrypted.ciphertext,
               ],
             );
+          }
         }
-        return { saved: true };
+        // Safe metadata only; no plaintext, ciphertext, key material or unlock token.
+        const base = {
+          id: savedId,
+          institutionKey: scope.institutionKey,
+          accountId: scope.accountId,
+          accountName: null as string | null,
+          ruleId: scope.ruleId,
+          ruleSender: null as string | null,
+          createdAt: null as string | null,
+          updatedAt: null as string | null,
+        };
+        const meta = await passwordMetadata(client, savedId).catch(() => null);
+        return { saved: true, credential: { ...base, ...(meta ?? {}) } };
+      });
+    },
+    async listPasswords(owner: string) {
+      return withOwner(db, owner, async (client) => {
+        const rows = (await client.query(`${passwordMetadataSql} ORDER BY p.updated_at DESC, p.id`)).rows;
+        return { credentials: rows };
       });
     },
   };

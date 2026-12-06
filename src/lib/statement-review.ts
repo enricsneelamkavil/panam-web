@@ -129,13 +129,26 @@ export type SavedPasswordScope = {
   institutionKey: string | null;
 };
 
-/** A saved password entry known in this session; the backend does not list entries. */
-export type SavedPasswordEntry = {
-  id: string;
-  scope: SavedPasswordScope;
-  scopeLabel: string;
-  updatedAt: string;
-};
+/** Safe saved-password metadata returned by the backend; never any credential material. */
+export const savedPasswordSchema = z.object({
+  id: z.uuid(),
+  institutionKey: z.string().nullable(),
+  accountId: z.string().nullable(),
+  accountName: z.string().nullable(),
+  ruleId: z.uuid().nullable(),
+  ruleSender: z.string().nullable(),
+  createdAt: z.string().nullable(),
+  updatedAt: z.string().nullable(),
+});
+export type SavedPassword = z.infer<typeof savedPasswordSchema>;
+export const savedPasswordsSchema = z.object({ credentials: z.array(savedPasswordSchema) });
+export const savedPasswordResultSchema = z.object({
+  saved: z.boolean(),
+  credential: savedPasswordSchema,
+});
+
+/** Kept for backwards-compatible scope labels. */
+export type SavedPasswordEntry = SavedPassword;
 
 export const factsOriginLabel: Record<FieldEvidence["origin"], string> = {
   extracted: "Extracted",

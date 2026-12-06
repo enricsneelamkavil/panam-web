@@ -156,6 +156,8 @@ export function createApi(env: BackendEnvironment) {
               /^\/api\/financial-imports\/statements\/(source|extract|decide|source-info|unlock|passwords)$/,
             )
           : null;
+    const statementPasswordsList =
+      method === "GET" && path === "/api/financial-imports/statements/passwords";
     const financialImport =
       method === "GET"
         ? (path.match(/^\/api\/financial-imports\/(reviews)$/) ??
@@ -168,17 +170,19 @@ export function createApi(env: BackendEnvironment) {
       !migration &&
       !financialImport &&
       !statementRoute &&
+      !statementPasswordsList &&
       !protectedRoutes.has(`${method} ${path}`)
     )
       throw new HttpError(404, "Endpoint not found.");
     if (!session) throw new HttpError(401, "Sign in to continue.");
 
-    if (financialImport || statementRoute) {
+    if (financialImport || statementRoute || statementPasswordsList) {
       const { ownerId, guest } = await currentOwner(authDb, session);
       if (financialImport && guest)
         throw new HttpError(403, "Link Google from your profile to use Financial Imports.");
       if (request.headers.get("x-panam-workspace-owner") !== ownerId)
         throw new HttpError(409, "The signed-in workspace changed.");
+      if (statementPasswordsList) return json(await statements.listPasswords(ownerId));
       if (statementRoute) {
         const offset = z.coerce
           .number()
