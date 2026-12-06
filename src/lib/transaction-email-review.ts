@@ -152,3 +152,26 @@ export type EmailReview = z.infer<typeof emailReview>;
 export type EmailReviews = z.infer<typeof emailReviews>;
 export type ReviewInput = z.infer<typeof reviewInput>;
 export type ReviewOutcome = z.infer<typeof reviewResult>["outcomes"][number];
+
+/** B4.4a unified cross-source reconciliation classification (mirrors backend `reconciliation.ts`). */
+export const reconciliationClass = z.enum([
+  "new-transaction",
+  "already-recorded",
+  "exact-source-duplicate",
+  "probable-financial-duplicate",
+  "ambiguous-match",
+  "balance-discrepancy",
+  "requires-specialized-workflow",
+  "successfully-reconciled",
+]);
+export type ReconciliationClass = z.infer<typeof reconciliationClass>;
+export const RECONCILIATION_LABEL: Record<ReconciliationClass, string> = {
+  "new-transaction": "New transaction",
+  "already-recorded": "Already recorded",
+  "exact-source-duplicate": "Exact source duplicate",
+  "probable-financial-duplicate": "Possible duplicate",
+  "ambiguous-match": "Ambiguous match",
+  "balance-discrepancy": "Balance discrepancy",
+  "requires-specialized-workflow": "Requires specialized workflow",
+  "successfully-reconciled": "Successfully reconciled",
+};

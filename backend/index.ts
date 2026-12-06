@@ -29,6 +29,7 @@ import { transactionEmailReview } from "./transaction-email-review";
 import { statementImports } from "./statement-imports";
 import { investmentImports } from "./investment-imports";
 import { retentionService, retentionBulkSchema } from "./import-retention";
+import { reconciliationService } from "./reconciliation";
 
 const apiHeaders = {
   "Cache-Control": "private, no-store",
@@ -69,6 +70,7 @@ export function createApi(env: BackendEnvironment) {
   const statements = statementImports(appDb, env.keys, env.VAULT_ACTIVE_KEY_ID);
   const investmentReviews = investmentImports(appDb, env.keys, env.VAULT_ACTIVE_KEY_ID);
   const retention = retentionService(appDb);
+  const reconciliation = reconciliationService(appDb);
 
   async function authRequest(request: Request, path: string, body?: Record<string, unknown>) {
     const headers = new Headers();
@@ -144,6 +146,7 @@ export function createApi(env: BackendEnvironment) {
       "POST /api/google/gmail",
       "GET /api/integrations/google/callback",
       "POST /api/google/gmail/check",
+      "POST /api/financial-imports/reconcile",
       "GET /api/financial-imports/retention/storage",
       "POST /api/financial-imports/retention/cleanup",
       "POST /api/financial-imports/retention/bulk-delete",
@@ -300,6 +303,45 @@ export function createApi(env: BackendEnvironment) {
         gmailConnection(vaultDb, ownerId, subject),
       ]);
       return json({ ...state, connection, email: session.user.email });
+    }
+
+    // B4.4a authenticated owner-scoped cross-source reconciliation preview (no mutation; no auto-merge).
+    if (method === "POST" && path === "/api/financial-imports/reconcile") {
+      const { ownerId } = await currentOwner(authDb, session);
+      if (request.headers.get("x-panam-workspace-owner") !== ownerId)
+        throw new HttpError(409, "The signed-in workspace changed.");
+      const body = await request.json().catch(() => null);
+      const parsed = z
+        .object({
+          accountId: z.string().nullable(),
+          amountMinor: z.number().int().nonnegative(),
+          direction: z.enum(["credit", "debit"]),
+          localDate: z.string(),
+          merchantName: z.string().nullable().optional(),
+          reference: z.string().nullable().optional(),
+          referenceKey: z.string().nullable().optional(),
+          fingerprint: z.string().nullable().optional(),
+          sourceId: z.string().nullable().optional(),
+          sourceKind: z.string().nullable().optional(),
+          description: z.string().nullable().optional(),
+        })
+        .safeParse(body);
+      if (!parsed.success) throw new HttpError(400, "Check reconciliation fields.");
+      const d = parsed.data;
+      return json(
+        await reconciliation.reconcile(ownerId, {
+          accountId: d.accountId,
+          amountMinor: d.amountMinor,
+          direction: d.direction,
+          localDate: d.localDate,
+          ...(d.merchantName !== undefined ? { merchantName: d.merchantName } : {}),
+          ...(d.reference !== undefined ? { reference: d.reference } : {}),
+          ...(d.referenceKey !== undefined ? { referenceKey: d.referenceKey } : {}),
+          ...(d.fingerprint !== undefined ? { fingerprint: d.fingerprint } : {}),
+          ...(d.sourceId !== undefined ? { sourceId: d.sourceId } : {}),
+          ...(d.description !== undefined ? { description: d.description } : {}),
+        }),
+      );
     }
 
     // B5.1a authenticated owner-scoped retention maintenance + bulk source deletion.

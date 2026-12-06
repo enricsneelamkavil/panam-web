@@ -279,3 +279,23 @@ Documented FP-1.2 remains: **4 failing E2E** (`e2e/offline-pwa.spec.ts`, Chromiu
 **Production requirements remaining:** object-store scanning for `panam.objects` unreferenced-objects + actual S3 cleanup (staged-migration `cleanup` exists for artwork; financial-import staged attachments here DB-based); provider backup retention/purge; scheduling; key rotation; grace policy owner confirmation; storage quotas. No live Gmail.
 
 Also **B5.1a.0** separate commit updated 2 stale placeholder tests (current UI).
+
+## B4.4a transaction + statement reconciliation
+
+**Investment + FP-1.2 + vault key rotation paused.** No parallel reconciliation engine.
+
+**Cross-source duplicate detection** (`backend/reconciliation.ts` `reconcile` + B4.1 `duplicates` + B4.2 `approveLine` + `reconcileStatement`): across manual, bank transaction emails, credit-card transaction emails, bank statements, credit-card statements, previously-approved imports, **previously-deleted sources w/ retained dedup** (B5.1a `reference_key`/`fingerprint`/`sha256` + `transaction_id`). Reliable evidence: confirmed account, amount, direction, date ±1, reference identifiers (`reference`/`referenceKind`/`referenceKey`/`fingerprint`), normalized merchant. **Distinguish `exact-source-duplicate`, `probable-financial-duplicate`, `ambiguous-match`, `new-transaction`.** **No automatic merge on amount+date alone.** Two legitimate identical amount+date remain distinct.
+
+**Matching + reconciliation:** explicit confirmation to LINK (`duplicateToken`, acknowledged checkbox, `investmentMapping`-style confirmed mapping; `accountSuggestion` incl `ambiguous`); **preserve existing ledger transaction unless explicit supported correction; link source evidence without creating another transaction; no silent overwrite** of description/category/amount/date; multiple independent sources same event; **reconciliation effective after source deletion** (retained `reference_key`+`fingerprint`+`sha256`+`transaction_id`).
+
+**Statement reconciliation (B4.2 + `statementDocument` + `reconcileStatement` + `matchRefund`):** opening+closing `openingBalance+credits−debits==closingBalance`, period coverage, missing transactions, overlapping periods, duplicate statement txns, balance discrepancies surfaced, account mapping corrections, pending-vs-posted (`unsuccessful` incl pending/pre-auth/scheduled not posted; B4.1 `restriction`), refunds + reversals (`matchRefund`, `refund` income-like reduces expense not income), fees/interest (`taxAndFee`/`interest`, parser-supported). **No automatic balance adjustments to hide discrepancies; no parser expansion.**
+
+**Specialized workflows retained** (not ordinary income/expense): credit-card payments (`cardPayments`/`isCardPaymentSettlement`), internal transfers (`selfTransfer`/`applyTransfer`), ATM/cash withdrawals (`cashWithdrawal`), refunds, lending repayments (`isLendingRepayment`), EMI (`creditCardEMIs`); `SPECIALIZED_PATTERN` + `settlements` + `requiresSpecializedWorkflow` + backend 422 routing; if a specialized workflow can't be safely connected, manual review. Investment outside.
+
+**Review experience** (`transaction-email-reviews.tsx` + `statement-reviews.tsx` + shared `RECONCILIATION_LABEL`): New transaction / Already recorded / Possible duplicate / Ambiguous match / Balance discrepancy / Requires specialized workflow / Successfully reconciled; explicit linking + approval + ignore + correction; individual + bulk; no redesign.
+
+**Financial integrity:** integer paise; account balances; card inverted; derived events rebuilt; provenance + links; `commitWorkspaceCommand`; `lockWorkspace`; `FOR UPDATE` (B4.2); `version` + `decision` + idempotent repeated `imported` return; `duplicateToken` revalidation; ordered `sync_changes` + `command_receipts`; owner isolation + RLS; `hasQueuedWorkspaceChanges` pending-local-changes guard. **Verify repeated + concurrent approvals + interrupted retry** (existing B4.1/B4.2c + B4.4a).
+
+**Verification** `backend/reconciliation.test.ts` real isolated PG + synthetic (`PANAM_B44_TEST_URL`): same-across-sources; two-legit-identical; manual; overlapping; deleted-source dedup; refund/reversal; card-payment + internal-transfer classification; no silent overwrite; no balance adjustment; repeated + concurrent; cross-user; source-deletion-preserve. + B4.1/B4.2 regression.
+
+**Limitations:** matching advisory; explicit confirmation; no auto-merge; `duplicateToken` short-term; pending-vs-posted only where parser supported; no new parser; no specialized auto-connection where unsafe; no live.

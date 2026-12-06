@@ -31,8 +31,8 @@ const labels: Record<EmailReview["status"], string> = {
   pending: "Pending review",
   incomplete: "Incomplete extraction",
   possible_duplicate: "Possible duplicate",
-  duplicate: "Confirmed duplicate",
-  imported: "Imported",
+  duplicate: "Already recorded",
+  imported: "Successfully reconciled",
   ignored: "Ignored",
   failed: "Extraction failed",
 };
