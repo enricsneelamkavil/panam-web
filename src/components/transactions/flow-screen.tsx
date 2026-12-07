@@ -15,7 +15,7 @@ import { Search } from "lucide-react";
 import { controlClass as inputClass, PageHeader, DataState } from "@/components/ui/finance";
 import { ContextPanel } from "@/components/ui/context-panel";
 import { TransactionInspector } from "./transaction-detail";
-import { TransactionRow, transactionRowGridClass } from "./transaction-row";
+import { TransactionRow } from "./transaction-row";
 import { TYPE_LABEL } from "./type-label";
 import { useTransactionWorkspace } from "./transaction-workspace";
 import { accountsRepository } from "@/data/repositories/accounts";
@@ -382,11 +382,6 @@ export function FlowScreen({
         </DataState>
       )}
       <div className="divide-y rounded-lg border bg-card px-4 empty:hidden sm:px-6">
-        {grouped.length > 0 && (
-          <div className={`${transactionRowGridClass} hidden border-b px-2 py-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground sm:grid`} aria-hidden="true">
-            <span /><span>Name</span><span>Category</span><span>Type</span><span>Account</span><span>Payment</span><span className="text-right">Amount</span>
-          </div>
-        )}
         {grouped.map(([date, txs], index) => (
           <section key={`${index}-${date}`} className="py-3">
             {date && (
@@ -408,9 +403,7 @@ export function FlowScreen({
                   <li key={t.id}>
                     <TransactionRow
                       categoryIcon={
-                        category && (
-                          <CategoryIcon name={category.icon} colorIndex={category.colorIndex} />
-                        )
+                        category && <CategoryIcon name={category.icon} color="var(--foreground)" />
                       }
                       categoryName={category?.name}
                       accountIcon={
