@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
+import { Pencil, Trash2 } from "lucide-react";
 
 import { PageHeader, DataState, controlClass } from "../ui/finance";
 import { ContextPanel } from "../ui/context-panel";
@@ -12,6 +13,7 @@ import { peopleRepository } from "@/data/repositories/people";
 import { lendingEntriesRepository } from "@/data/repositories/lending";
 import { runUnitOfWork } from "@/data/repositories/unit-of-work";
 import { useRepoContext } from "@/state/use-repo-context";
+import { toAppError } from "@/lib/result";
 
 const inputClass = "w-full rounded-md border bg-background px-3 py-2 text-sm";
 
@@ -178,11 +180,10 @@ export function PeopleScreen() {
                 description={`${count} ${count === 1 ? "entry" : "entries"}`}
                 amount={formatPaise(outstanding)}
                 caption={balance > 0 ? "Owes you" : balance < 0 ? "You owe" : "Settled"}
+                actions={
+                  <PersonActions person={p} ctx={ctx} onDone={() => setReloadKey((k) => k + 1)} />
+                }
               />
-              <details className="mb-2 text-xs text-muted-foreground">
-                <summary className="cursor-pointer">Manage person</summary>
-                <PersonActions person={p} ctx={ctx} onDone={() => setReloadKey((k) => k + 1)} />
-              </details>
             </li>
           ))}
         </ul>
@@ -203,48 +204,164 @@ function PersonActions({
   const [name, setName] = useState(person.name);
   const [editing, setEditing] = useState(false);
   const [confirm, setConfirm] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState("");
+
   async function save() {
-    if (!ctx) return;
-    await runUnitOfWork(ctx, (uow) => uow.people.update(person.id, { name: name.trim() }));
-    setEditing(false);
-    onDone();
+    if (!ctx || saving) return;
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    setSaving(true);
+    setError("");
+    try {
+      await runUnitOfWork(ctx, (uow) => uow.people.update(person.id, { name: trimmed }));
+      setEditing(false);
+      onDone();
+    } catch (thrown) {
+      setError(
+        toAppError(thrown, {
+          kind: "storage",
+          code: "person.update-failed",
+          message: "Could not save this person. No records were changed.",
+        }).message,
+      );
+    } finally {
+      setSaving(false);
+    }
   }
+
   async function remove() {
-    if (!ctx) return;
-    await runUnitOfWork(ctx, (uow) => uow.people.remove(person.id));
-    onDone();
+    if (!ctx || deleting) return;
+    setDeleting(true);
+    setError("");
+    try {
+      await runUnitOfWork(ctx, (uow) => uow.people.remove(person.id));
+      setConfirm(false);
+      onDone();
+    } catch (thrown) {
+      setError(
+        toAppError(thrown, {
+          kind: "storage",
+          code: "person.delete-failed",
+          message: "Could not delete this person. No records were changed.",
+        }).message,
+      );
+    } finally {
+      setDeleting(false);
+    }
   }
-  if (editing)
-    return (
-      <span className="flex gap-1">
-        <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} />
-        <Button size="sm" onClick={() => void save()}>
-          Save
-        </Button>
-        <Button size="sm" variant="outline" onClick={() => setEditing(false)}>
-          Cancel
-        </Button>
-      </span>
-    );
+
+  function stopRowNavigation(event: React.MouseEvent) {
+    event.stopPropagation();
+    event.preventDefault();
+  }
+
   return (
-    <span className="flex gap-1">
-      <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
-        Edit
-      </Button>
-      {confirm ? (
-        <>
-          <Button size="sm" variant="destructive" onClick={() => void remove()}>
-            Confirm delete
-          </Button>
-          <Button size="sm" variant="outline" onClick={() => setConfirm(false)}>
-            Cancel
-          </Button>
-        </>
-      ) : (
-        <Button size="sm" variant="outline" onClick={() => setConfirm(true)}>
-          Delete
+    <div className="flex flex-col items-end gap-1">
+      <div className="flex items-center gap-2">
+        <Button
+          type="button"
+          size="icon"
+          variant="outline"
+          aria-label="Edit"
+          title="Edit"
+          onClick={(event) => {
+            stopRowNavigation(event);
+            setName(person.name);
+            setEditing(true);
+            setConfirm(false);
+            setError("");
+          }}
+        >
+          <Pencil className="size-4" aria-hidden="true" />
         </Button>
-      )}
-    </span>
+        <Button
+          type="button"
+          size="icon"
+          variant="outline"
+          aria-label="Delete"
+          title="Delete"
+          onClick={(event) => {
+            stopRowNavigation(event);
+            setConfirm(true);
+            setEditing(false);
+            setError("");
+          }}
+        >
+          <Trash2 className="size-4" aria-hidden="true" />
+        </Button>
+      </div>
+      {editing ? (
+        <ContextPanel
+          title="Edit person"
+          onClose={() => {
+            setEditing(false);
+            setName(person.name);
+            setError("");
+          }}
+        >
+          <form
+            className="space-y-4"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void save();
+            }}
+          >
+            <label className="block space-y-1 text-sm">
+              Person name
+              <input
+                className={inputClass}
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                required
+              />
+            </label>
+            {error ? <p role="alert">{error}</p> : null}
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" disabled={saving || !ctx || !name.trim()}>
+                {saving ? "Saving…" : "Save"}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setEditing(false);
+                  setName(person.name);
+                  setError("");
+                }}
+              >
+                Cancel
+              </Button>
+            </div>
+          </form>
+        </ContextPanel>
+      ) : null}
+      {confirm ? (
+        <ContextPanel title="Delete person" onClose={() => setConfirm(false)}>
+          <div className="space-y-4">
+            <p className="text-sm text-muted-foreground">Confirm delete this person?</p>
+            {error ? <p role="alert">{error}</p> : null}
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={deleting}
+                onClick={() => void remove()}
+              >
+                {deleting ? "Deleting…" : "Confirm delete"}
+              </Button>
+              <Button type="button" variant="outline" onClick={() => setConfirm(false)}>
+                Cancel
+              </Button>
+            </div>
+          </div>
+        </ContextPanel>
+      ) : error ? (
+        <span role="alert" className="max-w-56 text-right text-xs break-words text-destructive">
+          {error}
+        </span>
+      ) : null}
+    </div>
   );
 }

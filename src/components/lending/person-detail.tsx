@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { ArrowDownLeft, ArrowUpRight } from "lucide-react";
 import { BackButton } from "@/components/ui/back-button";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
@@ -117,66 +118,93 @@ function Inner() {
       </BalanceBand>
       <h2 className="font-semibold">History together</h2>
       {entries.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No lending history.</p>
+        <p className="rounded-lg border bg-card p-4 text-sm text-muted-foreground">
+          No lending history.
+        </p>
       ) : (
         <ul className={listClass}>
-          {entries.map((e) => (
-            <li key={e.id} className="p-4 text-sm">
-              <p className="font-medium">
-                {KIND_LABEL[e.kind]} · {e.localDate}{" "}
-                <span className="money float-right">{formatPaise(e.amountMinor)}</span>
-              </p>
-              <p className="text-muted-foreground">{e.note || "—"}</p>
-              <div className="mt-1 flex flex-wrap gap-2 text-xs">
-                {e.linkedTransactionId ? (
-                  <Link
-                    className="underline"
-                    href={`/flow/detail/?id=${encodeURIComponent(e.linkedTransactionId)}`}
-                  >
-                    linked transaction
-                  </Link>
-                ) : null}
-                {e.sourceTransactionId ? (
-                  <>
-                    <Link
-                      className="underline"
-                      href={`/flow/detail/?id=${encodeURIComponent(e.sourceTransactionId)}`}
-                    >
-                      source transaction
-                    </Link>
-                    <span>
-                      Linked shared-expense source; editing preserves its existing relationships.
-                    </span>
-                  </>
-                ) : null}
-                <Button size="sm" variant="outline" asChild>
-                  <Link href={`/lending/detail/entry/edit/?id=${encodeURIComponent(e.id)}`}>
-                    Edit
-                  </Link>
-                </Button>
-                {!e.sourceTransactionId ? (
-                  confirmDelete === e.id ? (
-                    <>
-                      <Button
-                        size="sm"
-                        variant="destructive"
-                        onClick={() => void deleteEntry(e.id)}
+          {entries.map((e) => {
+            const HistoryIcon =
+              e.kind === "repaymentReceived" || e.kind === "borrowed"
+                ? ArrowDownLeft
+                : ArrowUpRight;
+            const historyLabel = KIND_LABEL[e.kind];
+            return (
+              <li
+                key={e.id}
+                className="group flex min-w-0 flex-col gap-3 px-4 py-3 text-sm hover:bg-muted/60 sm:flex-row sm:items-center"
+              >
+                <span className="grid size-8 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
+                  <HistoryIcon size={16} aria-hidden="true" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium" title={historyLabel}>
+                    {historyLabel}
+                  </span>
+                  <span className="block truncate text-xs text-muted-foreground" title={e.note}>
+                    {e.note || "—"}
+                  </span>
+                  <span className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                    {e.linkedTransactionId ? (
+                      <Link
+                        className="underline"
+                        href={`/flow/detail/?id=${encodeURIComponent(e.linkedTransactionId)}`}
                       >
-                        Confirm delete
+                        linked transaction
+                      </Link>
+                    ) : null}
+                    {e.sourceTransactionId ? (
+                      <>
+                        <Link
+                          className="underline"
+                          href={`/flow/detail/?id=${encodeURIComponent(e.sourceTransactionId)}`}
+                        >
+                          source transaction
+                        </Link>
+                        <span>
+                          Linked shared-expense source; editing preserves its existing
+                          relationships.
+                        </span>
+                      </>
+                    ) : null}
+                  </span>
+                </span>
+                <span className="shrink-0 text-xs text-muted-foreground tabular-nums sm:text-sm">
+                  {e.localDate}
+                </span>
+                <span className="money shrink-0 text-right text-sm font-semibold break-words tabular-nums">
+                  {formatPaise(e.amountMinor)}
+                </span>
+                <span className="flex flex-wrap items-center gap-2 sm:justify-end">
+                  <Button size="sm" variant="outline" asChild>
+                    <Link href={`/lending/detail/entry/edit/?id=${encodeURIComponent(e.id)}`}>
+                      Edit
+                    </Link>
+                  </Button>
+                  {!e.sourceTransactionId ? (
+                    confirmDelete === e.id ? (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="destructive"
+                          onClick={() => void deleteEntry(e.id)}
+                        >
+                          Confirm delete
+                        </Button>
+                        <Button size="sm" variant="outline" onClick={() => setConfirmDelete(null)}>
+                          Cancel
+                        </Button>
+                      </>
+                    ) : (
+                      <Button size="sm" variant="outline" onClick={() => setConfirmDelete(e.id)}>
+                        Delete
                       </Button>
-                      <Button size="sm" variant="outline" onClick={() => setConfirmDelete(null)}>
-                        Cancel
-                      </Button>
-                    </>
-                  ) : (
-                    <Button size="sm" variant="outline" onClick={() => setConfirmDelete(e.id)}>
-                      Delete
-                    </Button>
-                  )
-                ) : null}
-              </div>
-            </li>
-          ))}
+                    )
+                  ) : null}
+                </span>
+              </li>
+            );
+          })}
         </ul>
       )}
       <div className="rounded border p-3">

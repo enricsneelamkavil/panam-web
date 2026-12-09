@@ -19,6 +19,7 @@ export function RecordLine({
   amount,
   leading,
   caption,
+  actions,
 }: {
   href: string;
   title: string;
@@ -26,9 +27,11 @@ export function RecordLine({
   amount: string;
   leading?: ReactNode;
   caption?: string;
+  /** Inline row actions rendered outside the row link; shown at the far right. */
+  actions?: ReactNode;
 }) {
-  return (
-    <Link href={href} className="flex min-w-0 items-center gap-3 px-4 py-3 hover:bg-muted">
+  const body = (
+    <>
       {leading}
       <span className="min-w-0 flex-1">
         <span className="block text-sm font-semibold break-words">{title}</span>
@@ -38,6 +41,23 @@ export function RecordLine({
         <span className="money block text-sm font-semibold break-words">{amount}</span>
         {caption && <span className="block text-xs text-muted-foreground">{caption}</span>}
       </span>
+    </>
+  );
+
+  if (actions) {
+    return (
+      <div className="group flex min-w-0 items-center gap-3 px-4 py-3 hover:bg-muted">
+        <Link href={href} className="flex min-w-0 flex-1 items-center gap-3">
+          {body}
+        </Link>
+        <div className="flex shrink-0 items-center gap-2">{actions}</div>
+      </div>
+    );
+  }
+
+  return (
+    <Link href={href} className="flex min-w-0 items-center gap-3 px-4 py-3 hover:bg-muted">
+      {body}
       <ChevronRight size={14} className="shrink-0 text-muted-foreground" />
     </Link>
   );

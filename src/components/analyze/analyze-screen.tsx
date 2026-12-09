@@ -473,12 +473,12 @@ export function AnalyzeScreen() {
           </dl>
         </details>
       )}
-      <div className="grid min-w-0 grid-cols-1 items-start gap-4 lg:grid-cols-2">
+      <div className="grid min-w-0 grid-cols-1 items-start gap-4 lg:grid-cols-2 lg:items-stretch">
         {view === "Spending" && (
           <>
-            <Chart title="Spending by day">
-              <div className="spending-by-day-chart min-w-0">
-                <ResponsiveContainer width="100%" height={180} minWidth={0}>
+            <Chart title="Spending by day" className="flex flex-col">
+              <div className="spending-by-day-chart h-48 min-w-0 lg:h-auto lg:flex-1">
+                <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                   <BarChart
                     data={metrics.daily}
                     margin={{ top: 4, right: 8, bottom: 0, left: 8 }}
@@ -699,10 +699,18 @@ function shift(anchor: string, range: Range, dir: number) {
   if (range === "quarter") return addMonths(anchor, dir * 3);
   return addMonths(anchor, dir * 12);
 }
-function Chart({ title, children }: { title: string; children: React.ReactNode }) {
+function Chart({
+  title,
+  children,
+  className = "",
+}: {
+  title: string;
+  children: React.ReactNode;
+  className?: string;
+}) {
   return (
-    <section className="min-w-0 rounded-lg border bg-card p-4">
-      <h2 className="mb-2 text-sm font-semibold">{title}</h2>
+    <section className={`h-full min-w-0 rounded-lg border bg-card p-4 ${className}`}>
+      <h2 className="mb-2 shrink-0 text-sm font-semibold">{title}</h2>
       {children}
     </section>
   );

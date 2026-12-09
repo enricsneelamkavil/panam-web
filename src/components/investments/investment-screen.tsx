@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { FinancialMetric, PageHeader, controlClass, DataState } from "../ui/finance";
-import { BalanceBand, FormPanel } from "../ui/workspace";
+import { BalanceBand, FormPanel, listClass } from "../ui/workspace";
 import { InvestmentForm } from "./investment-form";
 import { instrumentLabel } from "./instrument-label";
 import type { Investment, InvestmentOccurrence } from "@/domain/models/entities";
@@ -175,7 +175,7 @@ export function InvestmentScreen() {
                   }
                 />
               )}
-              <ul className="space-y-3 empty:hidden">
+              <ul className={listClass}>
                 {rows.map((i) => {
                   const schedule = occ.filter((o) => o.parentId === i.id);
                   const invested = investedValueMinor(i, schedule);
@@ -188,7 +188,7 @@ export function InvestmentScreen() {
                     <li key={i.id}>
                       <Link
                         href={`/investments/detail/?id=${i.id}`}
-                        className="group grid min-w-0 gap-4 rounded-lg border bg-card px-4 py-3 transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] xl:items-center"
+                        className="group grid min-w-0 gap-4 px-4 py-2.5 transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] xl:items-center"
                       >
                         <div className="min-w-0">
                           <h3 className="truncate text-sm font-semibold" title={i.name}>
