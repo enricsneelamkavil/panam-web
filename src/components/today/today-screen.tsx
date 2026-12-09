@@ -413,7 +413,7 @@ export function TodayScreen() {
         </div>
         <aside className="min-w-0 space-y-5">
           <div className="hidden xl:block">{recentActivity}</div>
-          <section className="space-y-2 rounded-lg border p-4">
+          <section className="space-y-2 rounded-lg border bg-card px-4 py-5">
             <header className="flex items-center justify-between">
               <h2 className="font-semibold">Investments</h2>
               <Link href="/investments/" className="text-sm text-primary">

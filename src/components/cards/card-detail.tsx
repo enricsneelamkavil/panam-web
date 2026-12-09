@@ -11,6 +11,7 @@ import { BalanceBand, FormPanel, listClass } from "@/components/ui/workspace";
 import { CardPaymentForm } from "./card-payment";
 import { TransactionRow } from "../transactions/transaction-row";
 import { Button } from "@/components/ui/button";
+import { ContentTabs } from "@/components/ui/content-tabs";
 import type {
   Account,
   CardPayment,
@@ -125,7 +126,9 @@ function Inner() {
   const util = cardUtilization(account);
   const band = util === null ? null : utilizationBand(util);
   const availableCredit =
-    account.creditLimitMinor !== undefined
+    account.creditLimitMinor !== undefined &&
+    Number.isFinite(account.creditLimitMinor) &&
+    Number.isFinite(account.balanceMinor)
       ? Math.max(account.creditLimitMinor - Math.max(account.balanceMinor, 0), 0)
       : null;
   const waiver = feeWaiverStatus(account, transactions, cardPayments, today);
@@ -156,10 +159,11 @@ function Inner() {
   return (
     <section className="w-full space-y-6">
       <PageHeader
+        back={{ href: "/cards/", label: "Back to credit cards" }}
         title={account.name}
         context={`Credit card${account.network ? " · " + account.network : ""}`}
       >
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button asChild variant="outline">
             <Link href={`/accounts/detail/edit/?id=${account.id}`}>Edit card</Link>
           </Button>
@@ -186,8 +190,8 @@ function Inner() {
         />
         <FinancialMetric label="Outstanding due" value={outstandingDue ?? "—"} />
       </BalanceBand>
-      <section className="space-y-2 rounded-lg border p-4 text-sm">
-        <h2 className="font-semibold">Statement cycle</h2>
+      <section className="space-y-3 rounded-lg border bg-card p-4 text-sm">
+        <h2 className="text-lg font-semibold">Statement cycle</h2>
         {period ? (
           <p>
             Period {period.start} → {period.end}. Billed{" "}
@@ -216,19 +220,15 @@ function Inner() {
         </details>
       </section>
 
-      <div className="flex flex-wrap gap-1 border-b pb-3" aria-label="Card activity">
-        {["Payments", "Transactions", "EMIs", "Fees & limits"].map((tab) => (
-          <Button
-            key={tab}
-            size="sm"
-            variant={view === tab ? "secondary" : "outline"}
-            aria-pressed={view === tab}
-            onClick={() => setView(tab)}
-          >
-            {tab}
-          </Button>
-        ))}
-      </div>
+      <ContentTabs
+        ariaLabel="Card activity"
+        value={view}
+        onSelect={setView}
+        items={["Payments", "Transactions", "EMIs", "Fees & limits"].map((tab) => ({
+          value: tab,
+          label: tab,
+        }))}
+      />
       {view === "Fees & limits" && (
         <>
           <BalanceBand>
@@ -249,8 +249,8 @@ function Inner() {
             <FinancialMetric label="Debt across cards" value={displayAmount(totalCardDebt)} />
           </BalanceBand>
           {waiver ? (
-            <section className="rounded-lg border p-4 text-sm">
-              <h2 className="mb-1 font-semibold">Fee-waiver progress</h2>
+            <section className="rounded-lg border bg-card p-4 text-sm">
+              <h2 className="mb-2 font-semibold">Fee-waiver progress</h2>
               <p>
                 {displayAmount(waiver.spendMinor)} / {displayAmount(waiver.targetMinor)} (
                 {Math.round(waiver.progress * 100)}%); remaining{" "}
@@ -262,17 +262,19 @@ function Inner() {
         </>
       )}
       {view === "Payments" && (
-        <section className="space-y-2">
+        <section className="space-y-3">
           <h2 className="text-lg font-semibold">Payment history</h2>
 
           {cardPayments.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No card payments.</p>
+            <p className="rounded-lg border bg-card p-4 text-sm text-muted-foreground">
+              No card payments.
+            </p>
           ) : (
             <ul className="space-y-2">
               {[...cardPayments]
                 .sort((a, b) => b.date.localeCompare(a.date))
                 .map((p) => (
-                  <li key={p.id} className="rounded border p-3 text-sm">
+                  <li key={p.id} className="rounded-lg border bg-card p-4 text-sm">
                     <p className="font-medium">
                       {p.type === "billPayment" ? "Bill payment" : "Cash advance"} · {p.date} ·{" "}
                       {displayAmount(p.amountMinor)}
@@ -320,28 +322,28 @@ function Inner() {
         </section>
       )}
       {view === "EMIs" && (
-        <section className="space-y-2">
-          <div className="flex justify-between">
-            <h2 className="font-semibold">Associated EMIs</h2>
+        <section className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-lg font-semibold">Associated EMIs</h2>
             <Button asChild size="sm">
               <Link href={`/cards/detail/emi/new/?id=${account.id}`}>New EMI</Link>
             </Button>
           </div>
           {emis.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No EMIs.</p>
+            <p className="rounded-lg border bg-card p-4 text-sm text-muted-foreground">No EMIs.</p>
           ) : (
             <ul className="space-y-2">
               {emis.map((e) => {
                 const inst = installments.filter((i) => i.parentId === e.id);
                 return (
-                  <li key={e.id} className="rounded border p-3 text-sm">
+                  <li key={e.id} className="rounded-lg border bg-card p-4 text-sm">
                     <Link
                       className="font-medium underline"
                       href={`/emi/detail/?id=${encodeURIComponent(e.id)}`}
                     >
                       {e.name}
                     </Link>
-                    <p>
+                    <p className="mt-2 text-muted-foreground">
                       principal {displayAmount(e.principalAmountMinor)} · monthly{" "}
                       {displayAmount(e.monthlyAmountMinor)} · tenure {e.tenureMonths} · paid{" "}
                       {emiPaidCount(inst)} · remaining{" "}
@@ -370,7 +372,9 @@ function Inner() {
             </select>
           </label>
           {shown.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No transactions in this period.</p>
+            <p className="rounded-lg border bg-card p-4 text-sm text-muted-foreground">
+              No transactions in this period.
+            </p>
           ) : (
             <ul className={listClass}>
               {shown.map((t) => (

@@ -47,8 +47,9 @@ function NavLink({
       aria-current={active ? "page" : undefined}
       title={item.label}
       className={cn(
-        "group flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
-        compact && "justify-center px-2 lg:justify-start lg:px-3",
+        "group flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+        compact &&
+          "mx-auto h-9 w-9 justify-center gap-0 px-0 py-0 lg:mx-auto lg:h-9 lg:w-9 lg:justify-center lg:px-0 lg:py-0",
         active
           ? "bg-sidebar-accent text-sidebar-accent-foreground"
           : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground",
@@ -60,6 +61,10 @@ function NavLink({
       </span>
     </Link>
   );
+}
+
+function SidebarSeparator() {
+  return <div role="separator" className="mx-3 h-px shrink-0 bg-sidebar-border" />;
 }
 
 function InitState({
@@ -200,19 +205,28 @@ export function AppShell({ children }: { children: ReactNode }) {
           aria-label="Add transaction"
           title="Add transaction"
           onClick={openEntry}
-          className={cn(sidebarCollapsed && "lg:w-9 lg:justify-center lg:px-0")}
+          className={cn(
+            sidebarCollapsed &&
+              "mx-auto h-9 w-9 rounded-lg px-0 py-0 lg:mx-auto lg:h-9 lg:w-9 lg:justify-center lg:rounded-lg lg:px-0 lg:py-0",
+          )}
         >
-          <Plus />
+          <Plus className="size-4 shrink-0" aria-hidden="true" />
           <span className={cn("hidden lg:inline", sidebarCollapsed && "lg:hidden")}>
             Add transaction
           </span>
         </Button>
         <div className="w-full space-y-5 overflow-y-auto">
-          {groups.slice(0, 3).map(([label, links]) => (
+          {groups.slice(0, 3).map(([label, links], index) => (
             <nav key={label} aria-label={label} className="space-y-0.5">
-              <p className="hidden px-3 pb-1 text-xs font-medium text-muted-foreground lg:block">
-                {label}
-              </p>
+              {sidebarCollapsed ? (
+                index === 0 ? null : (
+                  <SidebarSeparator />
+                )
+              ) : (
+                <p className="hidden px-3 pb-1 text-xs font-medium text-muted-foreground lg:block">
+                  {label}
+                </p>
+              )}
               {links.map((item) => (
                 <NavLink
                   key={item.href}
@@ -223,16 +237,20 @@ export function AppShell({ children }: { children: ReactNode }) {
               ))}
             </nav>
           ))}
+          {sidebarCollapsed ? <SidebarSeparator /> : null}
           <button
+            type="button"
             className={cn(
-              "flex w-full items-center gap-3 px-3 py-2 text-sm text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-              sidebarCollapsed ? "justify-center px-2 lg:justify-center lg:px-2" : "justify-center lg:justify-start",
+              "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+              sidebarCollapsed
+                ? "mx-auto h-9 w-9 justify-center gap-0 px-0 py-0 lg:mx-auto lg:h-9 lg:w-9 lg:justify-center lg:px-0 lg:py-0"
+                : "justify-center lg:justify-start",
             )}
             onClick={() => setPanel("more")}
             aria-label="More destinations"
             title="More destinations"
           >
-            <Menu size={16} />
+            <Menu className="size-4 shrink-0" aria-hidden="true" />
             <span className={cn("hidden lg:inline", sidebarCollapsed && "lg:hidden")}>
               More destinations
             </span>

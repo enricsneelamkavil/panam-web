@@ -6,6 +6,9 @@ import { BackButton } from "@/components/ui/back-button";
 export const controlClass =
   "min-w-0 rounded-md border bg-card px-3 py-2 text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50";
 
+/** Shared compact toolbar controls; explicit height keeps fields, filters and actions aligned. */
+export const toolbarControlClass = `${controlClass} h-9`;
+
 export function PageHeader({
   title,
   context,
@@ -20,15 +23,13 @@ export function PageHeader({
 }) {
   return (
     <header className="flex flex-wrap items-center justify-between gap-3">
-      <div className="flex min-w-0 items-center gap-3">
-        {back ? (
-          <BackButton href={back.href} label={back.label ?? "Back"} onClick={back.onClick} />
-        ) : null}
-        <div className="min-w-0">
-          <p className="mb-1 text-xs font-medium tracking-normal text-muted-foreground">
-            {context}
-          </p>
-          <h1 className="text-2xl font-semibold tracking-normal">{title}</h1>
+      <div className="min-w-0 flex-1">
+        <p className="mb-1 text-xs font-medium tracking-normal text-muted-foreground">{context}</p>
+        <div className="flex min-w-0 items-center gap-3">
+          {back ? (
+            <BackButton href={back.href} label={back.label ?? "Back"} onClick={back.onClick} />
+          ) : null}
+          <h1 className="min-w-0 flex-1 text-2xl font-semibold tracking-normal">{title}</h1>
         </div>
       </div>
       {children}

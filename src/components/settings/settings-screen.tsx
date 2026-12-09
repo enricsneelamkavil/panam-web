@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useState, useEffect } from "react";
 
 import { PageHeader } from "../ui/finance";
+import { ContentTabs } from "@/components/ui/content-tabs";
 import { cloudAuthEnabled } from "@/lib/cloud-session";
 import { GoogleIdentityPanel } from "@/components/google/google-identity-panel";
 import { AppLockSettings } from "@/components/layout/app-lock";
@@ -64,279 +65,270 @@ export function SettingsScreen() {
   return (
     <section className="w-full space-y-4">
       <PageHeader title="Settings" context="Your workspace" />
-      <div className="grid items-start gap-6 md:grid-cols-[11rem_minmax(0,1fr)]">
-        <nav className="flex flex-wrap gap-1 md:flex-col" aria-label="Settings groups">
-          {groups.map((g) => (
-            <button
-              key={g}
-              aria-pressed={group === g}
-              className={`rounded-md px-3 py-2 text-left text-sm ${group === g ? "bg-accent font-semibold" : "bg-card text-muted-foreground hover:bg-muted"}`}
-              onClick={() => {
-                location.hash = g.toLowerCase().replaceAll(" ", "-");
-                setGroup(g);
-              }}
-            >
-              {g}
-            </button>
-          ))}
-        </nav>
-        <div className="min-w-0 space-y-4">
-          {message && <p role="status">{message}</p>}
-          {saving && <p role="status">Saving…</p>}
-          {group === "Preferences" && (
-            <Card title="Appearance and privacy">
-              <div className="flex flex-wrap items-center gap-3">
-                <span className="text-sm">Theme</span>
-                <ThemeToggle />
-                <span className="text-xs text-muted-foreground">Light or dark appearance</span>
-              </div>
-              <Check
-                label="Hide amounts on Overview"
-                checked={settings.amountsHidden}
-                onChange={(v) => void save({ amountsHidden: v })}
+      <div className="min-w-0 space-y-4">
+        <ContentTabs
+          ariaLabel="Settings groups"
+          value={group}
+          items={groups.map((g) => ({ value: g, label: g }))}
+          onSelect={(g) => {
+            location.hash = g.toLowerCase().replaceAll(" ", "-");
+            setGroup(g);
+          }}
+        />
+        {message && <p role="status">{message}</p>}
+        {saving && <p role="status">Saving…</p>}
+        {group === "Preferences" && (
+          <Card title="Appearance and privacy">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="text-sm">Theme</span>
+              <ThemeToggle />
+              <span className="text-xs text-muted-foreground">Light or dark appearance</span>
+            </div>
+            <Check
+              label="Hide amounts on Overview"
+              checked={settings.amountsHidden}
+              onChange={(v) => void save({ amountsHidden: v })}
+            />
+            <Check
+              label="Hide automatic recurring transactions"
+              checked={settings.hideAutoRecurringTransactions}
+              onChange={(v) => void save({ hideAutoRecurringTransactions: v })}
+            />
+            <p className="text-xs text-muted-foreground">
+              Your recurring-filter preference is saved. The ledger cannot yet distinguish
+              automatically recorded items.
+            </p>
+          </Card>
+        )}
+        {group === "Money & accounts" && (
+          <Card title="Financial period and salary cycle">
+            <label className="block text-sm">
+              Salary day mode
+              <select
+                className={inputClass}
+                value={settings.salaryDayMode}
+                onChange={(e) =>
+                  void save({ salaryDayMode: e.target.value as Settings["salaryDayMode"] })
+                }
+              >
+                <option value="first">first</option>
+                <option value="last">last</option>
+                <option value="custom">custom</option>
+              </select>
+            </label>
+            <label className="block text-sm">
+              Salary day (1–31, clamped)
+              <input
+                className={inputClass}
+                type="number"
+                min={1}
+                max={31}
+                value={settings.salaryDay}
+                onChange={(e) => void save({ salaryDay: clamp(Number(e.target.value), 1, 31) })}
               />
-              <Check
-                label="Hide automatic recurring transactions"
-                checked={settings.hideAutoRecurringTransactions}
-                onChange={(v) => void save({ hideAutoRecurringTransactions: v })}
+            </label>
+            <p className="text-xs text-muted-foreground">
+              Used by Overview and Insights when you choose Salary cycle.
+            </p>
+            <p className="text-xs">
+              Timezone {settings.timezone}; currency {settings.currency}; INR-only.
+            </p>
+            <Link href="/accounts/" className="text-sm text-primary underline">
+              Manage accounts
+            </Link>
+          </Card>
+        )}
+        {group === "Automation" && (
+          <Card title="Notifications & automation">
+            <label className="block text-sm">
+              Autopay hour (0–23, default 6)
+              <input
+                className={inputClass}
+                type="number"
+                min={0}
+                max={23}
+                value={settings.autopayHour}
+                onChange={(e) => void save({ autopayHour: clamp(Number(e.target.value), 0, 23) })}
               />
-              <p className="text-xs text-muted-foreground">
-                Your recurring-filter preference is saved. The ledger cannot yet distinguish
-                automatically recorded items.
-              </p>
-            </Card>
-          )}
-          {group === "Money & accounts" && (
-            <Card title="Financial period and salary cycle">
+            </label>
+            <p className="text-xs text-muted-foreground">
+              Autopay checks eligible schedules when Panam opens.
+            </p>
+            <Check
+              label="Daily reminder enabled (default off)"
+              checked={settings.dailyReminderEnabled}
+              onChange={(v) => void save({ dailyReminderEnabled: v })}
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <label className="text-sm">
+                Reminder hour
+                <input
+                  className={inputClass}
+                  type="number"
+                  min={0}
+                  max={23}
+                  value={settings.dailyReminderHour}
+                  onChange={(e) =>
+                    void save({ dailyReminderHour: clamp(Number(e.target.value), 0, 23) })
+                  }
+                />
+              </label>
+              <label className="text-sm">
+                Reminder minute
+                <input
+                  className={inputClass}
+                  type="number"
+                  min={0}
+                  max={59}
+                  value={settings.dailyReminderMinute}
+                  onChange={(e) =>
+                    void save({ dailyReminderMinute: clamp(Number(e.target.value), 0, 59) })
+                  }
+                />
+              </label>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Browser reminders require permission and an open app.
+            </p>
+            <Check
+              label="Enable automatic backup checks"
+              checked={settings.autoBackupEnabled}
+              onChange={(v) => void save({ autoBackupEnabled: v })}
+            />
+            <label className="block text-sm">
+              Auto backup hour
+              <input
+                className={inputClass}
+                type="number"
+                min={0}
+                max={23}
+                value={settings.autoBackupHour}
+                onChange={(e) =>
+                  void save({ autoBackupHour: clamp(Number(e.target.value), 0, 23) })
+                }
+              />
+            </label>
+            <p className="text-xs text-muted-foreground">
+              Automatic checks need an open app and Drive authorization.
+            </p>
+          </Card>
+        )}
+        {group === "Security" && (
+          <div id="security" className="scroll-mt-16">
+            <Card title="Privacy & application security">
+              <Check
+                label="Enable application lock"
+                checked={settings.biometricLockEnabled}
+                onChange={(v) => void save({ biometricLockEnabled: v })}
+              />
               <label className="block text-sm">
-                Salary day mode
+                Idle time before locking (minutes)
                 <select
                   className={inputClass}
-                  value={settings.salaryDayMode}
-                  onChange={(e) =>
-                    void save({ salaryDayMode: e.target.value as Settings["salaryDayMode"] })
-                  }
+                  value={String(settings.autoLockMinutes)}
+                  onChange={(e) => void save({ autoLockMinutes: Number(e.target.value) })}
                 >
-                  <option value="first">first</option>
-                  <option value="last">last</option>
-                  <option value="custom">custom</option>
+                  <option value="0">never</option>
+                  <option value="1">1</option>
+                  <option value="5">5</option>
+                  <option value="15">15</option>
+                  <option value="30">30</option>
                 </select>
               </label>
-              <label className="block text-sm">
-                Salary day (1–31, clamped)
-                <input
-                  className={inputClass}
-                  type="number"
-                  min={1}
-                  max={31}
-                  value={settings.salaryDay}
-                  onChange={(e) => void save({ salaryDay: clamp(Number(e.target.value), 1, 31) })}
-                />
-              </label>
+              <AppLockSettings />
               <p className="text-xs text-muted-foreground">
-                Used by Overview and Insights when you choose Salary cycle.
+                The lock protects access to the interface. It does not encrypt your financial
+                database.
               </p>
-              <p className="text-xs">
-                Timezone {settings.timezone}; currency {settings.currency}; INR-only.
-              </p>
-              <Link href="/accounts/" className="text-sm text-primary underline">
-                Manage accounts
+            </Card>
+          </div>
+        )}
+        {group === "Connections" && (
+          <Card title="Connected services">
+            <Link className="text-primary underline" href="/email/">
+              Open Integrations →
+            </Link>
+            <Check
+              label="Check email when Panam opens"
+              checked={settings.autoEmailFetchEnabled}
+              onChange={(v) => void save({ autoEmailFetchEnabled: v })}
+            />
+            <p className="text-xs">
+              Scheduled check hour: {settings.autoEmailFetchHour}:00. Gmail permission is required.
+            </p>
+            <TextArea
+              label="Transaction senders (one per line)"
+              value={settings.gmailSenderTerms}
+              onSave={(v) => void save({ gmailSenderTerms: v })}
+            />
+            <TextArea
+              label="Statement senders"
+              value={settings.gmailStatementSenderTerms}
+              onSave={(v) => void save({ gmailStatementSenderTerms: v })}
+            />
+            <TextArea
+              label="Demat senders"
+              value={settings.gmailDematSenderTerms}
+              onSave={(v) => void save({ gmailDematSenderTerms: v })}
+            />
+            <p className="text-sm">
+              Known UPI apps:{" "}
+              <Link className="underline" href="/settings/upi-apps">
+                manage UPI apps
               </Link>
-            </Card>
-          )}
-          {group === "Automation" && (
-            <Card title="Notifications & automation">
-              <label className="block text-sm">
-                Autopay hour (0–23, default 6)
-                <input
-                  className={inputClass}
-                  type="number"
-                  min={0}
-                  max={23}
-                  value={settings.autopayHour}
-                  onChange={(e) => void save({ autopayHour: clamp(Number(e.target.value), 0, 23) })}
-                />
-              </label>
-              <p className="text-xs text-muted-foreground">
-                Autopay checks eligible schedules when Panam opens.
-              </p>
-              <Check
-                label="Daily reminder enabled (default off)"
-                checked={settings.dailyReminderEnabled}
-                onChange={(v) => void save({ dailyReminderEnabled: v })}
-              />
-              <div className="grid grid-cols-2 gap-2">
-                <label className="text-sm">
-                  Reminder hour
-                  <input
-                    className={inputClass}
-                    type="number"
-                    min={0}
-                    max={23}
-                    value={settings.dailyReminderHour}
-                    onChange={(e) =>
-                      void save({ dailyReminderHour: clamp(Number(e.target.value), 0, 23) })
-                    }
-                  />
-                </label>
-                <label className="text-sm">
-                  Reminder minute
-                  <input
-                    className={inputClass}
-                    type="number"
-                    min={0}
-                    max={59}
-                    value={settings.dailyReminderMinute}
-                    onChange={(e) =>
-                      void save({ dailyReminderMinute: clamp(Number(e.target.value), 0, 59) })
-                    }
-                  />
-                </label>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                Browser reminders require permission and an open app.
-              </p>
-              <Check
-                label="Enable automatic backup checks"
-                checked={settings.autoBackupEnabled}
-                onChange={(v) => void save({ autoBackupEnabled: v })}
-              />
-              <label className="block text-sm">
-                Auto backup hour
-                <input
-                  className={inputClass}
-                  type="number"
-                  min={0}
-                  max={23}
-                  value={settings.autoBackupHour}
-                  onChange={(e) =>
-                    void save({ autoBackupHour: clamp(Number(e.target.value), 0, 23) })
-                  }
-                />
-              </label>
-              <p className="text-xs text-muted-foreground">
-                Automatic checks need an open app and Drive authorization.
-              </p>
-            </Card>
-          )}
-          {group === "Security" && (
-            <div id="security" className="scroll-mt-16">
-              <Card title="Privacy & application security">
-                <Check
-                  label="Enable application lock"
-                  checked={settings.biometricLockEnabled}
-                  onChange={(v) => void save({ biometricLockEnabled: v })}
-                />
-                <label className="block text-sm">
-                  Idle time before locking (minutes)
-                  <select
-                    className={inputClass}
-                    value={String(settings.autoLockMinutes)}
-                    onChange={(e) => void save({ autoLockMinutes: Number(e.target.value) })}
-                  >
-                    <option value="0">never</option>
-                    <option value="1">1</option>
-                    <option value="5">5</option>
-                    <option value="15">15</option>
-                    <option value="30">30</option>
-                  </select>
-                </label>
-                <AppLockSettings />
-                <p className="text-xs text-muted-foreground">
-                  The lock protects access to the interface. It does not encrypt your financial
-                  database.
-                </p>
-              </Card>
-            </div>
-          )}
-          {group === "Connections" && (
-            <Card title="Connected services">
-              <Link className="text-primary underline" href="/email/">
-                Open Integrations →
-              </Link>
-              <Check
-                label="Check email when Panam opens"
-                checked={settings.autoEmailFetchEnabled}
-                onChange={(v) => void save({ autoEmailFetchEnabled: v })}
-              />
-              <p className="text-xs">
-                Scheduled check hour: {settings.autoEmailFetchHour}:00. Gmail permission is
-                required.
-              </p>
-              <TextArea
-                label="Transaction senders (one per line)"
-                value={settings.gmailSenderTerms}
-                onSave={(v) => void save({ gmailSenderTerms: v })}
-              />
-              <TextArea
-                label="Statement senders"
-                value={settings.gmailStatementSenderTerms}
-                onSave={(v) => void save({ gmailStatementSenderTerms: v })}
-              />
-              <TextArea
-                label="Demat senders"
-                value={settings.gmailDematSenderTerms}
-                onSave={(v) => void save({ gmailDematSenderTerms: v })}
-              />
-              <p className="text-sm">
-                Known UPI apps:{" "}
-                <Link className="underline" href="/settings/upi-apps">
-                  manage UPI apps
-                </Link>
-                .
-              </p>
-              <p className="text-xs">AI provider: {settings.aiProvider}.</p>
-            </Card>
-          )}
-          {group === "Organization" && (
-            <Card title="Organize your workspace">
-              <SettingsLink
-                href="/settings/dashboard/"
-                title="Dashboard layout"
-                hint="Choose and reorder Overview sections."
-              />
-              <SettingsLink
-                href="/settings/categories/"
-                title="Categories"
-                hint="Organize income and expenses."
-              />
-              <SettingsLink
-                href="/settings/merchants/"
-                title="Merchants"
-                hint="Review and rename merchants from your transactions."
-              />
-              <SettingsLink
-                href="/settings/upi-apps/"
-                title="UPI apps"
-                hint="Manage payment apps and review spending."
-              />
-            </Card>
-          )}
-          {group === "Data & backup" && (
-            <Card title="Data & backup">
-              <SettingsLink
-                href="/backup/"
-                title="Back up or restore"
-                hint="Download a copy, preview a file or find Drive backups."
-              />
-              <SettingsLink
-                href="/health/"
-                title="Data health"
-                hint="Check balances and references, rebuild activity or reset local data."
-              />
-            </Card>
-          )}
-          {group === "Profile" && (
-            <>
-              <SettingsLink
-                href="/profile/"
-                title="Personal profile"
-                hint="Manage the profile on this device."
-              />
-              {!cloudAuthEnabled && <GoogleIdentityPanel />}
-            </>
-          )}
-        </div>
+              .
+            </p>
+            <p className="text-xs">AI provider: {settings.aiProvider}.</p>
+          </Card>
+        )}
+        {group === "Organization" && (
+          <Card title="Organize your workspace">
+            <SettingsLink
+              href="/settings/dashboard/"
+              title="Dashboard layout"
+              hint="Choose and reorder Overview sections."
+            />
+            <SettingsLink
+              href="/settings/categories/"
+              title="Categories"
+              hint="Organize income and expenses."
+            />
+            <SettingsLink
+              href="/settings/merchants/"
+              title="Merchants"
+              hint="Review and rename merchants from your transactions."
+            />
+            <SettingsLink
+              href="/settings/upi-apps/"
+              title="UPI apps"
+              hint="Manage payment apps and review spending."
+            />
+          </Card>
+        )}
+        {group === "Data & backup" && (
+          <Card title="Data & backup">
+            <SettingsLink
+              href="/backup/"
+              title="Back up or restore"
+              hint="Download a copy, preview a file or find Drive backups."
+            />
+            <SettingsLink
+              href="/health/"
+              title="Data health"
+              hint="Check balances and references, rebuild activity or reset local data."
+            />
+          </Card>
+        )}
+        {group === "Profile" && (
+          <>
+            <SettingsLink
+              href="/profile/"
+              title="Personal profile"
+              hint="Manage the profile on this device."
+            />
+            {!cloudAuthEnabled && <GoogleIdentityPanel />}
+          </>
+        )}
       </div>
     </section>
   );

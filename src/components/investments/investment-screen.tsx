@@ -181,7 +181,6 @@ export function InvestmentScreen() {
                   const invested = investedValueMinor(i, schedule);
                   const current = currentValueOf(i);
                   const returns = investmentReturns(i, schedule);
-                  const positive = returns ? returns.absoluteReturnMinor >= 0 : true;
                   const returnsText = returns
                     ? `${formatPaise(returns.absoluteReturnMinor)}${returns.percent === null ? "" : ` (${returns.percent.toFixed(2)}%)`}`
                     : "—";
@@ -189,7 +188,7 @@ export function InvestmentScreen() {
                     <li key={i.id}>
                       <Link
                         href={`/investments/detail/?id=${i.id}`}
-                        className="group block min-w-0 rounded-lg border bg-card px-4 py-4 hover:bg-muted/60"
+                        className="group grid min-w-0 gap-4 rounded-lg border bg-card px-4 py-3 transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] xl:items-center"
                       >
                         <div className="min-w-0">
                           <h3 className="truncate text-sm font-semibold" title={i.name}>
@@ -199,25 +198,31 @@ export function InvestmentScreen() {
                             {instrumentLabel[i.instrumentType]}
                           </p>
                         </div>
-                        <dl className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-                          <div className="min-w-0">
+                        <dl className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-3">
+                          <div className="min-w-0 text-right">
                             <dt className="text-xs font-medium text-muted-foreground">Invested</dt>
-                            <dd className="mt-1 text-sm font-medium break-words tabular-nums">
+                            <dd className="mt-1 text-sm font-semibold break-words tabular-nums">
                               {formatPaise(invested)}
                             </dd>
                           </div>
-                          <div className="min-w-0">
+                          <div className="min-w-0 text-right">
                             <dt className="text-xs font-medium text-muted-foreground">
                               Current value
                             </dt>
-                            <dd className="mt-1 text-sm font-medium break-words tabular-nums">
+                            <dd className="mt-1 text-sm font-semibold break-words tabular-nums">
                               {formatPaise(current)}
                             </dd>
                           </div>
-                          <div className="min-w-0">
+                          <div className="min-w-0 text-right">
                             <dt className="text-xs font-medium text-muted-foreground">Returns</dt>
                             <dd
-                              className={`mt-1 text-sm font-semibold break-words tabular-nums ${returns ? (positive ? "text-primary" : "text-destructive") : ""}`}
+                              className={`mt-1 text-sm font-semibold break-words tabular-nums ${
+                                returns === null || returns.absoluteReturnMinor === 0
+                                  ? "text-muted-foreground"
+                                  : returns.absoluteReturnMinor > 0
+                                    ? "text-primary"
+                                    : "text-destructive"
+                              }`}
                             >
                               {returnsText}
                             </dd>
@@ -229,23 +234,26 @@ export function InvestmentScreen() {
                 })}
               </ul>
             </section>
-            <aside className="min-w-0 rounded-lg border bg-card p-4">
-              <h2 className="mb-3 text-sm font-semibold">Portfolio allocation</h2>
+            <aside className="min-w-0 rounded-lg border bg-card p-5">
+              <h2 className="mb-4 text-sm font-semibold">Portfolio allocation</h2>
               {allocationRenderable ? (
-                <ul className="space-y-1.5 text-xs">
+                <ul className="space-y-3">
                   {allocation.map((g) => {
                     const pct = allocationPercent(g.value);
                     return (
-                      <li key={g.id} className="flex min-w-0 items-center gap-2">
+                      <li key={g.id} className="flex min-w-0 items-center gap-3">
                         <span
                           aria-hidden="true"
-                          className="size-2 shrink-0 rounded-full"
+                          className="size-3 shrink-0 rounded-full"
                           style={{ backgroundColor: investmentColor(g.id) }}
                         />
-                        <span className="min-w-0 flex-1 truncate" title={g.name}>
+                        <span
+                          className="min-w-0 flex-1 truncate text-sm font-medium"
+                          title={g.name}
+                        >
                           {g.name}
                         </span>
-                        <span className="shrink-0 text-muted-foreground tabular-nums">
+                        <span className="ml-auto shrink-0 text-right text-sm font-medium tabular-nums">
                           {formatPercent(pct)}
                         </span>
                       </li>
@@ -253,7 +261,7 @@ export function InvestmentScreen() {
                   })}
                 </ul>
               ) : (
-                <p className="text-xs text-muted-foreground">
+                <p className="text-sm text-muted-foreground">
                   No current portfolio value to allocate.
                 </p>
               )}

@@ -1,4 +1,5 @@
-import { Button } from "@/components/ui/button";
+import { ContentTabs } from "@/components/ui/content-tabs";
+
 export function ReportViews<T extends string>({
   views,
   selected,
@@ -9,19 +10,12 @@ export function ReportViews<T extends string>({
   onSelect: (value: T) => void;
 }) {
   return (
-    <div aria-label="Report views" className="flex flex-wrap gap-1 border-b pb-2">
-      {views.map((view) => (
-        <Button
-          size="sm"
-          key={view}
-          aria-pressed={view === selected}
-          variant={view === selected ? "secondary" : "outline"}
-          onClick={() => onSelect(view)}
-        >
-          {view}
-        </Button>
-      ))}
-    </div>
+    <ContentTabs
+      ariaLabel="Report views"
+      items={views.map((view) => ({ value: view, label: view }))}
+      value={selected}
+      onSelect={onSelect}
+    />
   );
 }
 export function monthLabel(key: string) {

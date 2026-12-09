@@ -26,7 +26,7 @@ const LABELS: Record<DueSource, string> = {
   loan: "Loans",
 };
 
-export function FutureScreen() {
+export function FutureScreen({ embedded = false }: { embedded?: boolean }) {
   const ctx = useRepoContext();
   const [input, setInput] = useState<DuesInput | null>(null);
   const [today, setToday] = useState("");
@@ -82,8 +82,10 @@ export function FutureScreen() {
   if (status === "loading") return <p className="text-sm text-muted-foreground">Loading…</p>;
   if (status === "error") return <p role="alert">Outlook could not be loaded.</p>;
   return (
-    <section className="w-full space-y-4">
-      <PageHeader title="Financial outlook" context="Planning · next 12 months" />
+    <section className={embedded ? "min-w-0 space-y-4" : "w-full space-y-4"}>
+      {embedded ? null : (
+        <PageHeader title="Financial outlook" context="Planning · next 12 months" />
+      )}
       <p className="text-sm text-muted-foreground">
         Expected amounts from recorded schedules, including overdue items. Card bills and EMIs are
         separate in{" "}

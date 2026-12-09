@@ -257,6 +257,11 @@
     max-width: 100% !important;
     overflow: hidden !important;
   }
+  /* Spending-by-day remains internally responsive; axis labels and tooltips must not be clipped. */
+  .spending-by-day-chart .recharts-responsive-container,
+  .spending-by-day-chart .recharts-wrapper {
+    overflow: visible !important;
+  }
   .recharts-surface {
     max-width: 100% !important;
   }

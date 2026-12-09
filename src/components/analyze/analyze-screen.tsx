@@ -16,8 +16,14 @@ import {
 
 import { ReportViews } from "../reports/report-controls";
 import { BalanceBand } from "../ui/workspace";
-import { FinancialMetric as Metric, PageHeader, controlClass, DataState } from "../ui/finance";
+import {
+  FinancialMetric as Metric,
+  PageHeader,
+  toolbarControlClass,
+  DataState,
+} from "../ui/finance";
 import { Button } from "@/components/ui/button";
+import { FutureScreen } from "@/components/future/future-screen";
 import type { Account, CardPayment, Category, Transaction } from "@/domain/models/entities";
 import { formatPaise } from "@/domain/money";
 import {
@@ -120,8 +126,11 @@ function periodFor(
   return { start, endExclusive: end };
 }
 
+export const ANALYSE_VIEWS = ["Spending", "Breakdowns", "Balance", "Planning", "Outlook"] as const;
+export type AnalyseView = (typeof ANALYSE_VIEWS)[number];
+
 export function AnalyzeScreen() {
-  const [view, setView] = useState("Spending");
+  const [view, setView] = useState<AnalyseView>("Spending");
   const ctx = useRepoContext();
   const app = useAppInit();
   const amountsHidden = app.settings?.amountsHidden ?? false;
@@ -304,18 +313,34 @@ export function AnalyzeScreen() {
 
   if (status === "loading") return <p className="text-sm text-muted-foreground">Loading…</p>;
   if (status === "error") return <p role="alert">Analyze could not be loaded.</p>;
+
+  const pageHeader = (
+    <PageHeader title="Insights" context="Financial reports">
+      <Button asChild>
+        <Link href="/replay/">Monthly Replay</Link>
+      </Button>
+    </PageHeader>
+  );
+  const reportViews = <ReportViews views={ANALYSE_VIEWS} selected={view} onSelect={setView} />;
+
+  if (view === "Outlook") {
+    return (
+      <section className="w-full space-y-4">
+        {pageHeader}
+        {reportViews}
+        <FutureScreen embedded />
+      </section>
+    );
+  }
+
   return (
     <section className="w-full space-y-4">
-      <PageHeader title="Insights" context="Financial reports">
-        <div className="flex gap-4 text-sm text-primary">
-          <Link href="/replay/">Monthly Replay →</Link>
-          <Link href="/future/">Outlook →</Link>
-        </div>
-      </PageHeader>
-      <div className="flex flex-wrap gap-2">
+      {pageHeader}
+      {reportViews}
+      <div className="flex flex-wrap items-center gap-2">
         <select
           aria-label="Reporting period"
-          className={controlClass}
+          className={toolbarControlClass}
           value={range}
           onChange={(e) => setRange(e.target.value as Range)}
         >
@@ -327,7 +352,7 @@ export function AnalyzeScreen() {
         </select>
         <input
           type="date"
-          className={controlClass}
+          className={toolbarControlClass}
           aria-label="Reference date"
           value={anchor}
           onChange={(e) => setAnchor(e.target.value)}
@@ -336,41 +361,22 @@ export function AnalyzeScreen() {
           <>
             <input
               type="date"
-              className={controlClass}
+              className={toolbarControlClass}
               aria-label="Period start"
               value={customStart}
               onChange={(e) => setCustomStart(e.target.value)}
             />
             <input
               type="date"
-              className={controlClass}
+              className={toolbarControlClass}
               aria-label="Period end"
               value={customEnd}
               onChange={(e) => setCustomEnd(e.target.value)}
             />
           </>
         ) : null}
-        <Button size="sm" variant="outline" onClick={() => navigatePeriod(-1)}>
-          Previous
-        </Button>
-        <Button size="sm" variant="outline" onClick={() => navigatePeriod(1)}>
-          Next
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => {
-            setAnchor(today);
-            if (range === "custom") {
-              setCustomStart(today);
-              setCustomEnd(today);
-            }
-          }}
-        >
-          Today
-        </Button>
         <select
-          className={controlClass}
+          className={toolbarControlClass}
           aria-label="Filter accounts"
           value={accountFilter}
           onChange={(e) => setAccountFilter(e.target.value)}
@@ -382,6 +388,26 @@ export function AnalyzeScreen() {
             </option>
           ))}
         </select>
+        <div className="ml-auto flex flex-wrap items-center gap-2" aria-label="Date navigation">
+          <Button variant="outline" onClick={() => navigatePeriod(-1)}>
+            Previous
+          </Button>
+          <Button variant="outline" onClick={() => navigatePeriod(1)}>
+            Next
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => {
+              setAnchor(today);
+              if (range === "custom") {
+                setCustomStart(today);
+                setCustomEnd(today);
+              }
+            }}
+          >
+            Today
+          </Button>
+        </div>
       </div>
       <p className="text-sm text-muted-foreground">
         {period.start} – {addDays(period.endExclusive, -1)} ·{" "}
@@ -399,12 +425,7 @@ export function AnalyzeScreen() {
       {!inPeriod.length && (
         <DataState message="No transactions in this period for the selected accounts." />
       )}
-      <ReportViews
-        views={["Spending", "Breakdowns", "Balances & planning"]}
-        selected={view}
-        onSelect={setView}
-      />
-      {view === "Balances & planning" && (
+      {view === "Balance" && (
         <>
           <h2 className="font-semibold">Safe to spend</h2>
           <BalanceBand>
@@ -416,75 +437,78 @@ export function AnalyzeScreen() {
             />
             <Metric label="Current net worth" value={amount(metrics.net.netWorthMinor)} />
           </BalanceBand>
-          <details className="report-fold">
-            <summary>Spending pace & projections</summary>
-            <dl className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-3">
-              <Metric
-                label="Savings rate"
-                value={
-                  amountsHidden
-                    ? "••••"
-                    : metrics.burn.savingsRate === null
-                      ? "—"
-                      : `${(metrics.burn.savingsRate * 100).toFixed(1)}%`
-                }
-              />
-              <Metric label="Monthly burn" value={amount(metrics.burn.monthlyBurnMinor)} />
-              <Metric
-                label="Projected month spend"
-                value={amount(metrics.burn.projectedMonthSpendMinor)}
-              />
-              <Metric
-                label="Yearly projection"
-                value={amount(metrics.burn.yearlyProjectionMinor)}
-              />
-              <Metric
-                label="Trailing 3-month avg"
-                value={
-                  amountsHidden
-                    ? "••••"
-                    : metrics.burn.trailingThreeMonthAverageMinor === null
-                      ? "—"
-                      : amount(metrics.burn.trailingThreeMonthAverageMinor)
-                }
-              />
-              <Metric label="Risk" value={metrics.burn.risk} />
-            </dl>
-          </details>
         </>
       )}
-      <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
+      {view === "Planning" && (
+        <details className="report-fold">
+          <summary>Spending pace & projections</summary>
+          <dl className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-3">
+            <Metric
+              label="Savings rate"
+              value={
+                amountsHidden
+                  ? "••••"
+                  : metrics.burn.savingsRate === null
+                    ? "—"
+                    : `${(metrics.burn.savingsRate * 100).toFixed(1)}%`
+              }
+            />
+            <Metric label="Monthly burn" value={amount(metrics.burn.monthlyBurnMinor)} />
+            <Metric
+              label="Projected month spend"
+              value={amount(metrics.burn.projectedMonthSpendMinor)}
+            />
+            <Metric label="Yearly projection" value={amount(metrics.burn.yearlyProjectionMinor)} />
+            <Metric
+              label="Trailing 3-month avg"
+              value={
+                amountsHidden
+                  ? "••••"
+                  : metrics.burn.trailingThreeMonthAverageMinor === null
+                    ? "—"
+                    : amount(metrics.burn.trailingThreeMonthAverageMinor)
+              }
+            />
+            <Metric label="Risk" value={metrics.burn.risk} />
+          </dl>
+        </details>
+      )}
+      <div className="grid min-w-0 grid-cols-1 items-start gap-4 lg:grid-cols-2">
         {view === "Spending" && (
           <>
             <Chart title="Spending by day">
-              <ResponsiveContainer width="100%" height={180} minWidth={0}>
-                <BarChart
-                  data={metrics.daily}
-                  onClick={(state) => {
-                    const label = (state as { activeLabel?: unknown }).activeLabel;
-                    setSelectedDay(typeof label === "string" ? label : "");
-                  }}
-                >
-                  <CartesianGrid stroke="var(--border)" vertical={false} />
-                  <XAxis
-                    dataKey="date"
-                    minTickGap={20}
-                    tick={axisTick}
-                    tickFormatter={(v) => String(v).slice(5)}
-                  />
-                  <YAxis {...rupeeAxis} />
-                  <Tooltip
-                    contentStyle={{ background: "var(--card)", borderColor: "var(--border)" }}
-                    formatter={(v) => amount(Number(v))}
-                  />
-                  <Bar
-                    isAnimationActive={false}
-                    name="Spending"
-                    fill="var(--chart-1)"
-                    dataKey="amountMinor"
-                  />
-                </BarChart>
-              </ResponsiveContainer>
+              <div className="spending-by-day-chart min-w-0">
+                <ResponsiveContainer width="100%" height={180} minWidth={0}>
+                  <BarChart
+                    data={metrics.daily}
+                    margin={{ top: 4, right: 8, bottom: 0, left: 8 }}
+                    onClick={(state) => {
+                      const label = (state as { activeLabel?: unknown }).activeLabel;
+                      setSelectedDay(typeof label === "string" ? label : "");
+                    }}
+                  >
+                    <CartesianGrid stroke="var(--border)" vertical={false} />
+                    <XAxis
+                      dataKey="date"
+                      height={24}
+                      minTickGap={20}
+                      tick={axisTick}
+                      tickFormatter={(v) => String(v).slice(5)}
+                    />
+                    <YAxis {...rupeeAxis} />
+                    <Tooltip
+                      contentStyle={{ background: "var(--card)", borderColor: "var(--border)" }}
+                      formatter={(v) => amount(Number(v))}
+                    />
+                    <Bar
+                      isAnimationActive={false}
+                      name="Spending"
+                      fill="var(--chart-1)"
+                      dataKey="amountMinor"
+                    />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
               {selectedDay ? (
                 <p className="mt-2 text-xs">
                   Selected {selectedDay}: {amount(selectedDayAmount)} ·{" "}
@@ -552,7 +576,7 @@ export function AnalyzeScreen() {
             </Chart>
           </>
         )}
-        {view === "Balances & planning" && (
+        {view === "Balance" && (
           <Chart title="Net worth over the period">
             <p className="mb-3 text-sm text-muted-foreground">
               {amount(metrics.historicalStart)} → {amount(metrics.historicalEnd)}

@@ -80,7 +80,106 @@ export function isOutstandingOverdue(card: Account, today: LocalDate): boolean {
 /** Utilization ratio, or null when no usable limit is configured. */
 export function cardUtilization(card: Account): number | null {
   if (card.creditLimitMinor === undefined || card.creditLimitMinor <= 0) return null;
+  if (!Number.isSafeInteger(card.creditLimitMinor) || !Number.isFinite(card.balanceMinor)) {
+    return null;
+  }
   return Math.max(card.balanceMinor / card.creditLimitMinor, 0);
+}
+
+export type CreditCardLimitSummary = {
+  /** Sum of known, valid limits; incomplete totals are explicitly flagged. */
+  readonly totalCreditLimitMinor: Paise;
+  readonly totalCreditLimitComplete: boolean;
+  readonly totalCreditLimitKnown: boolean;
+  readonly aggregateUtilisedCreditMinor: Paise;
+  readonly aggregateApplicableCreditLimitMinor: Paise;
+  readonly aggregateApplicableUtilisedCreditMinor: Paise;
+  readonly excludedUtilisedCreditMinor: Paise;
+  /** Aggregate utilised credit ÷ aggregate applicable limit; never NaN or Infinity. */
+  readonly overallUtilization: number | null;
+  readonly overallUtilizationReliable: boolean;
+  readonly incompleteLimitData: boolean;
+  readonly missingLimitCount: number;
+  readonly invalidLimitCount: number;
+  readonly zeroLimitCount: number;
+};
+
+function validCreditLimit(value: number | undefined): value is number {
+  return value !== undefined && Number.isSafeInteger(value) && value >= 0;
+}
+
+function positiveBalanceMinor(value: number): number {
+  return Number.isFinite(value) ? Math.max(value, 0) : 0;
+}
+
+/**
+ * Portfolio-wide credit-limit and utilisation summary for credit cards only.
+ * Positive card balances are amounts owed. Overpayments clamp to zero per card;
+ * over-limit balances remain above 100%. Known zero limits are not missing.
+ * Shared-limit relationships are not present in the account model.
+ */
+export function creditCardLimitSummary(cards: readonly Account[]): CreditCardLimitSummary {
+  const creditCards = cards.filter((card) => card.type === "creditCard");
+  let totalCreditLimitMinor = 0;
+  let aggregateUtilisedCreditMinor = 0;
+  let aggregateApplicableCreditLimitMinor = 0;
+  let aggregateApplicableUtilisedCreditMinor = 0;
+  let excludedUtilisedCreditMinor = 0;
+  let missingLimitCount = 0;
+  let invalidLimitCount = 0;
+  let zeroLimitCount = 0;
+
+  for (const card of creditCards) {
+    const limit = card.creditLimitMinor;
+    const balanceOwedMinor = positiveBalanceMinor(card.balanceMinor);
+    aggregateUtilisedCreditMinor += balanceOwedMinor;
+
+    if (limit === undefined) {
+      missingLimitCount += 1;
+      excludedUtilisedCreditMinor += balanceOwedMinor;
+      continue;
+    }
+    if (!validCreditLimit(limit)) {
+      invalidLimitCount += 1;
+      excludedUtilisedCreditMinor += balanceOwedMinor;
+      continue;
+    }
+
+    totalCreditLimitMinor += limit;
+    if (limit === 0) {
+      zeroLimitCount += 1;
+      if (balanceOwedMinor > 0) excludedUtilisedCreditMinor += balanceOwedMinor;
+      continue;
+    }
+
+    aggregateApplicableCreditLimitMinor += limit;
+    aggregateApplicableUtilisedCreditMinor += balanceOwedMinor;
+  }
+
+  const canCalculate = aggregateApplicableCreditLimitMinor > 0 && excludedUtilisedCreditMinor === 0;
+  const overallUtilization = canCalculate
+    ? aggregateApplicableUtilisedCreditMinor / aggregateApplicableCreditLimitMinor
+    : null;
+  const incompleteLimitData =
+    missingLimitCount > 0 || invalidLimitCount > 0 || excludedUtilisedCreditMinor > 0;
+
+  return {
+    totalCreditLimitMinor,
+    totalCreditLimitComplete: missingLimitCount === 0 && invalidLimitCount === 0,
+    totalCreditLimitKnown:
+      totalCreditLimitMinor > 0 ||
+      creditCards.some((card) => validCreditLimit(card.creditLimitMinor)),
+    aggregateUtilisedCreditMinor,
+    aggregateApplicableCreditLimitMinor,
+    aggregateApplicableUtilisedCreditMinor,
+    excludedUtilisedCreditMinor,
+    overallUtilization,
+    overallUtilizationReliable: overallUtilization !== null,
+    incompleteLimitData,
+    missingLimitCount,
+    invalidLimitCount,
+    zeroLimitCount,
+  };
 }
 
 export type UtilizationBand = "green" | "yellow" | "red";

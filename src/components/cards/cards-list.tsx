@@ -8,7 +8,11 @@ import type { Account } from "@/domain/models/entities";
 import { useDisplayAmount } from "../ui/use-display-amount";
 import { accountsRepository } from "@/data/repositories/accounts";
 import { creditCardDue } from "@/domain/services/aggregation";
-import { cardUtilization, outstandingDueDate } from "@/domain/services/card";
+import {
+  cardUtilization,
+  creditCardLimitSummary,
+  outstandingDueDate,
+} from "@/domain/services/card";
 import { toLocalDate } from "@/domain/dates";
 import { useRepoContext } from "@/state/use-repo-context";
 
@@ -38,6 +42,7 @@ export function CardsList() {
     };
   }, [ctx, version]);
   const cards = accounts?.filter((a) => a.type === "creditCard") ?? [];
+  const limitSummary = creditCardLimitSummary(cards);
   return (
     <section className="space-y-5">
       <PageHeader title="Credit cards" context="Statements & repayments">
@@ -67,7 +72,41 @@ export function CardsList() {
               value={displayAmount(creditCardDue(cards))}
             />
             <FinancialMetric label="Credit accounts" value={String(cards.length)} />
+            <FinancialMetric
+              label={
+                limitSummary.totalCreditLimitComplete
+                  ? "Total credit limit"
+                  : "Total credit limit · incomplete"
+              }
+              value={
+                limitSummary.totalCreditLimitKnown
+                  ? displayAmount(limitSummary.totalCreditLimitMinor)
+                  : "—"
+              }
+            />
+            <FinancialMetric
+              label={
+                limitSummary.incompleteLimitData
+                  ? "Overall credit utilisation · incomplete"
+                  : "Overall credit utilisation"
+              }
+              value={formatPercent(limitSummary.overallUtilization)}
+            />
           </BalanceBand>
+          {cards.length > 0 && limitSummary.incompleteLimitData ? (
+            <p className="rounded-md border bg-muted p-3 text-sm text-muted-foreground">
+              Some credit limits are missing, zero with utilised credit, invalid, or unknown. Totals
+              and utilisation reflect known applicable limits; not every card is included.
+              {limitSummary.missingLimitCount > 0
+                ? ` ${limitSummary.missingLimitCount} card(s) have no recorded limit.`
+                : ""}
+            </p>
+          ) : cards.length > 0 && limitSummary.overallUtilization === null ? (
+            <p className="rounded-md border bg-muted p-3 text-sm text-muted-foreground">
+              No positive known credit limits are available, so overall utilisation cannot be
+              calculated.
+            </p>
+          ) : null}
           <h2 className="font-semibold">Your cards</h2>
           {!cards.length && (
             <DataState message="Add a credit card to track its balance, statement dates and repayments." />
@@ -104,4 +143,9 @@ export function CardsList() {
       )}
     </section>
   );
+}
+
+function formatPercent(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return "—";
+  return `${(value * 100).toFixed(2)}%`;
 }

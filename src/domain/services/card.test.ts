@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   cardUtilization,
+  creditCardLimitSummary,
   feeWaiverStatus,
   feeYearSpendMinor,
   feeYearWindow,
@@ -308,5 +309,117 @@ describe("card payments", () => {
       feeTransactionId: "fee",
       cardDeltaMinor: 10_000,
     });
+  });
+});
+
+describe("credit-card portfolio limits", () => {
+  const card = (overrides: Parameters<typeof account>[0] = {}) =>
+    account({ type: "creditCard", ...overrides });
+
+  it("weights aggregate utilisation by card limits rather than averaging percentages", () => {
+    const summary = creditCardLimitSummary([
+      card({ creditLimitMinor: 10_000, balanceMinor: 2_500 }),
+      card({ creditLimitMinor: 30_000, balanceMinor: 15_000 }),
+      card({ creditLimitMinor: 20_000, balanceMinor: 5_000 }),
+      account({ type: "bank", balanceMinor: 999_999 }),
+    ]);
+    expect(summary.totalCreditLimitMinor).toBe(60_000);
+    expect(summary.aggregateUtilisedCreditMinor).toBe(22_500);
+    expect(summary.aggregateApplicableCreditLimitMinor).toBe(60_000);
+    expect(summary.overallUtilization).toBe(0.375);
+    expect(summary.totalCreditLimitComplete).toBe(true);
+    expect(summary.overallUtilizationReliable).toBe(true);
+    expect(summary.incompleteLimitData).toBe(false);
+  });
+
+  it("distinguishes known zero limits from missing limits", () => {
+    const knownZero = creditCardLimitSummary([
+      card({ creditLimitMinor: 0, balanceMinor: 0 }),
+      card({ creditLimitMinor: 10_000, balanceMinor: 5_000 }),
+    ]);
+    expect(knownZero.totalCreditLimitComplete).toBe(true);
+    expect(knownZero.zeroLimitCount).toBe(1);
+    expect(knownZero.overallUtilization).toBe(0.5);
+
+    const missing = creditCardLimitSummary([
+      card({ balanceMinor: 0 }),
+      card({ creditLimitMinor: 10_000, balanceMinor: 5_000 }),
+    ]);
+    expect(missing.totalCreditLimitComplete).toBe(false);
+    expect(missing.totalCreditLimitKnown).toBe(true);
+    expect(missing.totalCreditLimitMinor).toBe(10_000);
+    expect(missing.missingLimitCount).toBe(1);
+    expect(missing.incompleteLimitData).toBe(true);
+    expect(missing.overallUtilization).toBe(0.5); // reliable for known applicable cards only
+    expect(missing.incompleteLimitData).toBe(true); // portfolio totals are incomplete
+  });
+
+  it("does not invent utilisation when no positive known limit applies", () => {
+    const noLimit = creditCardLimitSummary([card({ balanceMinor: 0 })]);
+    expect(noLimit.totalCreditLimitComplete).toBe(false);
+    expect(noLimit.totalCreditLimitKnown).toBe(false);
+    expect(noLimit.overallUtilization).toBeNull();
+    expect(noLimit.incompleteLimitData).toBe(true);
+
+    const noLimitWithDebt = creditCardLimitSummary([card({ balanceMinor: 5_000 })]);
+    expect(noLimitWithDebt.excludedUtilisedCreditMinor).toBe(5_000);
+    expect(noLimitWithDebt.overallUtilization).toBeNull();
+  });
+
+  it("handles known zero limits with utilised credit safely", () => {
+    const summary = creditCardLimitSummary([card({ creditLimitMinor: 0, balanceMinor: 5_000 })]);
+    expect(summary.totalCreditLimitComplete).toBe(true); // a known zero limit is not missing
+    expect(summary.zeroLimitCount).toBe(1);
+    expect(summary.excludedUtilisedCreditMinor).toBe(5_000);
+    expect(summary.overallUtilization).toBeNull();
+    expect(summary.incompleteLimitData).toBe(true);
+  });
+
+  it("clamps per-card overpayments at zero without reducing other cards' utilised credit", () => {
+    const summary = creditCardLimitSummary([
+      card({ creditLimitMinor: 10_000, balanceMinor: -5_000 }),
+      card({ creditLimitMinor: 10_000, balanceMinor: 5_000 }),
+    ]);
+    expect(summary.aggregateUtilisedCreditMinor).toBe(5_000);
+    expect(summary.overallUtilization).toBe(0.25);
+
+    const allOverpaid = creditCardLimitSummary([
+      card({ creditLimitMinor: 10_000, balanceMinor: -5_000 }),
+    ]);
+    expect(allOverpaid.aggregateUtilisedCreditMinor).toBe(0);
+    expect(allOverpaid.overallUtilization).toBe(0);
+  });
+
+  it("preserves over-limit utilisation above 100%", () => {
+    const summary = creditCardLimitSummary([
+      card({ creditLimitMinor: 10_000, balanceMinor: 15_000 }),
+      card({ creditLimitMinor: 10_000, balanceMinor: -5_000 }),
+    ]);
+    expect(summary.overallUtilization).toBe(0.75); // aggregate across portfolio, not per-card max
+  });
+
+  it("preserves a single over-limit card above 100%", () => {
+    const summary = creditCardLimitSummary([
+      card({ creditLimitMinor: 10_000, balanceMinor: 15_000 }),
+    ]);
+    expect(summary.overallUtilization).toBe(1.5);
+  });
+
+  it("rejects invalid limits and invalid runtime numbers without NaN or Infinity", () => {
+    const summary = creditCardLimitSummary([
+      card({ creditLimitMinor: Number.NaN, balanceMinor: Number.NaN }),
+      card({ creditLimitMinor: -1, balanceMinor: Number.POSITIVE_INFINITY }),
+      card({ creditLimitMinor: 10_000, balanceMinor: 2_500 }),
+    ]);
+    expect(summary.invalidLimitCount).toBe(2);
+    expect(summary.totalCreditLimitComplete).toBe(false);
+    expect(summary.totalCreditLimitMinor).toBe(10_000);
+    expect(summary.aggregateUtilisedCreditMinor).toBe(2_500);
+    expect(Object.values(summary).every((v) => typeof v !== "number" || Number.isFinite(v))).toBe(
+      true,
+    );
+    expect(summary.overallUtilization === null || Number.isFinite(summary.overallUtilization)).toBe(
+      true,
+    );
   });
 });
