@@ -47,7 +47,7 @@ export function ContentTabs<T extends string = string>({
     <div data-slot="content-tabs" className={cn("relative w-full min-w-0", className)}>
       <nav
         aria-label={ariaLabel}
-        className="flex w-full justify-start overflow-x-auto overflow-y-hidden sm:justify-center"
+        className="flex w-full justify-start overflow-x-auto overflow-y-hidden"
       >
         {items.map((item) => {
           const active = item.value === value;

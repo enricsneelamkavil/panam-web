@@ -192,11 +192,12 @@ async function expectIntegratedTabs(root: ReturnType<Page["locator"]>, labels?: 
   expect(navBox).not.toBeNull();
   expect(first).not.toBeNull();
   expect(last).not.toBeNull();
-  const pageWidth = await pageViewportWidth(root);
-  if (pageWidth >= 640 && navBox!.width + 1 >= first!.width + last!.width) {
-    // On centered, unscrolled layouts the first/last tab bounds share the container midpoint.
-    const tabSpanMidpoint = (first!.x + last!.x + last!.width) / 2;
-    expect(tabSpanMidpoint).toBeCloseTo(navBox!.x + navBox!.width / 2, 1);
+  // Left-aligned, unscrolled layouts start the first tab at the container's left margin.
+  const notScrolled = await root.locator("nav").evaluate((el) => {
+    return el.scrollLeft === 0 && el.scrollWidth <= el.clientWidth + 1;
+  });
+  if (notScrolled) {
+    expect(first!.x).toBeCloseTo(navBox!.x, 1);
   }
 
   // Capture layout before/after switching when there are at least two in-page tabs.
@@ -217,10 +218,6 @@ async function expectIntegratedTabs(root: ReturnType<Page["locator"]>, labels?: 
     );
     expect(after).toEqual(before);
   }
-}
-
-async function pageViewportWidth(root: ReturnType<Page["locator"]>) {
-  return root.evaluate(() => window.innerWidth);
 }
 
 async function iconState(page: Page, target: ReturnType<Page["locator"]>) {

@@ -27,7 +27,7 @@ test("category management scopes the ledger and preserves transactions on delete
   ).toBeVisible();
 
   await page.getByRole("button", { name: "Actions for Coffee break" }).click();
-  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.getByRole("button", { name: "Edit category", exact: true }).click();
   const edit = page.getByRole("dialog", { name: "Edit category" });
   await expect(edit.getByLabel("Color index")).toHaveValue("5");
   await edit.getByLabel("Name", { exact: true }).fill("Coffee");
@@ -79,7 +79,7 @@ test("category management scopes the ledger and preserves transactions on delete
   await expect(detail).toBeVisible();
   await detail.getByRole("button", { name: "Close" }).click();
 
-  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await page.getByRole("button", { name: "Delete category", exact: true }).click();
   const deletion = page.getByRole("dialog", { name: "Delete category" });
   await expect(deletion.getByText(/removes the category from [1-9]\d* references/)).toBeVisible();
   await deletion.getByRole("button", { name: "Confirm delete" }).click();

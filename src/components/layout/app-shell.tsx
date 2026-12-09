@@ -28,6 +28,7 @@ import {
   type NavItem,
 } from "./nav";
 import { Button } from "@/components/ui/button";
+import { ProfileMenu } from "@/components/profile/profile-menu";
 
 function NavLink({
   item,
@@ -270,6 +271,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <div className="flex items-center gap-1">
             <CloudSyncStatus />
             <ThemeToggle />
+            <ProfileMenu />
           </div>
         </header>
 

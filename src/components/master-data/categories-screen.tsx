@@ -65,9 +65,9 @@ export function CategoriesScreen() {
       {[...grouped.entries()]
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([group, items]) => (
-          <section key={group} aria-label={group}>
+          <section key={group} aria-label={group} className="@container">
             <h2 className="mb-2 text-sm font-semibold text-muted-foreground">{group}</h2>
-            <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            <ul className="grid grid-cols-1 gap-2 @min-[320px]:grid-cols-2 @min-[640px]:grid-cols-3 @min-[840px]:grid-cols-4 @min-[1040px]:grid-cols-5">
               {items.map((category) => (
                 <li
                   key={category.id}
@@ -82,7 +82,9 @@ export function CategoriesScreen() {
                       colorIndex={category.colorIndex}
                       className="size-5 shrink-0"
                     />
-                    <span className="min-w-0 text-sm font-medium break-words">{category.name}</span>
+                    <span className="min-w-0 truncate text-sm font-medium" title={category.name}>
+                      {category.name}
+                    </span>
                   </Link>
                   <div className="mr-1 shrink-0">
                     <ChipPopover

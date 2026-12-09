@@ -3,6 +3,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { profileIdentityChangedEvent } from "@/components/profile/use-profile-identity";
 import { Button } from "@/components/ui/button";
 import {
   disconnectGoogleIdentity,
@@ -34,11 +35,13 @@ export function GoogleIdentityPanel() {
     if (!ctx) return;
     await disconnectGoogleIdentity(ctx);
     setIdentity(null);
+    window.dispatchEvent(new Event(profileIdentityChangedEvent));
     setMessage("Google identity disconnected; local data unchanged; app lock unaffected.");
   }
   async function signOut() {
     if (ctx) await disconnectGoogleIdentity(ctx);
     setIdentity(null);
+    window.dispatchEvent(new Event(profileIdentityChangedEvent));
     await app.logout();
     router.replace("/login/");
   }
@@ -75,6 +78,7 @@ export function GoogleIdentityPanel() {
         <GoogleSignInButton
           onSignedIn={(value) => {
             setIdentity(value);
+            window.dispatchEvent(new Event(profileIdentityChangedEvent));
             setMessage("Google profile linked to this device.");
           }}
         />
