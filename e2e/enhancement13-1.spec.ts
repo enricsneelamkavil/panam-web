@@ -401,9 +401,9 @@ test("History Together transaction-style rows; supported kinds/info/actions; res
   await expect(list.getByText("Synthetic shared expense source", { exact: true })).toBeVisible();
   await expect(list.getByText("Synthetic repayment made", { exact: true })).toBeVisible();
   await expect(list.getByText("Synthetic money lent", { exact: true })).toBeVisible();
-  await expect(list.getByText("source transaction", { exact: true })).toBeVisible();
-  await expect(list.getByText("linked transaction", { exact: true })).toBeVisible();
-  await expect(list.getByText("Linked shared-expense source", { exact: false })).toBeVisible();
+  await expect(list.getByRole("button", { name: "View source transaction" }).first()).toBeVisible();
+  await expect(list.getByRole("button", { name: "View linked transaction" }).first()).toBeVisible();
+  // Linked/source references are compact icons; no separate transaction text labels.
   await expect(list.getByText("2026-12-01", { exact: true })).toBeVisible();
   const amounts = await rows.evaluateAll((els) => els.map((el) => el.textContent ?? "").join("\n"));
   expect(amounts).toContain("₹100.00");
@@ -413,8 +413,8 @@ test("History Together transaction-style rows; supported kinds/info/actions; res
   await expect(sourceRow.getByRole("link", { name: "Edit", exact: true })).toBeVisible();
   await expect(sourceRow.getByRole("button", { name: "Delete", exact: true })).toHaveCount(0);
   await expect(
-    sourceRow.getByRole("link", { name: "source transaction", exact: true }),
-  ).toHaveAttribute("href", /\/flow\/detail\/\?id=/);
+    sourceRow.getByRole("button", { name: "View source transaction", exact: true }),
+  ).toBeVisible();
 
   const ordinaryRow = rows.filter({ hasText: "Synthetic money lent" }).first();
   const money = ordinaryRow.locator(".money");

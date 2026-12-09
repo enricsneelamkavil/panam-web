@@ -69,20 +69,28 @@ export function FormPanel({
   secondary = false,
   onChange,
   children,
+  trigger,
 }: {
   label: string;
   title?: string;
   secondary?: boolean;
   onChange: () => void;
   children: (actions: PanelActions) => ReactNode;
+  /** Optional replacement for the default trigger; receives an `open` callback. */
+  trigger?: (open: () => void) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const close = () => setOpen(false);
+  const show = () => setOpen(true);
   return (
     <>
-      <Button variant={secondary ? "outline" : "default"} onClick={() => setOpen(true)}>
-        {label}
-      </Button>
+      {trigger ? (
+        trigger(show)
+      ) : (
+        <Button variant={secondary ? "outline" : "default"} onClick={show}>
+          {label}
+        </Button>
+      )}
       {open && (
         <ContextPanel title={title} onClose={close}>
           {children({

@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { EditButton, DeleteButton } from "@/components/ui/icon-action-button";
 import { useDisplayAmount } from "../ui/use-display-amount";
 import type { Transaction, Account, Category } from "@/domain/models/entities";
 import { accountsRepository } from "@/data/repositories/accounts";
@@ -250,7 +251,7 @@ export function TransactionInspector({
       </dl>
 
       <div className="flex flex-wrap gap-2 border-t pt-4">
-        {!editing && <Button onClick={() => setEditing(true)}>Edit transaction</Button>}
+        {!editing && <EditButton label="Edit transaction" onClick={() => setEditing(true)} />}
         {deleteError && <p role="alert">Could not delete this transaction.</p>}
         {confirmDelete ? (
           <div className="flex flex-wrap gap-2">
@@ -266,9 +267,7 @@ export function TransactionInspector({
             </p>
           </div>
         ) : (
-          <Button variant="outline" onClick={() => setConfirmDelete(true)}>
-            Delete transaction
-          </Button>
+          <DeleteButton label="Delete transaction" onClick={() => setConfirmDelete(true)} />
         )}
       </div>
     </section>

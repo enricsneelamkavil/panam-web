@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { EditButton } from "@/components/ui/icon-action-button";
 import { extractPdfWithOcr, type PdfTextResult } from "@/data/pdf";
 import { secretsService } from "@/data/secrets/aes";
 import { runUnitOfWork } from "@/data/repositories/unit-of-work";
@@ -296,9 +297,7 @@ export function StatementImportScreen({
             >
               <CandidateSummary payload={c.payload} />
               <span>
-                <Link className="underline" href={`/flow/new/?mode=statement`}>
-                  Edit in transaction review
-                </Link>{" "}
+                <EditButton label="Edit in transaction review" href={`/flow/new/?mode=statement`} />{" "}
                 <button className="underline" onClick={() => void accept(c)}>
                   Confirm entry
                 </button>

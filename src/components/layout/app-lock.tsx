@@ -279,7 +279,13 @@ export function AppLockSettings() {
       >
         {savingPass ? "Saving…" : "Save encrypted passphrase"}
       </Button>
-      <Button size="sm" variant="outline" disabled={!ctx} onClick={() => void clearPass()}>
+      <Button
+        size="sm"
+        variant="outline"
+        className="text-destructive hover:bg-destructive/10 hover:text-destructive focus-visible:text-destructive"
+        disabled={!ctx}
+        onClick={() => void clearPass()}
+      >
         Remove passphrase
       </Button>
       {message ? <p role="status">{message}</p> : null}

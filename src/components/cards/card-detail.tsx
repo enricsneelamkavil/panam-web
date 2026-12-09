@@ -12,6 +12,7 @@ import { CardPaymentForm } from "./card-payment";
 import { TransactionRow } from "../transactions/transaction-row";
 import { Button } from "@/components/ui/button";
 import { ContentTabs } from "@/components/ui/content-tabs";
+import { EditButton } from "@/components/ui/icon-action-button";
 import type {
   Account,
   CardPayment,
@@ -164,9 +165,7 @@ function Inner() {
         context={`Credit card${account.network ? " · " + account.network : ""}`}
       >
         <div className="flex flex-wrap items-center gap-2">
-          <Button asChild variant="outline">
-            <Link href={`/accounts/detail/edit/?id=${account.id}`}>Edit card</Link>
-          </Button>
+          <EditButton label="Edit card" href={`/accounts/detail/edit/?id=${account.id}`} />
           <FormPanel label="Record payment" onChange={() => setReloadKey((k) => k + 1)}>
             {(actions) => <CardPaymentForm {...actions} />}
           </FormPanel>

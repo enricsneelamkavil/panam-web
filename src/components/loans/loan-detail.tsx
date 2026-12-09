@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { BackButton } from "@/components/ui/back-button";
 import { Button } from "@/components/ui/button";
+import { EditButton, DeleteButton } from "@/components/ui/icon-action-button";
 import type { Loan, LoanInstallment } from "@/domain/models/entities";
 import { formatPaise } from "@/domain/money";
 import { startOfLocalDayInstant, toLocalDate } from "@/domain/dates";
@@ -123,9 +124,7 @@ function Inner() {
             · {loan.isActive ? "active" : "completed"}
           </p>
         </div>
-        <Button asChild variant="outline">
-          <Link href={`/loans/detail/edit/?id=${encodeURIComponent(loan.id)}`}>Edit</Link>
-        </Button>
+        <EditButton label="Edit" href={`/loans/detail/edit/?id=${encodeURIComponent(loan.id)}`} />
       </div>
       <BalanceBand>
         <FinancialMetric
@@ -211,9 +210,7 @@ function Inner() {
             </Button>
           </div>
         ) : (
-          <Button variant="outline" onClick={() => setConfirmDelete(true)}>
-            Delete loan
-          </Button>
+          <DeleteButton label="Delete loan" onClick={() => setConfirmDelete(true)} />
         )}
         <p className="mt-1 text-xs text-muted-foreground">
           {deleteError || "Deletes this schedule and its installments."} Linked transactions remain

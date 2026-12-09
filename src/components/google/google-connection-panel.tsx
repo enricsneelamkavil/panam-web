@@ -88,7 +88,12 @@ export function GoogleConnectionPanel({ scope = GOOGLE_DRIVE_SCOPE }: { scope?: 
         >
           Renew permission
         </Button>
-        <Button variant="ghost" disabled={!ctx || busy} onClick={() => void act("disconnect")}>
+        <Button
+          variant="ghost"
+          className="text-destructive hover:bg-destructive/10 hover:text-destructive focus-visible:text-destructive"
+          disabled={!ctx || busy}
+          onClick={() => void act("disconnect")}
+        >
           Disconnect Google services
         </Button>
       </div>

@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { EditButton, DeleteButton } from "@/components/ui/icon-action-button";
 import type { Investment, InvestmentOccurrence } from "@/domain/models/entities";
 import { formatPaise, parseRupees } from "@/domain/money";
 import { startOfLocalDayInstant, toLocalDate } from "@/domain/dates";
@@ -140,6 +141,7 @@ function Inner() {
           secondary
           label="Edit holding & valuation"
           onChange={() => setReloadKey((k) => k + 1)}
+          trigger={(open) => <EditButton label="Edit holding & valuation" onClick={open} />}
         >
           {(actions) => <InvestmentForm mode="edit" investment={inv} {...actions} />}
         </FormPanel>
@@ -280,9 +282,7 @@ function Inner() {
             </Button>
           </div>
         ) : (
-          <Button variant="outline" onClick={() => setConfirmDelete(true)}>
-            Delete investment
-          </Button>
+          <DeleteButton label="Delete investment" onClick={() => setConfirmDelete(true)} />
         )}
         <p className="mt-1 text-xs text-muted-foreground">
           {deleteError || "Deletes this holding and its schedule."} Linked transactions remain in

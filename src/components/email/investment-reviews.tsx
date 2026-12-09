@@ -25,6 +25,7 @@ import {
   type InvestmentOutcome,
 } from "@/lib/investment-review";
 import { Button } from "@/components/ui/button";
+import { DeleteButton } from "@/components/ui/icon-action-button";
 import { controlClass } from "@/components/ui/finance";
 import { useRepoContext } from "@/state/use-repo-context";
 import { workspaceSyncRequestedEvent } from "@/state/use-workspace-sync";
@@ -284,8 +285,8 @@ export function InvestmentReviews({ client, ownerId }: { client: Client; ownerId
                 <span>
                   {p.institutionKey ?? UNKNOWN} · {p.accountName ?? p.ruleSender ?? "Any scope"}
                 </span>
-                <Button
-                  variant="outline"
+                <DeleteButton
+                  label="Delete saved password"
                   disabled={busy}
                   onClick={async () => {
                     await fetch(PASSWORDS_ENDPOINT, {
@@ -298,9 +299,7 @@ export function InvestmentReviews({ client, ownerId }: { client: Client; ownerId
                     });
                     void loadPasswords();
                   }}
-                >
-                  Delete
-                </Button>
+                />
               </li>
             ))}
           </ul>
@@ -491,9 +490,11 @@ function InvestmentCard({
           </div>
         </div>
         {!imp.sourceDeletedAt && (
-          <Button variant="outline" disabled={busy} onClick={() => setConfirmDelete(true)}>
-            Remove source
-          </Button>
+          <DeleteButton
+            label="Remove source"
+            disabled={busy}
+            onClick={() => setConfirmDelete(true)}
+          />
         )}
       </header>
 

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { EditButton, DeleteButton } from "@/components/ui/icon-action-button";
 import { ChipPopover } from "@/components/ui/filter-chip";
 import { DataState, PageHeader } from "@/components/ui/finance";
 import { categoriesRepository } from "@/data/repositories/categories";
@@ -90,30 +91,22 @@ export function CategoriesScreen() {
                       triggerContent={<Ellipsis className="size-4" aria-hidden="true" />}
                     >
                       {(close) => (
-                        <>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            className="w-full justify-start"
+                        <div className="flex items-center gap-1 p-1">
+                          <EditButton
+                            label="Edit category"
                             onClick={() => {
                               close();
                               setDialog({ action: "edit", category });
                             }}
-                          >
-                            Edit
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            className="w-full justify-start text-destructive"
+                          />
+                          <DeleteButton
+                            label="Delete category"
                             onClick={() => {
                               close();
                               setDialog({ action: "delete", category });
                             }}
-                          >
-                            Delete
-                          </Button>
-                        </>
+                          />
+                        </div>
                       )}
                     </ChipPopover>
                   </div>

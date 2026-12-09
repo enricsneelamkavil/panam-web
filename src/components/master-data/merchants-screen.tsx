@@ -8,6 +8,7 @@ import { Suspense, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
+import { EditButton, DeleteButton } from "@/components/ui/icon-action-button";
 import type { Transaction } from "@/domain/models/entities";
 import { formatPaise } from "@/domain/money";
 import { derivedMerchants, type MerchantTotal } from "@/domain/services/master-data";
@@ -166,19 +167,18 @@ function Inner() {
                 </>
               ) : (
                 <>
-                  <Button
-                    size="sm"
-                    variant="outline"
+                  <EditButton
+                    label="Rename merchant"
+                    title="Rename merchant"
                     onClick={() => {
                       setRenaming(m.name);
                       setNewName(m.name);
                     }}
-                  >
-                    Rename
-                  </Button>
-                  <Button size="sm" variant="outline" onClick={() => void removeMerchant(m.name)}>
-                    Delete
-                  </Button>
+                  />
+                  <DeleteButton
+                    label="Delete merchant"
+                    onClick={() => void removeMerchant(m.name)}
+                  />
                 </>
               )}
             </span>

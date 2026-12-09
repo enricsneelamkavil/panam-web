@@ -44,6 +44,7 @@ import {
 import { TYPE_LABEL } from "@/components/transactions/type-label";
 import { TransactionSelect } from "@/components/transactions/transaction-select";
 import { Button } from "@/components/ui/button";
+import { DeleteButton } from "@/components/ui/icon-action-button";
 import { controlClass } from "@/components/ui/finance";
 import { useRepoContext } from "@/state/use-repo-context";
 import { workspaceSyncRequestedEvent } from "@/state/use-workspace-sync";
@@ -913,14 +914,11 @@ function StatementCard({
             <div className="space-y-2 rounded-md bg-muted p-2 text-sm">
               <p>
                 Unlocked with a saved password.{" "}
-                <button
-                  type="button"
-                  className="underline"
+                <DeleteButton
+                  label="Remove saved password"
                   disabled={busy}
                   onClick={() => void removeSavedPassword(rememberedPasswordId)}
-                >
-                  Remove saved password
-                </button>
+                />
               </p>
               <details>
                 <summary className="cursor-pointer underline">Replace saved password</summary>
@@ -1138,15 +1136,11 @@ function StatementCard({
       {sourceAvailable && (
         <div className="border-t pt-3">
           {!confirmDelete ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
+            <DeleteButton
+              label="Remove source"
               disabled={busy}
               onClick={() => setConfirmDelete(true)}
-            >
-              Remove source
-            </Button>
+            />
           ) : (
             <div
               role="alertdialog"
@@ -1600,14 +1594,7 @@ function SavedPasswordsPanel({
             {entries.map((entry) => (
               <li key={entry.id} className="flex flex-wrap items-center justify-between gap-2 p-2">
                 <span className="break-words">{savedPasswordLabel(entry)}</span>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => onRemove(entry.id)}
-                >
-                  Delete
-                </Button>
+                <DeleteButton label="Delete saved password" onClick={() => onRemove(entry.id)} />
               </li>
             ))}
           </ul>

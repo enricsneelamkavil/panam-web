@@ -9,6 +9,7 @@ import { StatementReviews, STAGED_STATEMENT_EVENT } from "./statement-reviews";
 import { InvestmentReviews } from "./investment-reviews";
 import { RetentionControls } from "./retention-controls";
 import { Button } from "@/components/ui/button";
+import { EditButton, DeleteButton } from "@/components/ui/icon-action-button";
 import { PageHeader } from "@/components/ui/finance";
 import {
   importsOverview,
@@ -548,17 +549,13 @@ function ImportsWorkspace({ ownerId }: { ownerId: string }) {
                     </p>
                   </div>
                   <div className="flex gap-2">
-                    <Button
-                      size="sm"
-                      variant="outline"
+                    <EditButton
+                      label="Edit import rule"
                       disabled={busy}
                       onClick={() => setEdit(rule)}
-                    >
-                      Edit
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
+                    />
+                    <DeleteButton
+                      label="Delete import rule"
                       disabled={busy}
                       onClick={() => {
                         if (window.confirm(`Delete the import rule for ${rule.sender}?`))
@@ -572,9 +569,7 @@ function ImportsWorkspace({ ownerId }: { ownerId: string }) {
                             await refresh();
                           });
                       }}
-                    >
-                      Delete
-                    </Button>
+                    />
                   </div>
                 </li>
               ))}

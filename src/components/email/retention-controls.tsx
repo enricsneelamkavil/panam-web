@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { z } from "zod";
 
 import { Button } from "@/components/ui/button";
+import { DeleteButton } from "@/components/ui/icon-action-button";
 import { controlClass } from "@/components/ui/finance";
 import type { FinancialImportsClient } from "./financial-imports";
 
@@ -234,9 +235,11 @@ export function RetentionControls({
             shared attachments and Gmail originals preserved. Per-item retry.
           </p>
           <div className="flex gap-2">
-            <Button variant="outline" disabled={busy} onClick={() => setConfirmBulk(true)}>
-              Delete listed sources
-            </Button>
+            <DeleteButton
+              label="Delete listed sources"
+              disabled={busy}
+              onClick={() => setConfirmBulk(true)}
+            />
             {confirmBulk && (
               <Button variant="destructive" disabled={busy} onClick={() => void bulkDelete()}>
                 Confirm bulk delete

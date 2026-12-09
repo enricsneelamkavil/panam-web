@@ -9,6 +9,7 @@ import { Suspense, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
+import { EditButton, DeleteButton } from "@/components/ui/icon-action-button";
 import type { Transaction } from "@/domain/models/entities";
 import { useDisplayAmount } from "../ui/use-display-amount";
 import {
@@ -229,19 +230,15 @@ function Inner() {
                 </>
               ) : (
                 <>
-                  <Button
-                    size="sm"
-                    variant="outline"
+                  <EditButton
+                    label="Rename UPI app"
+                    title="Rename UPI app"
                     onClick={() => {
                       setRenaming(app.name);
                       setRenameValue(app.name);
                     }}
-                  >
-                    Rename
-                  </Button>
-                  <Button size="sm" variant="outline" onClick={() => void removeApp(app.name)}>
-                    Delete
-                  </Button>
+                  />
+                  <DeleteButton label="Delete UPI app" onClick={() => void removeApp(app.name)} />
                 </>
               )}
             </span>

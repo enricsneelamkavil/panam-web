@@ -3,7 +3,7 @@
 import NextImage from "next/image";
 import { useState } from "react";
 import { CreditCard } from "lucide-react";
-import { Button } from "./button";
+import { DeleteButton } from "./icon-action-button";
 
 function Brand({ name }: { name: string }) {
   if (/\b(sbi|state bank of india)\b/i.test(name))
@@ -154,11 +154,7 @@ export function ImageField({
           }}
         />
       </label>
-      {value && (
-        <Button variant="outline" type="button" onClick={() => void change()}>
-          Remove
-        </Button>
-      )}
+      {value && <DeleteButton label="Remove image" onClick={() => void change()} />}
       {busy && <span role="status">Saving image…</span>}
       {error && <span role="alert">{error}</span>}
       {card && (

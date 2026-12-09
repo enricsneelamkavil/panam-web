@@ -24,11 +24,10 @@ import { runUnitOfWork } from "@/data/repositories/unit-of-work";
 import { parseRouteReference } from "@/lib/route-reference";
 import { useRepoContext } from "@/state/use-repo-context";
 
-import { Pencil, Trash2 } from "lucide-react";
-
 import { PaymentIdentity } from "../ui/payment-identity";
 import { ContextPanel } from "@/components/ui/context-panel";
 import { BackButton } from "@/components/ui/back-button";
+import { EditButton, DeleteButton } from "@/components/ui/icon-action-button";
 import { AccountEdit } from "./account-edit";
 import { TransactionRow } from "@/components/transactions/transaction-row";
 import { ACCOUNT_TYPE_LABEL, CARD_NETWORK_LABEL } from "./account-types";
@@ -193,26 +192,8 @@ export function AccountDetail() {
             </Button>
           )}
           {/* Compact icon-only Edit + Delete; preserve edit flow + deletion confirmation + safeguards */}
-          <Button
-            type="button"
-            size="icon"
-            variant="outline"
-            aria-label="Edit account"
-            title="Edit account"
-            onClick={() => setEditOpen(true)}
-          >
-            <Pencil className="size-4" aria-hidden="true" />
-          </Button>
-          <Button
-            type="button"
-            size="icon"
-            variant="destructive"
-            aria-label="Delete account"
-            title="Delete account"
-            onClick={() => setConfirmDelete(true)}
-          >
-            <Trash2 className="size-4" aria-hidden="true" />
-          </Button>
+          <EditButton label="Edit account" onClick={() => setEditOpen(true)} />
+          <DeleteButton label="Delete account" onClick={() => setConfirmDelete(true)} />
         </div>
       </div>
 

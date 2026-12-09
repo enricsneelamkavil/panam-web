@@ -1,11 +1,12 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import { Pencil, Trash2 } from "lucide-react";
 
 import { PageHeader, DataState, controlClass } from "../ui/finance";
 import { ContextPanel } from "../ui/context-panel";
+import { ContentTabs } from "@/components/ui/content-tabs";
 import { listClass, RecordLine } from "../ui/workspace";
 import { Button } from "@/components/ui/button";
+import { EditButton, DeleteButton } from "@/components/ui/icon-action-button";
 import type { LendingEntry, Person } from "@/domain/models/entities";
 import { formatPaise } from "@/domain/money";
 import { outstandingMinor, personNetBalanceMinor } from "@/domain/services/lending";
@@ -126,19 +127,12 @@ export function PeopleScreen() {
           </form>
         </ContextPanel>
       )}
-      <div className="flex flex-wrap gap-1 border-b pb-2">
-        {["Everyone", "Owe you", "You owe", "Settled"].map((d) => (
-          <Button
-            size="sm"
-            key={d}
-            aria-pressed={direction === d}
-            variant={direction === d ? "secondary" : "outline"}
-            onClick={() => setDirection(d)}
-          >
-            {d}
-          </Button>
-        ))}
-      </div>
+      <ContentTabs
+        ariaLabel="People views"
+        value={direction}
+        onSelect={setDirection}
+        items={["Everyone", "Owe you", "You owe", "Settled"].map((d) => ({ value: d, label: d }))}
+      />
       <div className="flex flex-wrap gap-2">
         <input
           className={controlClass}
@@ -252,45 +246,26 @@ function PersonActions({
     }
   }
 
-  function stopRowNavigation(event: React.MouseEvent) {
-    event.stopPropagation();
-    event.preventDefault();
-  }
-
   return (
     <div className="flex flex-col items-end gap-1">
       <div className="flex items-center gap-2">
-        <Button
-          type="button"
-          size="icon"
-          variant="outline"
-          aria-label="Edit"
-          title="Edit"
-          onClick={(event) => {
-            stopRowNavigation(event);
+        <EditButton
+          label="Edit"
+          onClick={() => {
             setName(person.name);
             setEditing(true);
             setConfirm(false);
             setError("");
           }}
-        >
-          <Pencil className="size-4" aria-hidden="true" />
-        </Button>
-        <Button
-          type="button"
-          size="icon"
-          variant="outline"
-          aria-label="Delete"
-          title="Delete"
-          onClick={(event) => {
-            stopRowNavigation(event);
+        />
+        <DeleteButton
+          label="Delete"
+          onClick={() => {
             setConfirm(true);
             setEditing(false);
             setError("");
           }}
-        >
-          <Trash2 className="size-4" aria-hidden="true" />
-        </Button>
+        />
       </div>
       {editing ? (
         <ContextPanel

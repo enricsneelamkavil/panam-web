@@ -4,7 +4,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 
 import { FlowScreen } from "@/components/transactions/flow-screen";
-import { Button } from "@/components/ui/button";
+import { EditButton, DeleteButton } from "@/components/ui/icon-action-button";
 import { DataState, FinancialMetric } from "@/components/ui/finance";
 import { useDisplayAmount } from "@/components/ui/use-display-amount";
 import { categoriesRepository } from "@/data/repositories/categories";
@@ -87,17 +87,9 @@ function CategoryWorkspace({ id }: { id: string }) {
                   <h1 className="text-2xl font-semibold break-words">{category.name}</h1>
                 </div>
               </div>
-              <div className="flex flex-wrap gap-2">
-                <Button variant="outline" onClick={() => setAction("edit")}>
-                  Edit
-                </Button>
-                <Button
-                  variant="outline"
-                  className="text-destructive"
-                  onClick={() => setAction("delete")}
-                >
-                  Delete
-                </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <EditButton label="Edit category" onClick={() => setAction("edit")} />
+                <DeleteButton label="Delete category" onClick={() => setAction("delete")} />
               </div>
             </div>
             {transactions && (

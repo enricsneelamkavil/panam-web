@@ -94,7 +94,12 @@ export function UpstoxPanel() {
           <Button variant="outline" disabled={!saved || busy} onClick={() => void act("read")}>
             Read holdings
           </Button>
-          <Button variant="ghost" disabled={!saved || busy} onClick={() => void act("disconnect")}>
+          <Button
+            variant="ghost"
+            className="text-destructive hover:bg-destructive/10 hover:text-destructive focus-visible:text-destructive"
+            disabled={!saved || busy}
+            onClick={() => void act("disconnect")}
+          >
             Disconnect
           </Button>
         </div>

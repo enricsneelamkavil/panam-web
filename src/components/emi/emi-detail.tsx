@@ -7,6 +7,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { EditButton, DeleteButton } from "@/components/ui/icon-action-button";
 import type { CreditCardEMI, EMIInstallment } from "@/domain/models/entities";
 import { formatPaise } from "@/domain/money";
 import { startOfLocalDayInstant, toLocalDate } from "@/domain/dates";
@@ -127,9 +128,7 @@ function Inner() {
             {emi.isActive ? "active" : "inactive"}
           </p>
         </div>
-        <Button asChild variant="outline">
-          <Link href={`/emi/detail/edit/?id=${encodeURIComponent(emi.id)}`}>Edit</Link>
-        </Button>
+        <EditButton label="Edit" href={`/emi/detail/edit/?id=${encodeURIComponent(emi.id)}`} />
       </div>
       <BalanceBand>
         <FinancialMetric
@@ -198,9 +197,7 @@ function Inner() {
             </Button>
           </div>
         ) : (
-          <Button variant="destructive" onClick={() => setConfirmDelete(true)}>
-            Delete EMI
-          </Button>
+          <DeleteButton label="Delete EMI" onClick={() => setConfirmDelete(true)} />
         )}
         <p className="mt-1 text-xs text-muted-foreground">
           {deleteError || "Deletes this schedule and its installments."} Linked transactions remain

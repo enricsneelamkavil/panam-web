@@ -1,6 +1,5 @@
 "use client";
-import Link from "next/link";
-import { ArrowDownLeft, ArrowUpRight } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, Link2 } from "lucide-react";
 import { BackButton } from "@/components/ui/back-button";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
@@ -10,6 +9,9 @@ import { BalanceBand, FormPanel, listClass } from "../ui/workspace";
 import { SettleUp } from "./settle-up";
 import { LendingEntryForm, KIND_LABEL } from "./lending-entry-form";
 import { Button } from "@/components/ui/button";
+import { ContextPanel } from "@/components/ui/context-panel";
+import { EditButton, DeleteButton, IconActionButton } from "@/components/ui/icon-action-button";
+import { TransactionPreview } from "@/components/transactions/transaction-preview";
 import type { LendingEntry, Person } from "@/domain/models/entities";
 import { formatPaise } from "@/domain/money";
 import { outstandingMinor, personNetBalanceMinor } from "@/domain/services/lending";
@@ -43,6 +45,11 @@ function Inner() {
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [personDeleteError, setPersonDeleteError] = useState(false);
   const [confirmPersonDelete, setConfirmPersonDelete] = useState(false);
+  const [transactionPreview, setTransactionPreview] = useState<{
+    id: string;
+    kind: "linked" | "source";
+    eventName: string;
+  } | null>(null);
 
   useEffect(() => {
     if (!ctx || !id) return;
@@ -138,35 +145,47 @@ function Inner() {
                   <HistoryIcon size={16} aria-hidden="true" />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate font-medium" title={historyLabel}>
-                    {historyLabel}
+                  <span className="flex min-w-0 items-center gap-1">
+                    <span className="min-w-0 truncate font-medium" title={historyLabel}>
+                      {historyLabel}
+                    </span>
+                    {e.linkedTransactionId ? (
+                      <IconActionButton
+                        kind="edit"
+                        icon={Link2}
+                        label="View linked transaction"
+                        title="Linked transaction"
+                        className="size-7 text-muted-foreground hover:text-foreground"
+                        onClick={(event) => {
+                          event.preventDefault();
+                          setTransactionPreview({
+                            id: e.linkedTransactionId!,
+                            kind: "linked",
+                            eventName: historyLabel,
+                          });
+                        }}
+                      />
+                    ) : null}
+                    {e.sourceTransactionId && e.sourceTransactionId !== e.linkedTransactionId ? (
+                      <IconActionButton
+                        kind="edit"
+                        icon={Link2}
+                        label="View source transaction"
+                        title="Source transaction"
+                        className="size-7 text-muted-foreground hover:text-foreground"
+                        onClick={(event) => {
+                          event.preventDefault();
+                          setTransactionPreview({
+                            id: e.sourceTransactionId!,
+                            kind: "source",
+                            eventName: historyLabel,
+                          });
+                        }}
+                      />
+                    ) : null}
                   </span>
                   <span className="block truncate text-xs text-muted-foreground" title={e.note}>
                     {e.note || "—"}
-                  </span>
-                  <span className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                    {e.linkedTransactionId ? (
-                      <Link
-                        className="underline"
-                        href={`/flow/detail/?id=${encodeURIComponent(e.linkedTransactionId)}`}
-                      >
-                        linked transaction
-                      </Link>
-                    ) : null}
-                    {e.sourceTransactionId ? (
-                      <>
-                        <Link
-                          className="underline"
-                          href={`/flow/detail/?id=${encodeURIComponent(e.sourceTransactionId)}`}
-                        >
-                          source transaction
-                        </Link>
-                        <span>
-                          Linked shared-expense source; editing preserves its existing
-                          relationships.
-                        </span>
-                      </>
-                    ) : null}
                   </span>
                 </span>
                 <span className="shrink-0 text-xs text-muted-foreground tabular-nums sm:text-sm">
@@ -176,11 +195,11 @@ function Inner() {
                   {formatPaise(e.amountMinor)}
                 </span>
                 <span className="flex flex-wrap items-center gap-2 sm:justify-end">
-                  <Button size="sm" variant="outline" asChild>
-                    <Link href={`/lending/detail/entry/edit/?id=${encodeURIComponent(e.id)}`}>
-                      Edit
-                    </Link>
-                  </Button>
+                  <EditButton
+                    label="Edit"
+                    title="Edit lending entry"
+                    href={`/lending/detail/entry/edit/?id=${encodeURIComponent(e.id)}`}
+                  />
                   {!e.sourceTransactionId ? (
                     confirmDelete === e.id ? (
                       <>
@@ -196,9 +215,11 @@ function Inner() {
                         </Button>
                       </>
                     ) : (
-                      <Button size="sm" variant="outline" onClick={() => setConfirmDelete(e.id)}>
-                        Delete
-                      </Button>
+                      <DeleteButton
+                        label="Delete"
+                        title="Delete lending entry"
+                        onClick={() => setConfirmDelete(e.id)}
+                      />
                     )
                   ) : null}
                 </span>
@@ -207,6 +228,18 @@ function Inner() {
           })}
         </ul>
       )}
+      {transactionPreview ? (
+        <ContextPanel
+          title={transactionPreview.kind === "source" ? "Source transaction" : "Linked transaction"}
+          onClose={() => setTransactionPreview(null)}
+        >
+          <p className="mb-4 text-sm text-muted-foreground">
+            Read-only transaction for{" "}
+            <span className="font-medium">{transactionPreview.eventName}</span>.
+          </p>
+          <TransactionPreview id={transactionPreview.id} referenceType={transactionPreview.kind} />
+        </ContextPanel>
+      ) : null}
       <div className="rounded border p-3">
         {personDeleteError && (
           <p role="alert">Could not delete this person. No records were changed.</p>
@@ -221,9 +254,7 @@ function Inner() {
             </Button>
           </div>
         ) : (
-          <Button variant="outline" onClick={() => setConfirmPersonDelete(true)}>
-            Delete person
-          </Button>
+          <DeleteButton label="Delete person" onClick={() => setConfirmPersonDelete(true)} />
         )}
         <p className="mt-1 text-xs text-muted-foreground">
           Deleting this person removes their lending history and shared-expense allocations. Linked

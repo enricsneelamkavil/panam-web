@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { EditButton, DeleteButton } from "@/components/ui/icon-action-button";
 import type { RecurringOccurrence, RecurringPayment } from "@/domain/models/entities";
 import { formatPaise, parseRupees } from "@/domain/money";
 import { startOfLocalDayInstant, toLocalDate } from "@/domain/dates";
@@ -153,9 +154,10 @@ function Inner() {
           </p>
         </div>
         <div className="flex gap-2">
-          <Button asChild variant="outline">
-            <Link href={`/recurring/detail/edit/?id=${encodeURIComponent(payment.id)}`}>Edit</Link>
-          </Button>
+          <EditButton
+            label="Edit"
+            href={`/recurring/detail/edit/?id=${encodeURIComponent(payment.id)}`}
+          />
           <Button asChild variant="outline">
             <Link href={`/recurring/detail/resume/?id=${encodeURIComponent(payment.id)}`}>
               Resume
@@ -208,7 +210,7 @@ function Inner() {
           <>
             <Button
               size="sm"
-              variant="outline"
+              variant="destructive"
               onClick={() =>
                 void act(async () => {
                   await deleteRecurring(ctx!, payment.id);
@@ -223,9 +225,7 @@ function Inner() {
             </Button>
           </>
         ) : (
-          <Button size="sm" variant="outline" onClick={() => setDeleting(true)}>
-            Delete
-          </Button>
+          <DeleteButton label="Delete" onClick={() => setDeleting(true)} />
         )}
       </div>
       <p className="text-sm">
