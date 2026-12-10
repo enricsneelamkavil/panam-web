@@ -35,6 +35,10 @@ accessed; no code was repaired by FI2.0. These are source-confirmed defects/cont
 9. **FIR1 parser fix.** Local and cloud parsing retain each extracted transaction row for review, including identical
    rows on the same or adjacent days. Plain extracted text carries no reliable identity for suppressing extraction
    artifacts. Cloud review retains each row's own source position. Finding 8 still applies to statement approval.
+
+**FIR3 statement review concurrency.** Extraction, review decisions, and approval share the owner workspace lock.
+Review requests carry a revision stored in existing statement metadata. Re-extraction and corrections are blocked
+after any approval to preserve the ledger link and provenance. Investment re-extraction is tracked separately.
 10. Investment re-read/extraction can erase applied flags, financial links, and retained review provenance.
 11. Investment duplicate/overlap UI overstates implemented checks; the backend can silently skip flagged candidates.
 12. The investment UI exposes fewer real actions than the API appears to support; purchase/sale/dividend/cash-flow

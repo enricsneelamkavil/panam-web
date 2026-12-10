@@ -86,6 +86,7 @@ const statementMetadata = statementFactsSchema
 
 export const statementSchema = z.object({
   id: z.uuid(),
+  revision: z.uuid(),
   sourceName: z.string(),
   sha256: z.string(),
   metadata: statementMetadata.nullable(),

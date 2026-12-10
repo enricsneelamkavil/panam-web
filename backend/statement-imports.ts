@@ -31,6 +31,7 @@ import { extractStatementPdf } from "./pdf-text";
 
 const uuid = z.uuid();
 const maxPdfBytes = 4 * 1024 * 1024;
+const maxReviewLines = 2000;
 const statementFacts = z
   .object({
     institution: z.string().nullable(),
@@ -79,19 +80,186 @@ const statementDraft = statementLine.extend({
   categoryId: z.string().min(1).max(512),
   paymentMethod: z.enum(PAYMENT_METHODS).nullable(),
 });
+const reviewLineInput = statementLine.extend({ sourceLineId: uuid.optional() });
 const reviewInput = z.discriminatedUnion("operation", [
   z.object({
     operation: z.literal("save"),
     id: uuid,
+    revision: uuid,
     facts: statementFacts,
     fieldProvenance: fieldProvenance.optional(),
     confirmedFields: z.array(z.string().max(100)).max(100).optional(),
-    lines: z.array(statementLine).max(2000),
+    lines: z.array(reviewLineInput).max(maxReviewLines),
   }),
-  z.object({ operation: z.literal("approve"), id: uuid, selected: z.array(uuid).min(1).max(100) }),
-  z.object({ operation: z.literal("ignore"), id: uuid, selected: z.array(uuid).min(1).max(2000) }),
+  z.object({
+    operation: z.literal("approve"),
+    id: uuid,
+    revision: uuid,
+    selected: z.array(uuid).min(1).max(100),
+  }),
+  z.object({
+    operation: z.literal("ignore"),
+    id: uuid,
+    revision: uuid,
+    selected: z.array(uuid).min(1).max(maxReviewLines),
+  }),
   z.object({ operation: z.literal("delete-source"), id: uuid }),
 ]);
+
+async function readStatementReview(client: PoolClient, id: string) {
+  const statement = (
+    await client.query<{
+      metadata: Record<string, unknown>;
+      source_deleted_at: Date | null;
+      revision: string;
+    }>(
+      "SELECT metadata,source_deleted_at,coalesce(metadata->>'reviewRevision',id::text) AS revision FROM panam.statement_imports WHERE id=$1",
+      [id],
+    )
+  ).rows[0];
+  if (!statement) throw new HttpError(404, "Statement not found.");
+  return statement;
+}
+
+function checkReviewRevision(actual: string, expected: string) {
+  if (actual !== expected)
+    throw new HttpError(409, "Statement review changed. Refresh and review it again.");
+}
+
+async function writeReviewMetadata(
+  client: PoolClient,
+  id: string,
+  metadata: Record<string, unknown>,
+) {
+  const revision = randomUUID();
+  await client.query("UPDATE panam.statement_imports SET metadata=$2 WHERE id=$1", [
+    id,
+    { ...metadata, reviewRevision: revision },
+  ]);
+  return revision;
+}
+
+type ReviewLineInput = z.infer<typeof reviewLineInput>;
+
+function sourceKey(line: ReviewLineInput) {
+  return line.sourceLine && line.sourceText
+    ? JSON.stringify([line.sourceLine, line.sourceText])
+    : null;
+}
+
+function uniqueSources<T>(rows: readonly T[], keyOf: (row: T) => string | null) {
+  const matches = new Map<string, T | null>();
+  for (const row of rows) {
+    const key = keyOf(row);
+    if (key) matches.set(key, matches.has(key) ? null : row);
+  }
+  return matches;
+}
+
+/** Caller owns the workspace lock and has checked the document revision. */
+async function rewriteReviewLines(
+  client: PoolClient,
+  owner: string,
+  id: string,
+  incoming: readonly ReviewLineInput[],
+  confirmed: boolean,
+) {
+  const { rows: previous } = await client.query<{
+    id: string;
+    ordinal: number;
+    extracted: ReviewLineInput;
+    decision: "imported" | "ignored" | null;
+    has_confirmed: boolean;
+  }>(
+    "SELECT id,ordinal,extracted,decision,confirmed IS NOT NULL AS has_confirmed FROM panam.statement_review_lines WHERE statement_id=$1 ORDER BY ordinal",
+    [id],
+  );
+  if (previous.some((row) => row.decision === "imported"))
+    throw new HttpError(409, "Imported statement lines are locked to preserve their ledger links.");
+
+  const byId = new Map(previous.map((row) => [row.id, row]));
+  const bySource = uniqueSources(previous, (row) => sourceKey(row.extracted));
+  const uniqueIncoming = uniqueSources(incoming, sourceKey);
+  const explicit = new Set<string>();
+  if (confirmed) {
+    for (const line of incoming) {
+      if (!line.sourceLineId) continue;
+      if (!byId.has(line.sourceLineId) || explicit.has(line.sourceLineId))
+        throw new HttpError(409, "Statement review lines changed. Refresh and review them again.");
+      explicit.add(line.sourceLineId);
+    }
+  }
+  const retained = new Set<string>();
+  const next = incoming.map((line) => {
+    const { sourceLineId, ...evidence } = line;
+    const key = sourceKey(line);
+    const sameSource = key && uniqueIncoming.get(key) ? bySource.get(key) : null;
+    const existing =
+      confirmed && sourceLineId
+        ? byId.get(sourceLineId)
+        : sameSource && !explicit.has(sameSource.id)
+          ? sameSource
+          : null;
+    if (existing) retained.add(existing.id);
+    return { existing, evidence };
+  });
+
+  const absent = previous.filter((row) => !retained.has(row.id));
+  const keep = (row: (typeof previous)[number]) =>
+    row.decision === "ignored" || (!confirmed && row.has_confirmed);
+  const preserved = absent.filter(keep);
+  const removed = absent.filter((row) => !keep(row));
+  if (next.length + preserved.length > maxReviewLines)
+    throw new HttpError(
+      409,
+      "This extraction would exceed the review limit while retaining saved lines.",
+    );
+  if (removed.length)
+    await client.query(
+      "DELETE FROM panam.statement_review_lines WHERE statement_id=$1 AND id=ANY($2::uuid[]) AND decision IS NULL",
+      [id, removed.map((row) => row.id)],
+    );
+  if (retained.size || preserved.length) {
+    // Move surviving ordinals out of the way of the new source order.
+    const offset = (previous.at(-1)?.ordinal ?? 0) + incoming.length + preserved.length + 1;
+    await client.query(
+      "UPDATE panam.statement_review_lines SET ordinal=ordinal+$2 WHERE statement_id=$1",
+      [id, offset],
+    );
+  }
+  for (const [ordinal, { existing, evidence }] of next.entries()) {
+    if (existing) {
+      if (!confirmed && !existing.decision) {
+        await client.query(
+          "UPDATE panam.statement_review_lines SET ordinal=$2, extracted=$3, fingerprint=$4 WHERE id=$1",
+          [existing.id, ordinal, evidence, digest(JSON.stringify(evidence))],
+        );
+        continue;
+      }
+      await client.query(
+        "UPDATE panam.statement_review_lines SET ordinal=$2, confirmed=CASE WHEN $3::boolean AND decision IS NULL THEN $4::jsonb ELSE confirmed END WHERE id=$1",
+        [existing.id, ordinal, confirmed, evidence],
+      );
+    } else {
+      await client.query(
+        "INSERT INTO panam.statement_review_lines(owner_id,statement_id,ordinal,fingerprint,extracted,confirmed) VALUES($1,$2,$3,$4,$5,$6)",
+        [
+          owner,
+          id,
+          ordinal,
+          digest(JSON.stringify(evidence)),
+          evidence,
+          confirmed ? evidence : null,
+        ],
+      );
+    }
+  }
+  for (const [index, row] of preserved.entries())
+    await client.query("UPDATE panam.statement_review_lines SET ordinal=$2 WHERE id=$1", [
+      row.id,
+      incoming.length + index,
+    ]);
+}
 const passwordInput = z.discriminatedUnion("operation", [
   z.object({
     operation: z.literal("save"),
@@ -421,7 +589,9 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
         if (prior) return { id: prior.id, duplicate: true, filename: name };
         // B5.4b per-owner quota (concurrency-safe under lockWorkspace; no schema; no ledger effect)
         const { assertStorageQuota } = await import("./storage-quota");
-        await assertStorageQuota(client, owner, { sourceDocumentBytes: sourceAttachment ? 0 : bytes.length });
+        await assertStorageQuota(client, owner, {
+          sourceDocumentBytes: sourceAttachment ? 0 : bytes.length,
+        });
         const id = randomUUID();
         const stored = await client.query(
           "INSERT INTO panam.statement_imports(owner_id,id,message_id,attachment_id,source_name,source_bytes,sha256) VALUES($1,$2,$3,$4,$5,$6,decode($7,'hex')) RETURNING id",
@@ -538,9 +708,10 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
       const input = z
         .object({
           id: uuid,
+          revision: uuid,
           facts: statementFacts,
           fieldProvenance: fieldProvenance.optional(),
-          lines: z.array(statementLine).max(2000),
+          lines: z.array(statementLine).max(maxReviewLines),
         })
         .safeParse(body);
       if (!input.success) throw new HttpError(400, "Check the extracted statement.");
@@ -549,57 +720,37 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
           400,
           "Credential values cannot be stored with statement extraction data.",
         );
+      const { id, revision, facts, lines } = input.data;
       return withOwner(db, owner, async (client) => {
-        const exists = await client.query(
-          "SELECT 1 FROM panam.statement_imports WHERE id=$1 AND source_deleted_at IS NULL",
-          [input.data.id],
+        await lockWorkspace(client, owner);
+        const statement = await readStatementReview(client, id);
+        if (statement.source_deleted_at) throw new HttpError(404, "Statement source not found.");
+        checkReviewRevision(statement.revision, revision);
+        await rewriteReviewLines(client, owner, id, lines, false);
+        const previousProvenance = fieldProvenance.parse(statement.metadata.fieldProvenance ?? {});
+        const userConfirmed = Object.entries(previousProvenance).filter(
+          ([field, evidence]) =>
+            evidence.origin === "user-confirmed" && Object.hasOwn(statement.metadata, field),
         );
-        if (!exists.rowCount) throw new HttpError(404, "Statement source not found.");
-        const imported = await client.query(
-          "SELECT 1 FROM panam.statement_review_lines WHERE statement_id=$1 AND decision='imported' LIMIT 1",
-          [input.data.id],
-        );
-        if (imported.rowCount)
-          throw new HttpError(
-            409,
-            "Imported statement lines are locked to preserve their ledger links.",
-          );
-        const fingerprints = new Set<string>();
-        const unique = input.data.lines.filter((line) => {
-          const fp = digest(
-            JSON.stringify([
-              line.localDate,
-              line.amountMinor,
-              line.isCredit,
-              line.description.trim().toLowerCase(),
-            ]),
-          );
-          if (fingerprints.has(fp)) return false;
-          fingerprints.add(fp);
-          return true;
+        const metadata = {
+          ...facts,
+          ...Object.fromEntries(userConfirmed.map(([field]) => [field, statement.metadata[field]])),
+        };
+        const provenance = {
+          ...(input.data.fieldProvenance ?? previousProvenance),
+          ...Object.fromEntries(userConfirmed),
+        };
+        const nextRevision = await writeReviewMetadata(client, id, {
+          ...metadata,
+          ...(Object.keys(provenance).length ? { fieldProvenance: provenance } : {}),
         });
-        await client.query("UPDATE panam.statement_imports SET metadata=$2 WHERE id=$1", [
-          input.data.id,
-          {
-            ...input.data.facts,
-            ...(input.data.fieldProvenance ? { fieldProvenance: input.data.fieldProvenance } : {}),
-          },
-        ]);
-        await client.query("DELETE FROM panam.statement_review_lines WHERE statement_id=$1", [
-          input.data.id,
-        ]);
-        for (const [ordinal, line] of unique.entries())
-          await client.query(
-            "INSERT INTO panam.statement_review_lines(owner_id,statement_id,ordinal,fingerprint,extracted) VALUES($1,$2,$3,$4,$5)",
-            [owner, input.data.id, ordinal, digest(JSON.stringify(line)), line],
-          );
-        return { saved: true, lines: unique.length };
+        return { saved: true, lines: lines.length, revision: nextRevision };
       });
     },
     async list(owner: string, offset: number) {
       return withOwner(db, owner, async (client) => {
         const imports = await client.query(
-          'SELECT id,source_name AS "sourceName",encode(sha256,\'hex\') AS sha256,metadata,source_deleted_at AS "sourceDeletedAt",created_at AS "createdAt" FROM panam.statement_imports ORDER BY created_at DESC LIMIT 20 OFFSET $1',
+          "SELECT id,source_name AS \"sourceName\",encode(sha256,'hex') AS sha256,metadata-'reviewRevision' AS metadata,coalesce(metadata->>'reviewRevision',id::text) AS revision,source_deleted_at AS \"sourceDeletedAt\",created_at AS \"createdAt\" FROM panam.statement_imports ORDER BY created_at DESC LIMIT 20 OFFSET $1",
           [offset],
         );
         const ids = imports.rows.map((row) => row.id);
@@ -627,6 +778,7 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
         throw new HttpError(400, "Credential values cannot be stored with statement review data.");
       if (input.operation === "delete-source")
         return withOwner(db, owner, async (client) => {
+          await lockWorkspace(client, owner);
           const source = (
             await client.query<{ attachment_id: string | null }>(
               "SELECT attachment_id FROM panam.statement_imports WHERE id=$1 FOR UPDATE",
@@ -668,7 +820,7 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
           try {
             outcomes.push(
               await withOwner(db, owner, async (client) =>
-                approveLine(client, owner, input.id, lineId),
+                approveLine(client, owner, input.id, lineId, input.revision),
               ),
             );
           } catch (error) {
@@ -685,65 +837,44 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
         return { outcomes };
       }
       return withOwner(db, owner, async (client) => {
-        const statement = (
-          await client.query<{ metadata: unknown; source_deleted_at: Date | null }>(
-            "SELECT metadata,source_deleted_at FROM panam.statement_imports WHERE id=$1",
-            [input.id],
-          )
-        ).rows[0];
-        if (!statement) throw new HttpError(404, "Statement not found.");
-        if (input.operation === "save") {
-          if (statement.source_deleted_at)
-            throw new HttpError(409, "Restore the source before editing extracted fields.");
-          const imported = await client.query(
-            "SELECT 1 FROM panam.statement_review_lines WHERE statement_id=$1 AND decision='imported' LIMIT 1",
-            [input.id],
-          );
-          if (imported.rowCount)
-            throw new HttpError(
-              409,
-              "Imported statement lines are locked to preserve their ledger links.",
-            );
-          const priorProvenance =
-            (statement.metadata as Record<string, unknown> | null)?.fieldProvenance ?? {};
-          const editedProvenance = input.fieldProvenance ?? fieldProvenance.parse(priorProvenance);
-          const provenance = Object.fromEntries(
-            Object.entries(editedProvenance).map(([field, evidence]) => [
-              field,
-              input.confirmedFields?.includes(field)
-                ? { ...evidence, origin: "user-confirmed" as const }
-                : evidence,
-            ]),
-          );
-          await client.query("UPDATE panam.statement_imports SET metadata=$2 WHERE id=$1", [
-            input.id,
-            { ...input.facts, fieldProvenance: provenance },
-          ]);
-          await client.query("DELETE FROM panam.statement_review_lines WHERE statement_id=$1", [
-            input.id,
-          ]);
-          for (const [ordinal, line] of input.lines.entries())
-            await client.query(
-              "INSERT INTO panam.statement_review_lines(owner_id,statement_id,ordinal,fingerprint,extracted,confirmed) VALUES($1,$2,$3,$4,$5,$6)",
-              [owner, input.id, ordinal, digest(JSON.stringify(line)), line, line],
-            );
-        }
+        await lockWorkspace(client, owner);
+        const statement = await readStatementReview(client, input.id);
+        checkReviewRevision(statement.revision, input.revision);
         if (input.operation === "ignore") {
+          const selected = [...new Set(input.selected)];
+          const owned = await client.query(
+            "SELECT id FROM panam.statement_review_lines WHERE statement_id=$1 AND id=ANY($2::uuid[])",
+            [input.id, selected],
+          );
+          if (owned.rowCount !== selected.length)
+            throw new HttpError(404, "Some statement lines were not found.");
           const updated = await client.query(
             "UPDATE panam.statement_review_lines SET decision='ignored' WHERE statement_id=$1 AND id=ANY($2::uuid[]) AND decision IS NULL",
-            [input.id, input.selected],
+            [input.id, selected],
           );
-          if (!updated.rowCount) {
-            const owned = await client.query(
-              "SELECT 1 FROM panam.statement_review_lines WHERE statement_id=$1 AND id=ANY($2::uuid[])",
-              [input.id, input.selected],
-            );
-            if (owned.rowCount !== input.selected.length)
-              throw new HttpError(404, "Some statement lines were not found.");
-          }
-          return { ignored: input.selected.length };
+          const revision = updated.rowCount
+            ? await writeReviewMetadata(client, input.id, statement.metadata)
+            : statement.revision;
+          return { ignored: updated.rowCount, revision };
         }
-        return { saved: true };
+        if (statement.source_deleted_at)
+          throw new HttpError(409, "Restore the source before editing extracted fields.");
+        await rewriteReviewLines(client, owner, input.id, input.lines, true);
+        const editedProvenance =
+          input.fieldProvenance ?? fieldProvenance.parse(statement.metadata.fieldProvenance ?? {});
+        const provenance = Object.fromEntries(
+          Object.entries(editedProvenance).map(([field, evidence]) => [
+            field,
+            input.confirmedFields?.includes(field)
+              ? { ...evidence, origin: "user-confirmed" as const }
+              : evidence,
+          ]),
+        );
+        const revision = await writeReviewMetadata(client, input.id, {
+          ...input.facts,
+          fieldProvenance: provenance,
+        });
+        return { saved: true, revision };
       });
     },
     async passwords(owner: string, request: Request) {
@@ -936,7 +1067,13 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
   };
 }
 
-async function approveLine(client: PoolClient, owner: string, statementId: string, lineId: string) {
+async function approveLine(
+  client: PoolClient,
+  owner: string,
+  statementId: string,
+  lineId: string,
+  revision: string,
+) {
   await lockWorkspace(client, owner);
   const row = (
     await client.query<{
@@ -954,6 +1091,8 @@ async function approveLine(client: PoolClient, owner: string, statementId: strin
     return { id: lineId, status: "imported" as const, transactionId: row.transaction_id };
   if (row.decision)
     throw new HttpError(409, "This statement line was ignored and cannot be approved.");
+  const statement = await readStatementReview(client, statementId);
+  checkReviewRevision(statement.revision, revision);
   const candidate = statementDraft.safeParse(row.confirmed);
   if (!candidate.success)
     throw new HttpError(

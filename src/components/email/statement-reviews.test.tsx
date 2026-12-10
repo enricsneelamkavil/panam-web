@@ -35,6 +35,7 @@ function baseFacts() {
 function syntheticStatement(overrides: Partial<Statement> = {}): Statement {
   return {
     id: STATEMENT_ID,
+    revision: STATEMENT_ID,
     sourceName: "synthetic-statement.pdf",
     sha256: "a".repeat(64),
     metadata: { ...baseFacts(), fieldProvenance: {} },

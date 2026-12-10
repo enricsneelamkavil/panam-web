@@ -663,12 +663,14 @@ function StatementCard({
     setSaving(true);
     setUnlockError("");
     try {
-      const drafts = pending
-        .map(buildDraftLine)
-        .filter((line): line is StatementDraft => line !== null);
+      const drafts = pending.flatMap((line) => {
+        const draft = buildDraftLine(line);
+        return draft ? [{ ...draft, sourceLineId: line.sourceLineId }] : [];
+      });
       await client.json(z.unknown(), `${STATEMENT_ENDPOINT}/decide`, {
         operation: "save",
         id: statement.id,
+        revision: statement.revision,
         facts: { ...facts },
         fieldProvenance: provenance,
         confirmedFields,
@@ -690,6 +692,7 @@ function StatementCard({
       const result = await client.json(approveResultSchema, `${STATEMENT_ENDPOINT}/decide`, {
         operation: "approve",
         id: statement.id,
+        revision: statement.revision,
         selected: ids,
       });
       onOutcomes(result.outcomes);
@@ -708,6 +711,7 @@ function StatementCard({
       await client.json(z.unknown(), `${STATEMENT_ENDPOINT}/decide`, {
         operation: "ignore",
         id: statement.id,
+        revision: statement.revision,
         selected: [lineId],
       });
       onChanged();

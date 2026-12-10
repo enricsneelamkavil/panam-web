@@ -426,6 +426,7 @@ async function statements(request: typeof fetch) {
   return (await response.json()) as {
     statements: Array<{
       id: string;
+      revision: string;
       sourceName: string;
       sha256: string;
       metadata: Record<string, unknown> | null;
@@ -442,10 +443,20 @@ async function statements(request: typeof fetch) {
   };
 }
 
-async function approve(request: typeof fetch, statementId: string, selected: string[]) {
+async function approve(
+  request: typeof fetch,
+  statementId: string,
+  selected: string[],
+  revision?: string,
+) {
   const response = await request(
     `${STATEMENTS}/decide`,
-    post({ operation: "approve", id: statementId, selected }),
+    post({
+      operation: "approve",
+      id: statementId,
+      selected,
+      revision: revision ?? (await reviewSnapshot(statementId, request))?.revision ?? statementId,
+    }),
   );
   expect(response.status).toBe(200);
   return (await response.json()) as {
@@ -468,7 +479,14 @@ async function saveDrafts(
 ) {
   const response = await request(
     `${STATEMENTS}/decide`,
-    post({ operation: "save", id: statementId, facts, lines, ...extra }),
+    post({
+      operation: "save",
+      id: statementId,
+      facts,
+      lines,
+      revision: (await reviewSnapshot(statementId, request)).revision,
+      ...extra,
+    }),
   );
   expect(response.status).toBe(200);
 }
@@ -480,6 +498,296 @@ const hdfc = (txLine: string) => [
   "Closing Balance: INR 9,000.00",
   txLine,
 ];
+
+async function reviewSnapshot(id: string, request = ctx.one.request) {
+  return (await statements(request)).statements.find((row) => row.id === id)!;
+}
+
+async function waitForStatementLock(...queryPatterns: string[]) {
+  await expect
+    .poll(async () => {
+      const result = await ctx.operator.query(
+        "SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND state='active' AND wait_event_type='Lock' AND query LIKE ANY($1::text[])",
+        [queryPatterns],
+      );
+      return Boolean(result.rowCount);
+    })
+    .toBe(true);
+}
+
+async function statementConcurrencyFixture() {
+  const { one, operator, categoryId } = ctx;
+  const accountId = await freshAccount(operator, one.ownerId, "bank", "1234", 1_000_000);
+  const marker = randomUUID().slice(0, 8);
+  const parsed = parseStatementDocument(
+    [...hdfc(`05/11/2026 UPI/${marker} 1,000.00 DR`), `07/11/2026 UPI/${marker} 250.00 DR`].join(
+      "\n",
+    ),
+    [],
+    [],
+  );
+  const statement = await uploadStatement(
+    one.request,
+    syntheticStatementPdf(hdfc(`05/11/2026 UPI/${marker} 1,000.00 DR`)),
+    "concurrency.pdf",
+  );
+  const drafts = parsed.lines.map((line) => ({
+    ...line,
+    type: "expense",
+    accountId,
+    categoryId,
+    paymentMethod: null,
+  }));
+  await saveDrafts(one.request, statement.id, parsed.facts, drafts, {
+    fieldProvenance: parsed.fieldProvenance,
+    confirmedFields: ["openingBalance"],
+  });
+  return {
+    accountId,
+    id: statement.id,
+    parsed,
+    drafts,
+    snapshot: await reviewSnapshot(statement.id),
+  };
+}
+
+it.each(["extract", "decide"])(
+  "serializes concurrent %s behind approval and preserves its review link",
+  async (operation) => {
+    const { one, two, operator } = ctx;
+    const { id, parsed, drafts, snapshot } = await statementConcurrencyFixture();
+    const lineId = snapshot.lines[0]!.id;
+    const gate = await operator.connect();
+    let approval: ReturnType<typeof approve> | undefined;
+    let rewrite: Promise<Response> | undefined;
+    try {
+      await gate.query("BEGIN");
+      await gate.query(
+        "SELECT id FROM panam.statement_review_lines WHERE owner_id=$1 AND id=$2 FOR UPDATE",
+        [one.ownerId, lineId],
+      );
+      approval = approve(one.request, id, [lineId], snapshot.revision);
+      await waitForStatementLock("SELECT id,confirmed,decision,transaction_id%FOR UPDATE");
+      rewrite = two(
+        `${STATEMENTS}/${operation}`,
+        post({
+          operation: "save",
+          id,
+          revision: snapshot.revision,
+          facts: { ...parsed.facts, institution: "Replacement" },
+          lines: operation === "extract" ? parsed.lines : drafts,
+        }),
+      );
+      await waitForStatementLock(
+        "DELETE FROM panam.statement_review_lines%",
+        "SELECT pg_advisory_xact_lock%",
+      );
+    } finally {
+      await gate.query("ROLLBACK");
+      gate.release();
+      await Promise.allSettled([approval, rewrite]);
+    }
+    const outcome = (await approval)!.outcomes[0]!;
+    expect(outcome.status).toBe("imported");
+    expect.soft((await rewrite)?.status).toBe(409);
+    const after = await reviewSnapshot(id);
+    expect.soft(after.metadata).toEqual(snapshot.metadata);
+    expect(after.lines).toEqual([
+      { ...snapshot.lines[0], decision: "imported", transactionId: outcome.transactionId },
+      snapshot.lines[1],
+    ]);
+  },
+);
+
+async function statementLedger(accountId: string) {
+  const { operator, one } = ctx;
+  const result = await operator.query(
+    `SELECT a.balance_minor, (SELECT count(*)::int FROM panam.transactions t WHERE t.owner_id=a.owner_id AND t.account_id=a.id) AS transactions,
+     (SELECT sequence FROM panam.owner_sync_state WHERE owner_id=a.owner_id) AS revision,
+     (SELECT count(*)::int FROM panam.sync_changes WHERE owner_id=a.owner_id) AS changes
+     FROM panam.accounts a WHERE a.owner_id=$1 AND a.id=$2`,
+    [one.ownerId, accountId],
+  );
+  const { balance_minor, transactions, revision, changes } = result.rows[0];
+  return { balance: Number(balance_minor), transactions, revision: Number(revision), changes };
+}
+
+it("accepts one concurrent extraction and preserves ignored rows and distinct repeated source lines", async () => {
+  const { one, two } = ctx;
+  const { id, parsed, snapshot } = await statementConcurrencyFixture();
+  const ignored = await one.request(
+    `${STATEMENTS}/decide`,
+    post({
+      operation: "ignore",
+      id,
+      revision: snapshot.revision,
+      selected: [snapshot.lines[0]!.id],
+    }),
+  );
+  expect(ignored.status).toBe(200);
+  const current = await reviewSnapshot(id);
+  const lines = [...parsed.lines, { ...parsed.lines[1]!, sourceLine: 7 }];
+  const extract = (request: typeof fetch, institution: string) =>
+    request(
+      `${STATEMENTS}/extract`,
+      post({
+        id,
+        revision: current.revision,
+        facts: { ...parsed.facts, institution, openingBalance: 1 },
+        fieldProvenance: parsed.fieldProvenance,
+        lines,
+      }),
+    );
+  const results = await Promise.all([extract(one.request, "First"), extract(two, "Second")]);
+  expect(results.map((response) => response.status).sort()).toEqual([200, 409]);
+  const after = await reviewSnapshot(id);
+  expect(after.revision).not.toBe(current.revision);
+  expect(after.metadata).toMatchObject({
+    institution: results[0]!.ok ? "First" : "Second",
+    openingBalance: parsed.facts.openingBalance,
+    fieldProvenance: { openingBalance: { origin: "user-confirmed" } },
+  });
+  expect(after.lines[0]).toEqual(current.lines[0]);
+  expect(after.lines[1]).toMatchObject({
+    id: current.lines[1]!.id,
+    confirmed: current.lines[1]!.confirmed,
+  });
+  expect(after.lines[2]?.extracted).toMatchObject({
+    sourceLine: 7,
+    sourceText: parsed.lines[1]!.sourceText,
+  });
+  expect(new Set(after.lines.map((line) => line.id)).size).toBe(3);
+});
+
+it.each([1, 2])(
+  "rejects re-extraction after %i approvals without changing the ledger or review",
+  async (count) => {
+    const { one } = ctx;
+    const { id, parsed, snapshot, accountId } = await statementConcurrencyFixture();
+    const selected = snapshot.lines.slice(0, count).map((row) => row.id);
+    const original = await approve(one.request, id, selected, snapshot.revision);
+    expect(original.outcomes.map((result) => result.status)).toEqual(
+      selected.map(() => "imported"),
+    );
+    const approved = await reviewSnapshot(id);
+    const before = await statementLedger(accountId);
+    const response = await one.request(
+      `${STATEMENTS}/extract`,
+      post({
+        id,
+        revision: approved.revision,
+        facts: parsed.facts,
+        lines: [],
+      }),
+    );
+
+    expect(response.status).toBe(409);
+    expect(await approve(one.request, id, selected, snapshot.revision)).toEqual(original);
+    expect(await reviewSnapshot(id)).toEqual(approved);
+    expect(await statementLedger(accountId)).toEqual(before);
+    expect(before.transactions).toBe(count);
+    if (count === 1) {
+      const ignored = await one.request(
+        `${STATEMENTS}/decide`,
+        post({
+          operation: "ignore",
+          id,
+          revision: approved.revision,
+          selected: [approved.lines[1]!.id],
+        }),
+      );
+      expect(ignored.status).toBe(200);
+      expect((await reviewSnapshot(id)).revision).not.toBe(approved.revision);
+      expect(await approve(one.request, id, selected, snapshot.revision)).toEqual(original);
+      expect(await statementLedger(accountId)).toEqual(before);
+    }
+  },
+);
+
+it("rejects stale saves, ignores and approvals while retaining the edited row's identity and source evidence", async () => {
+  const { one, two } = ctx;
+  const { id, drafts, parsed, snapshot, accountId } = await statementConcurrencyFixture();
+  const lineId = snapshot.lines[0]!.id;
+  const before = await statementLedger(accountId);
+  const corrected = { ...drafts[0]!, amountMinor: 12345, sourceLineId: lineId };
+  await saveDrafts(one.request, id, parsed.facts, [corrected, drafts[1]!]);
+  const current = await reviewSnapshot(id);
+  expect(current.lines[0]).toMatchObject({
+    id: lineId,
+    extracted: snapshot.lines[0]!.extracted,
+    confirmed: { amountMinor: 12345 },
+  });
+  const [staleSave, staleIgnore, staleApproval] = await Promise.all([
+    two(
+      `${STATEMENTS}/decide`,
+      post({
+        operation: "save",
+        id,
+        revision: snapshot.revision,
+        facts: parsed.facts,
+        lines: drafts,
+      }),
+    ),
+    two(
+      `${STATEMENTS}/decide`,
+      post({ operation: "ignore", id, revision: snapshot.revision, selected: [lineId] }),
+    ),
+    approve(two, id, [lineId], snapshot.revision),
+  ]);
+  expect(staleSave.status).toBe(409);
+  expect(staleIgnore.status).toBe(409);
+  expect(staleApproval.outcomes[0]).toMatchObject({
+    status: "failed",
+    message: expect.stringMatching(/refresh/i),
+  });
+  expect(await reviewSnapshot(id)).toEqual(current);
+  expect(await statementLedger(accountId)).toEqual(before);
+});
+
+it("rolls back a failed extraction and denies writes from another owner", async () => {
+  const { one, other } = ctx;
+  const { id, parsed, snapshot, accountId } = await statementConcurrencyFixture();
+  const before = await statementLedger(accountId);
+  const extraction = { id, revision: snapshot.revision, facts: parsed.facts, lines: parsed.lines };
+  expect((await other.request(`${STATEMENTS}/extract`, post(extraction))).status).toBe(404);
+  expect(
+    (await other.request(`${STATEMENTS}/decide`, post({ ...extraction, operation: "save" })))
+      .status,
+  ).toBe(404);
+  expect(
+    (await approve(other.request, id, [snapshot.lines[0]!.id], snapshot.revision)).outcomes[0],
+  ).toMatchObject({
+    status: "failed",
+    message: "Statement line not found.",
+  });
+  expect(await reviewSnapshot(id)).toEqual(snapshot);
+
+  const staged = await one.request(
+    `${STATEMENTS}/extract`,
+    post({
+      ...extraction,
+      lines: [...parsed.lines, { ...parsed.lines[1]!, sourceLine: 7 }],
+    }),
+  );
+  expect(staged.status).toBe(200);
+  const current = await reviewSnapshot(id);
+  expect(current.lines).toHaveLength(3);
+  expect(current.lines[2]!.confirmed).toBeNull();
+
+  // PostgreSQL rejects NUL in JSONB after the review rows have been rewritten.
+  const failed = await one.request(
+    `${STATEMENTS}/extract`,
+    post({
+      ...extraction,
+      revision: current.revision,
+      facts: { ...parsed.facts, institution: "invalid\u0000jsonb" },
+      lines: [],
+    }),
+  );
+  expect(failed.status).toBe(503);
+  expect(await reviewSnapshot(id)).toEqual(current);
+  expect(await statementLedger(accountId)).toEqual(before);
+});
 
 // ===========================================================================
 // 1. Financial integrity
@@ -942,7 +1250,13 @@ it("specialized transaction types cannot bypass existing ledger workflows", asyn
   for (const type of ["cashWithdrawal", "adjustment", "selfTransfer"]) {
     const resp = await one.request(
       `${STATEMENTS}/decide`,
-      post({ operation: "save", id: plain.id, facts: p2.facts, lines: [{ ...baseDraft, type }] }),
+      post({
+        operation: "save",
+        id: plain.id,
+        revision: (await reviewSnapshot(plain.id)).revision,
+        facts: p2.facts,
+        lines: [{ ...baseDraft, type }],
+      }),
     );
     expect(resp.status).toBe(200);
     const savedLineId = (await statements(one.request)).statements.find((s) => s.id === plain.id)!
@@ -956,6 +1270,7 @@ it("specialized transaction types cannot bypass existing ledger workflows", asyn
     post({
       operation: "save",
       id: plain.id,
+      revision: (await reviewSnapshot(plain.id)).revision,
       facts: p2.facts,
       lines: [{ ...baseDraft, type: "expense", password: "x" }],
     }),
@@ -1514,6 +1829,7 @@ it("no plaintext passwords or sensitive encryption material in logs, responses, 
       `${STATEMENTS}/extract`,
       post({
         id: statement.id,
+        revision: (await reviewSnapshot(statement.id)).revision,
         facts: {
           institution: null,
           accountLastFour: null,
