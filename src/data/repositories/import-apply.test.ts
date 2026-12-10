@@ -1,0 +1,296 @@
+import { expect, it } from "vitest";
+
+import { parseStatementText } from "@/domain/import/statementParser";
+import { withTestDatabase } from "@/data/testing/harness";
+import { deleteDatabase, openDatabase } from "../db/open";
+import { PanamDatabase } from "../db/schema";
+import { captureWorkspace } from "./cloud-workspace";
+import {
+  applyConfirmedCandidate,
+  applyConfirmedCandidates,
+  PossibleStatementMatchError,
+} from "./import-apply";
+import { importCandidatesRepository } from "./import-candidates";
+import { createRepoContext } from "./run";
+import { prepareStatementCandidates } from "./statement-candidates";
+import { cloudDatabaseName, initialDigestKey, queuePrefix } from "./sync-outbox";
+import { createUnitOfWork } from "./unit-of-work";
+
+async function setup(db: PanamDatabase, kind: "email" | "statement" = "email") {
+  const ctx = createRepoContext(db);
+  const uow = createUnitOfWork(ctx);
+  const repo = importCandidatesRepository(ctx);
+  const account = await uow.accounts.create({
+    name: "Card",
+    type: "creditCard",
+    balanceMinor: 0,
+    lastFourDigits: "1234",
+  });
+  const category = await uow.categories.create({
+    name: "Food",
+    icon: "utensils",
+    isPreset: false,
+    colorIndex: 0,
+  });
+  const batch = await repo.createBatch({
+    kind,
+    status: "review",
+    createdAt: ctx.now(),
+    sourceLabel: "fixture",
+  });
+  const draft = {
+    batchId: batch.id,
+    kind: "transaction" as const,
+    status: "pending" as const,
+    fingerprint: "fixture",
+    payload: {
+      rawText: "Source evidence",
+      confidenceNotes: [],
+      merchantName: "Cafe",
+      amountMinor: 12345,
+      type: "expense",
+      localDate: "2026-12-01",
+      accountId: account.id,
+      categoryId: category.id,
+    },
+  };
+  return { ctx, uow, repo, account, draft, candidate: await repo.createCandidate(draft) };
+}
+
+async function withCloudCache(fn: (db: PanamDatabase) => Promise<void>) {
+  const name = cloudDatabaseName(crypto.randomUUID());
+  const opened = await openDatabase({ name });
+  if (!opened.ok) throw new Error(opened.error.message);
+  const { db } = opened.value;
+  try {
+    await fn(db);
+  } finally {
+    db.close();
+    await deleteDatabase(name);
+  }
+}
+
+it("applies one ledger transaction when the same stale candidate is approved twice", async () => {
+  await withTestDatabase(async (db) => {
+    const { ctx, account, candidate, draft } = await setup(db);
+
+    const first = await applyConfirmedCandidate(ctx, candidate);
+    const second = await applyConfirmedCandidate(ctx, candidate, { amountMinor: 1 });
+
+    expect(await db.transactions.count()).toBe(1);
+    expect((await db.accounts.get(account.id))?.balanceMinor).toBe(12345);
+    expect(await db.events.count()).toBe(1);
+    expect(second).toEqual({ ...first, alreadyImported: true });
+    const workspace = await captureWorkspace(ctx);
+    expect(workspace.importCandidates).toEqual([
+      {
+        ...candidate,
+        status: "accepted",
+        payload: { ...draft.payload, approvedTransactionId: first.transaction.id },
+      },
+    ]);
+  });
+});
+
+it("commits one approval and outbox command across concurrent browser connections", async () => {
+  await withCloudCache(async (db) => {
+    const { ctx, account, candidate, draft, repo } = await setup(db);
+    await db.meta.put({ key: initialDigestKey, value: "fixture" });
+    const anotherTab = new PanamDatabase(db.name);
+    try {
+      await anotherTab.open();
+      const [first, second] = await Promise.all([
+        applyConfirmedCandidate(ctx, candidate),
+        applyConfirmedCandidate(createRepoContext(anotherTab), candidate),
+      ]);
+
+      const transactionId = first.transaction.id;
+      expect(second.transaction.id).toBe(transactionId);
+      expect([first.alreadyImported, second.alreadyImported].sort()).toEqual([false, true]);
+      expect(await db.transactions.count()).toBe(1);
+      expect((await db.accounts.get(account.id))?.balanceMinor).toBe(12345);
+      expect(await db.events.count()).toBe(1);
+      const commands = await db.meta.where("key").startsWith(queuePrefix).toArray();
+      expect(commands).toHaveLength(1);
+      expect(commands[0]?.value).toMatchObject({
+        changes: expect.arrayContaining([
+          {
+            store: "transactions",
+            id: transactionId,
+            row: expect.objectContaining({ amountMinor: 12345 }),
+          },
+          {
+            store: "accounts",
+            id: account.id,
+            row: expect.objectContaining({ balanceMinor: 12345 }),
+          },
+          {
+            store: "importCandidates",
+            id: candidate.id,
+            row: expect.objectContaining({
+              status: "accepted",
+              payload: { ...draft.payload, approvedTransactionId: transactionId },
+            }),
+          },
+        ]),
+        before: expect.arrayContaining([
+          { store: "transactions", id: transactionId, row: null },
+          { store: "accounts", id: account.id, row: expect.objectContaining({ balanceMinor: 0 }) },
+          {
+            store: "importCandidates",
+            id: candidate.id,
+            row: expect.objectContaining({ status: "pending" }),
+          },
+        ]),
+      });
+      expect(await repo.setStatus(candidate.id, "rejected")).toMatchObject({ status: "accepted" });
+      expect(await db.meta.where("key").startsWith(queuePrefix).count()).toBe(1);
+    } finally {
+      anotherTab.close();
+    }
+  });
+});
+
+it("ignores repeated bulk IDs and approves distinct candidates with identical financial values", async () => {
+  await withTestDatabase(async (db) => {
+    const { ctx, account, candidate, repo, draft } = await setup(db);
+    const separate = await repo.createCandidate(draft);
+    const result = await applyConfirmedCandidates(ctx, [candidate, separate, candidate, separate]);
+
+    expect(result.failed).toEqual([]);
+    expect(result.applied.map((entry) => entry.candidateId)).toEqual([candidate.id, separate.id]);
+    expect(new Set(result.applied.map((entry) => entry.transaction.id)).size).toBe(2);
+    expect(await db.transactions.count()).toBe(2);
+    expect((await db.accounts.get(account.id))?.balanceMinor).toBe(24690);
+  });
+});
+
+it.each(["accepted", "rejected"] as const)(
+  "respects legacy %s status even when handed a stale pending draft",
+  async (status) => {
+    await withTestDatabase(async (db) => {
+      const { ctx, candidate, repo } = await setup(db);
+      await repo.setStatus(candidate.id, status);
+
+      await expect(applyConfirmedCandidate(ctx, candidate)).rejects.toThrow(
+        status === "accepted" ? "already accepted" : "not pending review",
+      );
+      expect(await db.transactions.count()).toBe(0);
+      expect((await captureWorkspace(ctx)).importCandidates).toEqual([{ ...candidate, status }]);
+    });
+  },
+);
+
+it("does not recreate a transaction after an owner deletes the approved entry", async () => {
+  await withTestDatabase(async (db) => {
+    const { ctx, uow, account, candidate } = await setup(db);
+    const { transaction } = await applyConfirmedCandidate(ctx, candidate);
+    await uow.transactions.remove(transaction.id);
+
+    await expect(applyConfirmedCandidate(ctx, candidate)).rejects.toThrow(
+      "transaction was removed",
+    );
+    expect(await db.transactions.count()).toBe(0);
+    expect((await db.accounts.get(account.id))?.balanceMinor).toBe(0);
+  });
+});
+
+it("rolls back the transaction, balance and outbox when recording the decision fails", async () => {
+  await withCloudCache(async (db) => {
+    const { ctx, account, candidate, repo } = await setup(db);
+    await db.meta.put({ key: initialDigestKey, value: "fixture" });
+    db.importCandidates.hook("updating", () => {
+      throw new Error("Decision write failed");
+    });
+
+    await expect(applyConfirmedCandidate(ctx, candidate)).rejects.toThrow("Decision write failed");
+    expect(await db.transactions.count()).toBe(0);
+    expect(await db.events.count()).toBe(0);
+    expect((await db.accounts.get(account.id))?.balanceMinor).toBe(0);
+    expect(await repo.get(candidate.id)).toEqual(candidate);
+    expect(await db.meta.where("key").startsWith(queuePrefix).count()).toBe(0);
+  });
+});
+
+it("keeps possible matches and source evidence in the queue and allows an explicit separate posting", async () => {
+  await withTestDatabase(async (db) => {
+    const { ctx, repo, draft, candidate } = await setup(db);
+    await applyConfirmedCandidate(ctx, candidate);
+    const rawText = "Account 1234 CAFE 2026-12-01 123.45 DR";
+    const { lines } = parseStatementText(`${rawText}\n${rawText}`, [], []);
+    await expect(prepareStatementCandidates(ctx, lines, "statement")).resolves.toEqual({
+      possibleMatches: 2,
+    });
+    const entries = (await repo.list()).filter((entry) => entry.status === "pending");
+    expect(entries).toHaveLength(2);
+    expect(entries.map((entry) => entry.payload)).toEqual(
+      expect.arrayContaining(
+        [1, 2].map((sourceLine) =>
+          expect.objectContaining({
+            rawText,
+            confidenceNotes: expect.arrayContaining([`Source line ${sourceLine}`]),
+          }),
+        ),
+      ),
+    );
+    const patch = { categoryId: draft.payload.categoryId };
+    const bulk = await applyConfirmedCandidates(ctx, entries, () => patch);
+    expect(bulk.applied).toEqual([]);
+    expect(bulk.failed.every((failure) => failure.possibleStatementMatch)).toBe(true);
+    expect(await db.transactions.count()).toBe(1);
+    await applyConfirmedCandidate(ctx, entries[0]!, patch, { confirmSeparateStatementEntry: true });
+    expect(await db.transactions.count()).toBe(2);
+    expect(await repo.get(entries[1]!.id)).toMatchObject({ status: "pending" });
+  });
+});
+
+it("checks a legacy statement candidate against transactions posted after it was prepared", async () => {
+  await withTestDatabase(async (db) => {
+    const { ctx, candidate, draft, repo } = await setup(db, "statement");
+    const emailBatch = await repo.createBatch({
+      kind: "email",
+      status: "review",
+      createdAt: ctx.now(),
+      sourceLabel: "email",
+    });
+    await applyConfirmedCandidate(
+      ctx,
+      await repo.createCandidate({ ...draft, batchId: emailBatch.id }),
+    );
+
+    await expect(applyConfirmedCandidate(ctx, candidate)).rejects.toBeInstanceOf(
+      PossibleStatementMatchError,
+    );
+    expect(await repo.get(candidate.id)).toEqual(candidate);
+    expect(await db.transactions.count()).toBe(1);
+  });
+});
+
+it("loads the saved draft and limits a possible statement match to the selected account", async () => {
+  await withTestDatabase(async (db) => {
+    const { ctx, uow, candidate, draft, repo } = await setup(db, "statement");
+    const other = await uow.accounts.create({
+      name: "Other card",
+      type: "creditCard",
+      balanceMinor: 0,
+    });
+    await repo.setStatus(candidate.id, "edited");
+    const stale = { ...candidate, payload: null };
+    const first = await applyConfirmedCandidate(ctx, stale, { accountId: other.id });
+    expect(first.transaction).toMatchObject({
+      amountMinor: draft.payload.amountMinor,
+      accountId: other.id,
+    });
+
+    const separate = await repo.createCandidate(draft);
+    await expect(
+      applyConfirmedCandidate(ctx, separate, { accountId: "missing-account" }),
+    ).rejects.toThrow("missing account");
+    expect(await repo.get(separate.id)).toEqual(separate);
+    await expect(applyConfirmedCandidate(ctx, separate)).resolves.toMatchObject({
+      alreadyImported: false,
+      transaction: { accountId: draft.payload.accountId },
+    });
+    expect(await db.transactions.count()).toBe(2);
+  });
+});

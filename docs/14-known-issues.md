@@ -22,10 +22,10 @@ defects + outstanding risks); this file records currently observed incomplete wo
 accessed; no code was repaired by FI2.0. These are source-confirmed defects/contract gaps, not completed acceptance.
 
 1. A fresh cloud statement can return incomplete metadata that fails the frontend's required statement schema.
-2. Local candidate approval reads stale candidate state and is not safe for repeated/concurrent approval; the UI has no
-   complete double-click/busy guard.
-3. Local statement preparation queues already-matched lines instead of only unmatched lines, and approval does not
-   re-check the shared ledger.
+2. **FIR2.** Local approval rechecks persisted candidates inside the write transaction and records the resulting
+   transaction ID in the existing JSON payload. Older accepted drafts remain closed without a backfilled receipt.
+3. **FIR2.** Local statement preparation retains possible matches and source evidence. Approval checks the selected
+   account's current ledger and requires an explicit individual decision to post a possible match separately.
 4. The staged-statement UI sends JSON where the backend requires multipart form data.
 5. Staged investment attachments have no working history-to-review dispatcher/path.
 6. Cross-source reconciliation is an unused read-only preview; it does not persist explicit source-to-ledger links.

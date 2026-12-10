@@ -29,7 +29,10 @@ import {
 import { parseRupees } from "@/domain/money";
 import { accountsRepository } from "@/data/repositories/accounts";
 import { categoriesRepository } from "@/data/repositories/categories";
-import { importCandidatesRepository } from "@/data/repositories/import-candidates";
+import {
+  approvedTransactionId,
+  importCandidatesRepository,
+} from "@/data/repositories/import-candidates";
 import { runUnitOfWork } from "@/data/repositories/unit-of-work";
 import { settingsRepository } from "@/data/repositories/settings";
 import { transactionsRepository } from "@/data/repositories/transactions";
@@ -545,8 +548,10 @@ function PersistedCandidateReview({
   }, [ctx]);
   async function status(id: string, value: ImportCandidateStatus) {
     if (!ctx) return;
-    await runUnitOfWork(ctx, (uow) => importCandidatesRepository(uow.ctx).setStatus(id, value));
-    setItems((old) => old.map((x) => (x.id === id ? { ...x, status: value } : x)));
+    const updated = await runUnitOfWork(ctx, (uow) =>
+      importCandidatesRepository(uow.ctx).setStatus(id, value),
+    );
+    setItems((old) => old.flatMap((x) => (x.id === id ? (updated ? [updated] : []) : [x])));
   }
   return (
     <section className="rounded border p-3 text-sm">
@@ -567,6 +572,7 @@ function PersistedCandidateReview({
                 <button
                   type="button"
                   className="underline"
+                  disabled={!!approvedTransactionId(c)}
                   onClick={() =>
                     (() => {
                       const valid = parseSmartSuggestion(c.payload);
@@ -579,6 +585,7 @@ function PersistedCandidateReview({
                 <button
                   type="button"
                   className="underline"
+                  disabled={!!approvedTransactionId(c)}
                   onClick={() => void status(c.id, "accepted")}
                 >
                   Mark accepted
@@ -586,6 +593,7 @@ function PersistedCandidateReview({
                 <button
                   type="button"
                   className="underline"
+                  disabled={!!approvedTransactionId(c)}
                   onClick={() => void status(c.id, "rejected")}
                 >
                   Reject

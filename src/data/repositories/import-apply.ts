@@ -1,48 +1,97 @@
 /** Confirmed import -> existing transaction + events; no silent partial candidate. */
-import { startOfLocalDayInstant } from "@/domain/dates";
-import type { Transaction, TransactionType, UUID } from "@/domain/models/entities";
+import { addDays, startOfLocalDayInstant } from "@/domain/dates";
+import type { Transaction, UUID } from "@/domain/models/entities";
+import { isIncomeLike } from "@/domain/models/enums";
 import type { ImportCandidate } from "@/domain/models/supporting";
+import { DATE_TOLERANCE_DAYS, isStatementLineMatched } from "@/domain/import/statementReconciler";
 import { parseSmartSuggestion } from "@/domain/import/transactionParser";
 
-import { importCandidatesRepository } from "./import-candidates";
+import { approvedTransactionId, importCandidatesRepository } from "./import-candidates";
 import { runUnitOfWork } from "./unit-of-work";
 import type { RepoContext } from "./run";
 
-export type ConfirmedImportResult = { transaction: Transaction; candidateId: UUID };
+export type ConfirmedImportResult = {
+  transaction: Transaction;
+  candidateId: UUID;
+  alreadyImported: boolean;
+};
+
+export class PossibleStatementMatchError extends Error {
+  constructor() {
+    super("Possible match in the ledger. Review before importing as a separate transaction.");
+  }
+}
 
 export async function applyConfirmedCandidate(
   ctx: RepoContext,
-  candidate: ImportCandidate,
+  { id: candidateId }: Pick<ImportCandidate, "id">,
   patch: Partial<Transaction> = {},
+  { confirmSeparateStatementEntry = false } = {},
 ): Promise<ConfirmedImportResult> {
-  if (candidate.status !== "pending" && candidate.status !== "edited")
-    throw new Error("Candidate is not pending review.");
-  const suggestion = parseSmartSuggestion(candidate.payload);
-  if (!suggestion) throw new Error("Candidate payload failed structured validation.");
-  const amountMinor = patch.amountMinor ?? suggestion.amountMinor;
-  const localDate = patch.localDate ?? suggestion.localDate;
-  const accountId = patch.accountId ?? suggestion.accountId;
-  const categoryId = patch.categoryId ?? suggestion.categoryId;
-  const type = (patch.type ?? suggestion.type ?? "expense") as TransactionType;
-  const note = patch.note ?? suggestion.note ?? "";
-  const merchantName = patch.merchantName ?? suggestion.merchantName;
-  const paymentMethod = patch.paymentMethod ?? suggestion.paymentMethod;
-  const upiApp = patch.upiApp ?? suggestion.upiApp;
-  const refundedTransactionId = patch.refundedTransactionId ?? suggestion.refundedTransactionId;
-  if (amountMinor === undefined || !Number.isSafeInteger(amountMinor) || amountMinor <= 0)
-    throw new Error("Candidate amount missing/invalid.");
-  if (!localDate) throw new Error("Candidate date missing.");
-  if (!accountId) throw new Error("Candidate account missing.");
-  if (type !== "selfTransfer" && type !== "adjustment" && !categoryId)
-    throw new Error("Candidate category missing.");
   return runUnitOfWork(ctx, async (uow) => {
+    const repo = importCandidatesRepository(uow.ctx);
+    const candidate = await repo.get(candidateId);
+    if (!candidate) throw new Error("Candidate no longer exists.");
+    if (candidate.status === "accepted") {
+      const transactionId = approvedTransactionId(candidate);
+      if (!transactionId) throw new Error("Candidate was already accepted.");
+      const transaction = await uow.transactions.get(transactionId);
+      if (!transaction)
+        throw new Error("Candidate was already imported and its transaction was removed.");
+      return { transaction, candidateId, alreadyImported: true };
+    }
+    if (candidate.status !== "pending" && candidate.status !== "edited")
+      throw new Error("Candidate is not pending review.");
+
+    const suggestion = parseSmartSuggestion(candidate.payload);
+    if (!suggestion) throw new Error("Candidate payload failed structured validation.");
+    const amountMinor = patch.amountMinor ?? suggestion.amountMinor;
+    const localDate = patch.localDate ?? suggestion.localDate;
+    const accountId = patch.accountId ?? suggestion.accountId;
+    const categoryId = patch.categoryId ?? suggestion.categoryId;
+    const type = patch.type ?? suggestion.type ?? "expense";
+    const note = patch.note ?? suggestion.note ?? "";
+    const merchantName = patch.merchantName ?? suggestion.merchantName;
+    const paymentMethod = patch.paymentMethod ?? suggestion.paymentMethod;
+    const upiApp = patch.upiApp ?? suggestion.upiApp;
+    const refundedTransactionId = patch.refundedTransactionId ?? suggestion.refundedTransactionId;
+    if (amountMinor === undefined || !Number.isSafeInteger(amountMinor) || amountMinor <= 0)
+      throw new Error("Candidate amount missing/invalid.");
+    if (!localDate) throw new Error("Candidate date missing.");
+    if (!accountId) throw new Error("Candidate account missing.");
+
+    if (
+      !confirmSeparateStatementEntry &&
+      (await repo.getBatch(candidate.batchId))?.kind === "statement"
+    ) {
+      const nearby = await uow.transactions.listByDateRange(
+        addDays(localDate, -DATE_TOLERANCE_DAYS),
+        addDays(localDate, DATE_TOLERANCE_DAYS + 1),
+      );
+      if (
+        isStatementLineMatched(
+          {
+            amountMinor,
+            isCredit: isIncomeLike(type),
+            localDate,
+            description: merchantName ?? note,
+          },
+          nearby.filter((row) => row.accountId === accountId),
+          [],
+        )
+      )
+        throw new PossibleStatementMatchError();
+    }
+
+    if (type !== "selfTransfer" && type !== "adjustment" && !categoryId)
+      throw new Error("Candidate category missing.");
     const transaction = await uow.transactions.create({
       amountMinor,
       type,
       localDate,
       occurredAt: startOfLocalDayInstant(localDate),
       note,
-      ...(accountId ? { accountId } : {}),
+      accountId,
       ...(categoryId ? { categoryId } : {}),
       ...(merchantName ? { merchantName } : {}),
       ...(paymentMethod ? { paymentMethod } : {}),
@@ -53,8 +102,8 @@ export async function applyConfirmedCandidate(
       isCardPaymentSettlement: false,
     });
     await uow.rebuildEvents();
-    await importCandidatesRepository(uow.ctx).setStatus(candidate.id, "accepted");
-    return { transaction, candidateId: candidate.id };
+    await repo.recordApproval(candidateId, transaction.id);
+    return { transaction, candidateId, alreadyImported: false };
   });
 }
 
@@ -64,14 +113,18 @@ export async function applyConfirmedCandidates(
   patchFor: (candidate: ImportCandidate) => Partial<Transaction> = () => ({}),
 ) {
   const applied: ConfirmedImportResult[] = [];
-  const failed: { candidateId: UUID; message: string }[] = [];
+  const failed: { candidateId: UUID; message: string; possibleStatementMatch: boolean }[] = [];
+  const seen = new Set<UUID>();
   for (const candidate of candidates) {
+    if (seen.has(candidate.id)) continue;
+    seen.add(candidate.id);
     try {
       applied.push(await applyConfirmedCandidate(ctx, candidate, patchFor(candidate)));
     } catch (error) {
       failed.push({
         candidateId: candidate.id,
         message: error instanceof Error ? error.message : "import failed",
+        possibleStatementMatch: error instanceof PossibleStatementMatchError,
       });
     }
   }

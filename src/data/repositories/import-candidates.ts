@@ -10,6 +10,8 @@ import type { RepoContext } from "./run";
 import { write } from "./run";
 
 export type ImportCandidatesRepository = {
+  get(id: string): Promise<ImportCandidate | undefined>;
+  getBatch(id: string): Promise<ImportBatch | undefined>;
   list(): Promise<ImportCandidate[]>;
   listByBatch(batchId: string): Promise<ImportCandidate[]>;
   createBatch(batch: Omit<ImportBatch, "id"> & { id?: string }): Promise<ImportBatch>;
@@ -17,10 +19,20 @@ export type ImportCandidatesRepository = {
     candidate: Omit<ImportCandidate, "id" | "createdAt"> & { id?: string; createdAt?: number },
   ): Promise<ImportCandidate>;
   setStatus(id: string, status: ImportCandidateStatus): Promise<ImportCandidate | null>;
+  recordApproval(id: string, transactionId: string): Promise<void>;
 };
+
+export function approvedTransactionId(candidate: ImportCandidate): string | undefined {
+  const { payload } = candidate;
+  if (candidate.status !== "accepted" || !payload || typeof payload !== "object") return;
+  if ("approvedTransactionId" in payload && typeof payload.approvedTransactionId === "string")
+    return payload.approvedTransactionId;
+}
 
 export function importCandidatesRepository(ctx: RepoContext): ImportCandidatesRepository {
   return {
+    get: (id) => ctx.db.importCandidates.get(id),
+    getBatch: (id) => ctx.db.importBatches.get(id),
     list: () => ctx.db.importCandidates.toArray(),
     listByBatch: (batchId) => ctx.db.importCandidates.where("batchId").equals(batchId).toArray(),
     async createBatch(batch) {
@@ -45,9 +57,25 @@ export function importCandidatesRepository(ctx: RepoContext): ImportCandidatesRe
       return write(ctx, async () => {
         const existing = await ctx.db.importCandidates.get(id);
         if (!existing) return null;
+        if (approvedTransactionId(existing)) return existing;
         const row = { ...existing, status };
         await ctx.db.importCandidates.put(row);
         return row;
+      });
+    },
+    async recordApproval(id, transactionId) {
+      await write(ctx, async () => {
+        const candidate = await ctx.db.importCandidates.get(id);
+        if (!candidate || (candidate.status !== "pending" && candidate.status !== "edited"))
+          throw new Error("Candidate is not pending review.");
+        const { payload } = candidate;
+        if (!payload || typeof payload !== "object")
+          throw new Error("Candidate payload failed structured validation.");
+        await ctx.db.importCandidates.put({
+          ...candidate,
+          status: "accepted",
+          payload: { ...payload, approvedTransactionId: transactionId },
+        });
       });
     },
   };

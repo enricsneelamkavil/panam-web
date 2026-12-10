@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { EditButton } from "@/components/ui/icon-action-button";
@@ -11,15 +11,14 @@ import { importCandidatesRepository } from "@/data/repositories/import-candidate
 import {
   applyConfirmedCandidate,
   applyConfirmedCandidates,
+  PossibleStatementMatchError,
 } from "@/data/repositories/import-apply";
-import type { Account, Transaction } from "@/domain/models/entities";
+import { prepareStatementCandidates } from "@/data/repositories/statement-candidates";
 import type { ImportCandidate } from "@/domain/models/supporting";
 import { formatPaise } from "@/domain/money";
 import { parseStatementText, type StatementParseResult } from "@/domain/import/statementParser";
-import { matchRefund } from "@/domain/import/refundMatcher";
 import { accountsRepository } from "@/data/repositories/accounts";
 import { transactionsRepository } from "@/data/repositories/transactions";
-import { newId } from "@/lib/ids";
 import { useRepoContext } from "@/state/use-repo-context";
 
 export function StatementImportScreen({
@@ -30,8 +29,6 @@ export function StatementImportScreen({
   source?: string;
 }) {
   const ctx = useRepoContext();
-  const [accounts, setAccounts] = useState<Account[]>([]);
-  const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [pdf, setPdf] = useState<PdfTextResult | null>(null);
   const [parsed, setParsed] = useState<StatementParseResult | null>(null);
   const [raw, setRaw] = useState("");
@@ -43,6 +40,10 @@ export function StatementImportScreen({
   const [error, setError] = useState<string | null>(null);
   const [revision, refresh] = useState(0);
   const [candidates, setCandidates] = useState<ImportCandidate[]>([]);
+  const [requiresConfirmation, setRequiresConfirmation] = useState<string[]>([]);
+  const [confirmedSeparate, setConfirmedSeparate] = useState<string | null>(null);
+  const reviewLock = useRef(false);
+  const [reviewBusy, setReviewBusy] = useState(false);
   useEffect(() => {
     if (!ctx) return;
     let active = true;
@@ -50,7 +51,11 @@ export function StatementImportScreen({
       .list()
       .then((rows) => {
         if (active)
-          setCandidates(rows.filter((c) => c.kind === "transaction" && c.status === "pending"));
+          setCandidates(
+            rows.filter(
+              (c) => c.kind === "transaction" && (c.status === "pending" || c.status === "edited"),
+            ),
+          );
       })
       .catch(() => {
         if (active) setError("Could not load the review queue.");
@@ -65,8 +70,6 @@ export function StatementImportScreen({
       accountsRepository(ctx).list(),
       transactionsRepository(ctx).list(),
     ]);
-    setAccounts(a);
-    setTransactions(t);
     return { accounts: a, transactions: t };
   }
   async function processPdf(selected: File | null) {
@@ -128,77 +131,76 @@ export function StatementImportScreen({
       setParsed(parseStatementText(text, t, a)),
     );
   }
-  async function createCandidates() {
-    if (!ctx || !parsed) return;
-    const batchId = newId();
-    const now = ctx.now();
-    await runUnitOfWork(ctx, async (uow) => {
-      const repo = importCandidatesRepository(uow.ctx);
-      await repo.createBatch({
-        id: batchId,
-        kind: "statement",
-        status: "review",
-        createdAt: now,
-        sourceLabel: source,
-      });
-      for (const [index, line] of parsed.lines.entries()) {
-        const refund = line.isCredit
-          ? matchRefund(
-              {
-                amountMinor: line.amountMinor,
-                type: "income",
-                localDate: line.localDate,
-                merchantName: line.description,
-                note: line.description,
-              },
-              transactions,
-            )
-          : null;
-        const account = line.lastFourDigits
-          ? accounts.find((a) => a.lastFourDigits === line.lastFourDigits)
-          : undefined;
-        const payload = {
-          rawText: line.description,
-          confidenceNotes: [],
-          amountMinor: line.amountMinor,
-          type:
-            refund?.candidate.type === "refund" ? "refund" : line.isCredit ? "income" : "expense",
-          localDate: line.localDate,
-          merchantName: line.description,
-          note: line.description,
-          ...(account ? { accountId: account.id } : {}),
-          ...(refund?.matched ? { refundedTransactionId: refund.matched.id } : {}),
-        };
-        await repo.createCandidate({
-          batchId,
-          kind: "transaction",
-          status: "pending",
-          fingerprint: `${source}|${line.localDate}|${line.amountMinor}|${line.isCredit}|${line.description}|${index}`,
-          payload,
-        });
-      }
-    });
-    const rows = await importCandidatesRepository(ctx).list();
-    setCandidates(rows.filter((c) => c.kind === "transaction" && c.status === "pending"));
-  }
-  async function accept(candidate: ImportCandidate) {
-    if (!ctx) return;
+  async function runReviewAction(action: () => Promise<void>) {
+    if (reviewLock.current) return;
+    reviewLock.current = true;
+    setReviewBusy(true);
+    setError(null);
+    setMessage(null);
     try {
-      await applyConfirmedCandidate(ctx, candidate);
-      setCandidates((old) => old.filter((c) => c.id !== candidate.id));
-      setMessage("Entry imported.");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not import this entry.");
+      await action();
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Could not complete the review action.");
+    } finally {
+      reviewLock.current = false;
+      setReviewBusy(false);
     }
   }
+
+  async function createCandidates() {
+    if (!ctx || !parsed) return;
+    await runReviewAction(async () => {
+      const { possibleMatches } = await prepareStatementCandidates(ctx, parsed.lines, source);
+      refresh((value) => value + 1);
+      setMessage(
+        `Prepared ${parsed.lines.length} entries for review. Possible ledger matches: ${possibleMatches}.`,
+      );
+    });
+  }
+
+  async function accept(candidate: ImportCandidate) {
+    if (!ctx) return;
+    await runReviewAction(async () => {
+      try {
+        const result = await applyConfirmedCandidate(
+          ctx,
+          candidate,
+          {},
+          {
+            confirmSeparateStatementEntry: confirmedSeparate === candidate.id,
+          },
+        );
+        setConfirmedSeparate(null);
+        setRequiresConfirmation((ids) => ids.filter((id) => id !== candidate.id));
+        setCandidates((old) => old.filter((entry) => entry.id !== candidate.id));
+        setMessage(result.alreadyImported ? "Entry was already imported." : "Entry imported.");
+      } catch (error) {
+        if (error instanceof PossibleStatementMatchError)
+          setRequiresConfirmation((ids) => [...ids, candidate.id]);
+        throw error;
+      }
+    });
+  }
+
   async function acceptAll() {
     if (!ctx) return;
-    const result = await applyConfirmedCandidates(ctx, candidates);
-    setCandidates(candidates.filter((c) => result.failed.some((f) => f.candidateId === c.id)));
-    setMessage(
-      `Imported ${result.applied.length} entries. ${result.failed.length} still need review.`,
-    );
-    if (result.failed.length) setError(JSON.stringify(result.failed));
+    await runReviewAction(async () => {
+      const result = await applyConfirmedCandidates(ctx, candidates);
+      setConfirmedSeparate(null);
+      const completed = new Set(result.applied.map((entry) => entry.candidateId));
+      setCandidates((old) => old.filter((entry) => !completed.has(entry.id)));
+      setRequiresConfirmation(
+        result.failed
+          .filter((entry) => entry.possibleStatementMatch)
+          .map((entry) => entry.candidateId),
+      );
+      const imported = result.applied.filter((entry) => !entry.alreadyImported).length;
+      setMessage(
+        `Imported ${imported} entries. ${result.applied.length - imported} already imported. ${result.failed.length} still need review.`,
+      );
+      if (result.failed.length)
+        setError([...new Set(result.failed.map((entry) => entry.message))].join(" "));
+    });
   }
   return (
     <section id="local-review" className="w-full space-y-4">
@@ -258,7 +260,7 @@ export function StatementImportScreen({
           <p className="text-sm">
             Period {parsed.statementPeriod?.start ?? "—"} →{" "}
             {parsed.statementPeriod?.endExclusive ?? "—"}; last4 {parsed.lastFourDigits ?? "—"};
-            matched {parsed.reconciliation.matchedCount}; unmatched{" "}
+            possible matches {parsed.reconciliation.matchedCount}; unmatched{" "}
             {parsed.reconciliation.unmatched.length}; duplicates removed {parsed.duplicatesRemoved};
             rejected {parsed.rejected.length}.
           </p>
@@ -274,14 +276,19 @@ export function StatementImportScreen({
             <summary>Rejected/noise/ambiguous</summary>
             <pre className="overflow-auto">{JSON.stringify(parsed.rejected, null, 2)}</pre>
           </details>
-          <Button disabled={!ctx} onClick={() => void createCandidates()}>
+          <Button disabled={!ctx || reviewBusy} onClick={() => void createCandidates()}>
             Prepare entries for review
           </Button>
         </div>
       ) : null}
       <div className="flex items-center justify-between border-t pt-4">
         <h2 className="font-semibold">Review queue</h2>
-        <Button variant="outline" size="sm" onClick={() => refresh((v) => v + 1)}>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={reviewBusy}
+          onClick={() => refresh((v) => v + 1)}
+        >
           Refresh queue
         </Button>
       </div>
@@ -298,13 +305,34 @@ export function StatementImportScreen({
               <CandidateSummary payload={c.payload} />
               <span>
                 <EditButton label="Edit in transaction review" href={`/flow/new/?mode=statement`} />{" "}
-                <button className="underline" onClick={() => void accept(c)}>
+                {requiresConfirmation.includes(c.id) && (
+                  <label className="mr-2">
+                    <input
+                      type="checkbox"
+                      className="mr-1"
+                      disabled={reviewBusy}
+                      checked={confirmedSeparate === c.id}
+                      onChange={(e) => setConfirmedSeparate(e.target.checked ? c.id : null)}
+                    />
+                    Import separately from possible ledger match
+                  </label>
+                )}
+                <button
+                  className="underline"
+                  disabled={
+                    reviewBusy ||
+                    (requiresConfirmation.includes(c.id) && confirmedSeparate !== c.id)
+                  }
+                  onClick={() => void accept(c)}
+                >
                   Confirm entry
                 </button>
               </span>
             </div>
           ))}
-          <Button onClick={() => void acceptAll()}>Confirm and import all reviewed entries</Button>
+          <Button disabled={reviewBusy} onClick={() => void acceptAll()}>
+            Confirm and import all reviewed entries
+          </Button>
           <p className="text-xs">
             Entries that need an account or category must be edited before import.
           </p>
