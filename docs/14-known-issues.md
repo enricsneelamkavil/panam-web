@@ -26,8 +26,8 @@ accessed; no code was repaired by FI2.0. These are source-confirmed defects/cont
    transaction ID in the existing JSON payload. Older accepted drafts remain closed without a backfilled receipt.
 3. **FIR2.** Local statement preparation retains possible matches and source evidence. Approval checks the selected
    account's current ledger and requires an explicit individual decision to post a possible match separately.
-4. The staged-statement UI sends JSON where the backend requires multipart form data.
-5. Staged investment attachments have no working history-to-review dispatcher/path.
+4. **FIR6.** Staged statement uploads send multipart form data through the owner-scoped client.
+5. **FIR6.** Import history dispatches staged demat attachments to the existing investment review and refreshes its list.
 6. Cross-source reconciliation is an unused read-only preview; it does not persist explicit source-to-ledger links.
 7. Many independent sources cannot be linked to one existing ledger transaction.
 8. Statement duplicate handling can permanently block a legitimate same-account/same-amount/near-day transaction; there
@@ -48,7 +48,7 @@ after any approval to preserve the ledger link and provenance. Investment re-ext
 14. Retained extracted/source/provenance evidence is broader than generalized retention UI copy states.
 15. Statement/investment status presentation has inaccuracies (including “approved” when all lines were ignored and
     password-required investment documents shown as incomplete rather than password-required).
-16. The legacy local Gmail repeat check uses a fingerprint that is not persisted, so it does not prove repeat detection.
+16. **FIR6.** Local Gmail repeat detection recognizes both attachment and indexed review-row fingerprints.
 
 **Additional source-confirmed retention defect:** `backend/import-retention.ts` ignores the grace cutoff for
 unreferenced staged attachments (`void cutoff`), and `email_import_attachments` has no timestamp from which age can be

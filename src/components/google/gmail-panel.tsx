@@ -85,6 +85,7 @@ export function GmailPanel({
   async function processAttachment(attachment: GmailAttachment) {
     if (!ctx) return;
     setError(null);
+    setNote(null);
     try {
       const bytes = await getGmailAttachment(ctx, attachment.messageId, attachment.attachmentId);
       let secretPassword = "";
@@ -106,9 +107,19 @@ export function GmailPanel({
       const parsed = parseStatementText(extracted.text, transactions, accounts);
       const batchId = newId();
       const fingerprint = `gmail|${attachment.messageId}|${attachment.attachmentId}`;
-      await runUnitOfWork(ctx, async (uow) => {
+      const alreadyProcessed = await runUnitOfWork(ctx, async (uow) => {
         const repo = importCandidatesRepository(uow.ctx);
-        if ((await repo.list()).some((c) => c.fingerprint === fingerprint)) return;
+        const prefix = `${fingerprint}|`;
+        if (
+          (await repo.list()).some(
+            (candidate) =>
+              candidate.fingerprint === fingerprint ||
+              (candidate.fingerprint.startsWith(prefix) &&
+                /^(0|[1-9]\d*)$/.test(candidate.fingerprint.slice(prefix.length))),
+          )
+        )
+          return true;
+        if (!parsed.lines.length) return false;
         await repo.createBatch({
           id: batchId,
           kind: mode === "demat" ? "demat" : "statement",
@@ -133,9 +144,12 @@ export function GmailPanel({
             },
           });
         }
+        return false;
       });
       setNote(
-        `Attachment processed locally; ${parsed.lines.length} candidates; review entries before importing.`,
+        alreadyProcessed
+          ? "Attachment already processed. Review its existing entries."
+          : `Attachment processed locally; ${parsed.lines.length} candidates; review entries before importing.`,
       );
     } catch (e) {
       setError(

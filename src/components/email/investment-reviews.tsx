@@ -145,17 +145,10 @@ export function InvestmentReviews({ client, ownerId }: { client: Client; ownerId
         const form = new FormData();
         form.append("messageId", detail.messageId);
         form.append("attachmentId", detail.attachmentId);
-        const response = await fetch(`${RAW}/source`, {
-          method: "POST",
-          headers: { "X-Panam-Workspace-Owner": ownerId },
-          body: form,
-        });
-        if (!response.ok) {
-          const b = (await response.json().catch(() => null)) as { error?: string } | null;
-          throw new Error(b?.error ?? "Could not add staged investment.");
-        }
+        await client.request(`${ENDPOINT}/source`, form);
         setPage(0);
         reloadNow();
+        document.getElementById(`${id}-investment-reviews`)?.scrollIntoView?.();
       } catch (e) {
         setError(e instanceof Error ? e.message : "Could not add staged investment.");
       } finally {
@@ -164,7 +157,7 @@ export function InvestmentReviews({ client, ownerId }: { client: Client; ownerId
     }
     window.addEventListener(STAGED_INVESTMENT_EVENT, onStaged);
     return () => window.removeEventListener(STAGED_INVESTMENT_EVENT, onStaged);
-  }, [ownerId, reload, reloadNow]);
+  }, [client, id, reloadNow]);
 
   async function upload(file: File | null) {
     if (!file) return;

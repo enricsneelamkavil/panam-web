@@ -6,7 +6,7 @@ import { z } from "zod";
 
 import { TransactionEmailReviews } from "./transaction-email-reviews";
 import { StatementReviews, STAGED_STATEMENT_EVENT } from "./statement-reviews";
-import { InvestmentReviews } from "./investment-reviews";
+import { InvestmentReviews, STAGED_INVESTMENT_EVENT } from "./investment-reviews";
 import { RetentionControls } from "./retention-controls";
 import { Button } from "@/components/ui/button";
 import { EditButton, DeleteButton } from "@/components/ui/icon-action-button";
@@ -52,14 +52,15 @@ type Client = FinancialImportsClient;
 
 function importsClient(ownerId: string, signal: AbortSignal) {
   async function request(path = "", body?: object) {
+    const multipart = body instanceof FormData;
     const response = await fetch(endpoint + path, {
       signal,
       cache: "no-store",
       headers: {
         "X-Panam-Workspace-Owner": ownerId,
-        ...(body && { "Content-Type": "application/json" }),
+        ...(body && !multipart && { "Content-Type": "application/json" }),
       },
-      ...(body && { method: "POST", body: JSON.stringify(body) }),
+      ...(body && { method: "POST", body: multipart ? body : JSON.stringify(body) }),
     });
     if (!response.ok) {
       const error = z
@@ -76,6 +77,11 @@ function importsClient(ownerId: string, signal: AbortSignal) {
     },
   };
 }
+
+const stagedReviews = [
+  { kind: "statement", event: STAGED_STATEMENT_EVENT, label: "statement" },
+  { kind: "demat", event: STAGED_INVESTMENT_EVENT, label: "investment" },
+] as const;
 
 function RuleEditor({
   existing,
@@ -285,23 +291,26 @@ function Results({
                   Download {file.filename}
                 </Button>
               ))}
-              {source.associations.some((match) => match.kind === "statement") &&
-                source.attachments.map((file) => (
-                  <Button
-                    className="h-auto max-w-full break-all whitespace-normal"
-                    size="sm"
-                    key={`staged-${file.id}`}
-                    onClick={() =>
-                      window.dispatchEvent(
-                        new CustomEvent(STAGED_STATEMENT_EVENT, {
-                          detail: { messageId: source.id, attachmentId: file.id },
-                        }),
-                      )
-                    }
-                  >
-                    Add {file.filename} to statement review
-                  </Button>
-                ))}
+              {stagedReviews
+                .filter(({ kind }) => source.associations.some((match) => match.kind === kind))
+                .flatMap(({ kind, event, label }) =>
+                  source.attachments.map((file) => (
+                    <Button
+                      className="h-auto max-w-full break-all whitespace-normal"
+                      size="sm"
+                      key={`staged-${kind}-${file.id}`}
+                      onClick={() =>
+                        window.dispatchEvent(
+                          new CustomEvent(event, {
+                            detail: { messageId: source.id, attachmentId: file.id },
+                          }),
+                        )
+                      }
+                    >
+                      Add {file.filename} to {label} review
+                    </Button>
+                  )),
+                )}
             </div>
             {body?.id === source.id && (
               <pre className="max-h-64 overflow-auto rounded bg-muted p-3 break-words whitespace-pre-wrap">

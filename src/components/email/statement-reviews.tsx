@@ -1733,14 +1733,10 @@ export function StatementReviews({
       setBusy(true);
       setError("");
       try {
-        const response = await client.request(`${STATEMENT_ENDPOINT}/source`, {
-          messageId: detail.messageId,
-          attachmentId: detail.attachmentId,
-        });
-        if (!response.ok) {
-          const body = (await response.json().catch(() => null)) as { error?: string } | null;
-          throw new Error(body?.error ?? "Could not add staged statement.");
-        }
+        const form = new FormData();
+        form.set("messageId", detail.messageId);
+        form.set("attachmentId", detail.attachmentId);
+        await client.request(`${STATEMENT_ENDPOINT}/source`, form);
         setPage(0);
         reloadStatements();
       } catch (error) {

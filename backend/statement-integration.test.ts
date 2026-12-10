@@ -2062,12 +2062,21 @@ it("staged Gmail attachment: integrity from staging through download; cross-owne
     Buffer.from(bytes),
   ]); // restore original bytes
   // create statement from staged attachment
+  expect(
+    (await one.request(`${STATEMENTS}/source`, post({ messageId, attachmentId }))).status,
+  ).toBe(400);
+  const incomplete = new FormData();
+  incomplete.set("messageId", messageId);
+  expect(
+    (await one.request(`${STATEMENTS}/source`, { method: "POST", body: incomplete })).status,
+  ).toBe(400);
   const form = new FormData();
   form.set("messageId", messageId);
   form.set("attachmentId", attachmentId);
   const created = await one.request(`${STATEMENTS}/source`, { method: "POST", body: form });
   expect(created.status).toBe(200);
   const statement = (await created.json()) as { id: string };
+  expect(await reviewSnapshot(statement.id)).toMatchObject({ revision: statement.id, lines: [] });
   expect(
     (await unlock(one.request, statement.id, { password: BANK_PASSWORD, accountId: null })).status,
   ).toBe("unlocked");
