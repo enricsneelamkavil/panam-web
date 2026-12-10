@@ -32,5 +32,9 @@ npm-debug.log*
 .turbo/
 *.tsbuildinfo
 
+# generated visual verification screenshots (FR2.1)
+.opencode/review/
+screenshots/
+
 # Vercel local project link/credentials
 .vercel/
