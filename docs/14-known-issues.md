@@ -4,6 +4,62 @@ Concise tracker for current known failures, blocked items, and deferred work per
 development priorities. Does **not** replace `docs/07-risks-and-issues.md` (preserved known
 defects + outstanding risks); this file records currently observed incomplete work. No silent drops.
 
+## FR1 / FR2 cleanup status
+
+- **FR1 — completed read-only audit:** confirmed the local + optional-cloud architecture, the 424 checklist entries,
+  the enabled service-worker registration with FP-1.2 still incomplete, one-transaction/no-rollback restore, UI-only
+  app lock, and six unresolved references to ignored `.vercel/` deployment artifacts. Typecheck and lint passed in
+  FR1; tests, coverage, build, E2E, backend integration, hosted services, and performance profiling were not run.
+- **FR2.1 — completed (`10418cd`):** removed 141 tracked generated visual-review screenshots under `.opencode/review/`
+  and `screenshots/`; added ignore rules. Regenerated review output is not product fixture or acceptance evidence.
+- **FR2.2 — completed (`954dcf1`):** removed `date-fns`, `date-fns-tz`, and the unused `src/lib/env.ts`; civil-date
+  arithmetic remains in `src/domain/dates.ts`.
+- **FR2.3 — completed (`5bc98dc`):** removed verified unused props/exports. No financial behavior change.
+
+## FI2.0 — Financial Imports source audit (completed; findings open)
+
+**Evidence level:** read-only source audit. No finding below was newly reproduced at runtime; no hosted/live service was
+accessed; no code was repaired by FI2.0. These are source-confirmed defects/contract gaps, not completed acceptance.
+
+1. A fresh cloud statement can return incomplete metadata that fails the frontend's required statement schema.
+2. Local candidate approval reads stale candidate state and is not safe for repeated/concurrent approval; the UI has no
+   complete double-click/busy guard.
+3. Local statement preparation queues already-matched lines instead of only unmatched lines, and approval does not
+   re-check the shared ledger.
+4. The staged-statement UI sends JSON where the backend requires multipart form data.
+5. Staged investment attachments have no working history-to-review dispatcher/path.
+6. Cross-source reconciliation is an unused read-only preview; it does not persist explicit source-to-ledger links.
+7. Many independent sources cannot be linked to one existing ledger transaction.
+8. Statement duplicate handling can permanently block a legitimate same-account/same-amount/near-day transaction; there
+   is no acknowledgement path, and retained statement fingerprints are not consulted by approval.
+9. The statement parser can silently collapse legitimate same-amount transactions on adjacent days.
+10. Investment re-read/extraction can erase applied flags, financial links, and retained review provenance.
+11. Investment duplicate/overlap UI overstates implemented checks; the backend can silently skip flagged candidates.
+12. The investment UI exposes fewer real actions than the API appears to support; purchase/sale/dividend/cash-flow
+    approval remains review-only.
+13. Re-uploading identical bytes after source deletion reports a duplicate but cannot restore the deleted source.
+14. Retained extracted/source/provenance evidence is broader than generalized retention UI copy states.
+15. Statement/investment status presentation has inaccuracies (including “approved” when all lines were ignored and
+    password-required investment documents shown as incomplete rather than password-required).
+16. The legacy local Gmail repeat check uses a fingerprint that is not persisted, so it does not prove repeat detection.
+
+**Additional source-confirmed retention defect:** `backend/import-retention.ts` ignores the grace cutoff for
+unreferenced staged attachments (`void cutoff`), and `email_import_attachments` has no timestamp from which age can be
+derived. Such attachments can therefore be selected for cleanup without the documented grace-period proof. This is
+**unresolved**; no backend code was changed in the documentation cleanup.
+
+## S1.2 — reversible backend containment / unresolved key retirement
+
+- **Completed implementation:** commit `6160bf1` is an ancestor of `main`. With
+  `PANAM_BACKEND_CONTAINMENT=true`, the API returns a generic 503 before auth, database, OAuth, Gmail, vault, or
+  maintenance work; Gmail remains locked. This is source-verified behavior, not proof that a hosted environment is
+  currently configured or contained.
+- **Still open:** actual compromised-key/credential retirement has not been demonstrated on `main`. The separate
+  `security-s2` commit `80c1e80` is **not** an ancestor of `main`; its existence on another branch/worktree does not
+  mean the rotation/remediation work is merged or complete.
+- **Blocked in this documentation-only checkpoint:** hosted containment verification, production recovery, and
+  secret/key inspection/rotation require explicit authorized execution. No security remediation is marked complete.
+
 ## FP-1.2 PWA / offline — NOT complete (stopped per priority change)
 
 PWA implementation is preserved as recoverable WIP (`public/sw.js`, `public/offline.html`,
@@ -33,10 +89,11 @@ Not committed-green; offline-production E2E not green.
 
 ### Service worker
 
-- If the incomplete service worker interferes with normal app development, its registration can be
-  disabled temporarily **without deleting** `public/sw.js` / implementation. Currently **registration
-  is disabled** (`SERVICE_WORKER_REGISTRATION_ENABLED=false` in `src/state/service-worker.tsx`) to not
-  interfere with FP-2 functional work; implementation preserved; FP-1.2 not complete.
+- If the incomplete service worker interferes with normal app development, its registration can be disabled
+  temporarily **without deleting** `public/sw.js` / the implementation. Current source has
+  `SERVICE_WORKER_REGISTRATION_ENABLED=true` in `src/state/service-worker.tsx`; the earlier “disabled” status was
+  stale. Registration is therefore enabled, but FP-1.2 remains incomplete/unverified and the known failures below stay
+  open.
 
 ## FP-10 Flow — remaining dependencies
 
@@ -158,7 +215,13 @@ Not committed-green; offline-production E2E not green.
 
 ## FP-14 Existing External Integrations — exact blockers / remaining dependencies
 
-- **`FP-EX-001…FP-EX-038` no `Verified`; `424` unchanged.** Local `Partially functional`; external **Not connected/not tested without real authorization/configuration**; no successful cloud connection claim. **FP-ST-033/034/037** and **FP-SM-003/004** updated without double counting. No new feature, no novel matching, no `no`, no `repairOrphans`, no Phase-2 restart, no PWA/app-lock, no FP-15 final parity. no original iOS. no backend/service-worker cron/push/sync/merge/conflict resolution/order/trading. no unapproved dependencies. no remote push.
+- **`FP-EX-001…FP-EX-038` no `Verified`; `424` unchanged.** Local `Partially functional`; external services remain
+  unverified without the required real authorization/configuration, and no successful production connection/cutover is
+  claimed. **FP-ST-033/034/037** and **FP-SM-003/004** updated without double counting. No new feature, no novel
+  matching, no `repairOrphans`, no Phase-2 restart, no FP-15 final parity. The local adapters do not provide
+  service-worker cron, push, trading, or automatic merge/conflict resolution. The optional B1–B5 cloud path has its own
+  owner-scoped auth/sync/Financial Imports implementation and acceptance limits; it does not make these external
+  features broadly `Verified`. No original iOS, unapproved dependency, or remote push.
 - **Local PDF `FP-EX-014/015/016/017/018/019/020`, `FP-EX-026/027`:** approved `pdfjs-dist` + local `/pdf.worker.min.mjs`; file selection; browser-only bytes; no upload; no external parsing/AI; password input not logged/URL/backup; saved `pdfStatement` via existing AES-GCM `secretsService` (`refId`, no plaintext/list; **not in backups**); local text + `chunkText(2500,250)`; conservative supported formats; no universal bank/card compatibility; scanned PDF `noExtractableText` + Tesseract OCR fallback + clear error; no silent ambiguous amounts; `amountAppearsInSource`, `isGenuineTransaction`, `isLikelyDuplicate`, `matchRefund`, `reconcileStatement`, `candidateForLine`, `matchDematInvestment`, last4, ±1 day exact paise direction, no double claim; `ImportBatch`+`ImportCandidate`; persisted review/edit/accept/reject; `applyConfirmedCandidate`, `applyConfirmedCandidates` atomic **per candidate**, no partial silent; no synthetic transactions. **No novel unmatched edit link fully wired; no novel one-tap without existing account/category resolution; no `novel` statement matching.** `/email/transactions`, `/email/statements`, `/flow/new?mode=statement`; `FP-EX-026/027` not counted twice. **No image persistence `FP-EX-028`.** `FP-EX-016` no silent. no accuracy benchmark.
 - **Demat `FP-EX-023/024/025`, `FP-SM-010`:** conservative `extractDematHoldings`; `nameAppearsInSource`; holding + printed valuation only; no invented principal/holdings/prices; invested `amountMinor` + `priorAmountMinor` + contributions untouched; `applyConfirmedDematValuation` requires `confirmed`; `currentValueMinor`, `lastValuationDate`, `upstoxHoldingName`; no `MoneyEvent` contribution; no auto-update; `matchDematInvestment`; no `repair...`. **No `/email/demat` document parser UI; no Gmail demat; no `reassign/create` novel UI; no Upstox holding association updater; no novel current-value route.** `FP-EX-025` preserved field; no silent automatic later update. no `FP-EX-024` `/email/demat/match` novel route currently. no novel. no invested update. no contributions.
 - **Google implemented, live `FP-EX-001..004`, `FP-EX-029`, `FP-EX-030` awaiting owner authorization/config:** actual GIS browser token client + `google-api`; optional; public `NEXT_PUBLIC_GOOGLE_CLIENT_ID`; no client secret; no refresh token; no localStorage; `secrets kind=oauth`; token not logged/ordinary backup; no fake connection. **Exact setup `docs/GOOGLE_INTEGRATION_SETUP.md`:** Google Cloud project; enable Drive API + Gmail API; web OAuth; authorized JS origins incl `http://localhost:3000` + production; redirect only if used; consent/test users; scopes `openid email profile`, `gmail.readonly`, `drive.appdata`; public-release Google verification + restricted Gmail assessment as applicable. **No real owner Google account test**; `FP-EX-003` cross-client `appDataFolder` unverified; no original mobile modification. Local V1/V2 unaffected.
@@ -180,7 +243,7 @@ Not committed-green; offline-production E2E not green.
 
 ## Application lock — local passphrase setup
 
-In the Milestone 3 Chromium smoke check on an isolated profile, saving a new passphrase returned “Transaction committed too early” from the existing encrypted-secret write. Unlocking with a previously configured passphrase succeeded. No persistence change was made in the redesign.
+In the Milestone 3 Chromium smoke check on an isolated profile, saving a new passphrase returned “Transaction committed too early” from the existing encrypted-secret write. Unlocking with a previously configured passphrase succeeded. No persistence change was made in the redesign. The stored passphrase is encrypted as a secret; the app lock remains a UI gate and does not encrypt the IndexedDB ledger.
 
 ## B2.3 cloud sync
 
@@ -239,7 +302,7 @@ In the Milestone 3 Chromium smoke check on an isolated profile, saving a new pas
 
 ### FP-1.2 (investigated; NOT resolved; per priority stop FP-1.2 debugging)
 
-Documented FP-1.2 remains: **4 failing E2E** (`e2e/offline-pwa.spec.ts`, Chromium + mobile-Safari: onboarding `<html> intercepts pointer events`; SW obsolete-cache `caches.keys()` race; WebKit `Load failed` / SW re-registration / cache-cleanup race); **pre-existing smoke regression** `e2e/smoke.spec.ts` "light and dark theme persists across reload" (`panam-theme=dark` stored but `dark` not applied after reload; tied to hydration/SW); **`Minified React error #418` hydration mismatch** observed `/today` + `<html> intercepts pointer events` (not fully diagnosed); **service-worker registration disabled** `SERVICE_WORKER_REGISTRATION_ENABLED=false` (`src/state/service-worker.tsx`), implementation preserved `public/sw.js`+`offline.html`+`generate-sw-precache.mjs`; FP-1.2 **not complete**, not marking passing. **Per AGENTS.md, service-worker race/WebKit debugging intentionally stopped; B5.2a does not modify FP-1.2.**
+Documented FP-1.2 remains: **4 failing E2E** (`e2e/offline-pwa.spec.ts`, Chromium + mobile-Safari: onboarding `<html> intercepts pointer events`; SW obsolete-cache `caches.keys()` race; WebKit `Load failed` / SW re-registration / cache-cleanup race); **pre-existing smoke regression** `e2e/smoke.spec.ts` "light and dark theme persists across reload" (`panam-theme=dark` stored but `dark` not applied after reload; tied to hydration/SW); **`Minified React error #418` hydration mismatch** observed `/today` + `<html> intercepts pointer events` (not fully diagnosed); **historical service-worker registration-disabled note** (current source has `SERVICE_WORKER_REGISTRATION_ENABLED=true` in `src/state/service-worker.tsx`, so that old status no longer describes the tree), implementation preserved `public/sw.js`+`offline.html`+`generate-sw-precache.mjs`; FP-1.2 **not complete**, not marking passing. **Per AGENTS.md, service-worker race/WebKit debugging intentionally stopped; B5.2a does not modify FP-1.2.**
 
 ### ESLint (repository-wide clean; no rules disabled; no tests removed/weakened)
 
@@ -345,23 +408,23 @@ Also **B5.1a.0** separate commit updated 2 stale placeholder tests (current UI).
 
 ### B5.3a resumed — authenticated Vercel CLI available; hosted deployment executed
 
-- **Vercel CLI `68.6.0` authenticated** (`npx vercel whoami`=`fundesignindia-3047`); existing project `panam`, team `fundesigns-projects`, org `team_aSorG1T7BdZYuRzRo2yvetDT`, `prj_3lEpiZFo7lk9mlQeoU6Vc7rHbGle`. `npx vercel link --project panam`. **Stable protected alias `https://panam-b2-preview-fundesigns-projects.vercel.app`.** 
-- **A narrowly-scoped defect found + fixed** (`b6710ab`): `backend/financial-gmail.ts` `get parts()` recursive zod `partSchema` lacked return type → **TS7023 + TS2615 on clean (non-incremental) build**; local passed only via cached `tsconfig.tsbuildinfo`. Annotated `z.ZodDefault<z.ZodArray<typeof partSchema>>`. Verified fresh `rm tsbuildinfo tsc` + cloud export + Vercel. No behavior change. 
-- **My protected-preview deployment `panam-20qqrgogw-fundesigns-projects.vercel.app` (id `5LpHWK31QUyjyQbhViNbGH9Lnor3`) READY** but `/api` not wired + backend env absent; **not the configured isolated-backend deployment.** 
-- **NOT hosted-ready / NOT claiming hosted acceptance:** proper B5.3a requires the **documented prebuilt protected-preview path** (`docs/backend-b1-setup.md` §4): build `out`, `node backend/vercel-config.mjs https://<assigned-neon-function-host>` → `.vercel/output/config.json`, `vercel deploy --prebuilt --environment preview`, **assigned Neon Function invocation origin** (`https://*.aws.neon.tech…compute…`), and backend env on Vercel/Preview + isolated Neon (`PANAM/AUTH/VAULT_DATABASE_URL`,`BETTER_AUTH_SECRET`,Google synthetic,`VAULT_KEYS_JSON`,`PANAM_GMAIL_VERIFICATION=locked`,`AWS_*`,`PANAM_PRIVATE_BUCKET`). **No assigned Neon Function host + no backend env present**; this agent has no provider-level storage credentials. 
-- **Restored stable alias** to known-good `panam-ifh5xp6du-fundesigns-projects.vercel.app`; `/api/health`→`{"service":"panam-b1"}` **200** via `vercel curl`. **Deployment protection remains enabled** (302→`vercel.com/sso-api`; `npx vercel curl` automation-bypass added — **revoke after**, not weakening protection). 
-- **Unauthenticated `/api/session`** → denied (Vercel SSO 302; app `401` once Vercel auth passed; no app reach unauthenticated). 
-- **Live Gmail locked; production unchanged; no push; no real data; no destructive maintenance.** 
-- **Vercel clean-build check now green; local typecheck/ESLint/static-export + full test counts unchanged.** 
+- **Vercel CLI `68.6.0` authenticated** (`npx vercel whoami`=`fundesignindia-3047`); existing project `panam`, team `fundesigns-projects`, org `team_aSorG1T7BdZYuRzRo2yvetDT`, `prj_3lEpiZFo7lk9mlQeoU6Vc7rHbGle`. `npx vercel link --project panam`. **Stable protected alias `https://panam-b2-preview-fundesigns-projects.vercel.app`.**
+- **A narrowly-scoped defect found + fixed** (`b6710ab`): `backend/financial-gmail.ts` `get parts()` recursive zod `partSchema` lacked return type → **TS7023 + TS2615 on clean (non-incremental) build**; local passed only via cached `tsconfig.tsbuildinfo`. Annotated `z.ZodDefault<z.ZodArray<typeof partSchema>>`. Verified fresh `rm tsbuildinfo tsc` + cloud export + Vercel. No behavior change.
+- **My protected-preview deployment `panam-20qqrgogw-fundesigns-projects.vercel.app` (id `5LpHWK31QUyjyQbhViNbGH9Lnor3`) READY** but `/api` not wired + backend env absent; **not the configured isolated-backend deployment.**
+- **NOT hosted-ready / NOT claiming hosted acceptance:** proper B5.3a requires the **documented prebuilt protected-preview path** (`docs/backend-b1-setup.md` §4): build `out`, `node backend/vercel-config.mjs https://<assigned-neon-function-host>` → historical ignored `.vercel/output/config.json`, `vercel deploy --prebuilt --environment preview`, **assigned Neon Function invocation origin** (`https://*.aws.neon.tech…compute…`), and backend env on Vercel/Preview + isolated Neon (`PANAM/AUTH/VAULT_DATABASE_URL`,`BETTER_AUTH_SECRET`,Google synthetic,`VAULT_KEYS_JSON`,`PANAM_GMAIL_VERIFICATION=locked`,`AWS_*`,`PANAM_PRIVATE_BUCKET`). **No assigned Neon Function host + no backend env present**; this agent has no provider-level storage credentials.
+- **Restored stable alias** to known-good `panam-ifh5xp6du-fundesigns-projects.vercel.app`; `/api/health`→`{"service":"panam-b1"}` **200** via `vercel curl`. **Deployment protection remains enabled** (302→`vercel.com/sso-api`; `npx vercel curl` automation-bypass added — **revoke after**, not weakening protection).
+- **Unauthenticated `/api/session`** → denied (Vercel SSO 302; app `401` once Vercel auth passed; no app reach unauthenticated).
+- **Live Gmail locked; production unchanged; no push; no real data; no destructive maintenance.**
+- **Vercel clean-build check now green; local typecheck/ESLint/static-export + full test counts unchanged.**
 
-**Owner actions to complete hosted acceptance:** assign Neon Function host; set isolated backend env (no production); `vercel deploy --prebuilt --environment preview` per runbook; **revoke Vercel automation protection-bypass secret** after; then run hosted synthetic + provider-level checks. 
+**Owner actions to complete hosted acceptance:** assign Neon Function host; set isolated backend env (no production); `vercel deploy --prebuilt --environment preview` per runbook; **revoke Vercel automation protection-bypass secret** after; then run hosted synthetic + provider-level checks.
 
 ## B5.3b hosted synthetic functional acceptance (protected preview; isolated; synthetic-only)
 
-**Basis:** commit `c092a02787c2a2269f7347cb8d2a0b5b8295bc17`; protected preview `https://panam-b2-preview-fundesigns-projects.vercel.app` (Vercel `dpl_Dv2j1AzPEHtKhWgpXor4e4S76vtT`); Neon `panamb2` deployment `5`; isolated `panam_b1_dev`; migrations `001`–`013` applied + checksum-verified. **No production; no real Gmail; no real documents; no investment; no provider orphan deletion; no vault key rotation; no FP-1.2; no git push.** Reused repo synthetic fixtures + `.vercel/b2-run-protected.py` + `.vercel/b2-hosted-sync.mjs`; synthetic encrypted/unencrypted PDFs (pattern from `backend/unlock-proofs.test.ts`); temporary Vercel protection-bypass created + **revoked** (`protectionBypassCount=0`; `ssoProtection=all_except_custom_domains` preserved; unauth→302); app-level temp session signed-out. No runtime credentials modified. No secrets printed.
+**Basis:** commit `c092a02787c2a2269f7347cb8d2a0b5b8295bc17`; protected preview `https://panam-b2-preview-fundesigns-projects.vercel.app` (Vercel `dpl_Dv2j1AzPEHtKhWgpXor4e4S76vtT`); Neon `panamb2` deployment `5`; isolated `panam_b1_dev`; migrations `001`–`013` applied + checksum-verified. **No production; no real Gmail; no real documents; no investment; no provider orphan deletion; no vault key rotation; no FP-1.2; no git push.** Reused repo synthetic fixtures + `.vercel/b2-run-protected.py` + historical ignored `.vercel/b2-hosted-sync.mjs` helper; synthetic encrypted/unencrypted PDFs (pattern from `backend/unlock-proofs.test.ts`); temporary Vercel protection-bypass created + **revoked** (`protectionBypassCount=0`; `ssoProtection=all_except_custom_domains` preserved; unauth→302); app-level temp session signed-out. No runtime credentials modified. No secrets printed.
 
 ### Section 1 — authentication & isolation: PASSED (hosted)
-Guest auth (204); session persistence; logout (204) + blocked after; protected workspace (401); unauthenticated **financial imports / credentials / retention / documents** denied (401); **cross-user** owner-header rejected (409); **cross-owner** workspace + sync + saved-password isolation; **Gmail locked** (`PANAM_GMAIL_VERIFICATION=locked`, 403); **two independent browser profiles, same synthetic owner** + separate synthetic owner. `.vercel/b2-hosted-sync.mjs` hosted re-run PASSED (cloud workspace, 18 import candidates, exact baseline `balanceMinor=100000` preserved, cross-owner `404/409`, convergence). (One transient Vercel-SSO `200` on a cold `/api/session` once; stable `401`.)
+Guest auth (204); session persistence; logout (204) + blocked after; protected workspace (401); unauthenticated **financial imports / credentials / retention / documents** denied (401); **cross-user** owner-header rejected (409); **cross-owner** workspace + sync + saved-password isolation; **Gmail locked** (`PANAM_GMAIL_VERIFICATION=locked`, 403); **two independent browser profiles, same synthetic owner** + separate synthetic owner. historical ignored `.vercel/b2-hosted-sync.mjs` helper hosted re-run PASSED (cloud workspace, 18 import candidates, exact baseline `balanceMinor=100000` preserved, cross-owner `404/409`, convergence). (One transient Vercel-SSO `200` on a cold `/api/session` once; stable `401`.)
 - **Google OAuth manual owner steps (not run; not blocked Gmail, blocked synthetic-Google-linked):** `POST /api/auth/sign-in/social`, `POST /api/google/link`, `POST /api/google/gmail`, `POST /api/google/gmail/check`, `GET /api/integrations/google/callback` require live Google + owner consent + Google-linked synthetic owner; `PANAM_GMAIL_VERIFICATION=locked` blocks live Gmail. Not executed. Section-1 `financialImport` requires **non-guest Google-linked** (`linkedSubject`, `if(financialImport && guest) 403`).
 
 ### Section 2 — transaction email acceptance: BLOCKED (hosted); local real-PG + two-device covered (not re-run)
@@ -375,14 +438,14 @@ BLOCKED hosted: staged-attachment seeding; `saveExtraction` + `fieldProvenance`;
 ### Section 5 — retention acceptance: PASSED (hosted, synthetic) + partial
 PASSED: individual `delete-source`; bulk `retention/bulk-delete` (kind statement); logical storage `retention/storage` + `retention/objects/storage`; `objects/maintenance` **dry-run**; `objects/orphans` read-only; `retention/cleanup` **dry-run**; **saved-password deletion** API + schema (not reached due to D-B53B-1); preserved dedup evidence; owner isolation; **no actual provider orphan cleanup / bucket-wide deletion**; no provider creds. `delete-source` clears bytes + `source_deleted_at`, retains hash/fingerprints/decisions/ledger links; `sourceDeletedAt`. UNTESTED hosted: shared attachment protection; preserved-approved-records (approval blocked); saved-password deletion end-to-end (D-B53B-1); transaction-email bulk. B5.3c owns actual provider-level object-storage test + orphan cleanup. Backed locally `import-retention`, `object-storage-lifecycle`, `unlock-proofs`.
 ### Section 6 — browser acceptance: PARTIAL
-`.vercel/b2-hosted-sync.mjs` hosted **Chromium desktop** PASSED (cloud workspace, hydration, two profiles, sync conflict, convergence; offline API-abort not FP-1.2/SW). Added **desktop Chromium + mobile WebKit (iPhone 13)** smoke: app loads, title, navigation `/accounts/`→`/today/`, **0 page errors**. Online workflows/loading/error/review/nav backed by hosted checks + local Playwright (not full hosted rerun). **FP-1.2/offline-SW not investigated.** Mobile WebKit available; no real device.
+historical ignored `.vercel/b2-hosted-sync.mjs` helper hosted **Chromium desktop** PASSED (cloud workspace, hydration, two profiles, sync conflict, convergence; offline API-abort not FP-1.2/SW). Added **desktop Chromium + mobile WebKit (iPhone 13)** smoke: app loads, title, navigation `/accounts/`→`/today/`, **0 page errors**. Online workflows/loading/error/review/nav backed by hosted checks + local Playwright (not full hosted rerun). **FP-1.2/offline-SW not investigated.** Mobile WebKit available; no real device.
 ### Section 7 — security & reporting: compliant
 Unique synthetic `B53B-*` fixtures; existing synthetic workspaces not modified (new synthetic owners; synthetic statements only); no secrets/unsanitized connection errors; `PANAM_GMAIL_VERIFICATION=locked`; deployment protection preserved; **temp verification credentials revoked**; exact expected-vs-actual recorded; **passed/failed/blocked/untested distinguished; unexecuted NOT marked passed.**
 
 ### DEFECT D-B53B-1 (failed; severity: MEDIUM; no broad rework started)
 **Repro:** protected preview `POST /api/financial-imports/statements/source` (multipart valid PDF) then `POST /api/financial-imports/statements/unlock` `{id,accountId:null,ruleId:null,institution:null}` (no/with/wrong `password`).
 **Expected:** `status=unlocked` (unencrypted); `password-required`; `incorrect-password`; `unlocked` + `unlockToken` for encrypted w/ correct synthetic password (as `backend/unlock-proofs.test.ts` + local `extractStatementPdf`).
-**Actual:** `status=malformed` hosted for valid synthetic PDFs incl. repo `e2e/fixtures/panam-b31-q7k4m2.pdf` + `unlock-proofs` `encryptedPdf`, while **stored `source_bytes` are byte-identical** and **local `extractStatementPdf` on same bytes → `ok`**. **Root cause hypothesis (not confirmed):** Neon Function runtime `pdfjs-dist` extraction failure vs local Node; not `source` integrity (sha256 verified) / not origin / not auth. 
+**Actual:** `status=malformed` hosted for valid synthetic PDFs incl. repo `e2e/fixtures/panam-b31-q7k4m2.pdf` + `unlock-proofs` `encryptedPdf`, while **stored `source_bytes` are byte-identical** and **local `extractStatementPdf` on same bytes → `ok`**. **Root cause hypothesis (not confirmed):** Neon Function runtime `pdfjs-dist` extraction failure vs local Node; not `source` integrity (sha256 verified) / not origin / not auth.
 **Impact:** section-3 hosted `unlock` + downstream remember/replace/reuse + statement `approve` not verifiable hosted; `unlockToken` absent → `POST .../passwords` → 400; `operation=delete` unreached in this run. **Does not affect auth/isolation/retention/duplicate/source** (passed). Local real-PG suites still green (not re-run). Not claiming hosted statement acceptance. Owner should confirm pdfjs behavior on Neon `nodejs24`.
 
 ### Manual owner actions remaining (not executed)
@@ -390,127 +453,127 @@ Unique synthetic `B53B-*` fixtures; existing synthetic workspaces not modified (
 2. **Confirm D-B53B-1** (Neon pdfjs `malformed`) then re-run hosted section-3.
 3. **Synthetic cloud workspace + synthetic bank/creditCard account + category + confirmed draft** for hosted `approve` + reconciliation; synthetic staged `email_import_*` seeding (no hosted endpoint) for staged-email + shared-attachment + transaction-email checks.
 4. **B5.3c** actual provider-level object-storage test + provider orphan cleanup; provider backup; scheduler; production quota; `repairOrphans`; 24h grace prod confirmation.
-5. Revoke any owner-created temporary bypass secrets; confirm protection. 
+5. Revoke any owner-created temporary bypass secrets; confirm protection.
 
 ## B5.3b.1 — D-B53B-1 hosted PDF extraction runtime defect: RESOLVED (local + hosted)
 
 **Confirmed root cause (sanitized Neon logs, no doc/password/secret):** `pdfjs-dist` `PDFWorker._setupFakeWorkerGlobal` `await import(GlobalWorkerOptions.workerSrc)`. `workerSrc` default `"./pdf.worker.mjs"`; bundled Neon Function runs the bundled function entry, and pdf.worker.mjs is **not packaged** → `Setting up fake worker failed: "Cannot find module '/opt/function/pdf.worker.mjs' imported from /opt/function/index.mjs"` → `getDocument` rejects → `extractStatementPdf` `catch` → `malformed`. **Not pdfjs-dist incompatibility; not source corruption (stored `source_bytes` byte-identical + sha256 verified); not auth/origin.** Temporarily instrumented sanitized `console.error` used to capture, then removed; keep a minimal **sanitized** `[pdf-extract]` log on `malformed`. `name==="PasswordException"` never logs contents/passwords.
 **Smallest fix (no parser replacement, no new infra/paid/external service, no substantial change):** `backend/pdf-text.ts` `import { WorkerMessageHandler } from "pdfjs-dist legacy worker module"` + `(globalThis as PdfjsWorkerGlobal).pdfjsWorker ??= { WorkerMessageHandler }`. pdfjs `mainThreadWorkerMessageHandler` returns `globalThis.pdfjsWorker?.WorkerMessageHandler` **before** the dynamic `import(workerSrc)`, so no runtime worker file is needed; static import is bundled. No worker spawned; parsing stays in-process. `no any`. Shipped `backend/pdf-worker.d.ts` (`declare module …/pdf.worker.mjs`, pdfjs ships no types). Preserved: extraction/field provenance, password attempt limits, `PasswordException`→`password-required`/`incorrect-password`, `malformed`, unlock-proof, saved-password AES-GCM, owner isolation/RLS, source sha256 integrity, statement review/approval safeguards; no weakening; failed extraction NOT marked success.
 **Files changed:** `backend/pdf-text.ts` (fix + sanitized diagnostic), `backend/pdf-text.test.ts` (regression), `backend/pdf-worker.d.ts` (types). **Migrations unchanged.** No frontend change (frontend deployment preserved). `PANAM_GMAIL_VERIFICATION=locked`.
-**Regression test (root cause):** `backend/pdf-text.test.ts` asserts `globalThis.pdfjsWorker.WorkerMessageHandler` is a function (no runtime worker import) + synthetic unencrypted extraction + genuinely-malformed→`malformed`. 
+**Regression test (root cause):** `backend/pdf-text.test.ts` asserts `globalThis.pdfjsWorker.WorkerMessageHandler` is a function (no runtime worker import) + synthetic unencrypted extraction + genuinely-malformed→`malformed`.
 **Local targeted results:** TypeScript `tsc --noEmit` ✔; ESLint ✔; `npm run build` (cloud-unaffected static export) ✔; `backend/pdf-text.test.ts` ✔; `backend/statement-parsing.test.ts` ✔; `backend/statement-imports.test.ts` ✔; `backend/unlock-proofs.test.ts` (real disposable local PG `panam_b1_b41`, incl. encrypted synthetic + unlock-proof single-use/remember/replacement/deletion) **4/4** ✔. (`backend/statement-integration.test.ts` needs separate `PANAM_B42_TEST_URL` local PG; not required for this fix; not run hosted.) No full suite re-run.
-**Narrowly-scoped hosted deployment (recovered B5.3a.2):** `neon deploy --config backend/neon-preview.ts --env .vercel/b3-locked.env --no-env-pull --project-id snowy-water-81475825`; **`panamb2` active_deployment_id `5` → instrumented `6/7` → final `8`, status completed**. No migration; no runtime credentials/vault keys changed; no production; no frontend redeploy. 
-**Hosted expected-vs-actual (actual hosted API on protected preview, same synthetic fixtures incl. `e2e/fixtures/panam-b31-q7k4m2.pdf` + synthetic `encryptedPdf`; no passwords/`unlockToken`/secrets printed):** valid unencrypted → `unlocked` (was `malformed`); encrypted no password → `password-required`; incorrect synthetic password → `incorrect-password`; correct synthetic password → `unlocked` + `canRemember=true` + `unlockToken` present (not printed); genuinely malformed (`%PDF-`+broken) → `malformed`. **D-B53B-1 resolved local + hosted.** Previously-blocked section-3 items (remember/replace/reuse/`approve`, `fieldProvenance`, exact balances, cross-device) are no longer blocked by `malformed`; downstream hosted `approve` still needs synthetic cloud workspace + account + category (not re-run; not claiming full B5.3b re-pass). 
-**Security preserved:** synthetic only; no doc/password/secret in logs; `unlockToken` not printed; protection `sso=all_except_custom_domains`, `protectionBypassCount=0`, unauth→302; temp verification credentials revoked; `PANAM_GMAIL_VERIFICATION=locked`; no production; no git push. 
+**Narrowly-scoped hosted deployment (recovered B5.3a.2):** `neon deploy --config backend/neon-preview.ts --env .vercel/b3-locked.env --no-env-pull --project-id snowy-water-81475825`; **`panamb2` active_deployment_id `5` → instrumented `6/7` → final `8`, status completed**. No migration; no runtime credentials/vault keys changed; no production; no frontend redeploy.
+**Hosted expected-vs-actual (actual hosted API on protected preview, same synthetic fixtures incl. `e2e/fixtures/panam-b31-q7k4m2.pdf` + synthetic `encryptedPdf`; no passwords/`unlockToken`/secrets printed):** valid unencrypted → `unlocked` (was `malformed`); encrypted no password → `password-required`; incorrect synthetic password → `incorrect-password`; correct synthetic password → `unlocked` + `canRemember=true` + `unlockToken` present (not printed); genuinely malformed (`%PDF-`+broken) → `malformed`. **D-B53B-1 resolved local + hosted.** Previously-blocked section-3 items (remember/replace/reuse/`approve`, `fieldProvenance`, exact balances, cross-device) are no longer blocked by `malformed`; downstream hosted `approve` still needs synthetic cloud workspace + account + category (not re-run; not claiming full B5.3b re-pass).
+**Security preserved:** synthetic only; no doc/password/secret in logs; `unlockToken` not printed; protection `sso=all_except_custom_domains`, `protectionBypassCount=0`, unauth→302; temp verification credentials revoked; `PANAM_GMAIL_VERIFICATION=locked`; no production; no git push.
 **Remaining limitations:** downstream hosted `approve` not re-run; actual provider-level storage (B5.3c); synthetic Google-linked owner; etc. unchanged.
 
 ## B5.3b.2b follow-up / deferred UX (documentation only; NOT implemented)
 
-- **Cloud workspace initialization should be automatic for new users**; **local-only status should be explicit** in UI. 
-- **Existing local-data migration should retain explicit confirmation** (`/backup` Preview migration → "Confirm synthetic" → Upload; no silent re-create/publish/clear). 
+- **Cloud workspace initialization should be automatic for new users**; **local-only status should be explicit** in UI.
+- **Existing local-data migration should retain explicit confirmation** (`/backup` Preview migration → "Confirm synthetic" → Upload; no silent re-create/publish/clear).
 - **Context:** B5.3b.2b proved local-only + unpublished `panam.*` + `migration_runs=0` + not-enrolled `panam-cloud-<owner>` + `initialDigestKey` unset → silent absence of cloud sync; `CloudSyncStatus` returns null when `!isDownloadedWorkspace`. **No fix implemented.**
 
 ## B5.3b.2a (resumed) — workspace verification FAILED; seeding NOT executed
 
-Confirmed owner `f288c378-a6cb-4045-8280-f69cd1b39aa4`; **committed cloud workspace now exists** (`panam.migration_runs` `initial_committed`, digest; `receipt` non-null; cloud copy opened; `migration_runs≥1`). 
-**BUT actual records do NOT match confirmed B5.3b.2a synthetic setup.** `panam.accounts`: `Bank` bank **1202300** + `Card` creditCard **23300** (not `B53B2 Bank` **75000** / `B53B2 Card` **25000**); **21 preset categories**, no `B53B2 Food`/`B53B2 Salary`; no `B53B2 Manual Expense` **25000**; `panam.transactions` = expense 23300 (card) + expense 11200 (bank) + adjustment 1213500 (bank). **Not `b53b2-*`.** 
-**Per "Stop if the workspace verification fails": no `scripts/seed-b53b2-synthetic.mjs` dry-run/seed; no `email_import_*`; no ledger/account/category mutation; no balance change; `b53b2a` not seeded; nothing retained for B5.3b.3; no schema change; no production; `PANAM_GMAIL_VERIFICATION=locked`; protection preserved.** 
-**Actual verified mappings (not renamed/replaced/duplicated; informational only):** bank `32ecf7c3-223b-4102-b7d5-8b1c87afae49`, card `4c07c989-4bb5-425e-81d8-f57019129247`, preset category `00a8a32e-f990-4df9-98ac-92e935183fb3`; migration receipt `4a1d872e-5ee9-42c4-b0e2-edcf55a324f0`. 
-**Remaining blocker:** confirmed B53B2 synthetic records not present for `f288c378…`. 
+Confirmed owner `f288c378-a6cb-4045-8280-f69cd1b39aa4`; **committed cloud workspace now exists** (`panam.migration_runs` `initial_committed`, digest; `receipt` non-null; cloud copy opened; `migration_runs≥1`).
+**BUT actual records do NOT match confirmed B5.3b.2a synthetic setup.** `panam.accounts`: `Bank` bank **1202300** + `Card` creditCard **23300** (not `B53B2 Bank` **75000** / `B53B2 Card` **25000**); **21 preset categories**, no `B53B2 Food`/`B53B2 Salary`; no `B53B2 Manual Expense` **25000**; `panam.transactions` = expense 23300 (card) + expense 11200 (bank) + adjustment 1213500 (bank). **Not `b53b2-*`.**
+**Per "Stop if the workspace verification fails": no `scripts/seed-b53b2-synthetic.mjs` dry-run/seed; no `email_import_*`; no ledger/account/category mutation; no balance change; `b53b2a` not seeded; nothing retained for B5.3b.3; no schema change; no production; `PANAM_GMAIL_VERIFICATION=locked`; protection preserved.**
+**Actual verified mappings (not renamed/replaced/duplicated; informational only):** bank `32ecf7c3-223b-4102-b7d5-8b1c87afae49`, card `4c07c989-4bb5-425e-81d8-f57019129247`, preset category `00a8a32e-f990-4df9-98ac-92e935183fb3`; migration receipt `4a1d872e-5ee9-42c4-b0e2-edcf55a324f0`.
+**Remaining blocker:** confirmed B53B2 synthetic records not present for `f288c378…`.
 
 ## B5.3b.3 — Remaining Hosted Functional Acceptance (synthetic; `panamb2`=8; `dpl_Dv2j1AzPEHtKhWgpXor4e4S76vtT`)
 
-**No code change; no new defect proven; no schema/prod/Gmail/vault/provider/push; no FP-1.2/investment.** `PANAM_GMAIL_VERIFICATION=locked`; protection `all_except_custom_domains`, `protectionBypassCount=0`. 
-**Prior defects resolved:** **D-B53B-1** (hosted pdfjs `malformed`→WorkerMessageHandler fix, `panamb2`=8, B5.3b.1 `cf27471`); **cloud-workspace not published/enrolled** (B5.3b.2b; now `migration_runs initial_committed`+`panam-cloud-<owner>`); **B53B2 names/openings superseded** (B5.3b.2c actual synthetic baseline). 
+**No code change; no new defect proven; no schema/prod/Gmail/vault/provider/push; no FP-1.2/investment.** `PANAM_GMAIL_VERIFICATION=locked`; protection `all_except_custom_domains`, `protectionBypassCount=0`.
+**Prior defects resolved:** **D-B53B-1** (hosted pdfjs `malformed`→WorkerMessageHandler fix, `panamb2`=8, B5.3b.1 `cf27471`); **cloud-workspace not published/enrolled** (B5.3b.2b; now `migration_runs initial_committed`+`panam-cloud-<owner>`); **B53B2 names/openings superseded** (B5.3b.2c actual synthetic baseline).
 
 ### Previously deferred → now executable (not marked passed until evidence)
-B5.3b §3 `saveExtraction`/`fieldProvenance`/`approve`, `approveLine`, §4 reconciliation, §3/§4 saved-password, §5 shared/approved retention — **no longer blocked by D-B53B-1**; **still require owner authenticated browser** (not fabricated). 
+B5.3b §3 `saveExtraction`/`fieldProvenance`/`approve`, `approveLine`, §4 reconciliation, §3/§4 saved-password, §5 shared/approved retention — **no longer blocked by D-B53B-1**; **still require owner authenticated browser** (not fabricated).
 
 ### Passed (independently accessible + reused evidence)
-baseline/ownership/isolation; staged `b53b2a` `12/12/2`+sha256+`target_id`; **source-level `approveLine` safeguards + dup + idempotency + specialized**; `reviewInput`; `emailDraft`; `commitWorkspaceCommand`; `reconcile` endpoint; `panam.statement_passwords` AES-GCM; `unlockToken` single-use; `confirmedUnlocked`; `unlock-proofs` **4/4**; hosted B5.3b.1 statement unlock; B2 hosted sync convergence + baseline preserved. 
+baseline/ownership/isolation; staged `b53b2a` `12/12/2`+sha256+`target_id`; **source-level `approveLine` safeguards + dup + idempotency + specialized**; `reviewInput`; `emailDraft`; `commitWorkspaceCommand`; `reconcile` endpoint; `panam.statement_passwords` AES-GCM; `unlockToken` single-use; `confirmedUnlocked`; `unlock-proofs` **4/4**; hosted B5.3b.1 statement unlock; B2 hosted sync convergence + baseline preserved.
 
 ### Blocked / untested (owner browser; NOT passed)
-`linkedSubject`+non-guest hosted `financialImport`; `reviews` `save|approve|ignore`; exact-paise + balances; statement `source/extract/decide`+`approve`; saved-password remember/reuse/replace/delete+replay hosted; `reconcile` execution + explicit link + ambiguous + stale; two-profile convergence; retention after approved; specialized hosted routing; shared-attachment. **One consolidated manual checklist** below (not per-action stops). 
+`linkedSubject`+non-guest hosted `financialImport`; `reviews` `save|approve|ignore`; exact-paise + balances; statement `source/extract/decide`+`approve`; saved-password remember/reuse/replace/delete+replay hosted; `reconcile` execution + explicit link + ambiguous + stale; two-profile convergence; retention after approved; specialized hosted routing; shared-attachment. **One consolidated manual checklist** below (not per-action stops).
 
 ### Consolidated manual checklist (owner authenticated as `f288c378-a6cb-4045-8280-f69cd1b39aa4`, protected preview, synthetic only; no session tokens shared; `locked`; protection on)
-**Send back:** page, action, fixture, UI result, `panam.transactions` +1/0, bank/card before→after (paise), `unlockToken` NOT shared, password NOT shared, `GET /api/financial-imports/reviews`, `/api/workspace`, `/api/sync/pull`, screenshots (no secrets). 
-1. `/financial-imports`, `/login`→synthetic Google. `GET /api/financial-imports/reviews`. 
-2. **Transaction emails** `b53b2-b53b2a-gmail-bank-debit|bank-credit|card-purchase|card-refund` (+`duplicate`,`ambiguous`,`overlap`,`card-payment`,`transfer`,`emi`): `fieldProvenance`, suggestions, correct account/category/amount, `approve` individual+bulk, repeat→no dup; balances. `duplicate`→11200 bank `0f371534`. specialized→matching workflow. 
-3. **Statements** `b53b2-b53b2a-gmail-stmt-bank|stmt-card` + attached PDF (+generated synthetic encrypted): `POST statements/source`,`unlock`,`save`,`decide`,`approve`; `fieldProvenance`; summary; discrepancy; corrected mapping; individual+bulk; dup/overlap; exact bank/card. 
-4. **Saved password** synthetic: `unlock`→`confirmedUnlocked` remember; list no secret; reload; auto reuse; replacement after unlock; `operation=delete`; deleted no longer auto; **consumed proof can't recreate**; cross-owner. 
-5. **Reconcile** `POST /api/financial-imports/reconcile`: `duplicate` vs `0f371534`; explicit link no dup; ambiguous; stale; discrepancy; refund; no silent adjustment; atomic; two-profile sync; independent balance calc; retry no dup. 
-6. **Retention** last synthetic `b53b2a`: individual `delete-source`; bounded bulk; approved+dedup retained; shared attachment until final ref; cross-owner denied; no provider. 
+**Send back:** page, action, fixture, UI result, `panam.transactions` +1/0, bank/card before→after (paise), `unlockToken` NOT shared, password NOT shared, `GET /api/financial-imports/reviews`, `/api/workspace`, `/api/sync/pull`, screenshots (no secrets).
+1. `/financial-imports`, `/login`→synthetic Google. `GET /api/financial-imports/reviews`.
+2. **Transaction emails** `b53b2-b53b2a-gmail-bank-debit|bank-credit|card-purchase|card-refund` (+`duplicate`,`ambiguous`,`overlap`,`card-payment`,`transfer`,`emi`): `fieldProvenance`, suggestions, correct account/category/amount, `approve` individual+bulk, repeat→no dup; balances. `duplicate`→11200 bank `0f371534`. specialized→matching workflow.
+3. **Statements** `b53b2-b53b2a-gmail-stmt-bank|stmt-card` + attached PDF (+generated synthetic encrypted): `POST statements/source`,`unlock`,`save`,`decide`,`approve`; `fieldProvenance`; summary; discrepancy; corrected mapping; individual+bulk; dup/overlap; exact bank/card.
+4. **Saved password** synthetic: `unlock`→`confirmedUnlocked` remember; list no secret; reload; auto reuse; replacement after unlock; `operation=delete`; deleted no longer auto; **consumed proof can't recreate**; cross-owner.
+5. **Reconcile** `POST /api/financial-imports/reconcile`: `duplicate` vs `0f371534`; explicit link no dup; ambiguous; stale; discrepancy; refund; no silent adjustment; atomic; two-profile sync; independent balance calc; retry no dup.
+6. **Retention** last synthetic `b53b2a`: individual `delete-source`; bounded bulk; approved+dedup retained; shared attachment until final ref; cross-owner denied; no provider.
 
 ### Remaining production blockers (not B5.3b.3 acceptance)
-B5.3c provider-level object storage + provider orphan cleanup + provider backup; scheduler; production quota; `repairOrphans`; 24h grace prod; production deployment + auth; `repairOrphans` NOT implemented; no production. 
+B5.3c provider-level object storage + provider orphan cleanup + provider backup; scheduler; production quota; `repairOrphans`; 24h grace prod; production deployment + auth; `repairOrphans` NOT implemented; no production.
 
 ### Expected vs actual + reconciliation
-Expected calculated paise (not asserted executed) in acceptance checklist §B5.3b.3. **Actual now:** bank **1202300**, card **23300**, `panam.transactions`=3, `b53b2a` `12/12/2`, `statement_imports=0`, `statement_passwords=0`, `cross_owner_leak=0`. 
+Expected calculated paise (not asserted executed) in acceptance checklist §B5.3b.3. **Actual now:** bank **1202300**, card **23300**, `panam.transactions`=3, `b53b2a` `12/12/2`, `statement_imports=0`, `statement_passwords=0`, `cross_owner_leak=0`.
 
 ### Local commit
-`7561f8d` + this docs commit. No push. 
+`7561f8d` + this docs commit. No push.
 
 ## B5.3c — Actual Hosted Object Storage Verification (isolated `panam-private`; `panamb2`=8; no provider cleanup executed)
 
-**No code change; no new defect proven; no schema/prod/push; no existing object deletion; no bucket-wide; no provider backup erase; no scheduler/quota; no FP-1.2/investment; `locked`; protection.** B5.3b.3 blocked/untested preserved; `b53b2a` retained. Reuse `backend/object-storage-lifecycle.ts`, `backend/import-retention.ts`, `Storage`, `neon.ts`, retention. 
+**No code change; no new defect proven; no schema/prod/push; no existing object deletion; no bucket-wide; no provider backup erase; no scheduler/quota; no FP-1.2/investment; `locked`; protection.** B5.3b.3 blocked/untested preserved; `b53b2a` retained. Reuse `backend/object-storage-lifecycle.ts`, `backend/import-retention.ts`, `Storage`, `neon.ts`, retention.
 
 ### Actual provider PASSED (not mocked; operator-level; own `b53c-*` namespace; cleaned `remaining=0`)
-`panam-private` **private**; anonymous denied; `PutObject`/`GetObject`/`HeadObject`; byte length; **SHA256**; `ListObjectsV2`+pagination; `NextContinuationToken`; missing `NotFound`; `DeleteObject`; repeated delete safe; missing-after; not bucket-wide. 
+`panam-private` **private**; anonymous denied; `PutObject`/`GetObject`/`HeadObject`; byte length; **SHA256**; `ListObjectsV2`+pagination; `NextContinuationToken`; missing `NotFound`; `DeleteObject`; repeated delete safe; missing-after; not bucket-wide.
 
 ### Source-verified app-level (NOT hosted-executed as owner)
-owner `${owner}/`; `withOwner`+RLS; `lockWorkspace`; `key.startsWith(owner+'/')` `denied-cross-owner`; `references` shared/cross-kind; `panam.objects`; `panam_b1_app`; `GetObjectCommand` presigned owner; `x-panam-workspace-owner`; `PANAM_PRIVATE_BUCKET=panam-private`. 
+owner `${owner}/`; `withOwner`+RLS; `lockWorkspace`; `key.startsWith(owner+'/')` `denied-cross-owner`; `references` shared/cross-kind; `panam.objects`; `panam_b1_app`; `GetObjectCommand` presigned owner; `x-panam-workspace-owner`; `PANAM_PRIVATE_BUCKET=panam-private`.
 
 ### Lifecycle / cleanup safety source + reused local evidence; app-level hosted NOT executed
-24h `OBJECT_GRACE_HOURS=24`; `OBJECT_PAGE_LIMIT=200`; `recent`; `pending`; `PROTECTED_PREFIXES`; `orphanReason`; `protectedReason`; `dryRun` default; `inventoryAndOrphans` `mutated=false`; `physicalDelete` recheck + commit-metadata-first + `DeleteObjectCommand` + `object-storage-error-retry` + missing safe + `protected`/`protected-recheck`; `runMaintenance`. 
-**`runMaintenance(dryRun:false)` NOT invoked (can't guarantee exclusively-created restriction; no app session).** 
+24h `OBJECT_GRACE_HOURS=24`; `OBJECT_PAGE_LIMIT=200`; `recent`; `pending`; `PROTECTED_PREFIXES`; `orphanReason`; `protectedReason`; `dryRun` default; `inventoryAndOrphans` `mutated=false`; `physicalDelete` recheck + commit-metadata-first + `DeleteObjectCommand` + `object-storage-error-retry` + missing safe + `protected`/`protected-recheck`; `runMaintenance`.
+**`runMaintenance(dryRun:false)` NOT invoked (can't guarantee exclusively-created restriction; no app session).**
 
 ### Passed / blocked / deferred (not marking unexecuted passed)
-PASSED: actual provider upload/retrieve/sha256/length/private/pagination/missing/repeated-delete + cleanup-own + operator-vs-app distinction + source safeguards + `panam.objects` counts. 
-BLOCKED: app-level `GET/POST retention/objects/*` hosted as owner; `runMaintenance` app; `physicalDelete(dryRun:false)` app; cross-owner app; shared/approved retention hosted. 
-DEFERRED: age-24h `recent`-vs-expired; active vs expired; eligible expired-unreferenced (no clock change; not fabricated); pending; provider-failure injection; interrupted retry actual; `provider-only` app; **`repairOrphans` NOT implemented.** 
+PASSED: actual provider upload/retrieve/sha256/length/private/pagination/missing/repeated-delete + cleanup-own + operator-vs-app distinction + source safeguards + `panam.objects` counts.
+BLOCKED: app-level `GET/POST retention/objects/*` hosted as owner; `runMaintenance` app; `physicalDelete(dryRun:false)` app; cross-owner app; shared/approved retention hosted.
+DEFERRED: age-24h `recent`-vs-expired; active vs expired; eligible expired-unreferenced (no clock change; not fabricated); pending; provider-failure injection; interrupted retry actual; `provider-only` app; **`repairOrphans` NOT implemented.**
 
 ### Storage accounting
-actual provider + `panam.objects`; `referencedLogicalBytes`/`physicalObjectBytes`; `providerBackupsNotMeasured`; no provider backup deletion claim; no production total-quota. 
+actual provider + `panam.objects`; `referencedLogicalBytes`/`physicalObjectBytes`; `providerBackupsNotMeasured`; no provider backup deletion claim; no production total-quota.
 
 ### Remaining synthetic objects / cleanup
-my `b53c-*` cleaned `remaining=0`; no existing touched; `b53b2a` retained; no provider objects; no bucket-wide. 
+my `b53c-*` cleaned `remaining=0`; no existing touched; `b53b2a` retained; no provider objects; no bucket-wide.
 
 ### Remaining production blockers
-scheduler; quota; provider backup; `repairOrphans`; 24h grace prod; production deploy + auth; **`repairOrphans` NOT implemented**; no production. 
+scheduler; quota; provider backup; `repairOrphans`; 24h grace prod; production deploy + auth; **`repairOrphans` NOT implemented**; no production.
 
 ### Local commit
-`9ae1fa8` + this docs commit. No push. 
+`9ae1fa8` + this docs commit. No push.
 
 ## B5.4a — Storage Quotas & Resource Limits Planning (planning only; no implementation)
 
-**No code/schema/infra change; no deploy; no scheduler; no provider deletion; no production; no push.** `docs/storage-quota-maintenance-plan.md`. 
-**Neon Free (verified current authoritative `neon.com/pricing` + Neon plans docs, 2026):** **1 GB Postgres/project + 20 GB total**, **5 GB object-storage/project**, **5 GB egress shared**, **100 CU-h**, `$0`, `panam-private` private; **writes past limits fail**; (0.5→1 GB Free change 2 Oct 2026; object separate). 
-**Current sanitized isolated usage:** ~13.7 MB Postgres; `panam.objects` 36/~2.4 KB; DB-bytea `email_import_attachments` ~1.3 KB; `statement_imports.source_bytes` ~3.5 KB; migrations `001`–`013`. **logical ≠ physical.** 
-**Existing limits preserved + inventoried:** PDF `maxPdfBytes=4MiB`; `numPages≤250`; artwork `400_000`; `email_import_attachments 1..4194304`; `WORKSPACE_LIMIT=4MiB`; `MIGRATION_MAX_BYTES=24MiB`+`MIGRATION_CHUNK_BYTES=512KiB`+sha256; `readBoundedBody/readBoundedJson 413`; `approve 100`/`ignore 2000`; `rateLimit` (`guest 100`,`google 100`,`consent 12`,`guest-issue 5`,`gmail-check 12`); `OBJECT_GRACE_HOURS=24`,`OBJECT_PAGE_LIMIT=200`; `statement_passwords AES-GCM`+`unlock_proofs`; `one_active_email_run`; `lockWorkspace`. 
-**`email_import_attachments` + `statement_imports.source_bytes` + `investment_imports` + `migration_chunks` are Postgres bytea; `panam.objects`+`panam-private` separate object storage.** 
-**Proposed** `PDF 4MiB`, `artwork 400KB`, per-owner source `soft256MiB/hard1GiB`, artwork `32/128MiB`, `pending 64MiB/50`, `1 active run`, bounded Fetch Everything, `migration 24MiB/512KiB`, global `warn/critical/fail`, **ledger NOT auto-deleted; no adjustment; no silent.** 
-**Maintenance** existing `runMaintenance` dry-run + `physicalDelete`,24h grace, abandoned `pending`,`unlock_proofs.expires`, unreferenced, `object-storage-error-retry`, provider-only `inventoryAndOrphans`, bounded `200`, owner isolation + `x-panam-workspace-owner` + `lockWorkspace`, **authenticated owner; no bucket-wide; no provider backup claim; `repairOrphans` NOT implemented; no scheduler; no provider delete.** Smallest viable daily authenticated external trigger proposal. 
-**Remaining production blockers:** per-owner totals not enforced; production quota; scheduler; provider backup; `repairOrphans`; 24h grace prod; production; owner decisions; `repairOrphans`. 
-**Local commit** below. No push. 
+**No code/schema/infra change; no deploy; no scheduler; no provider deletion; no production; no push.** `docs/storage-quota-maintenance-plan.md`.
+**Neon Free (verified current authoritative `neon.com/pricing` + Neon plans docs, 2026):** **1 GB Postgres/project + 20 GB total**, **5 GB object-storage/project**, **5 GB egress shared**, **100 CU-h**, `$0`, `panam-private` private; **writes past limits fail**; (0.5→1 GB Free change 2 Oct 2026; object separate).
+**Current sanitized isolated usage:** ~13.7 MB Postgres; `panam.objects` 36/~2.4 KB; DB-bytea `email_import_attachments` ~1.3 KB; `statement_imports.source_bytes` ~3.5 KB; migrations `001`–`013`. **logical ≠ physical.**
+**Existing limits preserved + inventoried:** PDF `maxPdfBytes=4MiB`; `numPages≤250`; artwork `400_000`; `email_import_attachments 1..4194304`; `WORKSPACE_LIMIT=4MiB`; `MIGRATION_MAX_BYTES=24MiB`+`MIGRATION_CHUNK_BYTES=512KiB`+sha256; `readBoundedBody/readBoundedJson 413`; `approve 100`/`ignore 2000`; `rateLimit` (`guest 100`,`google 100`,`consent 12`,`guest-issue 5`,`gmail-check 12`); `OBJECT_GRACE_HOURS=24`,`OBJECT_PAGE_LIMIT=200`; `statement_passwords AES-GCM`+`unlock_proofs`; `one_active_email_run`; `lockWorkspace`.
+**`email_import_attachments` + `statement_imports.source_bytes` + `investment_imports` + `migration_chunks` are Postgres bytea; `panam.objects`+`panam-private` separate object storage.**
+**Proposed** `PDF 4MiB`, `artwork 400KB`, per-owner source `soft256MiB/hard1GiB`, artwork `32/128MiB`, `pending 64MiB/50`, `1 active run`, bounded Fetch Everything, `migration 24MiB/512KiB`, global `warn/critical/fail`, **ledger NOT auto-deleted; no adjustment; no silent.**
+**Maintenance** existing `runMaintenance` dry-run + `physicalDelete`,24h grace, abandoned `pending`,`unlock_proofs.expires`, unreferenced, `object-storage-error-retry`, provider-only `inventoryAndOrphans`, bounded `200`, owner isolation + `x-panam-workspace-owner` + `lockWorkspace`, **authenticated owner; no bucket-wide; no provider backup claim; `repairOrphans` NOT implemented; no scheduler; no provider delete.** Smallest viable daily authenticated external trigger proposal.
+**Remaining production blockers:** per-owner totals not enforced; production quota; scheduler; provider backup; `repairOrphans`; 24h grace prod; production; owner decisions; `repairOrphans`.
+**Local commit** below. No push.
 
 ## B5.4b — Per-Owner Storage Quota Enforcement (implemented; no schema change)
 
-**1 GiB per-owner source hard REJECTED** (source bytes consume PostgreSQL; ~1 GB project DB). **Revised provisional:** PDF `maxPdfBytes=4MiB`, artwork `400_000`, **source 50MiB soft/100MiB hard**, **artwork 16/32MiB**, **temp 32MiB**, 1 concurrent run, `migration 24MiB`, `512KiB`, grace `24h`. centralized configurable `backend/storage-quota.ts`. **Per-owner ≠ project-wide.** 
-**Implemented `evaluateQuota`/`ownerStorageUsage`/`assertStorageQuota`** + hooks `statement-imports source` + `backend/sync.ts` artwork. actual persisted bytes; no double-count shared physical; separate copies; `panam.objects`,`panam.source_documents`,`statement_imports`,`investment_imports`,`email_import_attachments`,`migration_chunks`,`pending`; `lockWorkspace`; net-delta replacement; pending/interrupted/failed no leak; `source_deleted_at`/`delete-source`/`retention` recover; **ledger not counted/trimmed; ordinary ledger not blocked; reads/export/sync/delete allowed; no auto-delete; sanitized `413`.** No schema; no parallel accounting; no `repairOrphans`. 
-**No reliable full atomic reservation requiring new schema; not claiming it.** `email_import_attachments`/migration/recovery/`panam.objects`-source other not all separately hooked; per-owner not project-wide. 
-**Tests `backend/storage-quota.test.ts` 7** + `statement-imports`+`object-storage-lifecycle`+`sync` targeted; `tsc`+`eslint`+`npm run build`. **No deploy/schema/prod/push.** `docs/storage-quota-maintenance-plan.md` §B5.4b. 
+**1 GiB per-owner source hard REJECTED** (source bytes consume PostgreSQL; ~1 GB project DB). **Revised provisional:** PDF `maxPdfBytes=4MiB`, artwork `400_000`, **source 50MiB soft/100MiB hard**, **artwork 16/32MiB**, **temp 32MiB**, 1 concurrent run, `migration 24MiB`, `512KiB`, grace `24h`. centralized configurable `backend/storage-quota.ts`. **Per-owner ≠ project-wide.**
+**Implemented `evaluateQuota`/`ownerStorageUsage`/`assertStorageQuota`** + hooks `statement-imports source` + `backend/sync.ts` artwork. actual persisted bytes; no double-count shared physical; separate copies; `panam.objects`,`panam.source_documents`,`statement_imports`,`investment_imports`,`email_import_attachments`,`migration_chunks`,`pending`; `lockWorkspace`; net-delta replacement; pending/interrupted/failed no leak; `source_deleted_at`/`delete-source`/`retention` recover; **ledger not counted/trimmed; ordinary ledger not blocked; reads/export/sync/delete allowed; no auto-delete; sanitized `413`.** No schema; no parallel accounting; no `repairOrphans`.
+**No reliable full atomic reservation requiring new schema; not claiming it.** `email_import_attachments`/migration/recovery/`panam.objects`-source other not all separately hooked; per-owner not project-wide.
+**Tests `backend/storage-quota.test.ts` 7** + `statement-imports`+`object-storage-lifecycle`+`sync` targeted; `tsc`+`eslint`+`npm run build`. **No deploy/schema/prod/push.** `docs/storage-quota-maintenance-plan.md` §B5.4b.
 
 ## B5.4b.1 — Complete Storage Quota Enforcement Coverage
 
-Added `workspace` artwork, investment source, migration chunk hooks + `email_import_messages.body`. `GET retention/objects/quota`. quota UI. **No schema.** 
-**NOT separately hooked / exempt / risks:** provider `PutObject` before `panam.objects` INSERT (no cross-provider atomic; `object-storage-error-retry`+orphan+`pending`; no `repairOrphans`); `migration_uploads.start`,`email_import_*` ingestion not separately `assertStorageQuota`-hooked; `PROTECTED_PREFIXES` recovery/migration NOT deleted + counted; `panam.objects pending`; per-owner not project-wide. **Persistent reservation / cross-provider atomic would need schema + approval → not added.** Gmail `locked`. no investment feature. 
-**Real PG `storage-quota-integration` 4** + targeted; `retention-quota`; `tsc`+`eslint`+`npm run build`. coverage matrix `docs/storage-quota-maintenance-plan.md` §B5.4b.1. 
+Added `workspace` artwork, investment source, migration chunk hooks + `email_import_messages.body`. `GET retention/objects/quota`. quota UI. **No schema.**
+**NOT separately hooked / exempt / risks:** provider `PutObject` before `panam.objects` INSERT (no cross-provider atomic; `object-storage-error-retry`+orphan+`pending`; no `repairOrphans`); `migration_uploads.start`,`email_import_*` ingestion not separately `assertStorageQuota`-hooked; `PROTECTED_PREFIXES` recovery/migration NOT deleted + counted; `panam.objects pending`; per-owner not project-wide. **Persistent reservation / cross-provider atomic would need schema + approval → not added.** Gmail `locked`. no investment feature.
+**Real PG `storage-quota-integration` 4** + targeted; `retention-quota`; `tsc`+`eslint`+`npm run build`. coverage matrix `docs/storage-quota-maintenance-plan.md` §B5.4b.1.
 
 ## B5.4c — Bounded Scheduled Maintenance Infrastructure (`backend/maintenance.ts`; not scheduled; no schema)
 
-**`runBoundedMaintenance`.** reuse `objectStorageLifecycle`,`retention`,`staged-migration`,`unlock_proofs`,`lockWorkspace`,`withOwner`,`physicalDelete`,`inventoryAndOrphans`,`OBJECT_GRACE_HOURS=24`,`OBJECT_PAGE_LIMIT`,`PROTECTED_PREFIXES`,`object-storage-error-retry`. no parallel; no schema. 
-**Scope** expired unlock proofs; abandoned `migration_uploads`(7d)+`migration_chunks`; unreferenced temp; eligible orphans; previously-failed provider deletions. **Never** delete ledger/accounts/categories/active docs/email/`statement_passwords`/referenced artwork/recovery/sync/tombstones/active+resumable/`PROTECTED`. **24h grace.** 
-**dry-run DEFAULT; explicit `allowDestructive` + `maintenanceAuthorized(PANAM_MAINTENANCE_SECRET)`; no public unauth; no new endpoint; `pg_try_advisory_lock`; `lockWorkspace`; recheck; bounded; paginated; owner; repeatable; sanitized; no frontend creds.** 
-**Provider-after-metadata `object-storage-error-retry`+provider-only+retry; NOT cross-provider atomic; no persistent deletion journal/schema; `repairOrphans` NOT.** 
-**`backend/maintenance.test.ts` 3** PG+mock; `tsc`+`eslint`+`npm run build`. 
-**Remaining before activation:** scheduler; `PANAM_MAINTENANCE_SECRET`; monitoring; persistent deletion journal; `repairOrphans`; provider backup; prod; grace; no scheduler activated. docs §B5.4c. 
+**`runBoundedMaintenance`.** reuse `objectStorageLifecycle`,`retention`,`staged-migration`,`unlock_proofs`,`lockWorkspace`,`withOwner`,`physicalDelete`,`inventoryAndOrphans`,`OBJECT_GRACE_HOURS=24`,`OBJECT_PAGE_LIMIT`,`PROTECTED_PREFIXES`,`object-storage-error-retry`. no parallel; no schema.
+**Scope** expired unlock proofs; abandoned `migration_uploads`(7d)+`migration_chunks`; unreferenced temp; eligible orphans; previously-failed provider deletions. **Never** delete ledger/accounts/categories/active docs/email/`statement_passwords`/referenced artwork/recovery/sync/tombstones/active+resumable/`PROTECTED`. **24h grace.**
+**dry-run DEFAULT; explicit `allowDestructive` + `maintenanceAuthorized(PANAM_MAINTENANCE_SECRET)`; no public unauth; no new endpoint; `pg_try_advisory_lock`; `lockWorkspace`; recheck; bounded; paginated; owner; repeatable; sanitized; no frontend creds.**
+**Provider-after-metadata `object-storage-error-retry`+provider-only+retry; NOT cross-provider atomic; no persistent deletion journal/schema; `repairOrphans` NOT.**
+**`backend/maintenance.test.ts` 3** PG+mock; `tsc`+`eslint`+`npm run build`.
+**Remaining before activation:** scheduler; `PANAM_MAINTENANCE_SECRET`; monitoring; persistent deletion journal; `repairOrphans`; provider backup; prod; grace; no scheduler activated. docs §B5.4c.

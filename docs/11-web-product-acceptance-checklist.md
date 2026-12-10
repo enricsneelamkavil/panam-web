@@ -1,7 +1,9 @@
 # 11 — Web Product Acceptance Checklist
 
 **Replaces the original active feature-parity checklist with web acceptance.** Panam Web is an independent,
-web-first, local-first product. **Master granular feature checklist:** `docs/13-functional-feature-checklist.md`.
+web-first, local-first product with an optional cloud-connected mode. Local mode requires no account or backend;
+cloud mode adds authenticated owner workspaces and ordered sync while retaining IndexedDB/offline use. **Master
+granular feature checklist:** `docs/13-functional-feature-checklist.md`.
 **Product direction:** functional parity for currently implemented mobile features before visual refinement; no visual
 parity requirement; no novel product features; no bug-for-bug known-defect reproduction; original iOS not required.
 Acceptance means: **works offline; correct financial results; accessible; no data loss; no silent loss; no invented
@@ -52,8 +54,8 @@ A feature is not acceptable until all are true (see `10-implementation-roadmap.m
 
 | ID   | Area                              | Acceptance                                                                                                                                                                                         | Status |
 | ---- | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
-| W-01 | Local-first identity              | Boots into local profile; no app account required; Google optional (D-04); no server identity in v1                                                                                                |        |
-| W-02 | App lock                          | Optional WebAuthn/passphrase UI gate + idle timer + privacy masking; not a data-encryption boundary (D-05/D-06)                                                                                    |        |
+| W-01 | Local-first identity              | Local mode boots into a browser profile with no app account/backend required; optional cloud mode uses an authenticated guest/Google owner (historical D-04 baseline preserved)                                                             |        |
+| W-02 | App lock                          | Optional WebAuthn/passphrase UI gate + idle timer + privacy masking; an encrypted stored passphrase does **not** encrypt IndexedDB; not a data-encryption boundary (D-05/D-06)                 |        |
 | W-03 | Today dashboard                   | Pinned balance; salary-cycle/monthly/custom; upcoming dues; top categories; accounts; lending; recurring; reorder/hide                                                                             |        |
 | W-04 | Period engine                     | Salary-cycle/monthly/custom; month-end; Asia/Kolkata; inclusive-start/exclusive-end; tested                                                                                                        |        |
 | W-05 | Transactions                      | 9 types; validation; account+category rules; signed adjustments; note-required; tested `balanceDelta`                                                                                              |        |
@@ -83,7 +85,7 @@ A feature is not acceptable until all are true (see `10-implementation-roadmap.m
 | W-29 | Routing                           | Static export; no dynamic entity segments; query-param IDs; missing/invalid/unknown panels; no host 404 (D-29)                                                                                     |        |
 | W-30 | PWA / offline                     | Manifest; icons; installable; service worker (Phase 3, D-34); offline CRUD + reports + backup; no background promise (D-18)                                                                        |        |
 | W-31 | Security                          | Strict CSP; no third-party scripts; sanitized; Zod on untrusted input; tokens memory-only; secrets encrypted; no telemetry (D-23)                                                                  |        |
-| W-32 | Sync readiness                    | `id`/`createdAt`/`updatedAt`/`deviceId`/`deletedAt`; `syncLog`; `UnitOfWork`; sync NOT implemented in v1 (D-24)                                                                                    |        |
+| W-32 | Sync / local schema readiness     | Local schema retains `id`/`createdAt`/`updatedAt`/`deviceId`/`deletedAt`, `syncLog`, and `UnitOfWork`; optional cloud mode implements explicit workspace migration + ordered revision sync, while authoritative production cutover remains open (historical D-24 baseline preserved) |        |
 
 ---
 
@@ -202,17 +204,17 @@ D-09 approved; no `parityMode`; no strict-original parity mode in v1.
 | L-5  | No on-device AI model equivalent                  | Deterministic-first + optional provider; review (D-13)                          |
 | L-6  | OCR/voice accuracy varies                         | Editable review + manual fallback                                               |
 | L-7  | IndexedDB not encrypted at rest beyond OS profile | Encrypted secrets; optional vault later                                         |
-| L-8  | No multi-device sync                              | Backup/restore; sync-ready schema; not implemented                              |
+| L-8  | Local mode has no multi-device sync               | Optional cloud mode provides explicit migration/enrollment and ordered sync; local backup/restore remains available |
 | L-9  | INR / India-only                                  | Centralized formatting; i18n scaffolding; no new feature                        |
 | L-10 | Insurance not implemented                         | `insurancePremium` + category only; D-26                                        |
 | L-11 | Finance chat not shipped                          | Deferred; D-26                                                                  |
 | L-12 | No Siri/Shortcuts equivalent                      | Command palette; not ported                                                     |
 | L-13 | Browser storage eviction                          | `persist()`; backup nudges; quota UI                                            |
 | L-14 | Legacy v1 backup data loss                        | Documented defaults + report; v2 full fidelity; original iOS runtime not needed |
-| L-15 | No server copy                                    | Local-first; backup discipline; restore destructive                             |
+| L-15 | No independent recovery copy by default           | Local mode has no server copy; optional cloud storage is not an independent backup; keep exports/backups and treat restore as destructive |
 | L-16 | Settle-up overpayment undefined                   | Documented; no invented silent cap                                              |
 | L-17 | No reliable background execution                  | On-open; no promise                                                             |
-| L-18 | No server in v1                                   | Static export; any future server requires approval (D-30)                       |
+| L-18 | Static export plus optional backend              | Local mode needs no backend; optional cloud mode uses the approved Neon/Vercel path while preserving the static export (historical D-30 baseline preserved) |
 
 ---
 
@@ -265,63 +267,63 @@ Root cause: pdfjs `import(GlobalWorkerOptions.workerSrc)` pdf.worker.mjs not pac
 
 ## B5.3b.3 — Remaining Hosted Functional Acceptance (synthetic; protected preview; `panamb2`=8; `dpl_Dv2j1AzPEHtKhWgpXor4e4S76vtT`; commit `7561f8d`→this)
 
-**Base:** D-B53B-1 (hosted pdfjs `malformed`) **resolved B5.3b.1** (`cf27471`, `panamb2`=8); B5.3b.2a `11c09a5`; B5.3b.2b `124e266`; B5.3b.2c `7561f8d`. **No re-run of completed local suites.** 
-**Confirmed synthetic owner** `f288c378-a6cb-4045-8280-f69cd1b39aa4`; **committed cloud workspace**; `PANAM_GMAIL_VERIFICATION=locked`; protection `all_except_custom_domains`; `protectionBypassCount=0`. 
-**Starting baseline (actual, integer paise; verified read-only + unchanged by seeding):** bank `32ecf7c3…` **1202300**; card `4c07c989…` **23300**; accounts **2**; categories **21**; existing txns **3** (`0f371534…` expense **11200** bank `2026-12-06`; `a3bd1b33…` expense **23300** card; `f40813cc…` adjustment **1213500** bank); staged `b53b2-b53b2a` **12 msgs / 12 matches / 2 attachments**; `statement_imports=0`; `statement_passwords=0`; **`cross_owner_leak=0`.** 
+**Base:** D-B53B-1 (hosted pdfjs `malformed`) **resolved B5.3b.1** (`cf27471`, `panamb2`=8); B5.3b.2a `11c09a5`; B5.3b.2b `124e266`; B5.3b.2c `7561f8d`. **No re-run of completed local suites.**
+**Confirmed synthetic owner** `f288c378-a6cb-4045-8280-f69cd1b39aa4`; **committed cloud workspace**; `PANAM_GMAIL_VERIFICATION=locked`; protection `all_except_custom_domains`; `protectionBypassCount=0`.
+**Starting baseline (actual, integer paise; verified read-only + unchanged by seeding):** bank `32ecf7c3…` **1202300**; card `4c07c989…` **23300**; accounts **2**; categories **21**; existing txns **3** (`0f371534…` expense **11200** bank `2026-12-06`; `a3bd1b33…` expense **23300** card; `f40813cc…` adjustment **1213500** bank); staged `b53b2-b53b2a` **12 msgs / 12 matches / 2 attachments**; `statement_imports=0`; `statement_passwords=0`; **`cross_owner_leak=0`.**
 
 ### Outstanding cases identified from B5.3b + D-B53B-1
-B5.3b section 3 "extraction + `approve` + exact balances" (was blocked, then D-B53B-1 `malformed`, **now unblocked**); section 2 transaction-email; section 4 reconciliation; section 4 saved-password; section 5 shared-attachment + preserved-approved; section 3 statement. 
+B5.3b section 3 "extraction + `approve` + exact balances" (was blocked, then D-B53B-1 `malformed`, **now unblocked**); section 2 transaction-email; section 4 reconciliation; section 4 saved-password; section 5 shared-attachment + preserved-approved; section 3 statement.
 
 ### Executed independently accessible (operator read-only + source + prior hosted evidence) — NOT fabricating session
-- baseline + ownership + relationships + sha256 + `cross_owner_leak=0` re-verified; `statement_imports=0`,`statement_passwords=0`. 
-- `approveLine` safeguards confirmed source-level (`statement-imports.ts`): `statementDraft`; **`isCredit`/`type` match**; **duplicate `amountMinor`+`localDate±1`+`account`**; `receipt`; `panam.accounts bank/creditCard`; `panam.categories`; `isPaymentMethodCompatible`; **specialized `card payment|payment received|payment thank|autopay|auto debit|emi|instal(l)ment|transfer to|transfer from|cash withdrawal|loan repayment`→422 use matching workflow**; **`decision==='imported'&&transaction_id`→idempotent**; `isCardPaymentSettlement=false`. 
-- `transaction-email-review` `reviewInput` `save|approve|ignore`; `emailDraft`; `commitWorkspaceCommand` ordered sync; `fromSources` `panam.email_import_*`; seeded synthetic inspected; `extractEmailTransaction`. 
-- `POST /api/financial-imports/reconcile` source-verified (`amountMinor`,`direction`,`localDate`,`fingerprint`,`sourceId`,`sourceKind`,`reference`,`x-panam-workspace-owner`; `lockWorkspace`); no silent adjustment; `approveLine` dup. 
-- **Hosted saved-password/D-B53B-1 evidence reused:** B5.3b.1 `panamb2`=8 `unencrypted→unlocked`,`password-required`,`incorrect-password`,`unlocked+canRemember+unlockToken`,`malformed`; `unlock-proofs.test.ts` **4/4** (unified PDF credential + unlock-proof single-use + `confirmedUnlocked` + verify scope + seal/open AES-GCM + remember/replacement + delete + replay-after-delete + owner isolation + no plaintext/ciphertext/key/unlock-token); `panam.statement_passwords`; `unlockToken` single-use; `containsCredentialField`. 
-- **Reconciliation/sync evidence reused:** `.vercel/b2-hosted-sync.mjs` hosted `commitWorkspaceCommand`, ordered sync, conflict reapply, two profiles, **exact baseline `100000` preserved**, cross-owner `404/409`. 
+- baseline + ownership + relationships + sha256 + `cross_owner_leak=0` re-verified; `statement_imports=0`,`statement_passwords=0`.
+- `approveLine` safeguards confirmed source-level (`statement-imports.ts`): `statementDraft`; **`isCredit`/`type` match**; **duplicate `amountMinor`+`localDate±1`+`account`**; `receipt`; `panam.accounts bank/creditCard`; `panam.categories`; `isPaymentMethodCompatible`; **specialized `card payment|payment received|payment thank|autopay|auto debit|emi|instal(l)ment|transfer to|transfer from|cash withdrawal|loan repayment`→422 use matching workflow**; **`decision==='imported'&&transaction_id`→idempotent**; `isCardPaymentSettlement=false`.
+- `transaction-email-review` `reviewInput` `save|approve|ignore`; `emailDraft`; `commitWorkspaceCommand` ordered sync; `fromSources` `panam.email_import_*`; seeded synthetic inspected; `extractEmailTransaction`.
+- `POST /api/financial-imports/reconcile` source-verified (`amountMinor`,`direction`,`localDate`,`fingerprint`,`sourceId`,`sourceKind`,`reference`,`x-panam-workspace-owner`; `lockWorkspace`); no silent adjustment; `approveLine` dup.
+- **Hosted saved-password/D-B53B-1 evidence reused:** B5.3b.1 `panamb2`=8 `unencrypted→unlocked`,`password-required`,`incorrect-password`,`unlocked+canRemember+unlockToken`,`malformed`; `unlock-proofs.test.ts` **4/4** (unified PDF credential + unlock-proof single-use + `confirmedUnlocked` + verify scope + seal/open AES-GCM + remember/replacement + delete + replay-after-delete + owner isolation + no plaintext/ciphertext/key/unlock-token); `panam.statement_passwords`; `unlockToken` single-use; `containsCredentialField`.
+- **Reconciliation/sync evidence reused:** historical ignored `.vercel/b2-hosted-sync.mjs` helper hosted `commitWorkspaceCommand`, ordered sync, conflict reapply, two profiles, **exact baseline `100000` preserved**, cross-owner `404/409`.
 
 ### Passed / blocked / untested (not marking unexecuted passed)
-- **PASSED (independently accessible + prior hosted/local evidence):** baseline/ownership/isolation; **D-B53B-1 resolved**; staged `email_import_*` seeded `12/12/2` + sha256 + `target_id`; **source-level safeguards/dup/idempotency/specialized**; **statement unlock hosted B5.3b.1**; **saved-password unlock-proof local 4/4 + hosted `unlockToken`**; **`panam.statement_passwords` encryption design**; `/api/financial-imports/reconcile` reachable+auth (B5.3b); `approveLine` dup rule; `commitWorkspaceCommand`. 
-- **BLOCKED pending owner authenticated browser (consolidated checklist in known-issues; one-shot; not repeated per action; no session tokens; no fabrication):** `GET /api/financial-imports/reviews` + `linkedSubject`; `financialImport` non-guest; `operation save|approve|ignore`; **exact-paise ledger + balances**; **statement source/extract/decide + approve**; **saved-password remember/reuse/replace/delete + replay end-to-end hosted**; **`/api/financial-imports/reconcile` execution + explicit link + ambiguous + stale**; **two-profile convergence**; **retention after approved**. 
-- **UNTESTED (not reached):** exact per-case paise outcomes for seeded scenarios (calculated below; not asserted executed); shared-attachment end-to-end; preserved-approved hosted; individual+bulk retention **on b53b2a applied sources** (synthetic `email_import_*`, no `statement_imports`, no approved); card-payment/transfer/EMI specialized hosted approval routing. 
+- **PASSED (independently accessible + prior hosted/local evidence):** baseline/ownership/isolation; **D-B53B-1 resolved**; staged `email_import_*` seeded `12/12/2` + sha256 + `target_id`; **source-level safeguards/dup/idempotency/specialized**; **statement unlock hosted B5.3b.1**; **saved-password unlock-proof local 4/4 + hosted `unlockToken`**; **`panam.statement_passwords` encryption design**; `/api/financial-imports/reconcile` reachable+auth (B5.3b); `approveLine` dup rule; `commitWorkspaceCommand`.
+- **BLOCKED pending owner authenticated browser (consolidated checklist in known-issues; one-shot; not repeated per action; no session tokens; no fabrication):** `GET /api/financial-imports/reviews` + `linkedSubject`; `financialImport` non-guest; `operation save|approve|ignore`; **exact-paise ledger + balances**; **statement source/extract/decide + approve**; **saved-password remember/reuse/replace/delete + replay end-to-end hosted**; **`/api/financial-imports/reconcile` execution + explicit link + ambiguous + stale**; **two-profile convergence**; **retention after approved**.
+- **UNTESTED (not reached):** exact per-case paise outcomes for seeded scenarios (calculated below; not asserted executed); shared-attachment end-to-end; preserved-approved hosted; individual+bulk retention **on b53b2a applied sources** (synthetic `email_import_*`, no `statement_imports`, no approved); card-payment/transfer/EMI specialized hosted approval routing.
 
 ### Exact expected outcomes (integer paise; computed from actual baseline; NOT marked executed)
 Seeding adds no ledger. Baseline bank **1202300**, card **23300**, `panam.transactions`=3. Per staged case (if owner approves explicitly; `approveLine` dup may block; `kind` routing; `isCardPaymentSettlement`; no balance adjustment; refund reduces expense/debt):
-- `duplicate` (11200 bank `32ecf7c3`,`2026-12-06`) vs actual `0f371534`→ **no new txn; dup/explicit-link; bank unchanged 1202300.** 
-- `bank-debit` 25000 bank→expense→**bank→1177300**; `overlap` 25000→dup/overlap-reconcile **not double**; `ambiguous`→**review, not auto**. `bank-credit` 10000 income/refund→**bank→1212300**. `card-purchase` 25000 card→expense→**card→48300**; `card-refund` 10000→**card→38300**. `card-payment` 10000→**card payment workflow; NOT ordinary expense; `isCardPaymentSettlement`; no double**. `transfer` 10000→**transfer; no income/expense double**. `emi` 10000→**EMI workflow; not plain expense**. (not executed.) 
+- `duplicate` (11200 bank `32ecf7c3`,`2026-12-06`) vs actual `0f371534`→ **no new txn; dup/explicit-link; bank unchanged 1202300.**
+- `bank-debit` 25000 bank→expense→**bank→1177300**; `overlap` 25000→dup/overlap-reconcile **not double**; `ambiguous`→**review, not auto**. `bank-credit` 10000 income/refund→**bank→1212300**. `card-purchase` 25000 card→expense→**card→48300**; `card-refund` 10000→**card→38300**. `card-payment` 10000→**card payment workflow; NOT ordinary expense; `isCardPaymentSettlement`; no double**. `transfer` 10000→**transfer; no income/expense double**. `emi` 10000→**EMI workflow; not plain expense**. (not executed.)
 
 ### Source retention (last; synthetic only; not executed hosted as owner; no provider cleanup)
-`decide delete-source`, `retention/bulk-delete`, `retention/cleanup`, `objects/maintenance` dry-run; approved `panam.transactions` + dedup/fingerprint/`transaction_id` retained; `email_import_attachments` shared; cross-owner denied. No provider objects. **Retain `b53b2a`.** 
+`decide delete-source`, `retention/bulk-delete`, `retention/cleanup`, `objects/maintenance` dry-run; approved `panam.transactions` + dedup/fingerprint/`transaction_id` retained; `email_import_attachments` shared; cross-owner denied. No provider objects. **Retain `b53b2a`.**
 
 ### Final reconciliation (independently verified now; not full acceptance)
-bank **1202300**; card **23300**; `panam.transactions`=3; `email_import_*` `12/12/2`; no `statement_imports`; no `statement_passwords`; `cross_owner_leak=0`; unchanged by seeding. 
+bank **1202300**; card **23300**; `panam.transactions`=3; `email_import_*` `12/12/2`; no `statement_imports`; no `statement_passwords`; `cross_owner_leak=0`; unchanged by seeding.
 
 ## B5.3c — Actual Hosted Object Storage Verification (isolated Neon private bucket `panam-private`; `panamb2`=8; `dpl_Dv2j1AzPEHtKhWgpXor4e4S76vtT`; commit `9ae1fa8`→this)
 
 **B5.3b.3 blocked/untested preserved; `b53b2a` retained.** Reuse `backend/object-storage-lifecycle.ts`, `backend/import-retention.ts`, `Storage`/`S3Client`, `backend/neon.ts`, retention endpoints; `OBJECT_GRACE_HOURS=24`, `OBJECT_PAGE_LIMIT=200`. **No production; no existing object deletion; no bucket-wide; no clock change; no schema; no provider cleanup; no scheduler/quota; no infra; no deploy; no push; no real data; `locked`; protection.** No secrets/signed URLs/unsanitized. **Operator-level provider access ≠ app-level authorization.**
 
 ### Actual provider verified (real Neon S3-compatible provider; NOT mocked) — own unique `b53c-*` synthetic namespace; small synthetic bytes
-- **bucket `panam-private` private** (`neon buckets list access=private`; anonymous `GetObject`/`ListObjectsV2` **denied** `InvalidAccessKeyId`; authenticated ok). 
-- **upload + retrieval + exact byte length + SHA256 match + `HeadObject` `ContentLength`.** 
-- **actual provider inventory + pagination** (`ListObjectsV2`,`Prefix`,`MaxKeys=1`,`NextContinuationToken`,`ContinuationToken`, own-namespace only). 
-- **missing-object** `NotFound` sanitized. **repeated `DeleteObject` safe; head→missing; retry.** **cleanup own namespace `remaining=0`; not bucket-wide.** 
-- **operator creds** `AWS_*`/endpoint/region + `forcePathStyle`; not printed. 
+- **bucket `panam-private` private** (`neon buckets list access=private`; anonymous `GetObject`/`ListObjectsV2` **denied** `InvalidAccessKeyId`; authenticated ok).
+- **upload + retrieval + exact byte length + SHA256 match + `HeadObject` `ContentLength`.**
+- **actual provider inventory + pagination** (`ListObjectsV2`,`Prefix`,`MaxKeys=1`,`NextContinuationToken`,`ContinuationToken`, own-namespace only).
+- **missing-object** `NotFound` sanitized. **repeated `DeleteObject` safe; head→missing; retry.** **cleanup own namespace `remaining=0`; not bucket-wide.**
+- **operator creds** `AWS_*`/endpoint/region + `forcePathStyle`; not printed.
 
 ### App-level authorization (source-verified; NOT hosted-executed as owner)
-`GET /api/objects/...`, `lockWorkspace`, `withOwner`, **RLS + `owner_id` + `object_key` owner prefix**; `physicalDelete key.startsWith(owner+'/')` `denied-cross-owner`; `references` owner; `x-panam-workspace-owner`; **not printed signed URLs.** Cross-owner app denied. `GetObjectCommand` presigned owner. 
+`GET /api/objects/...`, `lockWorkspace`, `withOwner`, **RLS + `owner_id` + `object_key` owner prefix**; `physicalDelete key.startsWith(owner+'/')` `denied-cross-owner`; `references` owner; `x-panam-workspace-owner`; **not printed signed URLs.** Cross-owner app denied. `GetObjectCommand` presigned owner.
 
 ### Object lifecycle `objectStorageLifecycle.inventoryAndOrphans` / `physicalDelete` / `runMaintenance` (source + reused local mocked+PG; app-level hosted NOT executed)
-24h grace `OBJECT_GRACE_HOURS=24`, `recent`; `pending` active; `PROTECTED_PREFIXES migration/recovery/checkpoint/backup/temp`; **shared + cross-kind preserved**; `referenced`; provider-only orphan vs db-managed; `status ready|pending|expired`; `byteLength`. 
-- `runMaintenance dryRun default true`; `inventoryAndOrphans mutated:false`. 
-- **`physicalDelete` `dryRun` default; rechecks under `lockWorkspace`; `references`; `recent`; `activeUpload`; `protectedKey`; `stillRef`; commit DB metadata first then `DeleteObjectCommand`; `object-storage-error-retry`; missing safe.** 
-- **Created scenarios `b53c-*` + provider-only `b53c-*`:** actual provider-only + missing tested; **active-referenced/pending/shared/age-24h NOT fabricated.** **Age-dependent (recent-within-grace vs expired-past-24h; active vs expired) DEFERRED** (no clock change; can't force; no weakening). 
-- **`panam.objects` DB vs provider:** `panam.objects ready` byte sum + `ListObjectsV2`; `referencedLogicalBytes`,`physicalObjectBytes`,`providerBackupsNotMeasured`. DB + provider **separate failure domains**. 
+24h grace `OBJECT_GRACE_HOURS=24`, `recent`; `pending` active; `PROTECTED_PREFIXES migration/recovery/checkpoint/backup/temp`; **shared + cross-kind preserved**; `referenced`; provider-only orphan vs db-managed; `status ready|pending|expired`; `byteLength`.
+- `runMaintenance dryRun default true`; `inventoryAndOrphans mutated:false`.
+- **`physicalDelete` `dryRun` default; rechecks under `lockWorkspace`; `references`; `recent`; `activeUpload`; `protectedKey`; `stillRef`; commit DB metadata first then `DeleteObjectCommand`; `object-storage-error-retry`; missing safe.**
+- **Created scenarios `b53c-*` + provider-only `b53c-*`:** actual provider-only + missing tested; **active-referenced/pending/shared/age-24h NOT fabricated.** **Age-dependent (recent-within-grace vs expired-past-24h; active vs expired) DEFERRED** (no clock change; can't force; no weakening).
+- **`panam.objects` DB vs provider:** `panam.objects ready` byte sum + `ListObjectsV2`; `referencedLogicalBytes`,`physicalObjectBytes`,`providerBackupsNotMeasured`. DB + provider **separate failure domains**.
 
 ### Cleanup safety
-**Dry-run no mutation**; active/shared/pending/recent/migration protected; **recheck prevents unsafe delete.** **`runMaintenance(dryRun:false)` NOT invoked** (can't guarantee restriction to exclusively-created; also can't app-auth). **`physicalDelete` restricted-deletion path verified at provider level separately.** **No provider-level deletion of existing; no provider backup erase.** **Retained `b53b2a`.** 
+**Dry-run no mutation**; active/shared/pending/recent/migration protected; **recheck prevents unsafe delete.** **`runMaintenance(dryRun:false)` NOT invoked** (can't guarantee restriction to exclusively-created; also can't app-auth). **`physicalDelete` restricted-deletion path verified at provider level separately.** **No provider-level deletion of existing; no provider backup erase.** **Retained `b53b2a`.**
 
 ### Storage accounting
-actual **`panam.objects` ready count=1 bytes=68** for `f288c378…`; my `b53c-*` before/after + cleanup `remaining=0`; referenced vs orphaned source; not provider backups. **No provider total-storage-quota claim.** 
+actual **`panam.objects` ready count=1 bytes=68** for `f288c378…`; my `b53c-*` before/after + cleanup `remaining=0`; referenced vs orphaned source; not provider backups. **No provider total-storage-quota claim.**
 
 ### Remaining production requirements
-scheduler; production quota (per-owner bytes/count; not invented); provider backup retention/purge; **`repairOrphans` NOT implemented**; 24h grace prod confirmation; production deploy + auth; actual provider-level test on production-equivalent target. 
+scheduler; production quota (per-owner bytes/count; not invented); provider backup retention/purge; **`repairOrphans` NOT implemented**; 24h grace prod confirmation; production deploy + auth; actual provider-level test on production-equivalent target.

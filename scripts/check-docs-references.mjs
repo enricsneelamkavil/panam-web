@@ -61,7 +61,6 @@ const PKG_PREFIXES = [
   "playwright",
   "fast-check",
   "fake-indexeddb",
-  "date-fns",
   "clsx",
   "prettier",
   "typescript",
@@ -77,6 +76,7 @@ const PKG_PREFIXES = [
   "tailwind-merge",
 ];
 const ARTIFACTS = new Set(["panam_backup.json", "manifest.webmanifest", "next-env.d.ts"]);
+const IGNORED_ARTIFACT_PREFIXES = [".vercel/"];
 const FORBID_ROOTS = [
   "migration-docs",
   "web-app",
@@ -179,6 +179,13 @@ function looksLikePath(raw) {
   return false;
 }
 
+function isIgnoredArtifactReference(target) {
+  if (!IGNORED_ARTIFACT_PREFIXES.some((prefix) => target.startsWith(prefix))) return false;
+  const normalized = resolve(ROOT, target);
+  const rel = relative(ROOT, normalized);
+  return rel === ".vercel" || rel.startsWith(".vercel/");
+}
+
 function resolveTarget(fromFile, raw) {
   let t = stripSuffix(raw);
   if (!t) return { ok: true };
@@ -187,6 +194,9 @@ function resolveTarget(fromFile, raw) {
     if (t === f || t.startsWith(f) || t.includes(f + "/") || t.includes(f + "\\"))
       return { ok: false, target: t, note: "external/forbidden reference" };
   if (t.startsWith("@/")) t = "src/" + t.slice(2);
+  // Historical active docs cite git-ignored deployment helpers/output. They are
+  // evidence references, not tracked deliverables; all other paths stay strict.
+  if (isIgnoredArtifactReference(t)) return { ok: true, ignoredArtifact: true };
   const candidates = [];
   if (t.startsWith("/")) candidates.push(join(ROOT, t));
   else {

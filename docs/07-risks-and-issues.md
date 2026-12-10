@@ -9,22 +9,26 @@
 
 ## 1. Executive summary
 
-Panam Web is a **single-user, local-first web finance application**: React + Next.js static export, pure TypeScript
-domain layer, Dexie/IndexedDB persistence, no backend in v1. This document lists **outstanding risks, known defects
-(carried from the original app and preserved for compatibility), and unresolved questions** for Panam Web. It does
-not require parity with any other application and does not depend on any source outside this repository; historical
-original-app evidence is marked as such and preserved in `docs/archive/07-migration-gaps.md`.
+Panam Web is a **local-first web finance application with an optional cloud-connected mode**: React + Next.js static
+export, a pure TypeScript domain layer, and Dexie/IndexedDB persistence. Local mode needs no backend. The optional
+cloud mode (`NEXT_PUBLIC_PANAM_CLOUD_AUTH=true`) uses the separately implemented Neon/PostgreSQL API, authenticated
+owner workspaces, and ordered sync while retaining IndexedDB for offline use. This document lists **outstanding risks,
+known defects (carried from the original app and preserved for compatibility), and unresolved questions** for Panam
+Web. It does not require parity with any other application and does not depend on any source outside this repository;
+historical original-app evidence is marked as such and preserved in `docs/archive/07-migration-gaps.md`.
 
 Four structurally risky areas:
 
 1. **On-device AI has no exact web equivalent.** The original app used Apple FoundationModels; Panam Web is
    deterministic-first with an optional AI provider (`none` default, D-13) and no server fallback in v1.
-2. **Gmail read-only + Google Drive app-private storage** are optional integrations (Phase 9), not core; Drive
-   cross-client `appDataFolder` access is unverified (G-02/Q-2); legacy **backup JSON is a first-class local format** (D-07).
+2. **Google/Gmail/Drive access** remains optional and scope-sensitive. The local browser-token integration and the
+   optional cloud same-subject OAuth/refresh path coexist; Drive cross-client `appDataFolder` access remains
+   unverified (G-02/Q-2), and legacy **backup JSON is a first-class local format** (D-07).
 3. **Device-native capabilities** (Face ID, camera, speech, secrets, background tasks) are replaced, not matched:
    WebAuthn, Web Speech, encrypted secrets, on-open scheduling, no reliable background execution.
-4. **The data layer uses a derived `events` projection** plus cascade rules over IndexedDB; source entities are
-   authoritative (D-01); integrity is maintained transactionally with `/health` scans and rebuild tools.
+4. **The local data layer uses a derived `events` projection** plus cascade rules over IndexedDB; source entities are
+   authoritative (D-01); integrity is maintained transactionally with `/health` scans and rebuild tools. Optional cloud
+   storage is owner-scoped and does not replace the need for an independent recovery copy.
 
 **Known defect — balance-history reconstruction (G-13):** the original app reconstructs history with rules that
 invert expense signs (`05-business-logic.md` §10.5, §15.3; `docs/archive/07-migration-gaps.md`). Panam Web
@@ -37,7 +41,7 @@ chart against golden tests. Do not reintroduce original signs.
 | ---- | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
 | 1    | No reliable background execution                 | Autopay/auto-fetch/auto-backup run on open; needs server scheduler for true background (D-12)                  |
 | 2    | Gmail restricted scope + OAuth client isolation  | `gmail.readonly` verification; Drive `appDataFolder` cross-client access unverified (G-02, Q-2, D-11)          |
-| 3    | Data integrity on device                         | IndexedDB can be evicted; deletes are destructive; no server copy; backup discipline required (G-07/G-29/G-30) |
+| 3    | Data integrity and recovery                       | IndexedDB can be evicted; deletes are destructive; local mode has no server copy, while optional cloud storage is not an independent backup; recovery discipline remains required (G-07/G-29/G-30) |
 | 4    | AI extraction accuracy + on-device model absence | Deterministic-first + human review; optional provider; no FoundationModels equivalent (G-01/D-13)              |
 | 5    | Financial-rule subtleties                        | Sign conventions, splits, dues, reconstruction correctness; must stay tested (see §4)                          |
 
@@ -83,6 +87,11 @@ chart against golden tests. Do not reintroduce original signs.
 - `drive.appdata` is private to the OAuth client. A new client cannot read the old app’s backup folder without sharing the same Google Cloud project.
 - There is no server-side token storage or refresh architecture.
 
+**Panam Web current state:** the bullets above remain the original-app evidence. Local mode retains the browser-token
+integration; optional cloud mode now implements server-side OAuth storage and refresh for the same Google subject in
+the separate backend. That later implementation does not resolve Gmail restricted-scope verification or the Drive
+cross-client spike.
+
 ### G-03 — Background work is OS-scheduled
 
 **Verified:**
@@ -106,6 +115,10 @@ chart against golden tests. Do not reintroduce original signs.
 
 **Gap:** a web app needs a real identity model (email/password, OAuth, or passkeys), server-side session management, and a replacement for Keychain. Face ID becomes WebAuthn or is dropped.
 
+**Panam Web current state:** local mode remains browser-profile scoped. The optional cloud mode implements guest and
+Google owner identity, server-side sessions, guest recovery, and owner/RLS isolation; household sharing is not part
+of that scope. The original-app gap above is preserved as history rather than restated as the current architecture.
+
 ### G-05 — Native media and document pipelines
 
 **Verified dependencies:**
@@ -125,12 +138,14 @@ chart against golden tests. Do not reintroduce original signs.
 rules lived in view code. This motivated extracting a tested domain. **Full original-app observation preserved in
 `docs/archive/07-migration-gaps.md`.**
 
-**Panam Web (verified in this repository):** **281 tests / 35 files** (`npm run test`, `npm run test:coverage`;
-property + golden + integration + E2E `npm run test:e2e` 12/12); **clean TypeScript + ESLint**; **formal
-schema versioning** (`src/data/db/migrations.ts`, `meta.schemaVersion`); explicit executable specification
-(`05-business-logic.md` + `src/domain/` + `11-web-product-acceptance-checklist.md`); **remote CI deferred**
-(D-32 — local `npm run verify` + `npm run test:e2e` gate; no remote configured). **Outstanding:** remote CI not
-yet configured; some original-app unknowns remain (§12).
+**Panam Web (repository inspection; test counts are reported, not fresh):** FR1 confirmed **71 tracked test files**
+and a supplied checkpoint reported **464 tests across 71 files** with **79.72% branch coverage against the retained
+80% threshold**; FR1 did not rerun tests/coverage/build/E2E. Typecheck and lint passed in FR1. The repository has
+formal schema versioning (`src/data/db/migrations.ts`, `meta.schemaVersion`), an explicit executable specification
+(`05-business-logic.md` + `src/domain/` + `11-web-product-acceptance-checklist.md`), and remote CI deferred (D-32 —
+the local `npm run verify` + `npm run test:e2e` gate remains authoritative). **Outstanding:** reproduce the current
+suite/coverage, close the coverage threshold gap with meaningful tests, configure remote CI, and resolve original-app
+unknowns (§12).
 
 ---
 
@@ -171,8 +186,9 @@ migration made all rows of a type share one `backupID`. **Preserved as known ori
 
 **Panam Web (verified in this repository):** explicit ordered `SCHEMA_VERSIONS` + `.upgrade()`
 (`src/data/db/schema.ts`, `src/data/db/migrations.ts`, `migrations.test.ts`); `meta.schemaVersion`; integrity +
-repair tools; backup v1/v2 `schemaVersion`; `id` always assigned at creation. **Outstanding data-integrity risk:**
-migration correctness on real user data volumes still requires testing; no server copy; `/health` must be run.
+repair tools; backup v1/v2 `schemaVersion`; `id` always assigned at creation. **Outstanding data-integrity risk:** migration correctness on real user data
+volumes still requires testing. Local mode has no independent server copy; optional cloud storage is not a substitute
+for a verified backup/recovery policy; `/health` must be run.
 
 ### G-10 — Dual aggregation paths
 
@@ -311,11 +327,19 @@ There is **no** insurance policy model, no premium schedule, no policy detail sc
 
 **Status:** product gap, not a migration bug.
 
-### G-20 — No backend, no multi-user, no sync
+### G-20 — Original app had no backend/multi-user/sync; Panam cloud status
 
-**Verified:** all data is local; the only remote storage is a single-user Drive JSON. There is no server, no user table, no household sharing, no conflict resolution, and no multi-device merge.
+**Original app (historical):** all data was local; the only remote storage was a single-user Drive JSON. There was no
+server, user table, household sharing, conflict resolution, or multi-device merge.
 
-**Impact:** a web app must define accounts, ownership, sharing, and sync from scratch. This is the largest product-architecture gap.
+**Panam Web current state:** local mode still has no server identity or cross-device merge. The optional cloud mode
+implements authenticated guest/Google owner identity, owner-scoped PostgreSQL tables with RLS, explicit workspace
+migration, ordered revisions, and conflict review. It still has no household-sharing model, no claim that every
+overlapping financial mutation is automatically recomputed, and no completed authoritative-ledger production cutover.
+See `docs/backend-implementation-plan.md` and `docs/14-known-issues.md` for implementation/acceptance boundaries.
+
+**Impact:** the historical architecture gap is no longer accurate for the repository as a whole, but local mode and
+production cutover/recovery still carry the original ownership, sharing, and merge risks.
 
 ### G-21 — INR-only, India-specific assumptions
 
@@ -373,9 +397,14 @@ The client ID is in source. This is normal for installed apps, but it means the 
 
 **Verified:** no `updatedAt`, no change log, no actor field, no soft delete. Financial edits are not auditable.
 
-### G-30 — Local-only data has no recovery beyond Drive
+### G-30 — Local data has no recovery beyond an explicit backup
 
-**Verified:** if the user never enables auto-backup and never taps “Backup Now,” there is no second copy. Restore is destructive.
+**Original app (historical):** if the user never enables auto-backup and never taps “Backup Now,” there is no second
+copy. Restore is destructive.
+
+**Panam Web current state:** local mode has the same need for an explicit local/Drive export. Optional cloud mode adds
+owner-scoped server storage, but provider/database copies, sync journals, and backups are not independent recovery
+copies and do not prove a verified authoritative cutover. Restore remains destructive and all-or-nothing.
 
 ---
 
@@ -397,7 +426,7 @@ The client ID is in source. This is normal for installed apps, but it means the 
 
 | Gap                                                                | Evidence      | Risk                                                                                                    |
 | ------------------------------------------------------------------ | ------------- | ------------------------------------------------------------------------------------------------------- |
-| Original app: no tests / no CI / no schema versioning (historical) | see G-06/G-09 | **Panam Web:** 281 tests + E2E; local verify gate; remote CI deferred (D-32); explicit Dexie migrations |
+| Original app: no tests / no CI / no schema versioning (historical) | see G-06/G-09 | **Panam Web:** 71 tracked test files; supplied checkpoint reported 464 tests and 79.72% branch coverage vs 80% threshold, not reproduced by FR1; local verify gate; remote CI deferred (D-32); explicit Dexie migrations |
 
 | Stale comments | | Misleading port |
 | ID naming mismatch | `enric.Panam` vs `enric.Plush` | Operational confusion |
@@ -420,7 +449,7 @@ The client ID is in source. This is normal for installed apps, but it means the 
 | G-07 | Backup is lossy                                            | Critical | Certain if backup used as migration source | Verified                                  |
 | G-10 | Dual aggregation paths                                     | Critical | High                                       | Verified                                  |
 | G-02 | Gmail/Drive OAuth re-registration and scope review         | Critical | High                                       | Verified + external unknown               |
-| G-20 | No backend/multi-user model                                | Critical | Certain                                    | Verified                                  |
+| G-20 | Local-mode identity limits / cloud cutover and merge gaps | Critical | Local: certain; cloud rollout: open          | Source verified; production acceptance open |
 | G-03 | Background jobs need server scheduling                     | High     | Certain                                    | Verified                                  |
 | G-04 | Keychain/Face ID cannot port 1:1                           | High     | Certain                                    | Verified                                  |
 | G-14 | Loan installments not in dues                              | High     | Low (resolved by D-09)                     | Verified                                  |
@@ -438,7 +467,7 @@ The client ID is in source. This is normal for installed apps, but it means the 
 | G-26 | Restricted Gmail scope status                              | High     | Unknown                                    | Unknown                                   |
 | G-27 | No explicit at-rest encryption config                      | Medium   | Unknown                                    | Verified absence                          |
 | G-29 | No audit trail                                             | Medium   | Certain                                    | Verified                                  |
-| G-30 | No recovery beyond Drive                                   | High     | Certain                                    | Verified                                  |
+| G-30 | No independent recovery copy without explicit backup     | High     | Certain                                    | Verified                                  |
 
 ---
 
@@ -461,14 +490,21 @@ Product/architecture questions. **Resolved** items are binding decisions recorde
 
 ### 10.3 Identity and sync
 
-- **Resolved (D-04):** single-user local profile; no account system in v1.
-- **Resolved (D-24):** sync-ready schema; sync itself not implemented.
-- Open: multi-device/multi-user + conflict resolution (Phase 12, separate approval).
+- **Historical local-v1 resolution (D-04):** single-user local profile; no account system.
+- **Historical local-v1 resolution (D-24):** sync-ready schema; sync itself not implemented in that baseline.
+- **Current implementation overlay:** optional cloud mode implements guest/Google owner identity, owner-scoped workspace
+  migration, and ordered revision sync with explicit conflict handling. Local mode remains account-free.
+- Open: verified authoritative cutover, complete production recovery objectives, household sharing, and any flow that
+  requires safe automatic recomputation of overlapping financial intent.
 
 ### 10.4 Google integration
 
-- **Resolved (D-10):** GIS browser token model, no backend in v1; own web client; `gmail.readonly` + `drive.appdata`.
-- Open: Gmail restricted-scope verification (D-11); Drive `appDataFolder` cross-client access (Q-2 spike); Q-2 owner.
+- **Historical local-v1 resolution (D-10):** GIS browser token model; own web client; `gmail.readonly` +
+  `drive.appdata`.
+- **Current implementation overlay:** optional cloud mode uses server-side same-subject Google sign-in, Gmail consent,
+  and token refresh; the local browser-token integration remains available independently.
+- Open: Gmail restricted-scope verification (D-11); Drive `appDataFolder` cross-client access (Q-2 spike); live/production
+  Google acceptance; Q-2 owner.
 
 ### 10.5 Background behavior
 
@@ -485,9 +521,12 @@ Product/architecture questions. **Resolved** items are binding decisions recorde
 
 ### 10.7 Security and compliance
 
-- **Resolved (D-05/D-06/D-23):** secrets AES-GCM encrypted; app lock UI-gate only; strict CSP; no tokens in storage; Zod.
-- **Known limitation:** IndexedDB not encrypted at rest beyond OS profile (G-27); no server-side storage in v1.
-- Open: audit-trail requirements; data-retention/deletion policy; Q-4/Q-7 compliance before public release.
+- **Resolved (D-05/D-06/D-23):** local secrets AES-GCM encrypted; app lock UI-gate only; strict CSP; no tokens in
+  ordinary local storage; Zod.
+- **Known limitation:** local IndexedDB is not encrypted at rest beyond the OS profile (G-27). Optional cloud mode adds
+  server-side storage/vault controls, but is a separate trust boundary and not end-to-end encrypted storage.
+- Open: audit-trail requirements; data-retention/deletion policy; Q-4/Q-7 compliance before public release; S1.2
+  containment activation/hosted verification and actual secret/key retirement.
 
 ---
 
@@ -502,7 +541,8 @@ Not blocking scaffolding; required to call areas complete. Sign-off sheet: `11-w
 5. **Route coverage** per `09-web-architecture.md` §4 + acceptance checklist; no silently missing feature.
 6. **Background jobs** — documented on-open semantics; no background promise.
 7. **Google API access** — project ownership, scope verification, quota (D-11/Q-2); self-host client.
-8. **Identity model** — local profile; legacy data enters via backup import; no server identity in v1.
+8. **Identity model** — local profile works without an account; optional cloud mode uses an authenticated guest/Google
+   owner; legacy data enters via backup import or explicit workspace migration.
 9. **Testing** — domain invariants, property tests, golden datasets, integration, E2E (`npm run verify`, `npm run test:e2e`).
 10. **Accessibility & localization** — WCAG 2.2 AA; i18n scaffolding; audit (G-24).
 
@@ -531,7 +571,8 @@ are not screens; they are:
 
 - optional AI extraction quality and provider governance (no on-device model equivalent),
 - optional Google integrations (scope verification; `appDataFolder` cross-client access),
-- data integrity and recovery on a device-only store (backup discipline, eviction, no server copy),
+- data integrity and recovery across local/offline and optional cloud modes (backup discipline, eviction, and the
+  absence of a verified independent recovery copy),
 - reliable scheduling without reliable background execution,
 - and preserving financial correctness while keeping known original-app defects corrected and documented.
 

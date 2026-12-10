@@ -6,6 +6,15 @@
 **Status:** approved architecture and product decisions for Panam Web. Decision IDs (`D-01`…`D-29`) are stable and referenced by the codebase and `10-implementation-roadmap.md`.
 **Approval record (2026-12-01):** stack + additions approved; no-backend v1 approved; fix all six defects approved; backup v2 approved; net worth "show both, labelled" approved; finance chat, insurance, and Web Push deferred. D-11 (Gmail launch posture) remains open for public launch.
 
+**Current implementation overlay (2026-12-11; does not rewrite the 2026-12-01 approvals):**
+D-04, D-10, and D-30 record the original client-only v1 baseline. The later B0 direction in
+`docs/backend-implementation-plan.md` approved a Neon/PostgreSQL cloud path while retaining the static export and
+IndexedDB offline replica; B1–B5 implementation now exists under `backend/`, and cloud authentication is enabled
+only in builds with `NEXT_PUBLIC_PANAM_CLOUD_AUTH=true`. Neon becomes authoritative only after a verified cutover;
+this repository does not claim that production cutover has occurred. The original approval rows below remain
+visible as decision history. D-05/D-06 also remain explicit: stored secrets are encrypted, but app lock is a UI
+gate and does **not** encrypt the IndexedDB ledger.
+
 ---
 
 ## 0. Decision vocabulary
@@ -62,20 +71,24 @@ Derived from the audit, not from the proposed stack:
 
 ### 2.2 Justified additions
 
-| Addition                                  | Why                                                                         | Notes                                                        |
-| ----------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| `date-fns` + `date-fns-tz`                | Salary-cycle, month boundaries, EMI month arithmetic, Asia/Kolkata grouping | Pure functions, tree-shakeable. Avoid hand-rolled date math. |
-| `@serwist/next` (Serwist)                 | Maintained service-worker/offline toolkit for Next                          | `next-pwa` is effectively unmaintained.                      |
-| `pdfjs-dist`                              | Client-side PDF text + password unlock                                      | Must run in a worker.                                        |
-| `tesseract.js`                            | OCR for scanned statements/receipts                                         | Lazy-load only; large WASM payload.                          |
-| `fake-indexeddb`                          | Dexie integration tests in Node                                             | Standard approach.                                           |
-| `fast-check`                              | Property tests for money, splits, rounding                                  | Financial invariants are ideal for PBT.                      |
-| `@testing-library/react`                  | Component tests                                                             | Pairs with Vitest.                                           |
-| `@axe-core/playwright`                    | Accessibility gate                                                          | WCAG 2.2 AA target.                                          |
-| `dompurify`                               | Sanitize any rendered email/PDF-derived HTML                                | Never render raw HTML otherwise.                             |
-| `react-hook-form` + `@hookform/resolvers` | 9 transaction types, splits, multi-method forms                             | Zod-integrated; avoids bespoke form state.                   |
-| `sonner`                                  | Toasts                                                                      | shadcn-recommended.                                          |
-| `cmdk`                                    | Command palette (desktop power-user nav)                                    | shadcn `Command`.                                            |
+| Addition                                  | Why                                                                         | Notes                                             |
+| ----------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------- |
+| Domain civil-date helpers                 | Salary-cycle, month boundaries, EMI month arithmetic, Asia/Kolkata grouping | Pure integer arithmetic in `src/domain/dates.ts`. |
+| `@serwist/next` (Serwist)                 | Maintained service-worker/offline toolkit for Next                          | `next-pwa` is effectively unmaintained.           |
+| `pdfjs-dist`                              | Client-side PDF text + password unlock                                      | Must run in a worker.                             |
+| `tesseract.js`                            | OCR for scanned statements/receipts                                         | Lazy-load only; large WASM payload.               |
+| `fake-indexeddb`                          | Dexie integration tests in Node                                             | Standard approach.                                |
+| `fast-check`                              | Property tests for money, splits, rounding                                  | Financial invariants are ideal for PBT.           |
+| `@testing-library/react`                  | Component tests                                                             | Pairs with Vitest.                                |
+| `@axe-core/playwright`                    | Accessibility gate                                                          | WCAG 2.2 AA target.                               |
+| `dompurify`                               | Sanitize any rendered email/PDF-derived HTML                                | Never render raw HTML otherwise.                  |
+| `react-hook-form` + `@hookform/resolvers` | 9 transaction types, splits, multi-method forms                             | Zod-integrated; avoids bespoke form state.        |
+| `sonner`                                  | Toasts                                                                      | shadcn-recommended.                               |
+| `cmdk`                                    | Command palette (desktop power-user nav)                                    | shadcn `Command`.                                 |
+
+**Implementation update (FR2.2, 2026-12-10):** `date-fns` and `date-fns-tz` are no longer dependencies. Civil-date
+arithmetic is implemented by the pure integer helpers in `src/domain/dates.ts`; the original package approval remains
+visible in §6.
 
 ### 2.3 Explicitly not added (and why)
 
@@ -131,6 +144,10 @@ Derived from the audit, not from the proposed stack:
 **Why:** the original app has no user model (`03-data-models.md` §8). Adding accounts is a new product, not a port.
 **Consequences:** multi-device sync is impossible in v1; the schema is prepared for it (D-24).
 
+**Current implementation note:** this remains the local-mode contract. The optional cloud-auth mode now has separate
+server-side guest/Google owner identity; it does not add household sharing to the local domain model. See the current
+implementation overlay above and `docs/backend-implementation-plan.md`.
+
 ### D-05 — Secrets are encrypted at rest with a non-extractable AES-GCM key
 
 **Status:** Locked (technical)
@@ -144,6 +161,10 @@ Derived from the audit, not from the proposed stack:
 **Decision:** biometric/WebAuthn or passphrase unlock gates the UI. Data encryption is independent (D-05). Auto-lock timers (never/1/5/15/30 min; original app offers the same set).
 **Why:** WebAuthn cannot encrypt data without the PRF extension, which is not universally supported.
 **Consequences:** a determined attacker with the unlocked device profile can read IndexedDB; this matches a local-only threat model.
+
+**Current implementation note:** a configured local passphrase is itself stored through the encrypted `secrets`
+service. That protects the credential only; it does not encrypt IndexedDB, account balances, transactions, or other
+ledger rows.
 
 ### D-07 — Backup: import v1 losslessly-as-possible, export v1-compatible + v2-extended
 
@@ -212,6 +233,11 @@ Derived from the audit, not from the proposed stack:
 **Consequences:** no true background Gmail fetch; no unattended Drive backup. Automation is "on open" (D-12).
 **Revisit:** if the product wants scheduled fetch/backup, B becomes necessary and should be a separate approved phase.
 **Blocks:** Phase 9.
+
+**Current implementation note:** the browser GIS flow remains available for local integrations. The optional cloud
+mode instead uses the separately implemented server-side Google sign-in, same-subject Gmail grant, and token refresh;
+see B1/B3 in `docs/backend-implementation-plan.md`. This later implementation does not retroactively change the
+original D-10 approval.
 
 ### D-11 — Gmail scope and verification
 
@@ -398,6 +424,11 @@ Derived from the audit, not from the proposed stack:
 **Decision:** keep `output: "export"`, `trailingSlash: true`, no backend, no server rewrites, and no API routes in v1. Google OAuth stays on the GIS browser token model (D-10); AI stays provider-optional (D-13); automation stays on-open (D-12).
 **Consequence:** any future feature that appears to need a server must come back for approval rather than adding one silently.
 
+**Current implementation note:** D-30 remains the historical client-only approval. The approved B0 direction and the
+implemented optional cloud mode preserve `output: "export"` and IndexedDB while adding a separate Neon Function/API
+path through the existing Vercel origin. A local build still needs no backend; a cloud build is explicitly enabled by
+`NEXT_PUBLIC_PANAM_CLOUD_AUTH=true`. Neon is not claimed authoritative until a verified cutover.
+
 ### D-31 — Verified dependency and runtime pins are retained
 
 **Status:** **Approved (2026-12-01).**
@@ -473,25 +504,29 @@ These must be settled before Phase 1, because they alter every entity:
 
 **Recorded 2026-12-01.** Eight of nine open decisions were approved as recommended. One remains open.
 
-| ID   | Question                        | Decision                                                                                                         | Outcome                                    | Blocks                    |
-| ---- | ------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | ------------------------- |
+| ID   | Question                        | Decision                                                                                               | Outcome                                    | Blocks                    |
+| ---- | ------------------------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------ | ------------------------- |
 | —    | Stack + supporting libraries    | Keep the ten proposed packages; add date-fns, Serwist, pdfjs-dist, tesseract.js, fast-check, RHF, DOMPurify, axe | **Approved**                               | Phase 0                   |
-| D-07 | Backup export strategy          | v2 full-fidelity default + legacy v1-compatible export                                                           | **Approved**                               | Phase 2, 9                |
-| D-08 | Canonical net worth             | Show both, each labelled                                                                                         | **Approved**                               | Phase 7                   |
-| D-09 | Fix or preserve the six defects | Fix all six; no `parityMode` flag in v1                                                                          | **Approved**                               | Phase 1, 4, 6, 7          |
-| D-10 | Google OAuth with no backend    | GIS token model, no refresh token                                                                                | **Approved**                               | Phase 9                   |
-| D-11 | Gmail scope launch posture      | Testing mode + self-host client                                                                                  | **OPEN — required only for public launch** | F-23 public               |
-| D-12 | Automation model                | On-open scheduler, no service-worker cron                                                                        | **Approved**                               | Phase 10                  |
-| D-13 | AI strategy                     | Deterministic core + pluggable provider, `none` default                                                          | **Approved**                               | Phase 8                   |
-| D-17 | Web Push                        | Defer to a post-v1 phase                                                                                         | **Approved**                               | L-2                       |
-| D-26 | Insurance / chat in v1          | Out of scope                                                                                                     | **Approved**                               | F-28, insurance           |
-| D-29 | Entity detail routing           | Static pages + query parameters                                                                                  | **Approved 2026-12-01**                    | Phases 4–9                |
-| D-30 | Deployment / architecture       | Static export retained, client-only, no backend                                                                  | **Approved 2026-12-01**                    | All phases                |
-| D-31 | Dependency/runtime pins         | Keep the verified scaffolding versions                                                                           | **Approved 2026-12-01**                    | All phases                |
-| D-32 | CI                              | Remote CI deferred; local `verify` gate                                                                          | **Approved 2026-12-01**                    | Phase 0 item remains open |
-| D-33 | UI components                   | shadcn-compatible, owned source                                                                                  | **Approved 2026-12-01**                    | Phases 3–11               |
-| D-34 | Service worker timing           | Phase 3                                                                                                          | **Approved 2026-12-01**                    | Phase 3                   |
-| D-35 | Fixtures/test infrastructure    | Land before their dependent phase                                                                                | **Approved 2026-12-01**                    | Phases 1, 2, 8            |
+| D-07 | Backup export strategy          | v2 full-fidelity default + legacy v1-compatible export                                                 | **Approved**                               | Phase 2, 9                |
+| D-08 | Canonical net worth             | Show both, each labelled                                                                               | **Approved**                               | Phase 7                   |
+| D-09 | Fix or preserve the six defects | Fix all six; no `parityMode` flag in v1                                                                | **Approved**                               | Phase 1, 4, 6, 7          |
+| D-10 | Google OAuth with no backend    | GIS token model, no refresh token                                                                      | **Approved**                               | Phase 9                   |
+| D-11 | Gmail scope launch posture      | Testing mode + self-host client                                                                        | **OPEN — required only for public launch** | F-23 public               |
+| D-12 | Automation model                | On-open scheduler, no service-worker cron                                                              | **Approved**                               | Phase 10                  |
+| D-13 | AI strategy                     | Deterministic core + pluggable provider, `none` default                                                | **Approved**                               | Phase 8                   |
+| D-17 | Web Push                        | Defer to a post-v1 phase                                                                               | **Approved**                               | L-2                       |
+| D-26 | Insurance / chat in v1          | Out of scope                                                                                           | **Approved**                               | F-28, insurance           |
+| D-29 | Entity detail routing           | Static pages + query parameters                                                                        | **Approved 2026-12-01**                    | Phases 4–9                |
+| D-30 | Deployment / architecture       | Static export retained, client-only, no backend                                                        | **Approved 2026-12-01**                    | All phases                |
+| D-31 | Dependency/runtime pins         | Keep the verified scaffolding versions                                                                 | **Approved 2026-12-01**                    | All phases                |
+| D-32 | CI                              | Remote CI deferred; local `verify` gate                                                                | **Approved 2026-12-01**                    | Phase 0 item remains open |
+| D-33 | UI components                   | shadcn-compatible, owned source                                                                        | **Approved 2026-12-01**                    | Phases 3–11               |
+| D-34 | Service worker timing           | Phase 3                                                                                                | **Approved 2026-12-01**                    | Phase 3                   |
+| D-35 | Fixtures/test infrastructure    | Land before their dependent phase                                                                      | **Approved 2026-12-01**                    | Phases 1, 2, 8            |
+
+**Historical-record note:** the approval table above is preserved as recorded on 2026-12-01. In particular, it retains
+the original `date-fns` approval even though FR2.2 later removed both date packages in favor of the pure helpers in
+`src/domain/dates.ts`; see §2.2.
 
 **Consequence for Phase 0:** every decision that changes the data contract (D-02, D-03, D-07, D-01, D-24) is now settled. Phase 0 can start as soon as the build agent is enabled.
 

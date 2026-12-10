@@ -12,7 +12,7 @@
 - Registering `gmail.readonly`, any Google OAuth client/secret creation, and callback registration are **manual owner** (not run; not stored). 
 
 ## Synthetic workspace (exact paise; integer; no floats)
-Reuse existing **hosted-verified** `.vercel/b2-hosted-sync.mjs` (`POST /api/workspace/migration`, `validateWorkspace`, `payloadSchema`); not reimplemented. Existing **cloud workspace + synthetic bank** required before `approve` (`approveLine` `receipt` + `panam.accounts` bank/creditCard + `panam.categories`).
+Reuse the existing **hosted-verified historical ignored** `.vercel/b2-hosted-sync.mjs` helper (`POST /api/workspace/migration`, `validateWorkspace`, `payloadSchema`); it is a git-ignored deployment artifact, not a tracked repository deliverable, and is not reimplemented here. Existing **cloud workspace + synthetic bank** required before `approve` (`approveLine` `receipt` + `panam.accounts` bank/creditCard + `panam.categories`).
 - bank `b53b2-bank` type `bank` balanceMinor **100000** (₹1000.00).
 - creditCard `b53b2-card` type `creditCard` balanceMinor **25000** (₹250.00 **debt; inverted positive=debt**).
 - categories `b53b2-food` (expense), `b53b2-salary` (income).

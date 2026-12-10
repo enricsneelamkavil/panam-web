@@ -1,10 +1,12 @@
 # Panam Web
 
 **Standalone, local-first personal finance tracker for the web.** React 19 + Next.js 16 (App Router,
-static export), TypeScript strict, Dexie/IndexedDB persistence, no backend in v1. Panam Web is an
+static export), TypeScript strict, and Dexie/IndexedDB persistence. The default/local mode needs no backend;
+an optional cloud-connected mode adds the separately implemented Neon/PostgreSQL API, authenticated owner
+workspaces, and cross-device synchronization while retaining IndexedDB for offline use. Panam Web is an
 independent product: it does not require, read, or modify any original iOS application or any migration
-workspace, and it has no Git remote. Existing **legacy backup compatibility is retained as a JSON format
-contract** (see [Backup](#backup)); no new iOS dependency is introduced.
+workspace. Existing **legacy backup compatibility is retained as a JSON format contract** (see
+[Backup](#backup)); no new iOS dependency is introduced.
 
 This repository is the complete web app plus its product documentation. Active docs are web-first and
 self-contained in `docs/`; historical migration/audit material is preserved untouched in `docs/archive/`.
@@ -16,27 +18,34 @@ original iOS repository is not required.
 
 ## Current status
 
-- **Phase 0 — scaffolding:** done. Strict TS, lint, tests, static build, responsive shell, theme, PWA
-  manifest, boundary lint, `.env.example`, `AGENTS.md`.
+- **Phase 0 — scaffolding:** done subset. Strict TS, lint boundary, responsive shell, theme, PWA manifest,
+  `.env.example`, and `AGENTS.md` are present; remote CI remains deferred (D-32).
 - **Phase 1 — domain core:** done. Pure, tested `src/domain/` (entities/enums, integer-paise money,
   `Asia/Kolkata` dates/periods, balance, aggregation, split, lending, recurring, autopay, EMI/loan,
   investment, card, dues, replay, refund matcher, statement reconciler, event projector) with the D-09
   corrections applied (see `docs/08-decisions.md`).
-- **Phase 2 — persistence, migrations, backup codecs:** **recovery checkpoint, not complete.** A committed
-  checkpoint exists (`wip(data): Phase 2 persistence, migrations and backup codecs (recovery checkpoint)`)
-  providing Dexie schema v1, ordered migrations, transactional repositories with cascades, `UnitOfWork`,
-  derived `events` projection + `rebuildEvents`, integrity scans, encrypted `secrets`, and legacy **v1** +
-  native **v2** backup codecs. **No Phase 2 implementation is part of the repository-restructuring task.**
-- **Screens:** route shell with 57 static routes / 62 prerendered outputs; most screens are intentional
-  placeholders pending functional-parity checkpoints. **Placeholders are not completed features.** No novel feature
-  is added by documentation-only checkpoints.
+- **Phase 2 — persistence, migrations, backup codecs:** **recovery checkpoint, not complete.** The repository has
+  Dexie schema versions, ordered migrations, transactional repositories/cascades, `UnitOfWork`, derived `events` +
+  `rebuildEvents`, integrity scans, encrypted `secrets`, and legacy v1 + native v2 codecs. Restore uses one
+  all-store `rw` transaction with failure abort and no post-commit rollback. `repairOrphans` is not implemented.
+- **Screens:** 59 `page.tsx` route files. Several modules are partially functional, but no module is broadly
+  “verified”; placeholders are not completed features. Current module/limitation status is in
+  `docs/14-known-issues.md`.
+- **Cloud-connected mode:** the approved Neon direction and B1–B5 implementation exist under `backend/`. It is
+  optional (`NEXT_PUBLIC_PANAM_CLOUD_AUTH=true`), retains the static export and IndexedDB offline replica, and is not
+  claimed to have completed a production authoritative-ledger cutover. S1.2 provides reversible backend containment;
+  key-retirement/remediation status remains open in `docs/14-known-issues.md`.
+- **FR2 cleanup:** FR2.1 removed tracked generated review screenshots and now ignores regenerated output; FR2.2
+  removed `date-fns`/`date-fns-tz` and the unused `src/lib/env.ts`; FR2.3 removed verified unused props/exports.
 
 Authoritative status and acceptance: `docs/10-implementation-roadmap.md` (web product roadmap) and
 `docs/11-web-product-acceptance-checklist.md`. Known defects + outstanding data-integrity risks:
-`docs/07-risks-and-issues.md`. **Verification (current tree, pinned Node 24.15.0, `npm ci` from lockfile):** `npm run verify`
-**typecheck ✓ / lint ✓ / 281 tests passing (35 files, coverage ✓) / production build ✓ (62 static outputs)**;
-`npm run test:e2e` **12/12 (Chromium + mobile Safari)**; `node scripts/check-docs-references.mjs` **all active-doc
-references resolve**. Re-run locally to reproduce.
+`docs/07-risks-and-issues.md` and `docs/14-known-issues.md`.
+
+**Verification evidence is qualified rather than restated as current:** FR1 ran typecheck and lint successfully and
+confirmed the 424-item checklist count, but did not run the test suite, coverage, build, or E2E. A supplied checkpoint
+reported 464 tests across 71 files and 79.72% branch coverage against the retained 80% threshold; that result was not
+reproduced in FR1 or this documentation cleanup. Re-run the pinned local gate to obtain current results.
 
 ## Stack
 
@@ -46,13 +55,13 @@ references resolve**. Re-run locally to reproduce.
 | UI               | React 19, Tailwind CSS 4, shadcn/ui-compatible owned primitives (Radix), Lucide icons                   |
 | Language         | TypeScript 5.9, strict + `noUncheckedIndexedAccess` + `exactOptionalPropertyTypes`                      |
 | State            | Zustand for UI/session only; DB-derived data via live queries; no entity collections in stores (D-19)   |
-| Persistence      | Dexie 4 / IndexedDB; repositories + `UnitOfWork`; ordered `.upgrade()` migrations; derived `events`     |
+| Persistence      | Dexie 4 / IndexedDB offline replica; repositories + `UnitOfWork`; ordered `.upgrade()` migrations; derived `events`; optional owner-scoped Neon PostgreSQL cloud workspace |
 | Money            | integer paise (`Paise`); `Math.round(x*100)` at import boundary; display via `Intl` INR `en-IN` (D-02)  |
 | Validation       | Zod (env, untrusted input, backup codecs)                                                               |
 | Unit/integration | Vitest + Testing Library + jsdom + fake-indexeddb + fast-check                                          |
 | E2E              | Playwright (Chromium + mobile Safari emulation) on a production static build                            |
 | Backup           | Legacy **v1** import + v1-compatible export; native **v2** strict full-fidelity (D-07)                  |
-| Security         | Encrypted `secrets` (AES-GCM, non-extractable key); strict CSP; tokens memory-only; no telemetry (D-23) |
+| Security         | Local encrypted `secrets` (AES-GCM, non-extractable key); optional server-side vault/owner isolation; strict CSP; no telemetry (D-23) |
 
 ## Requirements
 
@@ -64,9 +73,12 @@ references resolve**. Re-run locally to reproduce.
 ```bash
 nvm use            # Node 24.15.0
 npm ci             # install from package-lock.json
-cp .env.example .env.local   # optional; no secrets required for local-first use
+cp .env.example .env.local   # optional; no secrets required for local-mode use
 npm run dev        # http://localhost:3000 → /today/
 ```
+
+Cloud mode additionally requires the server-only configuration documented in `docs/backend-b1-setup.md` and the
+`NEXT_PUBLIC_PANAM_CLOUD_AUTH=true` build flag. Do not put server secrets in `NEXT_PUBLIC_*` variables.
 
 ## Scripts
 
@@ -84,16 +96,18 @@ npm run dev        # http://localhost:3000 → /today/
 | `npm run verify`                          | typecheck → lint → test:coverage → build                                |
 
 **Full gate:** `npm run verify` + `npm run test:e2e` on pinned Node 24.15.0.
-Playwright browsers once: `npx playwright install chromium webkit`. E2E serves `out/` locally; no backend.
+Playwright browsers once: `npx playwright install chromium webkit`. The standard local E2E gate serves `out/` without a
+backend; cloud acceptance is separate and uses the documented isolated services.
 **E2E requirement:** every new page/screen added to `src/app/` must have Playwright coverage
 (`e2e/`, `playwright.config.ts`); placeholders are covered by route-crawl E2E.
 
 ## Layout
 
 ```
+backend/           # optional Neon Function API: auth, sync, imports, private object storage
 src/
 ├── app/            # routes; (app) group owns responsive shell; static query-param detail routes (D-29); login
-├── components/     # layout shell + owned shadcn UI primitives + placeholder + reference components
+├── components/     # layout shell + owned shadcn UI primitives + feature screens
 ├── domain/         # pure financial logic (no React/Next/Dexie/Zustand/network) — see src/domain/README.md
 │   ├── models/     # entities + enums (canonical)
 │   ├── money.ts    # integer-paise arithmetic, parsing, largest-remainder
@@ -109,9 +123,9 @@ src/
 │   ├── secrets/    # AES-GCM
 │   └── testing/    # fake-indexeddb harness
 ├── state/          # Zustand stores (UI/session only) — see src/state/README.md
-├── integrations/   # external adapters (empty scaffold) — see src/integrations/README.md
-├── workers/        # web workers (empty scaffold) — see src/workers/README.md
-└── lib/            # env, result, ids, logger, assert, utils
+├── integrations/   # local Google, PDF/OCR, voice, Upstox, and app-lock adapters
+├── workers/        # web-worker scaffold — see src/workers/README.md
+└── lib/            # result, ids, logger, assert, route/cloud contracts, utils
 ```
 
 **Layer boundaries (ESLint `no-restricted-imports`):** `domain/` cannot import React/Next/Dexie/Zustand/UI;
@@ -153,13 +167,18 @@ Retained **legacy backup compatibility, no new iOS dependency** (D-07):
   web-only extras omitted; `events` never exported. No original-app runtime required.
 - **v2 (default):** strict `z.strictObject`, full fidelity, `schemaVersion`, deterministic; `events` rebuilt;
   round-trip golden test. Known v1 losses (`docs/07-risks-and-issues.md` G-07) are carried in v2.
-- **Restore:** all-or-nothing; snapshot + rollback; `/health` integrity + `rebuildEvents` + `repairOrphans`.
+- **Restore:** all-or-nothing; parse-first, then one all-store `rw` transaction performs clear/import/`rebuildEvents`/
+  structural verification; any failure aborts. There is **no post-commit rollback** (`rollbackTo` is absent), and
+  `repairOrphans` is not implemented; `/health` exposes read-only integrity scans plus `rebuildEvents`.
 
 ## Environment
 
 Only `NEXT_PUBLIC_*` reaches the browser; public Google configuration is read directly by the Google
-integration. `NEXT_PUBLIC_GOOGLE_CLIENT_ID` empty until the Google phase (D-10). Never put secrets in env
-committed files; secrets at rest use encrypted `secrets`, not `localStorage` (D-05/D-23).
+integration. `NEXT_PUBLIC_GOOGLE_CLIENT_ID` is optional for local Google integrations. Cloud mode is explicitly
+enabled with `NEXT_PUBLIC_PANAM_CLOUD_AUTH=true`; its server-only database, OAuth, vault, storage, and containment
+variables are documented in `docs/backend-b1-setup.md` and `backend/.env.example`. The removed
+`src/lib/env.ts` module is not part of the current build. Never put secrets in committed env files; local secrets at
+rest use encrypted `secrets`, not `localStorage` (D-05/D-23).
 
 ## Browser support
 
@@ -169,10 +188,14 @@ introduced; "Safari" means the web browser.
 
 ## Security & data integrity
 
-Local-only; IndexedDB not encrypted at rest beyond OS profile (documented, G-27); secrets AES-GCM encrypted;
-app lock is a UI gate; strict CSP; Zod on untrusted input; no analytics; no server in v1 (D-30). **Known
-defects + outstanding data-integrity risks:** `docs/07-risks-and-issues.md`. Original-app known defects
-preserved; D-09 corrections applied and tested; no `parityMode`. See
+Local mode keeps the ledger in IndexedDB, which is not encrypted at rest beyond the OS profile (documented,
+G-27); local `secrets` are AES-GCM encrypted. Optional cloud mode adds server-side session/owner validation, RLS,
+private object storage, and a server vault; it does not make the cloud database an independent backup. App lock is a
+**UI gate only**: an encrypted stored passphrase does not encrypt IndexedDB. Strict CSP, Zod on untrusted input, and
+no telemetry remain in force. The S1.2 containment switch provides a reversible generic-503 backend response when
+enabled, but does not prove key rotation or complete incident remediation. **Known defects + outstanding
+data-integrity risks:** `docs/07-risks-and-issues.md` and `docs/14-known-issues.md`. Original-app known defects are
+preserved; D-09 corrections remain authoritative; no `parityMode`. See
 `docs/11-web-product-acceptance-checklist.md`.
 
 ## Documentation
@@ -188,6 +211,8 @@ Active (this repo, web-first, references resolve in-repo):
 - `docs/11-web-product-acceptance-checklist.md` — **web product acceptance checklist**
 - `docs/12-performance-report.md` — persistence performance + known limitations
 - `docs/13-functional-feature-checklist.md` — **master granular functional feature checklist**, original mobile behavior, current web status, acceptance, tests, platform limits
+- `docs/14-known-issues.md` — current incomplete work, blockers, audit findings, and deferred verification
+- `docs/backend-implementation-plan.md` — approved B0 cloud direction and implemented B1–B5 status
 
 Historical (retained, not required, not active requirements): `docs/archive/` — original migration audit set
 `01-feature-inventory`, `02-screen-navigation`, `03-data-models`, `04-local-storage-audit`, `05-business-logic`,

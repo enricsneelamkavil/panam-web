@@ -3,6 +3,13 @@
 **Depends on:** `08-decisions.md` (decisions D-01…D-35)
 **Scope:** architecture, folder structure, routing, data model, persistence, state, offline, integrations, security, testing, deployment. No implementation code.
 
+**Current topology overlay (2026-12-11):** the original v1 client-only design remains the local-mode architecture below.
+The repository now also contains the optional B1–B5 cloud path under `backend/`: Vercel continues to serve the static
+export, while an explicit rewrite can route `/api/*` to a Neon Function using the existing origin. Cloud mode is enabled
+with `NEXT_PUBLIC_PANAM_CLOUD_AUTH=true`; IndexedDB remains the offline replica, and Neon becomes authoritative only
+after a verified cutover. Historical D-04/D-10/D-30 statements are preserved in `docs/08-decisions.md` and annotated
+rather than silently rewritten.
+
 ---
 
 ## 1. System overview
@@ -18,27 +25,31 @@
 │  └──────┬───────┘   └──────┬───────┘   └───────────┬────────────┘  │
 │         │                  │                       │               │
 │  ┌──────▼──────────────────▼───────────────────────▼────────────┐  │
-│  │ State: Zustand (UI/session) + useLiveQuery (DB-derived)       │  │
+│  │ State: Zustand (UI/session) + live queries (DB-derived)       │  │
 │  └──────────────────────────┬───────────────────────────────────┘  │
 │                             │                                      │
 │  ┌──────────────────────────▼───────────────────────────────────┐  │
-│  │ Persistence: repositories → Dexie → IndexedDB                 │  │
-│  │ tables: entities, events (derived), settings, secrets,        │  │
-│  │         import queue, job runs, sync log                      │  │
+│  │ Local persistence: repositories → Dexie → IndexedDB           │  │
+│  │ entities, derived events, settings, secrets, import/sync log │  │
 │  └──────────────────────────┬───────────────────────────────────┘  │
-│                             │                                      │
+│                             │ optional cloud-auth mode            │
 │  ┌──────────────────────────▼───────────────────────────────────┐  │
-│  │ Service worker (Serwist): shell precache, offline navigation  │  │
-│  └──────────────────────────────────────────────────────────────┘  │
-└──────────────────────────────┬─────────────────────────────────────┘
-                               │ HTTPS (only when a feature needs it)
-        ┌──────────────────────┼──────────────────────┐
-        │                      │                      │
-   Google APIs          AI provider (opt-in)   (future) sync API
-   Gmail / Drive        disabled by default    (not in v1)
+│  │ Service worker: generated app-shell precache/offline fallback │  │
+│  └──────────────────────────┬───────────────────────────────────┘  │
+└──────────────────────────────┼─────────────────────────────────────┘
+                               │ HTTPS
+          ┌────────────────────┼────────────────────┐
+          │                    │                    │
+     Google APIs       Optional Neon API      AI provider
+   Gmail / Drive       auth + owner-scoped    opt-in only
+                       PostgreSQL + private
+                       object storage
 ```
 
-**Invariant:** no financial data leaves the browser unless a feature the user explicitly invokes (Gemini/LLM parse, Google Drive backup) sends it. Domain and persistence never touch the network.
+**Current invariants:** the domain layer never touches the network. In local mode, financial data leaves the browser
+only through an explicitly invoked external feature such as a Google backup or an approved AI provider. In optional
+cloud mode, explicitly migrated/synchronized owner data is stored in the owner-scoped backend; that backend is not an
+independent backup and does not make local mode mandatory.
 
 ---
 
@@ -51,7 +62,7 @@
 | **Domain** (`domain/`)                             | Entities, enums, money, periods, aggregation, generators, matchers, projectors | Import React, Dexie, or `fetch`                                |
 | **Persistence** (`data/db/`, `data/repositories/`) | Schema, transactions, cascade semantics, codecs                                | Decide product rules                                           |
 | **Integrations** (`integrations/`)                 | Google, AI, PDF, OCR, speech, notifications                                    | Write entities directly; they return domain DTOs               |
-| **Platform** (`workers/`, `app/api/`)              | Heavy compute, optional server endpoints                                       | Hold state                                                     |
+| **Platform** (`workers/`, optional `backend/`)     | Heavy compute and the separately deployed owner-scoped server API             | Hold state or bypass domain/repository contracts               |
 
 **Dependency rule:** `presentation → application → domain`; `persistence` and `integrations` depend on `domain`; `domain` depends on nothing. Enforced with an ESLint `no-restricted-imports` boundary config.
 
@@ -61,6 +72,7 @@
 
 ```
 panam-web/
+├── backend/                       # optional Neon Function API: auth, sync, imports, private object storage
 ├── public/
 │   ├── icons/                     # PWA icons (public/icons)
 │   └── …
@@ -101,7 +113,7 @@ panam-web/
 │   │   │   ├── backup/page.tsx
 │   │   │   ├── health/page.tsx    # data integrity & maintenance
 │   │   │   └── chat/page.tsx      # deferred
-│   │   └── api/                   # empty in v1: no server approved (D-10 token model, D-13 "none")
+│   │   └── (no api/)              # no Next.js API routes; optional cloud API lives in backend/
 │   ├── components/
 │   │   ├── ui/                    # shadcn primitives (owned)
 │   │   ├── layout/                # Shell, Sidebar, BottomTabs, TopBar
@@ -132,7 +144,7 @@ panam-web/
 │   │   ├── ocr/                   # tesseract client
 │   │   └── speech/                # web speech adapter
 │   ├── workers/                   # pdf.worker.ts, ocr.worker.ts, parse.worker.ts
-│   ├── lib/                       # env, logger, result, ids, assert
+│   ├── lib/                       # result, ids, logger, assert, route/cloud contracts, utils
 │   └── styles/
 ├── tests/
 │   ├── unit/                      # Vitest, domain
@@ -904,7 +916,7 @@ for n in 0..<tenure:
   amount  = monthlyAmount
 ```
 
-Month-end behaviour uses `date-fns/addMonths` clamp (Jan 31 + 1 → Feb 28/29). This is an explicit assumption; no original-app runtime is executed to compare.
+Month-end behaviour uses the integer civil-date `addMonths` clamp (Jan 31 + 1 → Feb 28/29). This is an explicit assumption; no original-app runtime is executed to compare.
 
 ---
 
@@ -982,15 +994,21 @@ User action
 - No store caches query results.
 - Optimistic UI is unnecessary because IndexedDB writes resolve in milliseconds; show a pending state only for multi-table operations.
 
+**Optional cloud flow:** an explicit workspace migration publishes a validated local snapshot through the authenticated
+backend, which records owner-scoped durable changes and ordered revisions. A downloaded cloud copy is hydrated into an
+owner-specific IndexedDB database. Subsequent local changes may publish as durable commands and receive revisioned
+updates; conflict review is explicit, not whole-database last-write-wins. The cloud path does not remove the local
+repositories, `UnitOfWork`, financial invariants, or offline behavior.
+
 ---
 
 ## 10. Offline-first and PWA
 
 | Concern            | Strategy                                                                                                                                                                                                                                                                                                                                                         |
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| App shell          | Precache routes, JS, CSS, fonts via Serwist                                                                                                                                                                                                                                                                                                                      |
-| Navigation         | Network-first for HTML with offline fallback to cached shell                                                                                                                                                                                                                                                                                                     |
-| Data               | IndexedDB only; never required to render                                                                                                                                                                                                                                                                                                                         |
+| App shell          | Generated precache manifest + `public/sw.js`; registration is currently enabled in source, but FP-1.2 is **not complete/verified** and its known E2E/hydration/WebKit failures remain open in `docs/14-known-issues.md` |
+| Navigation         | Network-first navigation with cached-shell/offline fallback                                                                                                                                                                                                                                                                                                      |
+| Data               | IndexedDB remains the offline working store; optional cloud mode adds an authenticated owner-scoped replica/sync path                                                                                                                                                                                                                                            |
 | Icons/images       | Cache-first, versioned                                                                                                                                                                                                                                                                                                                                           |
 | Updates            | `skipWaiting` + toast "New version available"                                                                                                                                                                                                                                                                                                                    |
 | Install            | `src/app/manifest.ts` (emitted `manifest.webmanifest`), icons 192/512/maskable, standalone                                                                                                                                                                                                                                                                       |
@@ -1004,7 +1022,12 @@ User action
 
 ## 11. Google integration
 
-### 11.1 OAuth (D-10 option A)
+Two implementations coexist by mode. **Local mode** uses the browser GIS flow below. **Optional cloud mode** uses the
+separate B1/B3 backend flow with server-side OAuth state, same-subject Google sign-in, encrypted same-subject Gmail
+consent, and token refresh. Cloud Gmail ingestion remains authorization- and verification-gated; the local flow does not
+imply that public Gmail launch approval (D-11) has been granted.
+
+### 11.1 Local-mode OAuth (historical D-10 option A)
 
 ```
 User clicks "Connect Google"
@@ -1197,7 +1220,7 @@ A golden fixture: legacy v1 backup → import → export v1 → structural diff 
 | XSS reading financial data      | Strict CSP, no third-party scripts, sanitized HTML only, React escaping |
 | Token theft                     | Tokens in memory, short-lived, never in storage                         |
 | Secret exposure                 | AES-GCM encryption, non-extractable key, optional passphrase            |
-| Device theft                    | App lock (WebAuthn/passphrase) + encrypted secrets                      |
+| Device theft                    | App lock is a UI gate only; encrypted local secrets do **not** encrypt the IndexedDB ledger |
 | Malicious backup file           | Zod validation, size limits, no code execution                          |
 | Malicious PDF                   | PDF.js sandboxed; no JS execution from PDFs; worker isolation           |
 | Prompt injection via email text | AI output validated + source cross-check; AI cannot write               |
@@ -1321,16 +1344,19 @@ Permissions-Policy: camera=(self), microphone=(self), geolocation=()
 
 | Item          | Requirement                                                                                                                                                    |
 | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Host          | Static hosting (Vercel static, Netlify, S3+CDN, GitHub Pages) while there is no server; any Node host if one is later approved                                 |
-| HTTPS         | Required (SW, WebAuthn, clipboard)                                                                                                                             |
-| Env vars      | `NEXT_PUBLIC_GOOGLE_CLIENT_ID` only. `AI_API_KEY`/`AI_BASE_URL` exist solely for an approved server provider; BYOK keys live in encrypted `secrets`, never env |
+| Host          | The existing Vercel origin serves the static export. Local mode needs no backend. Optional cloud mode adds a `/api/*` rewrite to a separately deployed Neon Function. |
+| HTTPS         | Required (SW, WebAuthn, sessions, cookies, clipboard)                                                                                                         |
+| Env vars      | Browser: `NEXT_PUBLIC_GOOGLE_CLIENT_ID` and optional `NEXT_PUBLIC_PANAM_CLOUD_AUTH`. Server-only database/Auth/vault/Google/object-storage/containment variables are documented in `backend/.env.example` and `docs/backend-b1-setup.md`. |
 | Build         | `next build`; static assets immutable, hashed                                                                                                                  |
 | Headers       | CSP/HSTS as §15.2                                                                                                                                              |
-| Observability | Client-side error log in IndexedDB + optional opt-in Sentry                                                                                                    |
-| Backups       | User-driven; no server copy                                                                                                                                    |
-| Rollback      | Vercel instant rollback; IndexedDB schema is forward-only                                                                                                      |
+| Observability | Client-side error log in IndexedDB; no telemetry by default                                                                                                   |
+| Backups       | User-driven local/Drive exports remain required for an independent recovery copy; optional cloud storage is not itself an independent backup |
+| Rollback      | Vercel deployment rollback; cloud workspace rollback/recovery uses the separate B2 rehearsal/cutover gates; IndexedDB schema is forward-only |
 
-**Static variant:** D-10 resolved to the browser token model and D-13 to `none` by default, so **`output: 'export'` is viable for v1** and is the recommended deployment mode until a server is approved. Google token flow and BYOK AI both work client-side. If a server provider is approved later, this becomes a deployment flag rather than a fork.
+**Current deployment shape:** `output: "export"` remains the build profile. The later B0 direction adds an optional
+server path without forking the static app: `NEXT_PUBLIC_PANAM_CLOUD_AUTH=true` enables cloud-auth UI, and the
+Vercel rewrite maps `/api/*` to the Neon Function at the existing origin. No production authoritative cutover,
+production migration, or custom-domain change is claimed by this documentation checkpoint.
 
 ---
 
@@ -1355,12 +1381,12 @@ All resolved 2026-12-01. No question in this table blocks Phase 0.
 
 | #   | Question                                                            | Status                                                                                                     | Blocks        |
 | --- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ------------- |
-| Q-1 | Is a minimal server acceptable for OAuth refresh + AI? (D-10/D-13)  | **Resolved — no server in v1**                                                                             | —             |
+| Q-1 | Is a minimal server acceptable for OAuth refresh + AI? (D-10/D-13)  | **Historical 2026-12-01 resolution — no server in v1**; later superseded for the optional cloud path by the approved B0 direction | —             |
 | Q-2 | Does the owner control the existing Google Cloud project?           | **Resolved — yes, same project.** Add a Web client there; verify `appDataFolder` access in a Phase 9 spike | Phase 9 only  |
 | Q-3 | Are original-app defects preserved or fixed? (D-09)                 | **Resolved — fix all six; no `parityMode`**                                                                | —             |
 | Q-4 | Is a passphrase vault required, or is OS-profile protection enough? | **Resolved — OS profile + encrypted secrets only**                                                         | —             |
 | Q-5 | Target browser floor (Safari 16.4? Chrome 110?)                     | **Resolved — Safari 16.4, Chrome/Edge 110, Firefox 115 ESR**                                               | —             |
 | Q-6 | Real data volume (transactions, emails) for index tuning            | **Resolved — ~50k transactions, 100k headroom**                                                            | —             |
-| Q-7 | Legal/regulatory constraints on storing financial data in a browser | **Resolved — personal/local first; compliance before public release**                                      | Public launch |
+| Q-7 | Legal/regulatory constraints on storing financial data in a browser | **Historical resolution — personal/local first; compliance before public release**; the optional cloud path requires its own owner/data-policy review | Public launch |
 
 The **Q-2 cross-client access question is not a fact**; it is a hypothesis to test. See `08-decisions.md` §8 for the caveat and fallback.

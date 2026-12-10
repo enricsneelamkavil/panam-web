@@ -387,7 +387,7 @@ Date rule mirrors recurring: explicit date, else daily cadence uses `dueDate`, e
 
 ### 10.2 Monthly
 
-start-of-month .. start-of-next-month (`src/domain/dates.ts`; date-fns `startOfMonth` + `addMonths`).
+start-of-month .. start-of-next-month (`src/domain/dates.ts`; integer civil-date `startOfMonth` + `addMonths`).
 
 ### 10.3 Custom
 
