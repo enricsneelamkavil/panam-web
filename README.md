@@ -157,9 +157,9 @@ Retained **legacy backup compatibility, no new iOS dependency** (D-07):
 
 ## Environment
 
-Only `NEXT_PUBLIC_*` reaches the browser; Zod validates at import time (`src/lib/env.ts`).
-`NEXT_PUBLIC_GOOGLE_CLIENT_ID` empty until the Google phase (D-10). Never put secrets in env committed files;
-secrets at rest use encrypted `secrets`, not `localStorage` (D-05/D-23).
+Only `NEXT_PUBLIC_*` reaches the browser; public Google configuration is read directly by the Google
+integration. `NEXT_PUBLIC_GOOGLE_CLIENT_ID` empty until the Google phase (D-10). Never put secrets in env
+committed files; secrets at rest use encrypted `secrets`, not `localStorage` (D-05/D-23).
 
 ## Browser support
 
