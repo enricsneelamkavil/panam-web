@@ -32,7 +32,9 @@ accessed; no code was repaired by FI2.0. These are source-confirmed defects/cont
 7. Many independent sources cannot be linked to one existing ledger transaction.
 8. Statement duplicate handling can permanently block a legitimate same-account/same-amount/near-day transaction; there
    is no acknowledgement path, and retained statement fingerprints are not consulted by approval.
-9. The statement parser can silently collapse legitimate same-amount transactions on adjacent days.
+9. **FIR1 parser fix.** Local and cloud parsing retain each extracted transaction row for review, including identical
+   rows on the same or adjacent days. Plain extracted text carries no reliable identity for suppressing extraction
+   artifacts. Cloud review retains each row's own source position. Finding 8 still applies to statement approval.
 10. Investment re-read/extraction can erase applied flags, financial links, and retained review provenance.
 11. Investment duplicate/overlap UI overstates implemented checks; the backend can silently skip flagged candidates.
 12. The investment UI exposes fewer real actions than the API appears to support; purchase/sale/dividend/cash-flow

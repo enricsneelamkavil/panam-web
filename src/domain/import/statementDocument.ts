@@ -67,10 +67,8 @@ export function parseStatementDocument(
   accounts: readonly Account[],
 ): ParsedStatementDocument {
   const normalized = text.replace(/[\u0000\u00a0]/g, " ").replace(/[ \t]+/g, " ");
-  const lines = normalized
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
+  const sourceLines = normalized.split(/\r?\n/).map((line) => line.trim());
+  const lines = sourceLines.filter(Boolean);
   const labeledDate = (labels: RegExp) => {
     const values = lines.filter((line) => labels.test(line)).flatMap(datesIn);
     return values.length && values.every((value) => value === values[0]) ? values[0]! : null;
@@ -183,17 +181,14 @@ export function parseStatementDocument(
     emiSummary: evidence(facts.emiSummary, /\bEMI\b/i),
     currency: evidence(facts.currency, /(?:₹|\bINR\b|\bRs\.?\s*\d)/i),
   };
-  const parseable = lines.filter(
-    (line) =>
-      /(?:₹|\bINR\b|\bRs\.?\s*)[\d,]+\.\d{2}\s*(?:DR|CR|DEBIT|CREDIT)?\s*$/i.test(line) ||
-      /\b[\d,]+\.\d{2}\s*(?:DR|CR|DEBIT|CREDIT)\b/i.test(line),
+  // Keep line breaks so each occurrence retains its position in the source.
+  const parseable = sourceLines.map((line) =>
+    /(?:₹|\bINR\b|\bRs\.?\s*)[\d,]+\.\d{2}\s*(?:DR|CR|DEBIT|CREDIT)?\s*$/i.test(line) ||
+    /\b[\d,]+\.\d{2}\s*(?:DR|CR|DEBIT|CREDIT)\b/i.test(line)
+      ? line
+      : "",
   );
   const parsed = parseStatementText(parseable.join("\n"), transactions, accounts);
-  const sourceLineByText = new Map(parseable.map((line) => [line, lines.indexOf(line) + 1]));
-  const provenanceLines = parsed.lines.map((line) => {
-    const sourceLine = sourceLineByText.get(line.sourceText ?? "") ?? line.sourceLine;
-    return sourceLine === undefined ? line : { ...line, sourceLine };
-  });
   const discrepancies: string[] = [];
   if (facts.openingBalance !== null && facts.closingBalance !== null && parsed.lines.length) {
     const debits = parsed.lines
@@ -211,7 +206,7 @@ export function parseStatementDocument(
   return {
     facts,
     fieldProvenance,
-    lines: provenanceLines,
+    lines: parsed.lines,
     rejected: parsed.rejected,
     matchedCount: parsed.reconciliation.matchedCount,
     discrepancies,

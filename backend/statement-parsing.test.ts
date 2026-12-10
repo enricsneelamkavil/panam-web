@@ -126,6 +126,49 @@ it("extracts synthetic Indian bank and card statement facts and keeps line prove
   ]);
 });
 
+it("keeps repeated transactions at their own source positions for cloud review", () => {
+  const row = "05/11/2026 UPI/ABC STORE/123 1,000.00 DR";
+  const nextDay = row.replace("05/11", "06/11");
+  const statement = parseStatementDocument(
+    [
+      "HDFC Bank",
+      "Opening Balance: INR 10,000.00",
+      row,
+      "",
+      "Transaction details continued",
+      row,
+      nextDay,
+      "Closing Balance: INR 7,000.00",
+    ].join("\n"),
+    [],
+    [],
+  );
+
+  expect(statement.lines.map(({ sourceLine, sourceText }) => [sourceLine, sourceText])).toEqual([
+    [3, row],
+    [6, row],
+    [7, nextDay],
+  ]);
+  expect(statement.discrepancies).toEqual([]);
+});
+
+it("surfaces a replayed extraction row and its balance discrepancy for review", () => {
+  const extractedRow = "05/11/2026 UPI/ABC STORE/123 1,000.00 DR";
+  const statement = parseStatementDocument(
+    `Opening Balance: INR 10,000.00\n${extractedRow}\n${extractedRow}\nClosing Balance: INR 9,000.00`,
+    [],
+    [],
+  );
+
+  expect(statement.lines.map(({ sourceLine, sourceText }) => [sourceLine, sourceText])).toEqual([
+    [2, extractedRow],
+    [3, extractedRow],
+  ]);
+  expect(statement.discrepancies).toEqual([
+    "Opening balance plus extracted credits less debits does not equal the closing balance.",
+  ]);
+});
+
 it("extracts text from an unencrypted PDF and fails closed on malformed bytes", async () => {
   await expect(extractStatementPdf(minimalPdf("HDFC Bank statement"))).resolves.toMatchObject({
     status: "ok",

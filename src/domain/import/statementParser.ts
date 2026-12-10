@@ -30,7 +30,6 @@ export function parseStatementText(
 ): StatementParseResult {
   const lines: StatementLineItem[] = [];
   const rejected: { text: string; reason: string }[] = [];
-  let duplicatesRemoved = 0;
   let lastFourDigits: string | undefined;
   for (const [lineIndex, raw] of text.split(/\r?\n/).entries()) {
     const line = raw.trim();
@@ -73,31 +72,25 @@ export function parseStatementText(
       sourceLine: lineIndex + 1,
       ...(last?.[1] ? { lastFourDigits: last[1] } : {}),
     };
-    if (lines.some((x) => isLikelyDuplicate(x, item))) {
-      duplicatesRemoved += 1;
-      continue;
-    }
+    // Each text row is review evidence. Identical rows can be separate postings.
     lines.push(item);
   }
-  const deduped = lines.filter(
-    (line, index) => lines.findIndex((other) => isLikelyDuplicate(line, other)) === index,
-  );
-  const reconciliation = reconcileStatement(deduped, transactions, accounts);
-  const start = deduped.reduce<string | undefined>(
+  const reconciliation = reconcileStatement(lines, transactions, accounts);
+  const start = lines.reduce<string | undefined>(
     (min, x) => (!min || x.localDate < min ? x.localDate : min),
     undefined,
   );
-  const end = deduped.reduce<string | undefined>(
+  const end = lines.reduce<string | undefined>(
     (max, x) => (!max || x.localDate > max ? x.localDate : max),
     undefined,
   );
   return {
-    lines: deduped,
+    lines,
     rejected,
     ...(start && end ? { statementPeriod: { start, endExclusive: addDays(end, 1) } } : {}),
     ...(lastFourDigits ? { lastFourDigits } : {}),
     reconciliation,
-    duplicatesRemoved: duplicatesRemoved + lines.length - deduped.length,
+    duplicatesRemoved: 0,
   };
 }
 export function isGenuineTransaction(text: string): boolean {
@@ -112,13 +105,5 @@ export function amountAppearsInSource(amountMinor: number, source: string): bool
     source.includes(needle) ||
     source.includes(needle.replace(".", ",")) ||
     source.includes(amountMinor.toString())
-  );
-}
-export function isLikelyDuplicate(a: StatementLineItem, b: StatementLineItem): boolean {
-  return (
-    a.amountMinor === b.amountMinor &&
-    a.isCredit === b.isCredit &&
-    Math.abs(Date.parse(a.localDate) - Date.parse(b.localDate)) <= 86400000 &&
-    a.description.trim().toLowerCase() === b.description.trim().toLowerCase()
   );
 }
