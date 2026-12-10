@@ -311,12 +311,7 @@ export function TodayScreen() {
             .slice(0, 8)
             .map((t) => (
               <li key={t.id}>
-                <TransactionRow
-                  transaction={t}
-                  context={t.localDate}
-                  amount={t.amountMinor}
-                  hidden={hidden}
-                />
+                <TransactionRow transaction={t} amount={t.amountMinor} hidden={hidden} />
               </li>
             ))}
         </ul>

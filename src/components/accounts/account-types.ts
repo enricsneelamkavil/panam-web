@@ -1,4 +1,4 @@
-import type { Account, AccountType } from "@/domain/models/entities";
+import type { AccountType } from "@/domain/models/entities";
 
 export const ACCOUNT_TYPE_ORDER: readonly AccountType[] = ["bank", "cash", "wallet", "creditCard"];
 
@@ -19,9 +19,4 @@ export const CARD_NETWORK_LABEL: Record<string, string> = {
 
 export function accountTypeLabel(type: AccountType): string {
   return ACCOUNT_TYPE_LABEL[type];
-}
-
-/** Last-four digits are matching-only; never displayed. */
-export function displayAccountSubtitle(account: Account): string {
-  return accountTypeLabel(account.type);
 }

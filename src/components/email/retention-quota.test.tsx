@@ -28,7 +28,7 @@ const client = {
 } as unknown as FinancialImportsClient;
 
 it("shows server-reported quota usage, soft warning and remaining capacity", async () => {
-  render(<RetentionControls client={client} ownerId="owner" />);
+  render(<RetentionControls client={client} />);
   await waitFor(() => expect(screen.getByTestId("storage-quota")).toBeTruthy());
   expect(screen.getByText(/Retained source usage/)).toBeTruthy();
   expect(screen.getByText(/soft limit reached/)).toBeTruthy();

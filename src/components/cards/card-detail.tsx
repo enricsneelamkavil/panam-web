@@ -378,7 +378,7 @@ function Inner() {
             <ul className={listClass}>
               {shown.map((t) => (
                 <li key={t.id} className="px-2">
-                  <TransactionRow transaction={t} amount={t.amountMinor} context={t.localDate} />
+                  <TransactionRow transaction={t} amount={t.amountMinor} />
                 </li>
               ))}
             </ul>

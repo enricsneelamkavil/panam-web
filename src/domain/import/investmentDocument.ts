@@ -329,7 +329,6 @@ function detectFormat(text: string): InvestmentExtraction["format"] {
     )
   )
     return "broker";
-  void fmt;
   return "general";
 }
 

@@ -121,7 +121,6 @@ export function TransactionRow({
   accountIcon,
   accountName,
   paymentIcon,
-  context,
   amount,
   hidden,
   onOpen,
@@ -135,7 +134,6 @@ export function TransactionRow({
   accountName?: string | undefined;
   paymentIcon?: ReactNode;
   transaction: Transaction;
-  context?: string;
   /** Retained for callers; information is shown in columns. */
   amount: number;
   hidden?: boolean;
@@ -152,7 +150,6 @@ export function TransactionRow({
   const amountText = hidden ? "••••" : sign + displayAmount(amount);
   const amountColor =
     direction === "debit" ? "text-destructive" : direction === "credit" ? "text-primary" : "";
-  void context;
   const method = paymentMethodText(t);
   const expenseType = TYPE_LABEL[t.type] ?? "—";
   const href = `/flow/detail/?id=${encodeURIComponent(t.id)}`;

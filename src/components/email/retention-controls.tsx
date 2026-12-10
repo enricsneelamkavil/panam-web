@@ -58,14 +58,7 @@ const quotaSchema = z
 const fmtBytes = (n: number) => `${n.toLocaleString("en-IN")} bytes`;
 
 /** B5.1a source-management controls; reuses design system; no provider-backup claims. */
-export function RetentionControls({
-  client,
-  ownerId,
-}: {
-  client: FinancialImportsClient;
-  ownerId: string;
-}) {
-  void ownerId;
+export function RetentionControls({ client }: { client: FinancialImportsClient }) {
   const [usage, setUsage] = useState<z.infer<typeof storageSchema> | undefined>(undefined);
   const [quota, setQuota] = useState<z.infer<typeof quotaSchema> | undefined>(undefined);
   const [error, setError] = useState("");

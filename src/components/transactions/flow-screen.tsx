@@ -10,7 +10,6 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import type { Account, Category, Transaction, TransactionType } from "@/domain/models/entities";
 import { effectiveAmount } from "@/domain/models/enums";
-import { paymentMethodLabel } from "@/domain/services/payment-method";
 import { Search } from "lucide-react";
 import { controlClass as inputClass, PageHeader, DataState } from "@/components/ui/finance";
 import { ContextPanel } from "@/components/ui/context-panel";
@@ -172,27 +171,6 @@ export function FlowScreen({
     return days;
   }, [pageSlice, sort]);
 
-  function rowContext(t: Transaction) {
-    const accountName = (id: string | undefined) =>
-      id ? (accounts.find((a) => a.id === id)?.name ?? "Unavailable account") : undefined;
-    const primary = [accountName(t.accountId), accountName(t.toAccountId)]
-      .filter(Boolean)
-      .join(" → ");
-    return [
-      sort.startsWith("amount") && t.localDate,
-      primary,
-      t.paidByPersonId && "Paid by someone else",
-      t.upiApp,
-      ...(t.additionalPaymentMethods ?? []).map((m) =>
-        [accountName(m.accountId), m.upiApp, paymentMethodLabel(m.method), m.detail]
-          .filter(Boolean)
-          .join(" / "),
-      ),
-      (categoryScope ?? categories.find((c) => c.id === t.categoryId))?.name,
-    ]
-      .filter(Boolean)
-      .join(" · ");
-  }
   const today = useMemo(() => toLocalDate((ctx?.now ?? Date.now)()), [ctx]);
   const previous = addMonths(today, -1);
   const presets = [
@@ -202,7 +180,6 @@ export function FlowScreen({
     ["Last month", startOfMonth(previous), endOfMonth(previous)],
   ] as const;
   const chip = `${inputClass} max-w-full !py-1.5`;
-  const selectedRecord = selected ? transactions.find((t) => t.id === selected) : undefined;
   return (
     <section className="w-full space-y-5">
       {renderHeader ? (
@@ -415,7 +392,6 @@ export function FlowScreen({
                       transaction={t}
                       amount={effectiveAmount(t)}
                       onOpen={() => setSelected(t.id)}
-                      context={rowContext(t)}
                     />
                   </li>
                 );
@@ -428,7 +404,6 @@ export function FlowScreen({
         <ContextPanel side title="Transaction details" onClose={() => setSelected(null)}>
           <TransactionInspector
             id={selected}
-            context={selectedRecord ? rowContext(selectedRecord) : ""}
             onDone={() => {
               setSelected(null);
               setRefresh((v) => v + 1);

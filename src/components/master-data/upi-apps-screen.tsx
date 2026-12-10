@@ -163,7 +163,7 @@ function Inner() {
         <ul className="divide-y rounded-lg border bg-card">
           {list.map((t) => (
             <li key={t.id} className="p-3">
-              <TransactionRow transaction={t} amount={t.amountMinor} context={t.localDate} />
+              <TransactionRow transaction={t} amount={t.amountMinor} />
             </li>
           ))}
         </ul>

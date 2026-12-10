@@ -22,4 +22,3 @@ export const useLockStore=create<LockState>((set)=>({
  resetFirstUnlock:()=>set({firstUnlockCompleted:false}),
  setAppLockReady:(appLockReady)=>set({appLockReady}),
 }));
-export { useLockStore as useAppLockStore };

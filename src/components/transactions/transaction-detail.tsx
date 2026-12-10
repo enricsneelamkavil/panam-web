@@ -52,7 +52,6 @@ export function TransactionInspector({
 }: {
   id: string;
   onDone?: () => void;
-  context?: string;
 }) {
   const displayAmount = useDisplayAmount();
   const ctx = useRepoContext();

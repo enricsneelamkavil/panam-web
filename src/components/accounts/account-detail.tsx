@@ -278,11 +278,7 @@ export function AccountDetail() {
           <ul className="divide-y rounded-lg border bg-card px-3">
             {sortedTransactions.map((tx) => (
               <li key={tx.id}>
-                <TransactionRow
-                  transaction={tx}
-                  amount={effectiveAmount(tx)}
-                  context={tx.localDate}
-                />
+                <TransactionRow transaction={tx} amount={effectiveAmount(tx)} />
               </li>
             ))}
           </ul>
