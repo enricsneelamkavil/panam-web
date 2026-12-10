@@ -7,7 +7,7 @@ import { createApi } from "./index";
 const origin = "https://panam-b1.invalid";
 const testKey = randomBytes(32).toString("base64url");
 
-function env(extra: Record<string, string> = {}) {
+function env(extra: Record<string, string | undefined> = {}) {
   return backendEnvironment({
     APP_ORIGIN: origin,
     BETTER_AUTH_URL: origin,
@@ -102,4 +102,11 @@ describe("S1.2 PANAM_BACKEND_CONTAINMENT", () => {
     const res = await api.fetch(new Request(origin + "/api/financial-imports/start", { method: "POST", headers: { origin }, body: "{}" }));
     expect(res.status).toBe(503); // blocked before Gmail
   });
+});
+
+it("rejects missing and malformed recovery keys without echoing input", () => {
+  for (const key of [undefined, "invalid-synthetic-key", "*".repeat(43)]) {
+    expect(() => env({ GUEST_RECOVERY_HMAC_KEY: key, PANAM_BACKEND_CONTAINMENT: "true" }))
+      .toThrow(/^Invalid B1 environment fields: GUEST_RECOVERY_HMAC_KEY$/);
+  }
 });
