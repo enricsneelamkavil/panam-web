@@ -380,7 +380,7 @@ function StatementCard({
       setFacts(persistedFacts);
       setFactTexts({});
       setConfirmedFields([]);
-      const suggested = suggestAccount(persistedFacts.accountLastFour, accounts);
+      const suggested = suggestAccount(persistedFacts.accountLastFour || null, accounts);
       setAccountId((prev) => prev ?? suggested);
       setLines(persistedLines.map((line) => lineFromStored(line, suggested)));
       setSelected({});
@@ -525,7 +525,7 @@ function StatementCard({
     setFacts(nextFacts);
     setFactTexts({});
     if (parsed.fieldProvenance) setProvenance(parsed.fieldProvenance);
-    const suggested = suggestAccount(nextFacts.accountLastFour, accounts) ?? accountId;
+    const suggested = suggestAccount(nextFacts.accountLastFour || null, accounts) ?? accountId;
     if (suggested) setAccountId((prev) => prev ?? suggested);
     setLines(
       parsed.lines.map((line) => ({

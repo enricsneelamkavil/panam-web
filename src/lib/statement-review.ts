@@ -20,23 +20,25 @@ const localDate = z.string().refine((value) => isLocalDate(value) && !value.star
 const lastFour = z.string().regex(/^\d{4}$/);
 const nullableLocalDate = localDate.nullable();
 
-/** Mirrors backend `statementFacts`. */
+/** Mirrors backend `statementFacts`. Fields are optional (not required) so that
+ *  unprocessed/password-protected/extracted/legacy statements with empty or
+ *  partial metadata can validate without fabricating financial values. */
 export const statementFactsSchema = z.object({
-  institution: z.string().nullable(),
-  accountLastFour: lastFour.nullable(),
-  statementDate: nullableLocalDate,
-  periodStart: nullableLocalDate,
-  periodEnd: nullableLocalDate,
-  openingBalance: z.int().nullable(),
-  closingBalance: z.int().nullable(),
-  totalDue: z.int().nullable(),
-  minimumDue: z.int().nullable(),
-  dueDate: nullableLocalDate,
-  creditLimit: z.int().nullable(),
-  availableCredit: z.int().nullable(),
-  rewardPoints: z.int().nullable(),
-  emiSummary: z.string().nullable(),
-  currency: z.string().nullable(),
+  institution: z.string().nullable().optional(),
+  accountLastFour: lastFour.nullable().optional(),
+  statementDate: nullableLocalDate.optional(),
+  periodStart: nullableLocalDate.optional(),
+  periodEnd: nullableLocalDate.optional(),
+  openingBalance: z.int().nullable().optional(),
+  closingBalance: z.int().nullable().optional(),
+  totalDue: z.int().nullable().optional(),
+  minimumDue: z.int().nullable().optional(),
+  dueDate: nullableLocalDate.optional(),
+  creditLimit: z.int().nullable().optional(),
+  availableCredit: z.int().nullable().optional(),
+  rewardPoints: z.int().nullable().optional(),
+  emiSummary: z.string().nullable().optional(),
+  currency: z.string().nullable().optional(),
 });
 export type StatementFactsInput = z.infer<typeof statementFactsSchema>;
 
@@ -80,9 +82,13 @@ const storedLine = z.object({
 });
 export type StoredStatementLine = z.infer<typeof storedLine>;
 
+/** Mirrors backend `statementFacts` with optional `fieldProvenance`.
+ *  .partial() makes every field optional, allowing empty {} or partial metadata
+ *  for unprocessed/password-protected/extracted/legacy statements, while still
+ *  accepting complete validated metadata for approved statements. */
 const statementMetadata = statementFactsSchema
   .extend({ fieldProvenance: fieldProvenanceSchema.optional() })
-  .passthrough();
+  .partial();
 
 export const statementSchema = z.object({
   id: z.uuid(),
