@@ -343,6 +343,9 @@ function InvestmentCard({
   const [rememberNote, setRememberNote] = useState("");
 
   const meta = imp.metadata;
+  const extractionLocked = imp.lines.some(
+    (line) => line.decision === "applied" || line.transactionId !== null,
+  );
   const status = imp.sourceDeletedAt
     ? "Source removed"
     : imp.lines.length === 0
@@ -396,24 +399,26 @@ function InvestmentCard({
       setUnlockToken(result.unlockToken ?? null);
       setLastUsedPassword(result.canRemember && password ? password : null);
       setRememberNote("");
-      // conservative extraction; correct + save via backend `extract`
-      const parsed = extractInvestmentDocument(result.text, investments);
-      await client.json(z.unknown(), `${ENDPOINT}/extract`, {
-        id: imp.id,
-        metadata: {
-          institution: parsed.institution,
-          accountMasked: parsed.accountMasked,
-          periodStart: parsed.periodStart,
-          periodEnd: parsed.periodEnd,
-          valuationDate: parsed.valuationDate,
-          currency: parsed.currency,
-          format: parsed.format,
-        },
-        candidates: parsed.candidates,
-      });
+      if (!extractionLocked) {
+        const parsed = extractInvestmentDocument(result.text, investments);
+        await client.json(z.unknown(), `${ENDPOINT}/extract`, {
+          id: imp.id,
+          revision: imp.revision,
+          metadata: {
+            institution: parsed.institution,
+            accountMasked: parsed.accountMasked,
+            periodStart: parsed.periodStart,
+            periodEnd: parsed.periodEnd,
+            valuationDate: parsed.valuationDate,
+            currency: parsed.currency,
+            format: parsed.format,
+          },
+          candidates: parsed.candidates,
+        });
+        onChanged();
+      }
       // remembered password is read automatically by backend unlock; no plaintext retained here.
       setPassword("");
-      onChanged();
     } catch (e) {
       setUnlockError(e instanceof Error ? e.message : "Could not unlock.");
     } finally {
@@ -463,6 +468,7 @@ function InvestmentCard({
       const result = await client.json(investmentApproveResultSchema, `${ENDPOINT}/decide`, {
         operation: "approve",
         id: imp.id,
+        revision: imp.revision,
         selected: ids,
         confirmed: true,
         investmentMapping,
@@ -501,8 +507,11 @@ function InvestmentCard({
       {!imp.sourceDeletedAt && (
         <div className="space-y-2">
           <Button variant="outline" disabled={unlocking || busy} onClick={() => void unlock()}>
-            {unlocking ? "Working…" : "Read / re-read source"}
+            {unlocking ? "Working…" : extractionLocked ? "Read source" : "Read / re-read source"}
           </Button>
+          {extractionLocked && (
+            <p className="text-sm text-muted-foreground">Applied valuation evidence is locked.</p>
+          )}
           {passwordRequired && (
             <div className="flex flex-wrap items-center gap-2">
               <label className={controlClass}>

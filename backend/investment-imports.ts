@@ -25,6 +25,13 @@ import {
 } from "../src/domain/import/investmentDocument";
 import { HttpError } from "./auth";
 import { withOwner } from "./db";
+import {
+  checkReviewRevision,
+  readDocumentReview,
+  sourcePositionKey,
+  uniqueSources,
+  writeReviewMetadata,
+} from "./document-review";
 import { issuePasswordProof, openStatementPassword } from "./statement-imports";
 import { commitWorkspaceCommand } from "./sync";
 import {
@@ -39,12 +46,16 @@ import { extractStatementPdf } from "./pdf-text";
 
 const uuid = z.uuid();
 const maxPdfBytes = 4 * 1024 * 1024;
+const maxReviewLines = 2000;
+const reviewTable = "investment_imports";
+const candidateEvidence = z.record(z.string(), z.json());
 
 const sourceInput = z.object({ messageId: uuid, attachmentId: uuid });
 
 const approveInput = z.object({
   operation: z.literal("approve"),
   id: uuid,
+  revision: uuid,
   selected: z.array(uuid).min(1).max(100),
   /** explicit confirmation per requirement; no silent application. */
   confirmed: z.literal(true),
@@ -53,13 +64,19 @@ const approveInput = z.object({
 });
 const decideInput = z.discriminatedUnion("operation", [
   approveInput,
-  z.object({ operation: z.literal("ignore"), id: uuid, selected: z.array(uuid).min(1).max(2000) }),
+  z.object({
+    operation: z.literal("ignore"),
+    id: uuid,
+    revision: uuid,
+    selected: z.array(uuid).min(1).max(maxReviewLines),
+  }),
   z.object({ operation: z.literal("delete-source"), id: uuid }),
   z.object({
     operation: z.literal("save"),
     id: uuid,
+    revision: uuid,
     /** corrected candidate overrides merged into `confirmed`. */
-    lines: z.array(z.record(z.string(), z.json())).max(2000).optional(),
+    lines: z.array(candidateEvidence).max(maxReviewLines).optional(),
   }),
 ]);
 
@@ -135,7 +152,9 @@ export function investmentImports(db: Pool, keys: Record<string, string>, active
         if (prior) return { id: prior.id, duplicate: true, filename: name };
         // B5.4b.1 per-owner source-document quota (existing investment upload path; storage only; no investment feature change)
         const { assertStorageQuota } = await import("./storage-quota");
-        await assertStorageQuota(client, owner, { sourceDocumentBytes: sourceAttachment ? 0 : bytes.length });
+        await assertStorageQuota(client, owner, {
+          sourceDocumentBytes: sourceAttachment ? 0 : bytes.length,
+        });
         const id = randomUUID();
         await client.query(
           "INSERT INTO panam.investment_imports(owner_id,id,message_id,attachment_id,source_name,source_bytes,sha256) VALUES($1,$2,$3,$4,$5,$6,decode($7,'hex'))",
@@ -246,56 +265,35 @@ export function investmentImports(db: Pool, keys: Record<string, string>, active
 
     /** Persist corrected extraction; never stores credentials; never auto-applies. */
     async extract(owner: string, request: Request) {
-      const body = await request.json().catch(() => null);
       const input = z
         .object({
           id: uuid,
-          metadata: z.record(z.string(), z.json()).optional(),
-          candidates: z.array(z.record(z.string(), z.json())).max(2000).optional(),
+          revision: uuid,
+          metadata: candidateEvidence.optional(),
+          candidates: z.array(candidateEvidence).max(maxReviewLines).optional(),
         })
-        .safeParse(body);
+        .safeParse(await request.json().catch(() => null));
       if (!input.success) throw new HttpError(400, "Check extracted investment data.");
       if (containsCredentialField(input.data))
         throw new HttpError(
           400,
           "Credential values cannot be stored with investment extraction data.",
         );
+      const { id, revision, candidates, metadata } = input.data;
       return withOwner(db, owner, async (client) => {
-        const exists = await client.query(
-          "SELECT 1 FROM panam.investment_imports WHERE id=$1 AND source_deleted_at IS NULL",
-          [input.data.id],
+        await lockWorkspace(client, owner);
+        const review = await readDocumentReview(client, reviewTable, id);
+        if (review.source_deleted_at) throw new HttpError(404, "Investment source not found.");
+        checkReviewRevision(review.revision, revision, "Investment");
+        await requireUnappliedReview(client, id);
+        if (candidates) await replaceExtraction(client, owner, id, candidates);
+        const nextRevision = await writeReviewMetadata(
+          client,
+          reviewTable,
+          id,
+          metadata ?? review.metadata,
         );
-        if (!exists.rowCount) throw new HttpError(404, "Investment source not found.");
-        if (input.data.metadata)
-          await client.query("UPDATE panam.investment_imports SET metadata=$2 WHERE id=$1", [
-            input.data.id,
-            input.data.metadata,
-          ]);
-        if (input.data.candidates) {
-          await client.query("DELETE FROM panam.investment_review_lines WHERE import_id=$1", [
-            input.data.id,
-          ]);
-          const seen = new Set<string>();
-          let ordinal = 0;
-          for (const cand of input.data.candidates) {
-            const fp = digest(
-              JSON.stringify([
-                cand.kind ?? null,
-                cand.securityName ?? null,
-                cand.isin ?? null,
-                cand.date ?? cand.valuationDate ?? null,
-                cand.quantity ?? null,
-              ]),
-            );
-            if (seen.has(fp)) continue; // in-document duplicate
-            seen.add(fp);
-            await client.query(
-              "INSERT INTO panam.investment_review_lines(owner_id,import_id,ordinal,kind,fingerprint,extracted) VALUES($1,$2,$3,$4,$5,$6)",
-              [owner, input.data.id, ordinal++, normalizeKind(cand.kind), fp, cand],
-            );
-          }
-        }
-        return { saved: true };
+        return { saved: true, revision: nextRevision };
       });
     },
 
@@ -306,6 +304,9 @@ export function investmentImports(db: Pool, keys: Record<string, string>, active
       text: string,
       investmentRows: readonly Investment[] = [],
     ) {
+      const { revision } = await withOwner(db, owner, (client) =>
+        readDocumentReview(client, reviewTable, id),
+      );
       const extraction = extractInvestmentDocument(text, investmentRows);
       return this.extract(
         owner,
@@ -313,6 +314,7 @@ export function investmentImports(db: Pool, keys: Record<string, string>, active
           method: "POST",
           body: JSON.stringify({
             id,
+            revision,
             metadata: { ...extraction, candidates: undefined },
             candidates: extraction.candidates,
           }),
@@ -323,7 +325,7 @@ export function investmentImports(db: Pool, keys: Record<string, string>, active
     async list(owner: string, offset: number) {
       return withOwner(db, owner, async (client) => {
         const imports = await client.query(
-          'SELECT id,source_name AS "sourceName",encode(sha256,\'hex\') AS sha256,metadata,source_deleted_at AS "sourceDeletedAt",created_at AS "createdAt" FROM panam.investment_imports ORDER BY created_at DESC LIMIT 20 OFFSET $1',
+          "SELECT id,source_name AS \"sourceName\",encode(sha256,'hex') AS sha256,metadata-'reviewRevision' AS metadata,coalesce(metadata->>'reviewRevision',id::text) AS revision,source_deleted_at AS \"sourceDeletedAt\",created_at AS \"createdAt\" FROM panam.investment_imports ORDER BY created_at DESC LIMIT 20 OFFSET $1",
           [offset],
         );
         const ids = imports.rows.map((r) => r.id);
@@ -353,6 +355,7 @@ export function investmentImports(db: Pool, keys: Record<string, string>, active
 
       if (input.operation === "delete-source")
         return withOwner(db, owner, async (client) => {
+          await lockWorkspace(client, owner);
           const source = (
             await client.query<{ attachment_id: string | null }>(
               "SELECT attachment_id FROM panam.investment_imports WHERE id=$1 FOR UPDATE",
@@ -385,30 +388,44 @@ export function investmentImports(db: Pool, keys: Record<string, string>, active
           return { deleted: true };
         });
 
-      if (input.operation === "ignore")
+      if (input.operation !== "approve")
         return withOwner(db, owner, async (client) => {
-          const ok = await client.query(
-            "UPDATE panam.investment_review_lines SET decision='ignored' WHERE import_id=$1 AND id=ANY($2::uuid[]) AND decision IS NULL",
-            [input.id, input.selected],
-          );
-          return { ignored: ok.rowCount ?? input.selected.length };
-        });
-
-      if (input.operation === "save")
-        return withOwner(db, owner, async (client) => {
-          const exists = await client.query("SELECT 1 FROM panam.investment_imports WHERE id=$1", [
-            input.id,
-          ]);
-          if (!exists.rowCount) throw new HttpError(404, "Investment source not found.");
-          if (input.lines) {
-            // corrected candidate evidence by ordinal; never applies to investments here.
-            for (const [ordinal, line] of input.lines.entries())
-              await client.query(
-                "UPDATE panam.investment_review_lines SET confirmed=$3 WHERE import_id=$1 AND ordinal=$2",
-                [input.id, ordinal, line],
-              );
+          await lockWorkspace(client, owner);
+          const review = await readDocumentReview(client, reviewTable, input.id);
+          checkReviewRevision(review.revision, input.revision, "Investment");
+          if (input.operation === "ignore") {
+            const selected = [...new Set(input.selected)];
+            const owned = await client.query(
+              "SELECT id FROM panam.investment_review_lines WHERE import_id=$1 AND id=ANY($2::uuid[])",
+              [input.id, selected],
+            );
+            if (owned.rowCount !== selected.length)
+              throw new HttpError(404, "Some investment candidates were not found.");
+            const updated = await client.query(
+              "UPDATE panam.investment_review_lines SET decision='ignored' WHERE import_id=$1 AND id=ANY($2::uuid[]) AND decision IS NULL AND transaction_id IS NULL",
+              [input.id, selected],
+            );
+            const revision = updated.rowCount
+              ? await writeReviewMetadata(client, reviewTable, input.id, review.metadata)
+              : review.revision;
+            return { ignored: updated.rowCount, revision };
           }
-          return { saved: true };
+          await requireUnappliedReview(client, input.id);
+          if (review.source_deleted_at)
+            throw new HttpError(409, "Restore the source before editing investment evidence.");
+          // Apply corrections against the displayed order only at its exact revision.
+          let updated = 0;
+          for (const [ordinal, line] of (input.lines ?? []).entries()) {
+            const result = await client.query(
+              "UPDATE panam.investment_review_lines SET confirmed=$3 WHERE import_id=$1 AND ordinal=$2 AND decision IS NULL",
+              [input.id, ordinal, line],
+            );
+            updated += result.rowCount ?? 0;
+          }
+          const revision = updated
+            ? await writeReviewMetadata(client, reviewTable, input.id, review.metadata)
+            : review.revision;
+          return { saved: true, revision };
         });
 
       // approve (explicit confirmation; no silent application; not parallel)
@@ -422,7 +439,14 @@ export function investmentImports(db: Pool, keys: Record<string, string>, active
         try {
           outcomes.push(
             await withOwner(db, owner, async (client) =>
-              approveLine(client, owner, input.id, lineId, input.investmentMapping?.[lineId]),
+              approveLine(
+                client,
+                owner,
+                input.id,
+                lineId,
+                input.revision,
+                input.investmentMapping?.[lineId],
+              ),
             ),
           );
         } catch (error) {
@@ -439,6 +463,105 @@ export function investmentImports(db: Pool, keys: Record<string, string>, active
       return { outcomes };
     },
   };
+}
+
+async function requireUnappliedReview(client: PoolClient, id: string) {
+  const committed = await client.query(
+    "SELECT 1 FROM panam.investment_review_lines WHERE import_id=$1 AND (decision='applied' OR transaction_id IS NOT NULL) LIMIT 1",
+    [id],
+  );
+  if (committed.rowCount)
+    throw new HttpError(
+      409,
+      "Applied investment reviews are locked to preserve their links and valuation evidence.",
+    );
+}
+
+/** Called under the workspace lock after checking the source, revision and applied lines. */
+async function replaceExtraction(
+  client: PoolClient,
+  owner: string,
+  id: string,
+  candidates: readonly z.infer<typeof candidateEvidence>[],
+) {
+  const { rows: previous } = await client.query<{
+    id: string;
+    ordinal: number;
+    extracted: Record<string, unknown>;
+    preserve: boolean;
+  }>(
+    `SELECT id,ordinal,extracted,
+       (decision IS NOT NULL OR confirmed IS NOT NULL OR investment_id IS NOT NULL) AS preserve
+     FROM panam.investment_review_lines WHERE import_id=$1 ORDER BY ordinal`,
+    [id],
+  );
+  const bySource = uniqueSources(previous, (row) => sourcePositionKey(row.extracted));
+  const uniqueIncoming = uniqueSources(candidates, sourcePositionKey);
+  const seen = new Set<string>();
+  const retained = new Set<string>();
+  const next = [];
+  for (const candidate of candidates) {
+    const fingerprint = digest(
+      JSON.stringify([
+        candidate.kind ?? null,
+        candidate.securityName ?? null,
+        candidate.isin ?? null,
+        candidate.date ?? candidate.valuationDate ?? null,
+        candidate.quantity ?? null,
+      ]),
+    );
+    if (seen.has(fingerprint)) continue;
+    seen.add(fingerprint);
+    const key = sourcePositionKey(candidate);
+    const existing = key && uniqueIncoming.get(key) ? bySource.get(key) : null;
+    if (existing) retained.add(existing.id);
+    next.push({ existing, candidate, fingerprint });
+  }
+
+  const absent = previous.filter((row) => !retained.has(row.id));
+  const preserved = absent.filter((row) => row.preserve);
+  const removed = absent.filter((row) => !row.preserve);
+  if (next.length + preserved.length > maxReviewLines)
+    throw new HttpError(
+      409,
+      "This extraction would exceed the review limit while retaining saved lines.",
+    );
+  if (removed.length)
+    await client.query(
+      "DELETE FROM panam.investment_review_lines WHERE import_id=$1 AND id=ANY($2::uuid[])",
+      [id, removed.map((row) => row.id)],
+    );
+  if (retained.size || preserved.length) {
+    const offset = (previous.at(-1)?.ordinal ?? 0) + next.length + preserved.length + 1;
+    await client.query(
+      "UPDATE panam.investment_review_lines SET ordinal=ordinal+$2 WHERE import_id=$1",
+      [id, offset],
+    );
+  }
+  for (const [ordinal, { existing, candidate, fingerprint }] of next.entries()) {
+    const kind = normalizeKind(candidate.kind);
+    if (existing?.preserve) {
+      await client.query("UPDATE panam.investment_review_lines SET ordinal=$2 WHERE id=$1", [
+        existing.id,
+        ordinal,
+      ]);
+    } else if (existing) {
+      await client.query(
+        "UPDATE panam.investment_review_lines SET ordinal=$2,kind=$3,fingerprint=$4,extracted=$5 WHERE id=$1",
+        [existing.id, ordinal, kind, fingerprint, candidate],
+      );
+    } else {
+      await client.query(
+        "INSERT INTO panam.investment_review_lines(owner_id,import_id,ordinal,kind,fingerprint,extracted) VALUES($1,$2,$3,$4,$5,$6)",
+        [owner, id, ordinal, kind, fingerprint, candidate],
+      );
+    }
+  }
+  for (const [index, row] of preserved.entries())
+    await client.query("UPDATE panam.investment_review_lines SET ordinal=$2 WHERE id=$1", [
+      row.id,
+      next.length + index,
+    ]);
 }
 
 function normalizeKind(kind: unknown): string {
@@ -464,6 +587,7 @@ async function approveLine(
   owner: string,
   importId: string,
   lineId: string,
+  revision: string,
   mappedInvestmentId?: string,
 ) {
   await lockWorkspace(client, owner);
@@ -475,8 +599,9 @@ async function approveLine(
       confirmed: unknown;
       decision: string | null;
       investment_id: string | null;
+      transaction_id: string | null;
     }>(
-      "SELECT id,kind,extracted,confirmed,decision,investment_id FROM panam.investment_review_lines WHERE import_id=$1 AND id=$2 FOR UPDATE",
+      "SELECT id,kind,extracted,confirmed,decision,investment_id,transaction_id FROM panam.investment_review_lines WHERE import_id=$1 AND id=$2 FOR UPDATE",
       [importId, lineId],
     )
   ).rows[0];
@@ -484,7 +609,11 @@ async function approveLine(
   // idempotent repeated/concurrent approval
   if (row.decision === "applied" && row.investment_id)
     return { id: lineId, status: "applied" as const, investmentId: row.investment_id };
+  if (row.decision === "applied" || row.transaction_id)
+    throw new HttpError(409, "This candidate already has a committed financial decision.");
   if (row.decision) throw new HttpError(409, "This candidate was ignored and cannot be applied.");
+  const review = await readDocumentReview(client, reviewTable, importId);
+  checkReviewRevision(review.revision, revision, "Investment");
 
   const cand = (row.confirmed ?? row.extracted) as InvestmentCandidate & Record<string, unknown>;
   const kind = row.kind;

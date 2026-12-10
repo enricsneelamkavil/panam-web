@@ -39,7 +39,8 @@ accessed; no code was repaired by FI2.0. These are source-confirmed defects/cont
 **FIR3 statement review concurrency.** Extraction, review decisions, and approval share the owner workspace lock.
 Review requests carry a revision stored in existing statement metadata. Re-extraction and corrections are blocked
 after any approval to preserve the ledger link and provenance. Investment re-extraction is tracked separately.
-10. Investment re-read/extraction can erase applied flags, financial links, and retained review provenance.
+10. **FIR4.** Investment extraction, review saves, and valuation approval share the owner workspace lock. Review
+    revisions reject stale edits. Applied reviews retain valuation evidence and links, and the source remains readable.
 11. Investment duplicate/overlap UI overstates implemented checks; the backend can silently skip flagged candidates.
 12. The investment UI exposes fewer real actions than the API appears to support; purchase/sale/dividend/cash-flow
     approval remains review-only.

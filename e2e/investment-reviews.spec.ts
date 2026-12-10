@@ -33,6 +33,7 @@ const holdingCandidate = {
 
 const syntheticImport = {
   id: importId,
+  revision: importId,
   sourceName: "synthetic-cas.pdf",
   sha256: "a".repeat(64),
   metadata: {

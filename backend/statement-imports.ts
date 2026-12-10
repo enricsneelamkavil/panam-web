@@ -18,6 +18,13 @@ import { payloadSchema } from "../src/data/backup/v2";
 import type { Change } from "../src/data/cloud/sync";
 import { HttpError } from "./auth";
 import { withOwner } from "./db";
+import {
+  checkReviewRevision,
+  readDocumentReview,
+  sourcePositionKey,
+  uniqueSources,
+  writeReviewMetadata,
+} from "./document-review";
 import { commitWorkspaceCommand } from "./sync";
 import {
   decode,
@@ -106,55 +113,7 @@ const reviewInput = z.discriminatedUnion("operation", [
   z.object({ operation: z.literal("delete-source"), id: uuid }),
 ]);
 
-async function readStatementReview(client: PoolClient, id: string) {
-  const statement = (
-    await client.query<{
-      metadata: Record<string, unknown>;
-      source_deleted_at: Date | null;
-      revision: string;
-    }>(
-      "SELECT metadata,source_deleted_at,coalesce(metadata->>'reviewRevision',id::text) AS revision FROM panam.statement_imports WHERE id=$1",
-      [id],
-    )
-  ).rows[0];
-  if (!statement) throw new HttpError(404, "Statement not found.");
-  return statement;
-}
-
-function checkReviewRevision(actual: string, expected: string) {
-  if (actual !== expected)
-    throw new HttpError(409, "Statement review changed. Refresh and review it again.");
-}
-
-async function writeReviewMetadata(
-  client: PoolClient,
-  id: string,
-  metadata: Record<string, unknown>,
-) {
-  const revision = randomUUID();
-  await client.query("UPDATE panam.statement_imports SET metadata=$2 WHERE id=$1", [
-    id,
-    { ...metadata, reviewRevision: revision },
-  ]);
-  return revision;
-}
-
 type ReviewLineInput = z.infer<typeof reviewLineInput>;
-
-function sourceKey(line: ReviewLineInput) {
-  return line.sourceLine && line.sourceText
-    ? JSON.stringify([line.sourceLine, line.sourceText])
-    : null;
-}
-
-function uniqueSources<T>(rows: readonly T[], keyOf: (row: T) => string | null) {
-  const matches = new Map<string, T | null>();
-  for (const row of rows) {
-    const key = keyOf(row);
-    if (key) matches.set(key, matches.has(key) ? null : row);
-  }
-  return matches;
-}
 
 /** Caller owns the workspace lock and has checked the document revision. */
 async function rewriteReviewLines(
@@ -178,8 +137,8 @@ async function rewriteReviewLines(
     throw new HttpError(409, "Imported statement lines are locked to preserve their ledger links.");
 
   const byId = new Map(previous.map((row) => [row.id, row]));
-  const bySource = uniqueSources(previous, (row) => sourceKey(row.extracted));
-  const uniqueIncoming = uniqueSources(incoming, sourceKey);
+  const bySource = uniqueSources(previous, (row) => sourcePositionKey(row.extracted));
+  const uniqueIncoming = uniqueSources(incoming, sourcePositionKey);
   const explicit = new Set<string>();
   if (confirmed) {
     for (const line of incoming) {
@@ -192,7 +151,7 @@ async function rewriteReviewLines(
   const retained = new Set<string>();
   const next = incoming.map((line) => {
     const { sourceLineId, ...evidence } = line;
-    const key = sourceKey(line);
+    const key = sourcePositionKey(line);
     const sameSource = key && uniqueIncoming.get(key) ? bySource.get(key) : null;
     const existing =
       confirmed && sourceLineId
@@ -723,9 +682,9 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
       const { id, revision, facts, lines } = input.data;
       return withOwner(db, owner, async (client) => {
         await lockWorkspace(client, owner);
-        const statement = await readStatementReview(client, id);
+        const statement = await readDocumentReview(client, "statement_imports", id);
         if (statement.source_deleted_at) throw new HttpError(404, "Statement source not found.");
-        checkReviewRevision(statement.revision, revision);
+        checkReviewRevision(statement.revision, revision, "Statement");
         await rewriteReviewLines(client, owner, id, lines, false);
         const previousProvenance = fieldProvenance.parse(statement.metadata.fieldProvenance ?? {});
         const userConfirmed = Object.entries(previousProvenance).filter(
@@ -740,7 +699,7 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
           ...(input.data.fieldProvenance ?? previousProvenance),
           ...Object.fromEntries(userConfirmed),
         };
-        const nextRevision = await writeReviewMetadata(client, id, {
+        const nextRevision = await writeReviewMetadata(client, "statement_imports", id, {
           ...metadata,
           ...(Object.keys(provenance).length ? { fieldProvenance: provenance } : {}),
         });
@@ -838,8 +797,8 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
       }
       return withOwner(db, owner, async (client) => {
         await lockWorkspace(client, owner);
-        const statement = await readStatementReview(client, input.id);
-        checkReviewRevision(statement.revision, input.revision);
+        const statement = await readDocumentReview(client, "statement_imports", input.id);
+        checkReviewRevision(statement.revision, input.revision, "Statement");
         if (input.operation === "ignore") {
           const selected = [...new Set(input.selected)];
           const owned = await client.query(
@@ -853,7 +812,7 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
             [input.id, selected],
           );
           const revision = updated.rowCount
-            ? await writeReviewMetadata(client, input.id, statement.metadata)
+            ? await writeReviewMetadata(client, "statement_imports", input.id, statement.metadata)
             : statement.revision;
           return { ignored: updated.rowCount, revision };
         }
@@ -870,7 +829,7 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
               : evidence,
           ]),
         );
-        const revision = await writeReviewMetadata(client, input.id, {
+        const revision = await writeReviewMetadata(client, "statement_imports", input.id, {
           ...input.facts,
           fieldProvenance: provenance,
         });
@@ -1091,8 +1050,8 @@ async function approveLine(
     return { id: lineId, status: "imported" as const, transactionId: row.transaction_id };
   if (row.decision)
     throw new HttpError(409, "This statement line was ignored and cannot be approved.");
-  const statement = await readStatementReview(client, statementId);
-  checkReviewRevision(statement.revision, revision);
+  const statement = await readDocumentReview(client, "statement_imports", statementId);
+  checkReviewRevision(statement.revision, revision, "Statement");
   const candidate = statementDraft.safeParse(row.confirmed);
   if (!candidate.success)
     throw new HttpError(

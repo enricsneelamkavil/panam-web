@@ -81,6 +81,7 @@ export const investmentMetadataSchema = z
 
 export const investmentSchema = z.object({
   id: z.uuid(),
+  revision: z.uuid(),
   sourceName: z.string(),
   sha256: z.string(),
   metadata: investmentMetadataSchema.nullable(),

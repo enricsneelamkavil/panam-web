@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { InvestmentReviews } from "./investment-reviews";
@@ -52,6 +52,7 @@ function holdingLine(over: Partial<InvestmentLine> = {}): InvestmentLine {
 function imp(over: Partial<InvestmentImportView> = {}): InvestmentImportView {
   return {
     id: IMPORT_ID,
+    revision: IMPORT_ID,
     sourceName: "cdsl-cas.pdf",
     sha256: "a".repeat(64),
     metadata: {
@@ -75,6 +76,12 @@ function client(imports: InvestmentImportView[]): FinancialImportsClient {
     json: vi.fn(async (schema: { parse: (v: unknown) => unknown }, path = "") => {
       if (path.startsWith("/investments?") || path === "/investments")
         return schema.parse({ imports });
+      if (path === "/investments/unlock")
+        return schema.parse({
+          status: "unlocked",
+          text: holdingLine().extracted.sourceText,
+          pageCount: 1,
+        });
       if (path.includes("/investments"))
         return schema.parse({ saved: true, outcomes: [], deleted: true });
       return schema.parse({});
@@ -101,6 +108,27 @@ function mockPasswords(credentials: unknown[] = []) {
 }
 
 describe("InvestmentReviews", () => {
+  it.each([false, true])("reads sources with applied evidence locked (%s)", async (applied) => {
+    mockPasswords();
+    const revision = "44444444-4444-4444-8444-444444444444";
+    const review = imp({
+      revision,
+      lines: [
+        applied ? holdingLine({ decision: "applied", investmentId: INVESTMENT_ID }) : holdingLine(),
+      ],
+    });
+    const api = client([review]);
+    render(<InvestmentReviews client={api} ownerId={INVESTMENT_ID} />);
+    const name = applied ? "Read source" : "Read / re-read source";
+    fireEvent.click(await screen.findByRole("button", { name }));
+    await waitFor(() => expect(screen.getByRole("button", { name })).toBeEnabled());
+    const requests = vi.mocked(api.json).mock.calls;
+    expect(requests.some(([, path]) => path === "/investments/unlock")).toBe(true);
+    const extraction = requests.find(([, path]) => path === "/investments/extract");
+    if (applied) expect(extraction).toBeUndefined();
+    else expect(extraction?.[2]).toMatchObject({ id: IMPORT_ID, revision });
+  });
+
   it("renders investment document card: institution, masked account, period, status", async () => {
     mockPasswords();
     render(<InvestmentReviews client={client([imp()])} ownerId={INVESTMENT_ID} />);

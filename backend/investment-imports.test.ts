@@ -140,6 +140,7 @@ type Ctx = {
   two: typeof fetch;
   other: typeof fetch;
   investmentId: string;
+  transactionId: string;
 };
 let ctx: Ctx;
 const post = (b: unknown): RequestInit => ({
@@ -222,8 +223,8 @@ beforeAll(async () => {
   const other = (await guest(otherApi)).request;
 
   const source = createRepoContext((await createTestDatabase()).db);
-  const inv = await runUnitOfWork(source, async (uow) =>
-    uow.investments.create({
+  const { investmentId, transactionId } = await runUnitOfWork(source, async (uow) => {
+    const inv = await uow.investments.create({
       instrumentType: "stock",
       name: "RELIANCE INDUSTRIES",
       amountMinor: 100_000,
@@ -234,11 +235,45 @@ beforeAll(async () => {
       isPaused: false,
       autopayEnabled: false,
       priorAmountMinor: 0,
-    }),
-  );
+    });
+    const account = await uow.accounts.create({
+      name: "Fixture bank",
+      type: "bank",
+      balanceMinor: 200_000,
+    });
+    const category = await uow.categories.create({
+      name: "Fixture category",
+      icon: "Tag",
+      colorIndex: 0,
+      isPreset: false,
+    });
+    const transaction = await uow.transactions.create({
+      amountMinor: 4_000,
+      type: "expense",
+      localDate: "2026-01-01",
+      occurredAt: 1_767_225_600_000,
+      note: "Fixture ledger entry",
+      accountId: account.id,
+      categoryId: category.id,
+      isSplit: false,
+      isLendingRepayment: false,
+      isCardPaymentSettlement: false,
+    });
+    await uow.investmentOccurrences.create({
+      parentId: inv.id,
+      dueDate: "2026-01-01",
+      expectedAmountMinor: 4_000,
+      actualAmountMinor: 4_000,
+      contributedDate: "2026-01-01",
+      isContributed: true,
+      isBounced: false,
+      isPaused: false,
+    });
+    return { investmentId: inv.id, transactionId: transaction.id };
+  });
   const workspace = await captureWorkspace(source);
   expect((await one.request("/api/workspace", post(workspace))).status).toBe(200);
-  ctx = { api, otherApi, operator, appPool, one, two, other, investmentId: inv.id };
+  ctx = { api, otherApi, operator, appPool, one, two, other, investmentId, transactionId };
 });
 afterAll(async () => {
   await ctx.appPool.end();
@@ -267,6 +302,285 @@ async function uploadAndUnlock(request: typeof fetch, bytes: Uint8Array, passwor
   const body = (await unlocked.json()) as { status: string; text?: string };
   return { id, unlocked: body };
 }
+
+async function investmentReview(id: string, request = ctx.one.request) {
+  const response = await request(INV);
+  expect(response.status).toBe(200);
+  const { imports } = (await response.json()) as {
+    imports: import("../src/lib/investment-review").InvestmentImportView[];
+  };
+  return imports.find((row) => row.id === id)!;
+}
+
+async function valuationReviewFixture() {
+  const { one } = ctx;
+  const documentMarker = randomUUID()
+    .replaceAll("-", "")
+    .replace(/\d/g, (digit) => "ghijklmnop"[Number(digit)]!);
+  const { id, unlocked } = await uploadAndUnlock(
+    one.request,
+    investmentPdf([
+      ...CDSL_LINES,
+      "INE999X01019 SECOND SECURITY EQUITY quantity 5 market value INR 5000.00",
+      documentMarker,
+    ]),
+  );
+  expect(unlocked.status).toBe("unlocked");
+  const { candidates, institution, valuationDate } = extractInvestmentDocument(unlocked.text!, []);
+  const metadata = { institution, valuationDate };
+  const extraction = { id, revision: id, metadata, candidates };
+  expect((await one.request(`${INV}/extract`, post(extraction))).status).toBe(200);
+  const review = await investmentReview(id);
+  expect(review.lines).toHaveLength(2);
+  return { id, extraction, review };
+}
+
+function valuationApproval(id: string, revision: string, selected: string[]) {
+  return post({
+    operation: "approve",
+    id,
+    revision,
+    selected,
+    confirmed: true,
+    investmentMapping: Object.fromEntries(selected.map((lineId) => [lineId, ctx.investmentId])),
+  });
+}
+
+async function valuationState() {
+  const { operator, one } = ctx;
+  const {
+    rows: [row],
+  } = await operator.query<{ revision: string; changes: number } & Record<string, unknown>>(
+    `SELECT
+    (SELECT sequence FROM panam.owner_sync_state WHERE owner_id=$1) AS revision,
+    (SELECT count(*)::int FROM panam.sync_changes WHERE owner_id=$1) AS changes,
+    (SELECT jsonb_agg(to_jsonb(a) ORDER BY id) FROM panam.accounts a WHERE owner_id=$1) AS accounts,
+    (SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM panam.transactions t WHERE owner_id=$1) AS transactions,
+    (SELECT jsonb_agg(to_jsonb(i) - ARRAY['current_value_minor','last_valuation_date','revision'] ORDER BY id) FROM panam.investments i WHERE owner_id=$1) AS contributions,
+    (SELECT jsonb_agg(to_jsonb(o) ORDER BY id) FROM panam.investment_occurrences o WHERE owner_id=$1) AS investment_occurrences,
+    (SELECT jsonb_agg(to_jsonb(r) ORDER BY id) FROM panam.recurring_occurrences r WHERE owner_id=$1) AS recurring_occurrences`,
+    [one.ownerId],
+  );
+  return { ...row!, revision: Number(row!.revision) };
+}
+
+it.each([1, 2])(
+  "rejects re-extraction and review saves after %i applications and preserves financial links",
+  async (count) => {
+    const { one, two, investmentId, operator, transactionId } = ctx;
+    const { id, extraction, review } = await valuationReviewFixture();
+    const selected = review.lines.slice(0, count).map((line) => line.id);
+    const request = () => valuationApproval(id, review.revision, selected);
+    const ledgerBefore = await valuationState();
+    const approved = await one.request(`${INV}/decide`, request());
+    const receipt = await approved.json();
+    expect(receipt).toMatchObject({
+      outcomes: selected.map((lineId) => ({ id: lineId, status: "applied", investmentId })),
+    });
+    // A legacy financial association must survive alongside the valuation receipt.
+    await operator.query(
+      "UPDATE panam.investment_review_lines SET transaction_id=$3 WHERE owner_id=$1 AND id=$2",
+      [one.ownerId, selected[0], transactionId],
+    );
+    const before = await investmentReview(id);
+    const ledgerAfter = await valuationState();
+    const [rewrite, save] = await Promise.all([
+      two(
+        `${INV}/extract`,
+        post({
+          ...extraction,
+          revision: before.revision,
+          metadata: { institution: "Replacement" },
+        }),
+      ),
+      two(
+        `${INV}/decide`,
+        post({ operation: "save", id, revision: before.revision, lines: [{ provenance: {} }] }),
+      ),
+    ]);
+    expect([rewrite.status, save.status]).toEqual([409, 409]);
+    const retry = await two(`${INV}/decide`, request());
+    expect(await retry.json()).toEqual(receipt);
+    expect(await investmentReview(id)).toEqual(before);
+    expect(before.lines[0]).toMatchObject({
+      transactionId,
+      confirmed: { provenance: review.lines[0]!.extracted.provenance },
+    });
+    expect(ledgerAfter).toEqual({
+      ...ledgerBefore,
+      revision: ledgerBefore.revision + count,
+      changes: ledgerBefore.changes + count,
+    });
+    expect(await valuationState()).toEqual(ledgerAfter);
+    if (count === 1) {
+      const ignore = await two(
+        `${INV}/decide`,
+        post({
+          operation: "ignore",
+          id,
+          revision: before.revision,
+          selected: [before.lines[1]!.id],
+        }),
+      );
+      expect(ignore.status).toBe(200);
+      expect((await investmentReview(id)).revision).not.toBe(before.revision);
+      expect(await (await two(`${INV}/decide`, request())).json()).toEqual(receipt);
+      expect(await valuationState()).toEqual(ledgerAfter);
+    }
+  },
+);
+
+async function waitForInvestmentLock(...patterns: string[]) {
+  await expect
+    .poll(async () =>
+      Boolean(
+        (
+          await ctx.operator.query(
+            "SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND state='active' AND wait_event_type='Lock' AND query LIKE ANY($1::text[])",
+            [patterns],
+          )
+        ).rowCount,
+      ),
+    )
+    .toBe(true);
+}
+
+it.each(["extract", "decide"])(
+  "serializes concurrent investment %s behind an in-flight approval",
+  async (operation) => {
+    const { one, two, operator, investmentId } = ctx;
+    const { id, extraction, review } = await valuationReviewFixture();
+    const line = review.lines[0]!;
+    const ledger = await valuationState();
+    const gate = await operator.connect();
+    let approved: Promise<Response> | undefined;
+    let rewrite: Promise<Response> | undefined;
+    try {
+      await gate.query("BEGIN");
+      await gate.query(
+        "SELECT id FROM panam.investment_review_lines WHERE owner_id=$1 AND id=$2 FOR UPDATE",
+        [one.ownerId, line.id],
+      );
+      approved = one.request(`${INV}/decide`, valuationApproval(id, review.revision, [line.id]));
+      await waitForInvestmentLock(
+        "SELECT id,kind,extracted,confirmed,decision,investment_id%FOR UPDATE",
+      );
+      rewrite = two(
+        `${INV}/${operation}`,
+        post({
+          ...extraction,
+          revision: review.revision,
+          operation: "save",
+          lines: [{ provenance: {} }],
+        }),
+      );
+      await waitForInvestmentLock(
+        "SELECT pg_advisory_xact_lock%",
+        "DELETE FROM panam.investment_review_lines%",
+        "UPDATE panam.investment_review_lines SET confirmed=%",
+      );
+    } finally {
+      await gate.query("ROLLBACK");
+      gate.release();
+      await Promise.allSettled([approved, rewrite]);
+    }
+    expect(await (await approved)!.json()).toMatchObject({
+      outcomes: [{ id: line.id, status: "applied", investmentId }],
+    });
+    expect((await rewrite)?.status).toBe(409);
+    expect(await investmentReview(id)).toEqual({
+      ...review,
+      lines: [
+        { ...line, decision: "applied", investmentId, confirmed: line.extracted },
+        review.lines[1],
+      ],
+    });
+    expect(await valuationState()).toEqual({
+      ...ledger,
+      revision: ledger.revision + 1,
+      changes: ledger.changes + 1,
+    });
+  },
+);
+
+it("keeps ignored and corrected review identities across re-extraction and rejects stale writes", async () => {
+  const { one, two } = ctx;
+  const { id, extraction, review } = await valuationReviewFixture();
+  const [ignored, pending] = review.lines;
+  const ledger = await valuationState();
+  const ignore = (revision: string) =>
+    post({ operation: "ignore", id, revision, selected: [ignored!.id] });
+  expect((await one.request(`${INV}/decide`, ignore(review.revision))).status).toBe(200);
+  const afterIgnore = await investmentReview(id);
+  const corrected = {
+    ...pending!.extracted,
+    marketValueMinor: { minor: 500_100, source: "5001.00" },
+  };
+  const save = (revision: string) =>
+    post({ operation: "save", id, revision, lines: [{ provenance: {} }, corrected] });
+  expect((await two(`${INV}/decide`, save(review.revision))).status).toBe(409);
+  expect((await one.request(`${INV}/decide`, save(afterIgnore.revision))).status).toBe(200);
+  const saved = await investmentReview(id);
+  const staleApproval = await two(
+    `${INV}/decide`,
+    valuationApproval(id, afterIgnore.revision, [pending!.id]),
+  );
+  expect(await staleApproval.json()).toMatchObject({
+    outcomes: [{ status: "failed", message: expect.stringMatching(/refresh/i) }],
+  });
+  expect((await two(`${INV}/decide`, ignore(afterIgnore.revision))).status).toBe(409);
+  expect(await investmentReview(id)).toEqual(saved);
+
+  const reversed = {
+    ...extraction,
+    revision: saved.revision,
+    candidates: [...extraction.candidates].reverse(),
+  };
+  const results = await Promise.all([
+    one.request(`${INV}/extract`, post(reversed)),
+    two(`${INV}/extract`, post(reversed)),
+  ]);
+  expect(results.map((response) => response.status).sort()).toEqual([200, 409]);
+  const after = await investmentReview(id);
+  expect(after.lines).toEqual([
+    { ...pending, ordinal: 0, confirmed: corrected },
+    { ...ignored, ordinal: 1, decision: "ignored" },
+  ]);
+  expect(await valuationState()).toEqual(ledger);
+});
+
+it("rolls back extraction and review saves that fail after a write", async () => {
+  const { one } = ctx;
+  const { id, extraction, review } = await valuationReviewFixture();
+  const ledger = await valuationState();
+  // PostgreSQL JSONB rejects NUL after the preceding delete or correction.
+  const invalid = "invalid\u0000jsonb";
+  const failedExtraction = await one.request(
+    `${INV}/extract`,
+    post({
+      ...extraction,
+      revision: review.revision,
+      candidates: [],
+      metadata: { institution: invalid },
+    }),
+  );
+  expect(failedExtraction.status).toBe(503);
+  const failedSave = await one.request(
+    `${INV}/decide`,
+    post({
+      operation: "save",
+      id,
+      revision: review.revision,
+      lines: [
+        { ...review.lines[0]!.extracted, securityName: "Changed" },
+        { securityName: invalid },
+      ],
+    }),
+  );
+  expect(failedSave.status).toBe(503);
+  expect(await investmentReview(id)).toEqual(review);
+  expect(await valuationState()).toEqual(ledger);
+});
 
 it("end-to-end demat CAS: upload -> unlock -> parse -> extract -> approve valuation -> converge; no false cash flow", async () => {
   const { one, operator, investmentId } = ctx;
@@ -299,6 +613,7 @@ it("end-to-end demat CAS: upload -> unlock -> parse -> extract -> approve valuat
     `${INV}/extract`,
     post({
       id,
+      revision: id,
       metadata: {
         institution: extraction.institution,
         periodStart: extraction.periodStart,
@@ -324,6 +639,7 @@ it("end-to-end demat CAS: upload -> unlock -> parse -> extract -> approve valuat
     post({
       operation: "approve",
       id,
+      revision: (await investmentReview(id)).revision,
       selected: [lineId],
       confirmed: true,
       investmentMapping: { [lineId]: investmentId },
@@ -375,7 +691,7 @@ it("end-to-end demat CAS: upload -> unlock -> parse -> extract -> approve valuat
         [investmentId],
       )
     ).rows[0].n,
-  ).toBe(0);
+  ).toBe(1);
   void before;
 });
 
@@ -388,16 +704,22 @@ it("repeated + concurrent approvals are idempotent; no duplicate valuation comma
   expect(unlocked.status).toBe("unlocked");
   const extraction = extractInvestmentDocument(unlocked.text!, []);
   const cand = extraction.candidates.find((c) => c.kind === "holding-snapshot")!;
-  await one.request(`${INV}/extract`, post({ id, candidates: extraction.candidates }));
+  await one.request(
+    `${INV}/extract`,
+    post({ id, revision: id, candidates: extraction.candidates }),
+  );
   const lineId = (
     (await (await one.request(INV)).json()) as {
       imports: Array<{ id: string; lines: Array<{ id: string }> }>;
     }
   ).imports.find((i) => i.id === id)!.lines[0]!.id;
+  const revision = (await investmentReview(id)).revision;
+  const before = await valuationState();
   const req = () =>
     post({
       operation: "approve",
       id,
+      revision,
       selected: [lineId],
       confirmed: true,
       investmentMapping: { [lineId]: investmentId },
@@ -415,6 +737,13 @@ it("repeated + concurrent approvals are idempotent; no duplicate valuation comma
   ).outcomes[0]!;
   expect(applied.status).toBe("applied");
   expect(applied.investmentId).toBe(investmentId);
+  expect(await a.json()).toEqual({ outcomes: [applied] });
+  expect(await b.json()).toEqual({ outcomes: [applied] });
+  expect(await valuationState()).toEqual({
+    ...before,
+    revision: before.revision + 1,
+    changes: before.changes + 1,
+  });
   // single sync command for this line; valuation not duplicated
   const links = await operator.query(
     "SELECT count(*)::int n FROM panam.investment_review_lines WHERE import_id=$1 AND decision='applied'",
@@ -426,9 +755,15 @@ it("repeated + concurrent approvals are idempotent; no duplicate valuation comma
 
 it("no silent application: requires explicit confirmation + investment mapping; ambiguous flagged", async () => {
   const { one, investmentId } = ctx;
-  const { id, unlocked } = await uploadAndUnlock(one.request, investmentPdf(CDSL_LINES, undefined));
+  const { id, unlocked } = await uploadAndUnlock(
+    one.request,
+    investmentPdf([...CDSL_LINES, randomUUID()]),
+  );
   const extraction = extractInvestmentDocument(unlocked.text!, []);
-  await one.request(`${INV}/extract`, post({ id, candidates: extraction.candidates }));
+  await one.request(
+    `${INV}/extract`,
+    post({ id, revision: id, candidates: extraction.candidates }),
+  );
   const lineId = (
     (await (await one.request(INV)).json()) as {
       imports: Array<{ id: string; lines: Array<{ id: string }> }>;
@@ -442,6 +777,7 @@ it("no silent application: requires explicit confirmation + investment mapping; 
         post({
           operation: "approve",
           id,
+          revision: (await investmentReview(id)).revision,
           selected: [lineId],
           confirmed: false,
           investmentMapping: { [lineId]: investmentId },
@@ -460,7 +796,10 @@ it("no silent application: requires explicit confirmation + investment mapping; 
     ]),
   );
   const ux = extractInvestmentDocument(unmatchedId.unlocked.text!, []);
-  await one.request(`${INV}/extract`, post({ id: unmatchedId.id, candidates: ux.candidates }));
+  await one.request(
+    `${INV}/extract`,
+    post({ id: unmatchedId.id, revision: unmatchedId.id, candidates: ux.candidates }),
+  );
   const uLine = (
     (await (await one.request(INV)).json()) as {
       imports: Array<{ id: string; lines: Array<{ id: string }> }>;
@@ -468,7 +807,13 @@ it("no silent application: requires explicit confirmation + investment mapping; 
   ).imports.find((i) => i.id === unmatchedId.id)!.lines[0]!.id;
   const noMap = await one.request(
     `${INV}/decide`,
-    post({ operation: "approve", id: unmatchedId.id, selected: [uLine], confirmed: true }),
+    post({
+      operation: "approve",
+      id: unmatchedId.id,
+      revision: (await investmentReview(unmatchedId.id)).revision,
+      selected: [uLine],
+      confirmed: true,
+    }),
   );
   expect(noMap.status).toBe(200);
   expect(
@@ -476,9 +821,9 @@ it("no silent application: requires explicit confirmation + investment mapping; 
   ).toBe("failed");
 });
 
-it("owner isolation: cross-user cannot read, extract, approve, or delete another owner's investment import", async () => {
-  const { one, other, operator, investmentId } = ctx;
-  const { id } = await uploadAndUnlock(one.request, investmentPdf(CDSL_LINES, undefined));
+it("owner isolation: cross-user cannot read or change another owner's investment review", async () => {
+  const { other } = ctx;
+  const { id, review } = await valuationReviewFixture();
   // other owner list excludes it
   expect(JSON.stringify(await (await other(INV)).json())).not.toContain(id);
   // other owner cannot unlock
@@ -487,42 +832,53 @@ it("owner isolation: cross-user cannot read, extract, approve, or delete another
       .status,
   ).toBe(404);
   // other owner cannot extract onto it
-  expect((await other(`${INV}/extract`, post({ id, candidates: [] }))).status).toBe(404);
-  // other owner cannot delete source
-  expect((await other(`${INV}/decide`, post({ operation: "delete-source", id }))).status).toBe(404);
-  // other owner cannot approve
+  expect(
+    (await other(`${INV}/extract`, post({ id, revision: review.revision, candidates: [] }))).status,
+  ).toBe(404);
+  expect(
+    (
+      await other(
+        `${INV}/decide`,
+        post({ operation: "save", id, revision: review.revision, lines: [] }),
+      )
+    ).status,
+  ).toBe(404);
   expect(
     (
       await other(
         `${INV}/decide`,
         post({
-          operation: "approve",
+          operation: "ignore",
           id,
-          selected: [randomUUID()],
-          confirmed: true,
-          investmentMapping: {},
+          revision: review.revision,
+          selected: [review.lines[0]!.id],
         }),
       )
     ).status,
-  ).toBe(200); // no owned line -> failed outcome, not applied
-  expect(
-    (
-      await operator.query(
-        "SELECT count(*)::int n FROM panam.investment_imports WHERE id=$1 AND source_deleted_at IS NULL",
-        [id],
-      )
-    ).rows[0].n,
-  ).toBe(1);
-  void investmentId;
+  ).toBe(404);
+  // other owner cannot delete source
+  expect((await other(`${INV}/decide`, post({ operation: "delete-source", id }))).status).toBe(404);
+  // other owner cannot approve
+  const approve = await other(
+    `${INV}/decide`,
+    valuationApproval(id, review.revision, [review.lines[0]!.id]),
+  );
+  expect(await approve.json()).toMatchObject({
+    outcomes: [{ status: "failed", message: "Investment candidate not found." }],
+  });
+  expect(await investmentReview(id)).toEqual(review);
 });
 
 it("source deletion preserves applied valuation + dedup evidence; retry-safe; unrelated untouched", async () => {
   const { one, operator, investmentId } = ctx;
-  const bytes = investmentPdf(CDSL_LINES, undefined);
+  const bytes = investmentPdf([...CDSL_LINES, randomUUID()]);
   const sha = createHash("sha256").update(bytes).digest("hex");
   const { id, unlocked } = await uploadAndUnlock(one.request, bytes);
   const extraction = extractInvestmentDocument(unlocked.text!, []);
-  await one.request(`${INV}/extract`, post({ id, candidates: extraction.candidates }));
+  await one.request(
+    `${INV}/extract`,
+    post({ id, revision: id, candidates: extraction.candidates }),
+  );
   const lineId = (
     (await (await one.request(INV)).json()) as {
       imports: Array<{ id: string; lines: Array<{ id: string }> }>;
@@ -533,6 +889,7 @@ it("source deletion preserves applied valuation + dedup evidence; retry-safe; un
     post({
       operation: "approve",
       id,
+      revision: (await investmentReview(id)).revision,
       selected: [lineId],
       confirmed: true,
       investmentMapping: { [lineId]: investmentId },
