@@ -196,6 +196,33 @@ The process log records launches and exits with distinct PIDs.
 The CR2.2 six-worker runs passed 17/28 and 21/30. Startup assertions, Add-panel detachment, worker control and
 aborted route fetches were the failure clusters. CR3 uses serial acceptance and leaves the parallel matrix open.
 
+## CR4 — sync integrity and device convergence (2026-12-11)
+
+Base `d840ce3bea9af93343f779ed20ad91beee57105e` was clean and included S1.2. The serial browser test used the
+existing CR3 Webpack cloud export, independent native IndexedDB contexts, production repository and sync functions,
+real guest sessions, and a fresh loopback PostgreSQL 17 cluster per engine. The harness drove individual sync passes
+and transport interruptions. Service workers were disabled for this test. CR3 covers worker and restart behavior.
+
+| Scenario | Observed result on both engines |
+| --- | --- |
+| Publication | An incomplete two-chunk upload stayed invisible and resumed at chunk one. Identical duplicate chunks succeeded. Changed bytes at an occupied ordinal and cross-owner submissions returned 409. Concurrent publish requests returned the same receipt. A different manifest was rejected, and replaying the original publication after ledger edits preserved revision 10. |
+| Concurrent changes | Two independent commands raced from revision zero. The losing device kept its command, rebased it without an explicit choice, and both records converged. An offline edit from revision two conflicted with a second remote rename made from revision three. Review showed the latest remote name and compatible reapply preserved the chosen local name. |
+| Deletion | Reapply of a stale edit failed and preserved its pending ID. Choosing the cloud deletion archived that exact command. A fresh command at the current checkpoint could not recreate the tombstoned ID. |
+| Interrupted sync | Of four queued financial commands, one expense committed before the next push was interrupted. The sender retained the other three IDs in order. An interrupted pull left the second device at revision six. Retry completed revisions seven through ten. Each original command received its original acknowledgement on replay. Reusing the transfer command ID with changed contents returned 422. |
+| Financial effects | The 1,234-paise expense, 2,500-paise transfer, 4,000-paise card settlement and 999-paise recurring payment produced exactly four transactions. Each journal revision contained its transaction and affected account IDs together with any linked payment or occurrence. The final bank balance was 91,267 paise, the wallet held 2,500 paise and card debt was 11,000 paise. |
+| Final state | Both canonical workspace serializations matched the authenticated PostgreSQL download. Both devices had checkpoint revision 10 in the same epoch, empty active and parked queues, and no conflict marker. Both opened Accounts through the production UI. |
+
+Node 24.15.0 results were **2/2 serial browser cases**, one per engine, **34/34 frontend and domain tests**, and
+**10 passing backend cases**. Two isolated-Neon cases remained gated. The focused FIR10 statement run selected three
+cases and filtered out 24 others. FIR10's existing duplicate-approval, interrupted-response and source-reconciliation
+checks were reused. CR3 already covers a lost reply after commit, actual browser restart, shell replacement and
+signed-out cached-workspace denial.
+
+No production defect was reproduced. Current hosted routing, provider storage and independent physical-device
+convergence remain unverified. The functional checklist retains all 424 entries.
+To repeat, use the two CR3 local fixture paths described above and run
+`node_modules/.bin/playwright test e2e/sync-convergence.spec.ts --workers=1`.
+
 ## FP-1.2 PWA / offline — NOT complete (stopped per priority change)
 
 PWA implementation is preserved as recoverable WIP (`public/sw.js`, `public/offline.html`,

@@ -403,22 +403,16 @@ See [CR3 results and limitations](14-known-issues.md#cr3--offline-durability-acc
 
 ### CR4 — Outbox, conflict recovery and device convergence
 
-**Classification: Already verified (local safeguards); Verification required (current hosted acceptance).** The
-durable local queue and sync cursor/conflict metadata are in `src/data/repositories/sync-outbox.ts`; bounded push/pull,
-acknowledgement and checkpoint handling are in `src/data/repositories/workspace-sync.ts`; server journal/locking is
-in `backend/sync.ts`. `backend/sync.test.ts` covers committed-only outbox writes, interrupted pulls, lost acknowledgments,
-retry and conflict preservation; those local cases passed in CR1. `backend/workspace.test.ts` and
-`backend/browser-sync.test.ts` contain resumable publication and independent-browser checks. Prior synthetic hosted
-B2.3 records report migration resume/idempotent publication, offline pending-edit recovery, explicit conflict reapply,
-create/delete convergence and logout denial; this is prior acceptance evidence, not a rerun at CR1.
+**Local acceptance passed on Chromium and mobile WebKit.** Each run used two independent IndexedDB replicas of one
+synthetic owner and a disposable loopback PostgreSQL server. After concurrent writes, explicit conflict review and
+interrupted push and pull, both complete portable workspaces matched the authoritative snapshot at revision 10.
+All four financial commands retained their original IDs and effects. Retrying the original publication preserved
+the current ledger and epoch.
 
-**Risk:** duplicate, lost or conflicting ledger effects if durable command/cursor guarantees regress. Existing ordered
-revisions, owner checks and explicit conflict review are safeguards. **Depends on:** CR2 session behavior and CR3 shell
-for cold-offline browser scenarios. **Narrow scope:** no sync rewrite absent new failing evidence; maintain focused
-retry/conflict tests and verify current hosted behavior only in a separately authorized synthetic environment.
-**Acceptance:** interrupted request and lost reply retry once; outbox survives reload/restart; conflict remains reviewable
-without dropping independent changes; two devices converge balances, records and tombstones; resumable publication
-does not publish partial snapshots; offline sign-out denies private workspace access.
+CR4 reuses the B2 publication and conflict contracts, FIR10 financial regressions, and CR3 cold-restart and lost-reply
+evidence. The test harness controls sync timing so both devices can write from a known checkpoint. Both also opened
+the cloud-enabled Accounts screen after convergence. Current hosted acceptance remains open.
+[CR4 evidence and limits](14-known-issues.md#cr4--sync-integrity-and-device-convergence-2026-12-11)
 
 ### CR5 — Quota, maintenance and backup/restore durability
 

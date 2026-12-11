@@ -22,6 +22,17 @@ import { rebuildEvents } from "../../src/data/repositories/events";
 import type { PanamDatabase } from "../../src/data/db/schema";
 import type { Transaction } from "../../src/domain/models/entities";
 
+import { captureWorkspace, hydrateWorkspace } from "../../src/data/repositories/cloud-workspace";
+import { unitOfWorkFor } from "../../src/data/repositories/unit-of-work";
+import { syncWorkspace } from "../../src/data/repositories/workspace-sync";
+import {
+  reviewWorkspaceChanges,
+  applyWorkspaceReview,
+} from "../../src/data/repositories/sync-review";
+import { recordCardPayment } from "../../src/data/repositories/card-payment-commands";
+import { recordRecurringPayment } from "../../src/data/repositories/linked-payments";
+import { downloadedWorkspaceSelected } from "../../src/data/repositories/local-workspace";
+
 const NOW = Date.UTC(2025, 0, 1);
 
 async function openDb(name: string): Promise<PanamDatabase> {
@@ -31,6 +42,15 @@ async function openDb(name: string): Promise<PanamDatabase> {
 }
 
 export const api = {
+  unitOfWorkFor,
+  captureWorkspace,
+  hydrateWorkspace,
+  syncWorkspace,
+  reviewWorkspaceChanges,
+  applyWorkspaceReview,
+  recordCardPayment,
+  recordRecurringPayment,
+  downloadedWorkspaceSelected,
   async open(name: string) {
     return openDb(name);
   },
