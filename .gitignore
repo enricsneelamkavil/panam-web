@@ -19,6 +19,39 @@ playwright/.cache/
 .env
 .env.*
 !.env.example
+**/.env
+**/.env.*
+!**/.env.example
+!backend/.env.example
+
+# local credentials, provider exports, and operator rotation material
+*.credentials.json
+*.credential.json
+*.secrets.json
+*.secrets.*
+*.keyring
+*.keyring.json
+*.vault-keyring*
+*.rotation.json
+*.rotation-*.json
+*.oauth-token*
+client_secret*.json
+credentials*.json
+*.pgpass
+*.connection-string
+*credential-backup*
+*credentials-backup*
+*vault-backup*
+*rotation-artifact*
+provider-config-export*
+oauth-token-export*
+recovery-hmac*
+object-storage-credentials*
+maintenance-auth*
+.credentials/
+.private-credentials/
+.secret-backups/
+.rotation-artifacts/
 
 # editors / os
 .DS_Store
