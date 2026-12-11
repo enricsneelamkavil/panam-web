@@ -463,6 +463,19 @@ commands and conflict records. The CL8 cross-tab logout and same-owner replay re
 424 functional checklist entries remain. Tracked, staged and both export secret scans and
 `git diff --check` passed.
 
+### CL10.1 — preferences classification and backup inventory
+
+Documentation-only checkpoint on `cloud-cl10-preferences-backup` from accepted `d163e93` (CL9, S1.2
+`6160bf1` in ancestry). The field-level preference inventory and backup functionality inventory live in
+[docs/18-cl10-preferences-backup-inventory.md](18-cl10-preferences-backup-inventory.md). Verified current
+state: the entire `settings` row (including lock preferences) synchronizes, publishes, hydrates and rides
+in V2 backups; theme and sidebar stay in `localStorage`; secrets, `meta` and the master key never leave
+the device; on-open scheduled Drive backup exists (D-12, default off) while backup history does not exist.
+Eight gaps (G1–G8) and seven unresolved decisions (UD-1–UD-7, including lock-preference scope, the fate of
+`autoBackup*` fields, and the Drive mobile-backup discovery tension with D-CL-09) are recorded for owner
+approval before CL10.2. No production, schema, dependency, authentication or backup-behaviour change; all
+424 functional checklist entries remain; CL10.2 and CL10.3 are not implemented.
+
 ## 14. CR reliability baseline and execution plan
 
 CR1 is documentation-only and establishes the baseline at `0df27372a0096c2bf7c0b487812da9c1a541eabc` on `reliability-cr1-baseline`; S1.2 (`6160bf1`) is an ancestor. The 424 functional checklist entries are unchanged. Targeted checks used Node 24.15.0, a Webpack static export and synthetic browser profiles. The standard Turbopack build still fails before compilation because its worker cannot bind a port, including an elevated rerun; this matches the existing environment limitation. The Webpack export completed all 64 routes. Relevant local tests passed: 11 frontend tests across `app-init`, storage and restore concurrency; 10 local backend tests across sync, workspace, quota and maintenance, with four hosted/database-gated cases skipped. The eight-case offline/theme E2E selection failed because of stale selectors and service-worker activation/cache issues; details and the hydration probe are in `docs/14-known-issues.md#fp-12-pwa--offline--not-complete-stopped-per-priority-change`. No product behavior is marked verified by this baseline alone.
