@@ -397,6 +397,45 @@ their hydration assertions. No timeout increase, test-harness change, production
 made. A later diagnostic repeat should start on an idle host with one engine and browser/request tracing for
 the direct-navigation case. All 424 functional checklist entries remain unchanged.
 
+### FR6.3 — repository verification workflow improvements
+
+FR6.3 started from clean local `main` at `bcf552c` (which had advanced from `663d123` during the checkpoint and
+was re-based onto), with S1.2 (`6160bf1`) in its ancestry, on `refactor-fr6-3-verification` in an isolated
+worktree, using Node 24.15.0. The goal is a clearly layered developer verification workflow without weakening any
+acceptance requirement: no production code, financial behaviour, schema, dependency or coverage-threshold change.
+
+New npm scripts separate the layers while `npm run verify` (typecheck → lint → test:coverage → build) and
+`npm run test:e2e` stay unchanged: `verify:fast` (typecheck → lint → `docs:check` → `secrets:tracked`),
+`verify:frontend` (coverage thresholds + static export), `verify:backend` (`scripts/verify-backend-pg.mjs`),
+`verify:browser` (build + Playwright), `verify:release` (all layers + `secrets:staged`), plus
+`test:e2e:playwright` (Playwright reusing an existing export) and `docs:check`. Unnecessary `npx` calls were
+replaced with installed local executables in `AGENTS.md`, `README.md` and `e2e-pw/global-setup.ts`.
+
+`scripts/verify-backend-pg.mjs` runs the full backend suite serially (`--no-file-parallelism`, per the SI1.1
+finding) on a disposable trust-auth PostgreSQL cluster in a temporary directory bound to `127.0.0.1`: binaries
+resolve from `PANAM_VERIFY_PG_BIN` or common Homebrew/Postgres.app locations; migrations run via the checked-in
+`backend/migrate.mjs`; the runtime roles `panam_b1_app`/`panam_b1_auth`/`panam_b1_vault` plus the independent-writer
+stand-in `panam_b1_test_writer` required by `backend/b1.test.ts` are created; the server is stopped and the
+directory deleted afterwards. Hosted gates (`PANAM_B21/B22/B23_LIVE_TEST`, `PANAM_B23_BROWSER_TEST`,
+`PANAM_B2_ROLLBACK_TEST`, `PANAM_B3_TEST`, `PANAM_S3_TEST_URL`, `NEON_BRANCH_ID`, `DATABASE_URL_UNPOOLED`) are
+stripped from the test environment so no hosted service or private credential can be contacted, and the summary
+lists every skipped suite with an explicit notice that a local disposable-PostgreSQL run is **not** full backend
+acceptance.
+
+Observed results: `verify:fast` passed (typecheck, lint, 30 active documents resolve, secret scan 561 tracked
+files); `verify:frontend` passed with the unchanged 85/85/80/85 thresholds and produced the static export
+(63 HTML pages, 141 precache URLs, `out/sw-precache.json` manifest); `verify:backend` passed
+**116 passed / 0 failed / 7 skipped** across 23 files, with the seven environment-gated suites (browser-sync,
+financial-imports, rollback, staged-migration, sync, vault-rotation, workspace) reported skipped; Playwright
+collected 57 tests in 18 files and a single chromium smoke case passed in 2.9 s — the full browser suite was not
+run in this checkpoint and the FR6.2 parallel-run finding stands. Wiring `docs:check` into `verify:fast` caught
+one pre-existing stale reference (`out/sw-precache.json`, a gitignored build artifact) in
+`docs/14-known-issues.md`, corrected without losing the historical record.
+
+All acceptance requirements are preserved: coverage thresholds, every test suite, documentation reference checks,
+secret scanning, static-export verification, hosted verification requirements (S1.2/CR6 stay blocked) and the
+Node 24.15.0 runtime pin. All 424 functional checklist entries are unchanged.
+
 ## 11. CR reliability baseline and execution plan
 
 CR1 is documentation-only and establishes the baseline at `0df27372a0096c2bf7c0b487812da9c1a541eabc` on
