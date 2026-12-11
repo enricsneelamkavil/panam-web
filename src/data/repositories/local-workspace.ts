@@ -43,17 +43,45 @@ export async function legacyWorkspaceOwner(
 }
 
 /** Stores which local copy to open independently of the financial database. */
-export async function downloadedWorkspaceSelected(ownerId: string, selected?: boolean) {
+export async function downloadedWorkspaceSelected(
+  ownerId: string,
+  selected?: boolean,
+  access?: { signal: AbortSignal; check: () => void },
+) {
   const db = await openDeviceBindings();
   try {
+    access?.check();
     return await new Promise<boolean>((resolve, reject) => {
       const tx = db.transaction("workspace", selected === undefined ? "readonly" : "readwrite");
       const store = tx.objectStore("workspace");
       const key = `downloaded:${ownerId}`;
-      if (selected !== undefined) store.put(selected, key);
       const read = store.get(key);
-      tx.oncomplete = () => resolve(read.result === true);
-      tx.onabort = () => reject(tx.error);
+      let failure: unknown;
+      const abort = () => {
+        try {
+          tx.abort();
+        } catch (error) {
+          if (!(error instanceof DOMException) || error.name !== "InvalidStateError") throw error;
+        }
+      };
+      access?.signal.addEventListener("abort", abort);
+      read.onsuccess = () => {
+        try {
+          access?.check();
+          if (selected !== undefined) store.put(selected, key);
+        } catch (error) {
+          failure = error;
+          abort();
+        }
+      };
+      tx.oncomplete = () => {
+        access?.signal.removeEventListener("abort", abort);
+        resolve(selected ?? read.result === true);
+      };
+      tx.onabort = () => {
+        access?.signal.removeEventListener("abort", abort);
+        reject(failure ?? access?.signal.reason ?? tx.error);
+      };
     });
   } finally {
     db.close();

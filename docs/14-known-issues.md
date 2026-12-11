@@ -934,3 +934,18 @@ Webpack production export succeeded on Node 24.15.0 and generated the expected *
 - **Remaining acceptance:** Google was mocked and guest data was synthetic. Hosted acceptance and
   authoritative cutover remain open for CL12. Migration offers, coexistence selection and offline policy
   changes remain in their scheduled milestones.
+
+## CL5 — explicit local workspace migration
+
+- **Verified locally:** the migration offer distinguishes portable records from an empty or preset-only
+  workspace. Tests cover stale reviews, concurrent publication, interrupted uploads, invalid receipts,
+  cancellation, session loss and pending sync state. Chromium and mobile WebKit verified both copies after
+  a lost publication acknowledgement on disposable PostgreSQL. No second publication or duplicate financial
+  effects occurred. [CL5 verification record](10-implementation-roadmap.md#cl5--explicit-local-workspace-migration)
+- **Portable scope:** the existing staged contract accepts up to 24 MiB. Device credentials, bindings and
+  sync metadata stay local, and derived events are rebuilt. Unresolved local commands or conflicts block
+  migration. Files held only by an integration are outside the portable snapshot. Canceled uploads can leave
+  chunks eligible for an authorized retry or existing staged-upload cleanup.
+- **Remaining verification:** Turbopack's local worker port failed even outside the sandbox. The migration
+  scenario ran on a fresh Webpack export with service workers blocked. The seven hosted-only backend cases
+  remain gated. Hosted acceptance and expanded coexistence review remain scheduled separately.

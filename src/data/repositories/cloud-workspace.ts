@@ -12,7 +12,7 @@ import {
   workspaceText,
   type Workspace,
 } from "../cloud/workspace";
-import { migrationDigest, sha256 } from "../cloud/migration";
+import { migrationDigest, sha256, type WorkspaceReceipt } from "../cloud/migration";
 import { checkpointSchema, type Checkpoint } from "../cloud/sync";
 import { openDatabase } from "../db/open";
 import { ALL_STORES, ENTITY_STORES, PanamDatabase } from "../db/schema";
@@ -73,6 +73,7 @@ export async function downloadAndHydrateWorkspace(
   ownerId: string,
   access: WorkspaceAccess,
   candidate?: LocalCandidate,
+  receipt?: WorkspaceReceipt,
 ) {
   access.check();
   const response = await workspaceRequest(access.signal);
@@ -89,6 +90,12 @@ export async function downloadAndHydrateWorkspace(
   if (value.ownerId !== ownerId)
     throw new Error("The downloaded workspace belongs to another owner.");
   if (value.checkpoint.epoch !== value.id) throw new Error("Invalid cloud workspace checkpoint.");
+  if (
+    receipt &&
+    (value.id !== receipt.id ||
+      (value.checkpoint.revision === 0 && value.digest !== receipt.digest))
+  )
+    throw new Error("The downloaded workspace did not match the migration receipt.");
   const workspace = validateWorkspace(value.workspace);
   const digest = await sha256(new TextEncoder().encode(workspaceText(workspace)));
   access.check();
@@ -113,6 +120,26 @@ export async function downloadAndHydrateWorkspace(
   }
   await install();
   access.check();
+  if (receipt) {
+    const db = new PanamDatabase(cloudWorkspaceName(ownerId));
+    try {
+      const [digestRow, checkpointRow] = await db.transaction("r", db.meta, () =>
+        db.meta.bulkGet([initialDigestKey, checkpointKey]),
+      );
+      access.check();
+      const initial = migrationDigest.safeParse(digestRow?.value);
+      const checkpoint = checkpointSchema.safeParse(checkpointRow?.value);
+      const matches = checkpointRow
+        ? checkpoint.success &&
+          checkpoint.data.epoch === receipt.id &&
+          (checkpoint.data.revision > 0 || initial.data === receipt.digest)
+        : initial.data === receipt.digest;
+      if (!initial.success || !matches)
+        throw new Error("This device has a different installed workspace. Its records were kept.");
+    } finally {
+      db.close();
+    }
+  }
   return "installed";
 }
 
@@ -243,8 +270,7 @@ async function hasLocalRecords(db: PanamDatabase) {
     return true;
   const categoryIds = new Set(categories.map(({ id }) => id));
   return Boolean(
-    (await db.meta.get(conflictKey)) ||
-    (await db.meta.where(":id").startsWithAnyOf(queuePrefix, parkedPrefix).first()) ||
+    (await pendingWorkspaceWork(db)).some(Boolean) ||
     (await db.syncLog
       .filter(
         (row) =>
@@ -252,6 +278,35 @@ async function hasLocalRecords(db: PanamDatabase) {
       )
       .first()),
   );
+}
+
+function pendingWorkspaceWork(db: PanamDatabase) {
+  return Promise.all([
+    db.meta.get(conflictKey),
+    db.meta.where(":id").startsWithAnyOf(queuePrefix, parkedPrefix).first(),
+  ]);
+}
+
+export function inspectLocalMigrationSource({ db }: RepoContext) {
+  return db.transaction("r", [...ALL_STORES], async () => {
+    if ((await pendingWorkspaceWork(db)).some(Boolean)) return "pending";
+    return (await hasLocalRecords(db)) ? "records" : "empty";
+  });
+}
+
+export async function withLocalMigrationSnapshot<T>(
+  { db }: RepoContext,
+  inspect: (workspace: Workspace) => T,
+) {
+  return db.transaction("r", [...ALL_STORES], async () => {
+    if ((await pendingWorkspaceWork(db)).some(Boolean))
+      throw new Error(
+        "This workspace has pending sync changes or conflicts that must be resolved first.",
+      );
+    if (!(await hasLocalRecords(db)))
+      throw new Error("There are no local financial records to migrate.");
+    return inspect(await snapshot(db));
+  });
 }
 
 export async function localWorkspaceIsEmpty(name: string) {

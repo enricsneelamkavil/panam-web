@@ -336,6 +336,25 @@ Typecheck, targeted ESLint, documentation references, tracked/staged/export secr
 passed. All 424 functional checklist entries remain unchanged.
 [Verification limits](14-known-issues.md#cl4--login-first-application-gating)
 
+### CL5 — explicit local workspace migration
+
+Implemented on `cloud-cl5-local-migration` from `fe9059b`. A signed-in owner with local financial records
+and an eligible cloud workspace sees a review offer. Review validates the portable snapshot and reports
+record counts, net worth and card debt. Confirming transfers the reviewed snapshot through the existing
+staged publication flow. The source is checked again under an IndexedDB read transaction before the
+publication request. The verified server receipt and installed replica are required before the user can
+open the cloud copy. The original workspace and its explicit selection are preserved.
+
+**Local verification:** 61 affected tests passed. Full frontend coverage passed with 595 tests across
+82 files at 94.53% statements, 86.46% branches, 97.65% functions and 97.44% lines.
+`verify:fast` passed. `verify:backend` passed 116 tests with seven hosted-only skips. The
+`verify:frontend` coverage step passed, and Turbopack could not bind its worker port on either attempt.
+A fresh Webpack cloud export generated 64 static routes and passed the export secret scan. Chromium and
+mobile WebKit passed the isolated migration scenario on loopback PostgreSQL, including cancellation,
+stale review, an interrupted publication acknowledgement, and exact ledger and relationship preservation.
+Staged secret checks and diff whitespace checks passed. All 424 functional checklist entries are
+unchanged. [Migration limitations](14-known-issues.md#cl5--explicit-local-workspace-migration)
+
 ## 14. CR reliability baseline and execution plan
 
 CR1 is documentation-only and establishes the baseline at `0df27372a0096c2bf7c0b487812da9c1a541eabc` on `reliability-cr1-baseline`; S1.2 (`6160bf1`) is an ancestor. The 424 functional checklist entries are unchanged. Targeted checks used Node 24.15.0, a Webpack static export and synthetic browser profiles. The standard Turbopack build still fails before compilation because its worker cannot bind a port, including an elevated rerun; this matches the existing environment limitation. The Webpack export completed all 64 routes. Relevant local tests passed: 11 frontend tests across `app-init`, storage and restore concurrency; 10 local backend tests across sync, workspace, quota and maintenance, with four hosted/database-gated cases skipped. The eight-case offline/theme E2E selection failed because of stale selectors and service-worker activation/cache issues; details and the hydration probe are in `docs/14-known-issues.md#fp-12-pwa--offline--not-complete-stopped-per-priority-change`. No product behavior is marked verified by this baseline alone.

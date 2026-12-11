@@ -1,6 +1,7 @@
 "use client";
 
 import { CloudSyncStatus } from "./cloud-sync-status";
+import { CloudMigrationOffer } from "@/components/backup/cloud-workspace-panel";
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -302,6 +303,9 @@ export function AppShell({ children }: { children: ReactNode }) {
           ) : null}
           <AppLockOverlay>
             <AppBreadcrumbs />
+            {cloudAuthEnabled && (
+              <CloudMigrationOffer show={pathname.replace(/\/$/, "") !== "/backup"} />
+            )}
             <TransactionWorkspace.Provider value={{ revision, openEntry }}>
               {content}
             </TransactionWorkspace.Provider>
