@@ -82,21 +82,40 @@ Cloud mode additionally requires the server-only configuration documented in `do
 
 ## Scripts
 
-| Command                                   | Purpose                                                                 |
-| ----------------------------------------- | ----------------------------------------------------------------------- |
-| `npm run dev`                             | Development server                                                      |
-| `npm run build`                           | Production build → static export in `out/`                              |
-| `npm run start`                           | Serve production build                                                  |
-| `npm run typecheck`                       | `tsc --noEmit`                                                          |
-| `npm run lint`                            | ESLint (Next core-web-vitals + TS + layer boundaries)                   |
-| `npm run format` / `npm run format:check` | Prettier                                                                |
-| `npm run test`                            | Vitest unit/component/integration                                       |
-| `npm run test:coverage`                   | Vitest + v8 coverage                                                    |
-| `npm run test:e2e`                        | Build static site, then Playwright (`npm run build && playwright test`) |
-| `npm run verify`                          | typecheck → lint → test:coverage → build                                |
+| Command                                   | Purpose                                                                      |
+| ----------------------------------------- | ---------------------------------------------------------------------------- |
+| `npm run dev`                             | Development server                                                           |
+| `npm run build`                           | Production build → static export in `out/`                                   |
+| `npm run start`                           | Serve production build                                                       |
+| `npm run typecheck`                       | `tsc --noEmit`                                                               |
+| `npm run lint`                            | ESLint (Next core-web-vitals + TS + layer boundaries)                        |
+| `npm run format` / `npm run format:check` | Prettier                                                                     |
+| `npm run test`                            | Vitest unit/component/integration                                            |
+| `npm run test:coverage`                   | Vitest + v8 coverage                                                         |
+| `npm run test:e2e`                        | Build static site, then Playwright (`npm run build && playwright test`)      |
+| `npm run test:e2e:playwright`             | Playwright only, reusing an existing `out/` export                           |
+| `npm run docs:check`                      | In-repo documentation reference resolution                                   |
+| `npm run verify`                          | typecheck → lint → test:coverage → build (unchanged)                         |
+| `npm run verify:fast`                     | typecheck → lint → docs:check → secrets:tracked                              |
+| `npm run verify:frontend`                 | Domain/component coverage → static export build                              |
+| `npm run verify:backend`                  | Full backend suite on a disposable loopback PostgreSQL                       |
+| `npm run verify:browser`                  | Alias of `test:e2e` (build + Playwright)                                     |
+| `npm run verify:release`                  | verify:fast → secrets:staged → verify:frontend → verify:backend → Playwright |
 
-**Full gate:** `npm run verify` + `npm run test:e2e` on pinned Node 24.15.0.
-Playwright browsers once: `npx playwright install chromium webkit`. The standard local E2E gate serves `out/` without a
+### Verification workflow (FR6.3)
+
+Run on pinned Node 24.15.0 (`.nvmrc`; `nvm use`). Each layer is separate so a change only pays for
+what it can break. Existing `npm run verify` / `npm run test:e2e` are unchanged.
+
+| Command                   | Purpose                                                                                                                                                                                         | Prerequisites                                                                               | Limitations                                                                                                                                                                                  |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run verify:fast`     | Static checks: TypeScript, ESLint boundaries, doc references, tracked secrets                                                                                                                   | `npm ci`; seconds-scale                                                                     | No tests, no build; `secrets:staged` is still run separately before committing                                                                                                               |
+| `npm run verify:frontend` | Domain/component suite with the unchanged coverage thresholds (85/85/80/85 on `src/domain/**`) + static export in `out/`                                                                        | `npm ci`; Playwright not needed                                                             | No backend, no browser; Turbopack bind failure on this machine requires the documented Webpack fallback when used                                                                            |
+| `npm run verify:backend`  | Full backend suite (all suites matched by `backend/vitest.config.ts`) serially on a fresh trust-auth PostgreSQL cluster (temp dir, `127.0.0.1`, migrations + runtime roles, deleted afterwards) | Local PostgreSQL server binaries (`PANAM_VERIFY_PG_BIN` or Homebrew/Postgres.app), `npm ci` | Environment-gated suites (isolated Neon / object storage / Gmail) stay **skipped** and are reported; a passing run is **not** full backend acceptance (`docs/14-known-issues.md` §S1.2/§CR6) |
+| `npm run verify:browser`  | Build, then Playwright against the exported `out/` without a backend                                                                                                                            | `npm ci`; Playwright browsers once: `node_modules/.bin/playwright install chromium webkit`  | Cloud-export specs and PostgreSQL-backed durability specs skip unless the documented CR3/CR4 environment is provided; skips are reported, not failures                                       |
+| `npm run verify:release`  | All layers in order + `secrets:staged` (the pre-commit secret scan)                                                                                                                             | Everything above                                                                            | Still excludes hosted verification (S1.2 containment, CR6), live Gmail and real-data cutover                                                                                                 |
+
+The standard local E2E gate serves `out/` without a
 backend; cloud acceptance is separate and uses the documented isolated services.
 **E2E requirement:** every new page/screen added to `src/app/` must have Playwright coverage
 (`e2e/`, `playwright.config.ts`); placeholders are covered by route-crawl E2E.

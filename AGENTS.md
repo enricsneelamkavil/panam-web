@@ -26,8 +26,7 @@ exhaustive testing, documentation, production hardening, and small checkpoints.
 **Revised product direction:** **Phase 1 — Panam:** complete Panam as a standalone financial management
 web application. Remaining ordered priorities: 1) existing mobile backup discovery + restoration; 2) live
 Google Drive, Gmail and Upstox integration functionality; 3) real cloud authentication; 4) cloud database +
-cross-device synchronization while retaining offline functionality; 5) remaining financial feature parity gaps;
-6) owner-led UI/UX redesign; 7) FP-15 final verification + production hardening. **Phase 2 — Future expansion:**
+cross-device synchronization while retaining offline functionality; 5) remaining financial feature parity gaps; 6) owner-led UI/UX redesign; 7) FP-15 final verification + production hardening. **Phase 2 — Future expansion:**
 the Yours application + broader personal management platform are deferred; do not audit, access or integrate
 Yours during Phase 1. **Functionality first; minimal verification during implementation; comprehensive testing +
 refinement at the end.** Preserve existing financial functionality + data; keep original iOS untouched; do not
@@ -134,7 +133,7 @@ and `docs/13-functional-feature-checklist.md` §5 gates; Phase 2 not complete.
 Active docs web-first + standalone; preserve known defects + risks + decisions; no bug-for-bug mandatory iOS parity;
 no migration-workspace refs; **don't delete historical docs**; keep `docs/archive/` intact; keep acceptance checklist
 `docs/11-web-product-acceptance-checklist.md` current; keep `docs/13-functional-feature-checklist.md` current;
-verify in-repo reference resolution (`node scripts/check-docs-references.mjs`). (Verification reproducible via `npm run verify`.)
+verify in-repo reference resolution (`node scripts/check-docs-references.mjs`; also in `npm run verify:fast`).
 **Temporary UI during functional development:** existing shadcn-compatible + Tailwind + Lucide; simple modular
 responsive accessible light/dark; no elaborate redesign; no unnecessary animations; no hardcoded financial values;
 loading/empty/error/success; business logic outside UI; final visual direction later.
@@ -168,8 +167,13 @@ owner-led design refinement. Follow these guidelines for subsequent UI/UX enhanc
 - **Node `24.15.0`** (`.nvmrc`; `nvm use`); range `^22.22.2 || ^24.15.0 || >=26.0.0`; **Node 25 rejected**;
   **npm 11** (`packageManager` `npm@11.18.0`; corepack ok).
 - **Install from lockfile:** `npm ci`. No new deps without approval; no remote changes.
-- **Gate:** `npm run verify` (typecheck → lint → test:coverage → build) + `npm run test:e2e`. Playwright once:
-  `npx playwright install chromium webkit`. No `any` in `src/domain`/`src/data`. Prettier `npm run format`.
+- **Gate:** `npm run verify` (typecheck → lint → test:coverage → build) + `npm run test:e2e`. Layered
+  verification (FR6.3, unchanged requirements): `npm run verify:fast` (typecheck → lint → docs references →
+  tracked secrets), `npm run verify:frontend` (coverage thresholds + static export), `npm run verify:backend`
+  (full backend suite on a disposable loopback PostgreSQL; environment-gated suites stay skipped and a passing
+  run is not full backend acceptance), `npm run verify:browser` (build + Playwright), `npm run verify:release`
+  (all layers + `secrets:staged`). Playwright once:
+  `node_modules/.bin/playwright install chromium webkit`. No `any` in `src/domain`/`src/data`. Prettier `npm run format`.
 - Work **only inside this repository**.
 
 <!-- BEGIN:nextjs-agent-rules -->

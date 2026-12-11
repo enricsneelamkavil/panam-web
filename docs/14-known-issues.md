@@ -210,6 +210,21 @@ No timeout or harness/product change was made. Exact configuration, selection an
 [FR6.2 roadmap record](10-implementation-roadmap.md#fr62--parallel-browser-stability-investigation). A future
 repeat needs an idle host and focused browser/request tracing, not a speculative fix. All 424 entries remain.
 
+### FR6.3 — repository verification workflow (2026-12-11)
+
+Verification is now layered: `npm run verify:fast` (typecheck, lint, documentation references, tracked secrets),
+`verify:frontend` (coverage thresholds + static export), `verify:backend` (full backend suite serially on a
+disposable loopback PostgreSQL via `scripts/verify-backend-pg.mjs`), `verify:browser` (build + Playwright) and
+`verify:release` (all layers + `secrets:staged`); `npm run verify` and `npm run test:e2e` are unchanged. The
+backend harness deletes its temporary cluster afterwards, strips hosted-gate variables from the test environment,
+and prints every skipped suite with the notice that a local run is **not** full backend acceptance — hosted
+verification stays blocked per §S1.2/§CR6. Observed: `verify:fast`, `verify:frontend` and `verify:backend`
+(116 passed / 0 failed / 7 skipped; skipped = browser-sync, financial-imports, rollback, staged-migration, sync,
+vault-rotation, workspace) all passed on Node 24.15.0; Playwright collection plus one chromium smoke case
+passed, while the full browser matrix remains governed by the FR6.2 finding above. No production code, schema,
+dependency or coverage threshold changed, and no hosted service or private credential was used. All 424 entries
+remain. Details: [FR6.3 roadmap record](10-implementation-roadmap.md#fr63--repository-verification-workflow-improvements).
+
 ## CR4 — sync integrity and device convergence (2026-12-11)
 
 Base `d840ce3bea9af93343f779ed20ad91beee57105e` was clean and included S1.2. The serial browser test used the
@@ -274,7 +289,7 @@ selected cases. The 64-route Webpack export and secret scan passed. All 424 chec
 
 PWA implementation is preserved as recoverable WIP (`public/sw.js`, `public/offline.html`,
 `scripts/generate-sw-precache.mjs`, `src/state/service-worker.tsx`, offline/update UI,
-`out/sw-precache.json` build step, `e2e/offline-pwa.spec.ts`, `e2e-pw` `updateTx`/`removeTx`).
+the sw-precache build output, `e2e/offline-pwa.spec.ts`, `e2e-pw` `updateTx`/`removeTx`).
 FP-1.2 was **not** marked complete; service-worker race/WebKit debugging intentionally stopped.
 CR3 records the local serial acceptance above. Installed-PWA and physical-device coverage remain open.
 
