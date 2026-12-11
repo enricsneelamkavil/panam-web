@@ -223,6 +223,39 @@ convergence remain unverified. The functional checklist retains all 424 entries.
 To repeat, use the two CR3 local fixture paths described above and run
 `node_modules/.bin/playwright test e2e/sync-convergence.spec.ts --workers=1`.
 
+## CR5 — storage and restore durability (2026-12-11)
+
+The clean starting HEAD was `9e60f97b4e8326295a072add0b0fff473db2d262` and included S1.2. The local `main` ref
+still pointed to CR3, so CR5 branched directly from the requested CR4 commit. Verification used Node 24.15.0,
+fresh loopback PostgreSQL 17 with migrations 001–015, and mocked provider calls. CR5 reused B5 quota and lifecycle
+tests, the V1 and V2 backup suites, and the FIR9, FIR10, CR3 and CR4 acceptance evidence. CR7.1 remains resolved.
+
+| Scenario | Local result |
+| --- | --- |
+| Source quota | One of two competing uploads used the final eight bytes at a 16-byte test limit. A duplicate consumed zero additional bytes. After the permitted source deletion freed eight bytes, a request one byte above the limit failed and the original rejected upload succeeded. A second owner had independent usage and could not delete the first owner's source. The financial workspace stayed identical. |
+| Artwork quota and retry | A shared account logo and UPI image occupied one object at the exact test cap. The mock stored the image and lost the reply. PostgreSQL kept the original workspace and revision until retry. Retry reused the object key and committed one revision. Further growth was rejected. The expense and 68,767-paise bank balance survived. |
+| Maintenance | Dry-run and unauthorized execution preserved records and objects. The runner honored owner, page and proof-row limits, forwarded the cursor and stopped before starting an owner when the time budget was exhausted. An authorized mock deletion failure was reported for retry. A reference committed under the workspace lock between inventory and deletion protected its object. Active statement bytes, saved credentials, recovery records, the financial ledger, unfinished migration chunks, sync journals and referenced artwork survived. |
+| Restore and guards | V1/V2 and malformed-file checks passed. A second restore aborted to the first restore's committed state. Local restore preserved device credentials and owner bindings. Restore and reset rejected the downloaded cloud copy and preserved its checkpoint, queued command and ledger. |
+| Browser quota error | Chromium and Playwright WebKit both reported the restore quota error and retained the exact database snapshot on reopen, including the transaction ID, account link and 68,767-paise balance. The test injected `QuotaExceededError` at the IndexedDB write boundary during replacement. Chromium's quota override did not induce a write failure in this run. |
+
+**Confirmed fix.** The pre-fix regression in `backend/object-storage-lifecycle.test.ts` reproduced deletion of a
+newly replaced object when HEAD failed after an old inventory result. `backend/object-storage-lifecycle.ts`
+treated every HEAD error as a missing object. It now preserves metadata and returns the existing retry status
+for errors other than HTTP 404. A later successful HEAD protects the fresh object under the existing grace rule.
+
+Per-owner quotas protect the measured and enforced paths. Project-wide capacity and provider egress remain separate,
+and staged mail ingestion is counted without an individual quota check on every insert. PostgreSQL accounting and
+provider operations are separate failure domains. After a failed provider delete, quota metadata can be gone while
+the provider object remains discoverable for retry. Maintenance remains unscheduled. The time budget is checked
+between owners, and an in-flight provider call can extend a run. Object pagination uses an owner's provider cursor.
+
+A failed restore aborts its IndexedDB transaction. A successful restore replaces the workspace and has no built-in
+undo. Actual browser storage exhaustion, eviction, abrupt termination, power loss, current hosted quota behavior
+and provider maintenance remain outside this acceptance.
+
+Final focused results were **50 frontend/domain**, **24 backend** and **2 browser** tests passed with no skips in the
+selected cases. The 64-route Webpack export and secret scan passed. All 424 checklist entries were preserved.
+
 ## FP-1.2 PWA / offline — NOT complete (stopped per priority change)
 
 PWA implementation is preserved as recoverable WIP (`public/sw.js`, `public/offline.html`,

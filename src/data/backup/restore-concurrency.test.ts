@@ -154,3 +154,42 @@ describe("restore concurrency (SIMULATED, not real-browser multi-tab)", () => {
     }
   });
 });
+
+it("a second restore aborts to the first restore's committed state", async () => {
+  const original = await createTestDatabase();
+  const source = await createTestDatabase();
+  const second = await openSecond(original.name);
+  try {
+    await original.db.accounts.put(bank("original", 10_000));
+    await source.db.accounts.put(bank("first", 73_421));
+    const firstBackup = await exportV2Backup(source.db, { now: NOW });
+    await source.db.accounts.clear();
+    await source.db.accounts.put(bank("second", 12_345));
+    const secondBackup = await exportV2Backup(source.db, { now: NOW });
+    let queued: ReturnType<typeof restoreBackup> | undefined;
+    const first = await restoreBackup(original.db, firstBackup, {
+      onProgress: ({ phase }) => {
+        if (phase !== "events" || queued) return;
+        queued = restoreBackup(second, secondBackup, {
+          async verifyAfter(db) {
+            expect(await db.accounts.toArray()).toEqual([bank("second", 12_345)]);
+            throw new Error("abort second restore");
+          },
+        });
+      },
+    });
+    expect(first.ok).toBe(true);
+    expect(await queued).toMatchObject({
+      ok: false,
+      error: {
+        code: "import.verify-failed",
+        message: expect.stringContaining("abort second restore"),
+      },
+    });
+    expect(await second.accounts.toArray()).toEqual([bank("first", 73_421)]);
+  } finally {
+    second.close();
+    await original.destroy();
+    await source.destroy();
+  }
+});

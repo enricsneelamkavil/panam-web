@@ -492,3 +492,70 @@ test.describe("actual-browser production persistence", () => {
     }, name);
   });
 });
+
+test("storage quota failure during replacement leaves the native IndexedDB ledger intact", async ({
+  page,
+}) => {
+  await withPage(page, "/offline.html");
+  const name = dbName("restore-quota");
+  const result = await page.evaluate(async (name) => {
+    const B = window.PanamBench!;
+    const db = await B.open(name);
+    const accountId = await B.seedBank(db, "Retained bank", 70_001);
+    const transactionId = await B.createTx(db, {
+      type: "expense",
+      amountMinor: 1_234,
+      note: "Synthetic expense",
+      occurredAt: 1,
+      localDate: "2026-01-01",
+      accountId,
+      isSplit: false,
+      isLendingRepayment: false,
+      isCardPaymentSettlement: false,
+    });
+    const before = await B.snapshot(db);
+    const backup = (await B.exportV2(db)) as { accounts: { name: string }[] };
+    backup.accounts[0]!.name = "Replacement bank";
+    const put = IDBObjectStore.prototype.put;
+    let injected = false;
+    // Inject at the native write boundary after restore has cleared the stores.
+    IDBObjectStore.prototype.put = function (...args: Parameters<typeof put>) {
+      if (this.name === "transactions") {
+        injected = true;
+        throw new DOMException("Synthetic storage quota failure", "QuotaExceededError");
+      }
+      return put.apply(this, args);
+    };
+    let restore;
+    try {
+      restore = await B.restore(db, backup);
+    } finally {
+      IDBObjectStore.prototype.put = put;
+      db.close();
+    }
+    const reopened = await B.open(name);
+    try {
+      return {
+        injected,
+        restore,
+        before,
+        after: await B.snapshot(reopened),
+        balance: await B.balance(reopened, accountId),
+        retained: await reopened.transactions.get(transactionId),
+        accountId,
+        transactionId,
+      };
+    } finally {
+      await B.closeDelete(reopened, name);
+    }
+  }, name);
+  expect(result.injected).toBe(true);
+  expect(result.restore).toMatchObject({ ok: false, error: { code: "import.quota-exceeded" } });
+  expect(result.after).toEqual(result.before);
+  expect(result.balance).toBe(68_767);
+  expect(result.retained).toMatchObject({
+    id: result.transactionId,
+    accountId: result.accountId,
+    amountMinor: 1_234,
+  });
+});

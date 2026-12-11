@@ -416,23 +416,17 @@ the cloud-enabled Accounts screen after convergence. Current hosted acceptance r
 
 ### CR5 — Quota, maintenance and backup/restore durability
 
-**Classification: Already verified with limitations; Verification required for browser/hosted boundaries.** Local
-storage capability/quota reporting is in `src/data/storage.ts`; atomic restore is in
-`src/data/backup/restore.ts`; server quotas and bounded maintenance are in `backend/storage-quota.ts` and
-`backend/maintenance.ts`. CR1's `src/data/storage.test.ts` and `src/data/backup/restore-concurrency.test.ts` passed.
-Local quota and maintenance unit tests passed; PostgreSQL-gated maintenance and quota integration tests were skipped.
-Acceptance records in `docs/11-web-product-acceptance-checklist.md` and `docs/12-performance-report.md` retain the
-limitations: restore replaces data in one transaction with no rollback; active-page termination is inconclusive;
-browser eviction, private mode, quota exhaustion and power-loss safety are not promised; automatic orphan repair is
-not implemented. Maintenance defaults to dry-run and must remain bounded, owner-scoped and explicitly authorized.
+**Local acceptance passed.** Disposable loopback PostgreSQL and mocked object storage verified exact source quota,
+concurrent admission, artwork deduplication, failed upload retry, quota recovery and maintenance safeguards.
+CR5 fixed one maintenance defect. If an object changed after inventory and the provider's HEAD request failed, cleanup
+could treat its age as known and delete it. Cleanup now leaves the object and its metadata eligible for retry on HEAD
+errors other than a confirmed 404.
 
-**Risk:** quota exhaustion can prevent writes; browser eviction can remove a local-only ledger; restore intentionally
-replaces the device database. **Depends on:** preserve restore atomicity and the financial-integrity safeguards; no
-destructive maintenance in CR implementation. **Narrow scope:** no restore or quota rewrite without a reproducible
-correctness failure; keep backup recovery instructions accurate and test only dry-run/synthetic cases. **Acceptance:**
-quota boundary and retry-safe source deletion; maintenance dry-run has no mutations and destructive mode stays gated;
-V1/V2 backup validation; failed restore leaves prior data intact; successful restore rebuilds events and passes
-integrity; Chromium + WebKit reopen checks; termination/eviction claims remain explicitly bounded.
+V1 and V2 validation, stable IDs and financial relationships, and transactional replacement are covered by the backup
+suites. A second restore that failed inside its transaction preserved the first restore's committed rows. Chromium and
+mobile WebKit each preserved the exact native IndexedDB snapshot after an injected quota error during replacement.
+The application provides a transaction abort on failure. It offers no post-commit undo. Current hosted and real
+storage-exhaustion verification remain open. [CR5 evidence and limits](14-known-issues.md#cr5--storage-and-restore-durability-2026-12-11)
 
 ### CR6 — Hosted acceptance and recovery gates
 

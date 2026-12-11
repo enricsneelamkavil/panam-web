@@ -4,8 +4,8 @@
  * Reuses existing `panam.objects` + `Storage` (S3-compatible private bucket,
  * existing provider API + auth), `lockWorkspace`, `withOwner`, RLS, owner
  * isolation, staged-migration `cleanup` pattern. DB + object storage are
- * SEPARATE failure domains (NOT one atomic transaction). DB metadata committed
- * first, object removed second, retry-safe, re-checked under lock. No
+ * SEPARATE failure domains (NOT one atomic transaction). The locked DB transaction
+ * removes metadata and attempts the provider delete. Failed deletes are eligible for retry. No
  * production cleanup execution here; authenticated maintenance + scheduling
  * is a deployment requirement. Does not claim provider backups are erased.
  *
@@ -205,8 +205,8 @@ export function objectStorageLifecycle(db: Pool, storage: Storage) {
 
     /**
      * Physical retry-safe deletion of eligible unreferenced objects. DB + storage
-     * separate failure domains. Commit metadata removal first, then object; recheck
-     * under lock before physical delete; retry-safe; missing object safe; provider
+     * separate failure domains. Remove metadata before the provider call inside the
+     * locked transaction; retry-safe; missing object safe; provider
      * error safe (retry later); never delete referenced/shared/active/migration.
      */
     async physicalDelete(
@@ -251,8 +251,14 @@ export function objectStorageLifecycle(db: Pool, storage: Storage) {
               new HeadObjectCommand({ Bucket: storage.bucket, Key: key }),
             );
             recent = !!head.LastModified && head.LastModified.getTime() > Date.now() - graceMs;
-          } catch {
-            /* missing object; still safe to drop metadata + retry */
+          } catch (error) {
+            // A missing object can be cleaned up. Other failures leave its age unknown.
+            const status = (error as { $metadata?: { httpStatusCode?: number } } | null)
+              ?.$metadata?.httpStatusCode;
+            if (status !== 404) {
+              results.push({ key, status: "object-storage-error-retry" });
+              continue;
+            }
           }
           const statusRow = objectId
             ? (
@@ -268,7 +274,7 @@ export function objectStorageLifecycle(db: Pool, storage: Storage) {
             continue;
           }
 
-          // 1. commit DB metadata removal first (separate domain). For db-managed, remove panam.objects row only if truly unreferenced.
+          // 1. Remove metadata in the locked transaction after checking references.
           if (objectId) {
             const stillRef = await references(client, owner, objectId, key);
             if (stillRef.length === 0)
@@ -292,7 +298,7 @@ export function objectStorageLifecycle(db: Pool, storage: Storage) {
             results.push({
               key,
               status: "object-storage-error-retry",
-            }); /* retry later; metadata already removed; not inconsistent-unsafe */
+            }); // The next inventory can rediscover the provider object.
           }
         }
         return { dryRun: false, removed, results };
