@@ -148,9 +148,53 @@ time. Explicit deletion can release a source immediately while protecting any sh
   expectation and controller-change reload synchronization. The remaining six-worker result is a test/browser-load
   verification gap; no production defect was confirmed. Do not increase timeouts to suppress it.
 - `e2e/offline-pwa.spec.ts` still verifies activation, control, cache state, offline routes and local CRUD/backup. A
-  focused service-worker activation rerun passed 2/2. Browser-process restart, cross-process pending-write durability,
-  and production cloud logout denial remain open for CR3/hosted acceptance; local synthetic sign-out/offline denial is
-  covered. No data-loss or financial defect reproduced.
+  focused service-worker activation rerun passed 2/2. This checkpoint covered local synthetic offline sign-out in
+  component tests. CR3 below records the persistent-profile browser results.
+
+## CR3 — offline durability acceptance (2026-12-11)
+
+- Clean base `52885446c3ca7bede1b60ea93faa0fe8773d4705` with S1.2 (`6160bf1`) in its ancestry. Node 24.15.0.
+  Reused the verified local-mode export and built a cloud-enabled Webpack export with 64 routes and 180 precache
+  entries. The cloud fixture used a disposable loopback PostgreSQL 17.12 cluster, migrations 001–015, and synthetic
+  guest sessions through the real Panam API. The functional checklist remains at 424 entries.
+- **Serial results.** Chromium 159 and Playwright WebKit 27.2 passed 5/5 browser cases each. That includes two new
+  CR3 cases and three existing PWA cases per browser. The focused frontend and domain tests passed 34/34. The backend
+  sync suite passed two local cases and skipped its hosted/database-gated case.
+- **Process restart.** Playwright reused each engine's profile directory after the original process exited with code
+  zero. The replacement process started on a blank page with offline mode enabled. The server already rejected
+  connections and served static assets with HTTP `no-store` when online. Direct Accounts navigation used the active
+  worker. Two transactions and the 92,500-paise balance survived with their original IDs. The cloud copy also retained
+  the same pending command and checkpoint across restart.
+  Chromium PIDs were `87141 → 87162` for local mode and `87209 → 87218 → 87222` for cloud, including signed-out cold
+  launch. WebKit PIDs were `87244 → 87259` for local mode and `87305 → 87327 → 87418` for cloud.
+- **Update and reconnect.** A second manifest hash activated at the same worker URL and loaded the changed static
+  Overview document offline. Old Panam caches were removed, current caches held no API responses, and IndexedDB
+  still held both transactions and the pending command. The fixture dropped the reply after committing the command.
+  An identical retry drained the outbox at revision one. Local and server balances and transaction IDs matched.
+  The shell version moved from `panam-shell-0d1c5d89569e413c` to `panam-shell-1a50a8ed2a44f0aa`.
+- **Offline access.** Authorized guests reopened their own downloaded workspace. After successful sign-out, the
+  session endpoint returned 401 and cold launch, offline reload and direct transaction navigation all showed the
+  session gate. The original IndexedDB rows remained intact. A second guest in that profile had its own offline cache.
+  The first guest's transaction ID returned “Record not found” for the second guest, and the loopback API returned
+  404 for the second guest's unpublished copy and 409 when it requested the first owner's sync cursor.
+- **Observed limitations.** Both engines logged a missing lazy Lucide `utensils` chunk when Overview first opened
+  offline after cache replacement. `src/components/master-data/category-icon.tsx` supplies the circle fallback.
+  The current precache generator indexes documents and their immediately referenced assets. Offline transaction
+  submission also used Next's full-document navigation fallback when its route payload was unavailable. These paths
+  preserved the screen and ledger checks. CR3 changed test code and documentation only.
+- Playwright WebKit used iPhone 13 emulation on macOS. Physical iOS Safari, installed PWA, abrupt termination and the
+  current hosted deployment remain unverified. Hosted cold launch, logout, ownership and replay need a separate
+  authorized repeat. [Historical hosted B2.3 evidence](backend-b1-setup.md#hosted-b23-acceptance-evidence)
+
+For a serial repeat, use local-mode `out/`, point `PANAM_CR3_CLOUD_EXPORT` at a separate Webpack export built with
+`NEXT_PUBLIC_PANAM_CLOUD_AUTH=true`, and set `PANAM_CR3_PG_BIN` to the local PostgreSQL binary directory. Run
+`DEBUG=pw:browser node_modules/.bin/playwright test e2e/offline-durability.spec.ts e2e/offline-pwa.spec.ts --workers=1`.
+The process log records launches and exits with distinct PIDs.
+
+### FR6.2 — parallel browser-run instability
+
+The CR2.2 six-worker runs passed 17/28 and 21/30. Startup assertions, Add-panel detachment, worker control and
+aborted route fetches were the failure clusters. CR3 uses serial acceptance and leaves the parallel matrix open.
 
 ## FP-1.2 PWA / offline — NOT complete (stopped per priority change)
 
@@ -158,7 +202,7 @@ PWA implementation is preserved as recoverable WIP (`public/sw.js`, `public/offl
 `scripts/generate-sw-precache.mjs`, `src/state/service-worker.tsx`, offline/update UI,
 `out/sw-precache.json` build step, `e2e/offline-pwa.spec.ts`, `e2e-pw` `updateTx`/`removeTx`).
 FP-1.2 was **not** marked complete; service-worker race/WebKit debugging intentionally stopped.
-Not committed-green; offline-production E2E not green. CR1's targeted recheck below does not close FP-1.2.
+CR3 records the local serial acceptance above. Installed-PWA and physical-device coverage remain open.
 
 ### Historical E2E reports and CR1 / CR2.1 rechecks
 
@@ -183,9 +227,8 @@ Not committed-green; offline-production E2E not green. CR1's targeted recheck be
   temporarily **without deleting** `public/sw.js` / the implementation. Current source has
   `SERVICE_WORKER_REGISTRATION_ENABLED=true` in `src/state/service-worker.tsx`; production registers `/sw.js` at `/`
   with `updateViaCache: "none"`. Registration, activation, page control, hashed shell/asset caches, obsolete-cache
-  removal and offline navigation passed in the CR2.1 focused serial run. The worker only caches static shell/assets,
-  never IndexedDB or API data. Browser-process restart, multi-worker stability and offline access after logout remain
-  unverified.
+  removal and offline navigation passed in the CR2.1 focused serial run. The worker caches static shell and assets.
+  CR3 covers local browser-process restart and offline access after logout. FR6.2 tracks multi-worker stability.
 
 ## FP-10 Flow — remaining dependencies
 

@@ -1,40 +1,13 @@
 import { expect, test } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { completeOnboarding } from "./helpers";
+import { completeOnboarding, expectShellCaches, waitForServiceWorker } from "./helpers";
 
 const HARNESS = readFileSync(
   join(process.cwd(), "e2e-pw/harness-dist/persistence-harness.mjs"),
   "utf8",
 );
 const BASE = "/today/";
-
-async function waitForServiceWorker(page: import("@playwright/test").Page) {
-  await page.waitForFunction(
-    () => "serviceWorker" in navigator && navigator.serviceWorker.controller !== null,
-    null,
-    {
-      timeout: 15_000,
-    },
-  );
-  // Controller changes trigger an app reload. Navigating to the current URL here makes sure
-  // subsequent assertions inspect a stable controlled document in both engines.
-  try {
-    await page.goto(page.url());
-  } catch (error) {
-    if (!(error instanceof Error) || !error.message.includes("interrupted by another navigation"))
-      throw error;
-    // This is the app's expected controllerchange reload; wait for its document to finish.
-    await page.waitForLoadState("load");
-  }
-  const activeWorker = await page.evaluate(async () => {
-    const registration = await navigator.serviceWorker.getRegistration();
-    return Boolean(
-      registration?.active?.state === "activated" && navigator.serviceWorker.controller,
-    );
-  });
-  expect(activeWorker).toBe(true);
-}
 
 async function addPanamBench(page: import("@playwright/test").Page) {
   await page.addScriptTag({ type: "module", content: HARNESS });
@@ -69,13 +42,11 @@ test("initial online load registers service worker, caches shell, offline reload
     }
     return entries;
   });
-  const cacheNames = await page.evaluate(async () => caches.keys());
   const { version } = await page.evaluate(async () => {
     const response = await fetch("/sw-precache.json");
     return response.json();
   });
-  expect(cacheNames).toContain(`${version}-shell`);
-  expect(cacheNames).toContain(`${version}-assets`);
+  await expectShellCaches(page, version);
   expect(cachedUrls).toContain("/today/");
   expect(cachedUrls).toContain("/login/");
   expect(cachedUrls).toContain("/offline.html");
@@ -257,22 +228,18 @@ test("service-worker update removes obsolete caches and preserves IndexedDB data
     { timeout: 15_000 },
   );
 
-  const expectedShellCache = await page.evaluate(async () => {
+  const version = await page.evaluate(async () => {
     const response = await fetch("/sw-precache.json");
     const manifest = (await response.json()) as { version: string };
-    return `${manifest.version}-shell`;
+    return manifest.version;
   });
-  const expectedAssetCache = expectedShellCache.replace(/-shell$/, "-assets");
 
   await page.waitForFunction(
     async () => !(await caches.keys()).includes("panam-old-test-cache"),
     null,
     { timeout: 5_000 },
   );
-  const keys = await page.evaluate(async () => caches.keys());
-  expect(keys).not.toContain("panam-old-test-cache");
-  expect(keys).toContain(expectedShellCache);
-  expect(keys).toContain(expectedAssetCache);
+  await expectShellCaches(page, version);
 
   await addPanamBench(page);
   const preserved = await page.evaluate(async (dbName) => {
