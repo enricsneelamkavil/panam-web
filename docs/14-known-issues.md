@@ -184,6 +184,18 @@ For a serial repeat, use local-mode `out/`, point `PANAM_CR3_CLOUD_EXPORT` at a 
 `DEBUG=pw:browser node_modules/.bin/playwright test e2e/offline-durability.spec.ts e2e/offline-pwa.spec.ts --workers=1`.
 The process log records launches and exits with distinct PIDs.
 
+### FR6.1 — domain regression coverage (2026-12-11)
+
+Ten test-only regression cases now cover statement-document ambiguity/malformed input and exact-paise balance
+checks, master-data flow/editing rules, and financial aggregation boundaries. All 28 selected tests and the
+three-module coverage run passed on Node 24.15.0; no production code or threshold changed and no defect was
+reproduced. Before/after module figures are in the
+[FR6.1 roadmap record](10-implementation-roadmap.md#fr61--meaningful-domain-regression-coverage).
+
+Remaining gaps are representative real-institution statement fixtures, additional malformed/unsupported parser
+variants, aggregation guard/risk boundaries, and transaction/investment/email cases deferred by the three-module
+limit. The full application suite, build and browser tests were not rerun. All 424 checklist entries remain.
+
 ### FR6.2 — parallel browser-run instability
 
 The CR2.2 six-worker runs passed 17/28 and 21/30. Startup assertions, Add-panel detachment, worker control and

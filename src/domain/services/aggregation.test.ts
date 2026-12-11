@@ -5,11 +5,13 @@ import {
   burnMetrics,
   categoryTotals,
   creditCardDue,
+  cumulativeSpendThisMonthVsLastMonth,
   dailySpend,
   historicalAccountBalance,
   historicalNetWorth,
   monthlyIncomeExpense,
   netWorthBreakdown,
+  paymentMethodBreakdown,
   sevenDayChange,
   totalNonCardBalance,
   uncategorizedTotal,
@@ -54,6 +56,22 @@ describe("flowTotals", () => {
       { start: "2026-12-01", endExclusive: "2027-01-01" },
     );
     expect(totals.grossExpenseMinor).toBe(200);
+  });
+
+  it("preserves a one-paise negative net when refunds exceed categorized spend", () => {
+    const food = category({ id: "food" });
+    const transactions = [
+      transaction({ type: "expense", amountMinor: 100, categoryId: food.id }),
+      transaction({ type: "refund", amountMinor: 101, categoryId: food.id }),
+    ];
+
+    expect(flowTotals(transactions)).toEqual({
+      incomeMinor: 0,
+      grossExpenseMinor: 100,
+      refundMinor: 101,
+      netExpenseMinor: -1,
+    });
+    expect(categoryTotals(transactions)).toEqual([{ categoryId: food.id, totalMinor: -1 }]);
   });
 });
 
@@ -251,6 +269,33 @@ describe("burn metrics", () => {
   });
 });
 
+describe("payment method totals", () => {
+  it("uses split shares, groups missing methods and excludes non-spend records", () => {
+    const result = paymentMethodBreakdown([
+      transaction({
+        paymentMethod: "upi",
+        amountMinor: 1_001,
+        isSplit: true,
+        myPortionMinor: 1,
+      }),
+      transaction({ paymentMethod: "upi", type: "taxAndFee", amountMinor: 2 }),
+      transaction({ paymentMethod: "cash", amountMinor: 3 }),
+      transaction({ amountMinor: 2 }),
+      transaction({ paymentMethod: "upi", type: "refund", amountMinor: 999 }),
+      transaction({ paymentMethod: "upi", type: "income", amountMinor: 999 }),
+      transaction({ paymentMethod: "upi", type: "selfTransfer", amountMinor: 999 }),
+      transaction({ paymentMethod: "upi", amountMinor: 999, isLendingRepayment: true }),
+      transaction({ paymentMethod: "upi", amountMinor: 999, isCardPaymentSettlement: true }),
+    ]);
+
+    expect(result).toEqual([
+      { name: "cash", amountMinor: 3 },
+      { name: "upi", amountMinor: 3 },
+      { name: "other", amountMinor: 2 },
+    ]);
+  });
+});
+
 describe("daily and monthly series", () => {
   it("nets refunds into the daily spend map", () => {
     const result = dailySpend(
@@ -264,6 +309,26 @@ describe("daily and monthly series", () => {
     );
     expect(result.get("2026-12-01")).toBe(150);
     expect(result.has("2026-11-30")).toBe(false);
+  });
+
+  it("keeps cumulative comparison aligned when the previous month is shorter", () => {
+    const result = cumulativeSpendThisMonthVsLastMonth(
+      [
+        transaction({ amountMinor: 100, localDate: "2026-03-01" }),
+        transaction({ amountMinor: 1, localDate: "2026-03-30" }),
+        transaction({ amountMinor: 25, localDate: "2026-02-27" }),
+        transaction({ amountMinor: 50, localDate: "2026-02-28" }),
+      ],
+      "2026-03-30",
+    );
+
+    expect(result).toHaveLength(30);
+    expect(result.filter(({ day }) => [1, 28, 29, 30].includes(day))).toEqual([
+      { day: 1, currentMinor: 100, previousMinor: 0 },
+      { day: 28, currentMinor: 100, previousMinor: 75 },
+      { day: 29, currentMinor: 100, previousMinor: 75 },
+      { day: 30, currentMinor: 101, previousMinor: 75 },
+    ]);
   });
 
   it("buckets income and expense by month", () => {

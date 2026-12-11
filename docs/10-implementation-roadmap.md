@@ -332,6 +332,40 @@ Original phase infrastructure is **not** discarded; it is subsumed into modules 
   insurance/FinanceChat out**. **D-11 Google verification open** for public launch. **D-34 service worker in module 1**
   remains implemented as WIP but incomplete/unverified.
 
+## FR6 — regression coverage
+
+### FR6.1 — meaningful domain regression coverage
+
+FR6.1 started from clean local `main` at `663d123`, with S1.2 (`6160bf1`) in its ancestry, on
+`refactor-fr6-1-domain-coverage` using Node 24.15.0. The active roadmap had no earlier FR6.1 scope entry;
+this checkpoint implements the requested test-only scope. Current tests and coverage were inspected after the
+FIR and CR changes rather than relying on FR1's historical figures. Three modules were selected: statement
+document parsing, master-data derivation/editing, and financial aggregation. Production code and coverage
+thresholds are unchanged.
+
+Ten regression cases were added in `src/domain/import/statementDocument.test.ts`,
+`src/domain/services/master-data.test.ts` and `src/domain/services/aggregation.test.ts`. They cover conflicting
+and malformed statement metadata, ambiguous account suffixes, invalid dates and amounts, exact source
+provenance, duplicate one-paise postings and balance discrepancies; trimmed duplicate master data, flow
+exclusions, split shares, signed totals and non-mutating edits; and refund-heavy negative net expense,
+payment-method grouping and cumulative comparison across a shorter previous month.
+
+The before figures come from the current pre-change targeted run. The after run covers only the three selected
+production modules and passes the unchanged global thresholds (85% statements/functions/lines and 80%
+branches).
+
+| Module            | Statements before → after | Branches before → after | Functions before → after | Lines before → after |
+| ----------------- | ------------------------- | ----------------------- | ------------------------ | -------------------- |
+| statementDocument | 0% → 98.61%               | 0% → 94.02%             | 0% → 100%                | 0% → 100%            |
+| master-data       | 0% → 100%                 | 0% → 93.75%             | 0% → 100%                | 0% → 100%            |
+| aggregation       | 80.66% → 97.33%           | 66% → 83%               | 85.71% → 100%            | 83.33% → 100%        |
+
+All 28 selected tests passed, including the ten new cases. No genuine defect was reproduced. Real-institution
+statement fixtures, remaining malformed/unsupported parser variants, aggregation guard/risk boundaries, and
+transaction/investment/email parser cases outside the three-module limit remain future regression work. This
+checkpoint did not run the full application suite, build or browser tests and does not mark any functional
+checklist item verified. All 424 functional checklist entries are preserved.
+
 ## 11. CR reliability baseline and execution plan
 
 CR1 is documentation-only and establishes the baseline at `0df27372a0096c2bf7c0b487812da9c1a541eabc` on
