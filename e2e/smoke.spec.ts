@@ -1,12 +1,26 @@
 import { expect, test } from "@playwright/test";
+import { completeOnboarding, finishLocalOnboarding } from "./helpers";
 
-async function completeOnboarding(page: import("@playwright/test").Page) {
-  await page.goto("/login/");
-  await expect(
-    page.getByRole("heading", { level: 1, name: "Set up your local profile" }),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "Continue with local profile" }).click();
-  await expect(page).toHaveURL(/\/today\/?$/);
+async function openWorkspaceDestination(page: import("@playwright/test").Page, name: string) {
+  const workspace = page.getByRole("navigation", { name: "Workspace" }).first();
+  if (await workspace.isVisible()) {
+    await workspace.getByRole("link", { name, exact: true }).click();
+    return;
+  }
+
+  const primary = page.getByRole("navigation", { name: "Primary" });
+  const bottomLink = primary.getByRole("link", { name, exact: true });
+  if (await bottomLink.isVisible()) {
+    await bottomLink.click();
+    return;
+  }
+
+  await primary.getByRole("button", { name: "More", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "Workspace" })
+    .last()
+    .getByRole("link", { name, exact: true })
+    .click();
 }
 
 test("first launch opens local onboarding and persists completion after reload", async ({
@@ -14,44 +28,29 @@ test("first launch opens local onboarding and persists completion after reload",
 }) => {
   await page.goto("/");
   await expect(page).toHaveURL(/\/login\/?$/);
-  await expect(
-    page.getByRole("heading", { level: 1, name: "Set up your local profile" }),
-  ).toBeVisible();
-
-  await page.getByRole("button", { name: "Continue with local profile" }).click();
-  await expect(page).toHaveURL(/\/today\/?$/);
-  await expect(page.getByRole("heading", { level: 1, name: "Today" })).toBeVisible();
+  await finishLocalOnboarding(page);
 
   await page.reload();
   await expect(page).toHaveURL(/\/today\/?$/);
-  await expect(page.getByRole("heading", { level: 1, name: "Today" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
 });
 
-test("root opens Today for returning users", async ({ page }) => {
+test("root opens Overview for returning users", async ({ page }) => {
   await completeOnboarding(page);
   await page.goto("/");
   await expect(page).toHaveURL(/\/today\/?$/);
-  await expect(page.getByRole("heading", { level: 1, name: "Today" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
 });
 
-test("primary navigation reaches Flow and Analyze", async ({ page }) => {
+test("navigation reaches Transactions and Insights", async ({ page }) => {
   await completeOnboarding(page);
-
-  await page
-    .getByRole("navigation", { name: "Primary" })
-    .getByRole("link", { name: "Flow", exact: true })
-    .first()
-    .click();
+  await openWorkspaceDestination(page, "Transactions");
   await expect(page).toHaveURL(/\/flow\/?$/);
-  await expect(page.getByRole("heading", { level: 1, name: "Flow" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Transactions" })).toBeVisible();
 
-  await page
-    .getByRole("navigation", { name: "Primary" })
-    .getByRole("link", { name: "Analyze", exact: true })
-    .first()
-    .click();
+  await openWorkspaceDestination(page, "Insights");
   await expect(page).toHaveURL(/\/analyze\/?$/);
-  await expect(page.getByRole("heading", { level: 1, name: "Analyze" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Insights" })).toBeVisible();
 });
 
 test("mobile bottom navigation and Add are reachable", async ({ page }) => {
@@ -61,12 +60,16 @@ test("mobile bottom navigation and Add are reachable", async ({ page }) => {
   await expect(page.getByRole("navigation", { name: "Primary" }).last()).toBeVisible();
   await page
     .getByRole("navigation", { name: "Primary" })
-    .getByRole("link", { name: "Flow", exact: true })
+    .getByRole("link", { name: "Transactions", exact: true })
     .last()
     .click();
   await expect(page).toHaveURL(/\/flow\/?$/);
 
-  await page.getByRole("link", { name: "Add transaction" }).click();
+  await page
+    .getByRole("navigation", { name: "Primary" })
+    .getByRole("button", { name: "Add transaction" })
+    .click();
+  await page.getByRole("link", { name: "Full entry & import tools" }).click();
   await expect(page).toHaveURL(/\/flow\/new\/?$/);
 });
 
@@ -74,11 +77,11 @@ test("desktop sidebar remains usable", async ({ page }) => {
   await completeOnboarding(page);
   await page.setViewportSize({ width: 1280, height: 800 });
 
-  await expect(page.getByRole("navigation", { name: "Primary" }).first()).toBeVisible();
-  await expect(page.getByRole("navigation", { name: "More" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Workspace" }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "More destinations" })).toBeVisible();
   await page
-    .getByRole("navigation", { name: "Primary" })
-    .getByRole("link", { name: "Analyze", exact: true })
+    .getByRole("navigation", { name: "Workspace" })
+    .getByRole("link", { name: "Insights", exact: true })
     .first()
     .click();
   await expect(page).toHaveURL(/\/analyze\/?$/);

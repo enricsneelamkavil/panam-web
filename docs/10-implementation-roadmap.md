@@ -345,38 +345,40 @@ verified by this baseline alone.
 
 ### CR2 — Startup, session and hydration
 
-**Classification: Test maintenance required; Verification required.** The local initializer exists in
+**Classification: Test maintenance complete; local flow already verified; delayed/session verification required.**
+CR2.1 repaired the browser contracts in `e2e/helpers.ts`, `e2e/smoke.spec.ts` and `e2e/offline-pwa.spec.ts`. Fresh
+local onboarding, Overview refresh, desktop/mobile navigation and theme reload passed in Chromium and mobile WebKit
+in the final 18-case serial selection. The local initializer exists in
 `src/state/app-init.tsx`; cloud session/workspace gating exists in `src/state/cloud-workspace.tsx`; route loading and
 onboarding gates are in `src/components/layout/app-shell.tsx` and `src/app/login/page.tsx`; theme bootstrapping is in
-`src/app/layout.tsx`. The E2E contracts in `e2e/smoke.spec.ts` and `e2e/offline-pwa.spec.ts` still expect removed
-“Set up your local profile” / “Continue with local profile” / “Today” labels. No current React #418 reproduction was
-confirmed: an isolated Chromium path persisted dark theme, completed local setup, rendered Overview and refreshed
-directly with no React #418 or uncaught page error. A single concurrent probe logged a chunk-load/socket error and
-needs an isolated repeat. `src/state/app-init.test.tsx` passed as part of the 11 targeted tests; no test injected a
-slow database or cloud session.
+`src/app/layout.tsx`. CR1's selector failures are corrected. No current React #418 reproduction was confirmed: an
+isolated Chromium path persisted dark theme, completed local setup, rendered Overview and refreshed directly with no
+React #418 or uncaught page error. One concurrent probe logged a chunk-load/socket error and needs an isolated repeat.
+`src/state/app-init.test.tsx` passed in CR1; no test injected a slow database or cloud session.
 
 **Risk:** no financial defect confirmed; an initialization-order regression could expose an empty dashboard before
 the real workspace is ready, or make an offline cloud workspace accessible after session expiry/sign-out. **Depends
-on:** updating test contracts before interpreting browser failures; preserve session expiry and offline-owner checks.
-**Narrow scope:** repair only selectors, then add deterministic fresh/returning-user and delayed-open assertions for
-loading, onboarding, logout and cloud workspace gating. **Acceptance:** Chromium + mobile WebKit cold launch, delayed
+on:** preserve session expiry and offline-owner checks. **Narrow scope:** maintain selectors and add deterministic
+delayed-open assertions for loading, onboarding, logout and cloud workspace gating. **Acceptance:** Chromium + mobile
+WebKit cold launch, delayed
 IndexedDB open, dark-theme reload, direct `/today/` and `/accounts/` refresh, no empty-state flash, no #418/page errors,
 signed-out offline workspace denied, valid downloaded workspace retained only within the existing session policy.
 
 ### CR3 — Service-worker activation and offline app shell
 
-**Classification: Implementation required; Test maintenance required; Verification required.** Registration is
-currently enabled (`SERVICE_WORKER_REGISTRATION_ENABLED=true`) in `src/state/service-worker.tsx`. Worker install,
-activation cleanup and shell fallback are in `public/sw.js`; `scripts/generate-sw-precache.mjs` produces the cache
-manifest; browser cases are in `e2e/offline-pwa.spec.ts`. CR1's cold tests timed out waiting for a controlling worker
-in Chromium and mobile WebKit; WebKit's update test reached the worker but left `panam-old-test-cache`. The same
-test still expects obsolete `panam-shell-v1`; the current cache key is content-hashed. The temporary Chromium startup
-probe also logged one transient chunk-load/socket error, not yet reproduced in isolation.
+**Classification: Test maintenance complete; local browser flow already verified; restart/session verification
+required.** Registration is currently enabled (`SERVICE_WORKER_REGISTRATION_ENABLED=true`) in
+`src/state/service-worker.tsx`. Worker install, activation cleanup and shell fallback are in `public/sw.js`;
+`scripts/generate-sw-precache.mjs` produces the cache manifest; browser cases are in `e2e/offline-pwa.spec.ts`.
+CR2.1 derives shell and asset cache names from `sw-precache.json` and waits for the expected `controllerchange` reload.
+The focused serial run passed activation, page control, cache population/removal, offline navigation, and
+representative offline CRUD/backup in both browsers. The wider six-worker run before the final test corrections was
+unstable (14/28 passed); browser-process restart and logout restriction were not covered.
 
 **Risk:** offline launch/navigation may fail; IndexedDB writes are separate from shell caching, so no financial data
-loss was demonstrated. Never cache API responses or financial records. **Depends on:** CR2 startup selectors/gates;
-keep FP-1.3 app lock deferred and do not change logout or financial semantics. **Narrow scope:** correct obsolete
-cache-name assertions, then fix only verified install/activation/update timing and lifecycle races. **Acceptance:**
+loss was demonstrated. Never cache API responses or financial records. **Depends on:** CR2 startup/session behavior;
+keep FP-1.3 app lock deferred and do not change logout or financial semantics. **Narrow scope:** verify multi-worker
+stability and browser-process restart, then address only reproducible lifecycle failures. **Acceptance:**
 first online load registers and activates; all static routes/assets and offline fallback precache; obsolete Panam caches
 are removed while current cache remains; offline route refresh and local CRUD survive browser restart; pending edits
 remain in IndexedDB; logout blocks offline cloud workspace; Chromium + mobile WebKit; no API/token/data in caches.

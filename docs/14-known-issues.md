@@ -114,6 +114,25 @@ time. Explicit deletion can release a source immediately while protecting any sh
   local/hosted acceptance boundaries; CR1 did not rerun hosted tests, real-Gmail flows, destructive maintenance, or
   broad financial/backend suites.
 
+## CR2.1 — reliability browser test contracts (2026-12-11)
+
+- `e2e/helpers.ts` now centralizes real local onboarding for `e2e/smoke.spec.ts` and `e2e/offline-pwa.spec.ts`.
+  Tests use current accessible names: “Welcome to Panam”, “Continue without an account”, “Overview”, “Transactions”,
+  “Insights”, plus responsive `Workspace` / `Primary` navigation. The mobile Add test follows the existing quick-entry
+  panel link; onboarding and workspace setup are not bypassed.
+- Cache assertions derive `${manifest.version}-shell` and `${manifest.version}-assets` from `sw-precache.json`. The
+  update case waits for the app's expected `controllerchange` reload before checking control, current caches and
+  obsolete-cache removal.
+- A fresh Node 24.15.0 Webpack export (64 routes; 180 precache entries) passed the focused startup/navigation/theme/
+  offline selection **18/18** with one worker across Chromium and mobile WebKit. This included offline route navigation,
+  representative IndexedDB CRUD/backup, theme reload and cache update/removal. No production/backend files changed;
+  the checklist remains 424.
+- A wider 28-case, six-worker run before the final responsive-navigation and controller-reload corrections was
+  **14 passed / 14 failed**. The final serial run did not reproduce those failures. Multi-worker stability,
+  browser-process restart and offline workspace restriction after logout remain unverified.
+- No application failure remains in the focused serial subset. Delayed IndexedDB/cloud-session startup and React #418
+  under those conditions remain verification gaps. CR7.1 remains resolved by FIR9.
+
 ## FP-1.2 PWA / offline — NOT complete (stopped per priority change)
 
 PWA implementation is preserved as recoverable WIP (`public/sw.js`, `public/offline.html`,
@@ -122,27 +141,19 @@ PWA implementation is preserved as recoverable WIP (`public/sw.js`, `public/offl
 FP-1.2 was **not** marked complete; service-worker race/WebKit debugging intentionally stopped.
 Not committed-green; offline-production E2E not green. CR1's targeted recheck below does not close FP-1.2.
 
-### Historical E2E reports and CR1 rerun
+### Historical E2E reports and CR1 / CR2.1 rechecks
 
-- The earlier four-failure report used onboarding selectors and cache expectations that no longer match the current
-  app. On 2026-12-11, the targeted eight-case Chromium + mobile-Safari run failed all eight: onboarding expected the
-  removed “Set up your local profile” copy; offline repository cases timed out waiting for a controlling worker;
-  Chromium's update case timed out at the same wait; WebKit's update case reached activation but retained
-  `panam-old-test-cache`; the theme cases stopped at the obsolete onboarding selector. These results do not establish
-  that all historical failure causes remain.
-- `e2e/offline-pwa.spec.ts` also expects the retired cache name prefix `panam-shell-v1`; the current generated cache
-  name is `panam-shell-<manifest hash>`. Keep this as test maintenance, separate from the WebKit cleanup observation.
-- The suite's `/today` selectors also expect a heading named “Today”; the current page renders “Overview”. A temporary
-  Chromium probe completed local setup, dark toggle + reload, Overview navigation + direct refresh, and found no
-  React #418 or uncaught page error. One transition logged `ERR_SOCKET_NOT_CONNECTED` / `ChunkLoadError`; this was a
-  single concurrent run and needs isolated reproduction before calling it an app defect. Mobile Safari did not
-  complete the equivalent setup/reload probe.
+- CR1's earlier eight-case run failed on stale onboarding/theme selectors, the obsolete `panam-shell-v1` assertion,
+  worker-control waits and a WebKit cleanup assertion. CR2.1 corrected those contracts; its focused serial Chromium +
+  mobile-WebKit selection passed. The earlier failures are historical, not current failures in that run.
+- The `/today` page renders “Overview”. A temporary Chromium probe completed local setup, dark toggle + reload,
+  Overview navigation and direct refresh without React #418 or an uncaught page error. One transition logged
+  `ERR_SOCKET_NOT_CONNECTED` / `ChunkLoadError`; it remains unconfirmed pending an isolated repeat.
 
 ### Theme and hydration status
 
-- The previous smoke failure did not reach its theme assertion. In CR1 Chromium, `panam-theme=dark` was restored on
-  reload (`src/app/layout.tsx`); mobile Safari theme persistence remains unverified because the current smoke test
-  stops at the obsolete selector.
+- The previous smoke failure did not reach its theme assertion. CR1's Chromium probe and CR2.1's Playwright theme test
+  confirmed dark theme restores on reload (`src/app/layout.tsx`); CR2.1 also passed the theme test on mobile WebKit.
 - React error #418 remains a historical report from an ad-hoc `/today` probe. CR1 did not reproduce it on Chromium
   across local setup, theme reload, Overview navigation, and direct refresh. Hydration under delayed IndexedDB open,
   restored sessions, and repeated isolated WebKit runs remains unverified.
@@ -152,9 +163,10 @@ Not committed-green; offline-production E2E not green. CR1's targeted recheck be
 - If the incomplete service worker interferes with normal app development, its registration can be disabled
   temporarily **without deleting** `public/sw.js` / the implementation. Current source has
   `SERVICE_WORKER_REGISTRATION_ENABLED=true` in `src/state/service-worker.tsx`; production registers `/sw.js` at `/`
-  with `updateViaCache: "none"`. The source and current build manifest confirm registration is enabled. Activation
-  and offline reload are still unverified as a complete flow: CR1 observed Chromium controller timeouts and a WebKit
-  obsolete-cache survivor. The worker only caches static shell/assets, never IndexedDB or API data.
+  with `updateViaCache: "none"`. Registration, activation, page control, hashed shell/asset caches, obsolete-cache
+  removal and offline navigation passed in the CR2.1 focused serial run. The worker only caches static shell/assets,
+  never IndexedDB or API data. Browser-process restart, multi-worker stability and offline access after logout remain
+  unverified.
 
 ## FP-10 Flow — remaining dependencies
 

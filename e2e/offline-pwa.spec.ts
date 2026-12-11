@@ -1,21 +1,13 @@
 import { expect, test } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { completeOnboarding } from "./helpers";
 
 const HARNESS = readFileSync(
   join(process.cwd(), "e2e-pw/harness-dist/persistence-harness.mjs"),
   "utf8",
 );
 const BASE = "/today/";
-
-async function completeOnboarding(page: import("@playwright/test").Page) {
-  await page.goto("/login/");
-  await expect(
-    page.getByRole("heading", { level: 1, name: "Set up your local profile" }),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "Continue with local profile" }).click();
-  await expect(page).toHaveURL(/\/today\/?$/);
-}
 
 async function waitForServiceWorker(page: import("@playwright/test").Page) {
   await page.waitForFunction(
@@ -25,10 +17,11 @@ async function waitForServiceWorker(page: import("@playwright/test").Page) {
       timeout: 15_000,
     },
   );
-  await page.evaluate(async () => {
+  const activeWorker = await page.evaluate(async () => {
     const registration = await navigator.serviceWorker.ready;
-    return Boolean(registration.active);
+    return Boolean(registration.active && navigator.serviceWorker.controller);
   });
+  expect(activeWorker).toBe(true);
 }
 
 async function addPanamBench(page: import("@playwright/test").Page) {
@@ -64,6 +57,13 @@ test("initial online load registers service worker, caches shell, offline reload
     }
     return entries;
   });
+  const cacheNames = await page.evaluate(async () => caches.keys());
+  const { version } = await page.evaluate(async () => {
+    const response = await fetch("/sw-precache.json");
+    return response.json();
+  });
+  expect(cacheNames).toContain(`${version}-shell`);
+  expect(cacheNames).toContain(`${version}-assets`);
   expect(cachedUrls).toContain("/today/");
   expect(cachedUrls).toContain("/login/");
   expect(cachedUrls).toContain("/offline.html");
@@ -75,23 +75,23 @@ test("initial online load registers service worker, caches shell, offline reload
 
   await page.reload();
   await expect(page).toHaveURL(/\/today\/?$/);
-  await expect(page.getByRole("heading", { level: 1, name: "Today" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
   await expect(page.getByText(/Offline\. Local data remains available/)).toBeVisible();
 
   await page.goto("/flow/");
-  await expect(page.getByRole("heading", { level: 1, name: "Flow" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Transactions" })).toBeVisible();
 
   await page.goto("/today/");
-  await expect(page.getByRole("heading", { level: 1, name: "Today" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
 
   // Persisted onboarding from IndexedDB; no app re-onboarding while offline.
   await page.reload();
-  await expect(page.getByRole("heading", { level: 1, name: "Today" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
 
   await context.setOffline(false);
   expect(await page.evaluate(() => navigator.onLine)).toBe(true);
   await page.reload();
-  await expect(page.getByRole("heading", { level: 1, name: "Today" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
 });
 
 test("offline representative repository CRUD, calculation, event rebuild and backup use real implementation", async ({
@@ -226,17 +226,31 @@ test("service-worker update removes obsolete caches and preserves IndexedDB data
     await Promise.all(registrations.map((registration) => registration.unregister()));
   });
 
-  await page.evaluate(async () => {
-    await navigator.serviceWorker.register("/sw.js?v=update-test", {
-      scope: "/",
-      updateViaCache: "none",
-    });
-    await navigator.serviceWorker.ready;
+  const controllerReload = page.waitForEvent("framenavigated", {
+    predicate: (frame) => frame === page.mainFrame(),
   });
+  await page.evaluate(() => {
+    // Registration activates a new controller; the app intentionally reloads on controllerchange.
+    void navigator.serviceWorker
+      .register("/sw.js?v=update-test", { scope: "/", updateViaCache: "none" })
+      .catch(() => undefined);
+  });
+  await controllerReload;
 
-  await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, {
-    timeout: 15_000,
+  await page.waitForFunction(
+    () =>
+      navigator.serviceWorker.controller?.scriptURL.includes("update-test") === true &&
+      navigator.serviceWorker.controller.state === "activated",
+    null,
+    { timeout: 15_000 },
+  );
+
+  const expectedShellCache = await page.evaluate(async () => {
+    const response = await fetch("/sw-precache.json");
+    const manifest = (await response.json()) as { version: string };
+    return `${manifest.version}-shell`;
   });
+  const expectedAssetCache = expectedShellCache.replace(/-shell$/, "-assets");
 
   await page.waitForFunction(
     async () => !(await caches.keys()).includes("panam-old-test-cache"),
@@ -245,7 +259,8 @@ test("service-worker update removes obsolete caches and preserves IndexedDB data
   );
   const keys = await page.evaluate(async () => caches.keys());
   expect(keys).not.toContain("panam-old-test-cache");
-  expect(keys.some((key) => key.startsWith("panam-shell-v1"))).toBe(true);
+  expect(keys).toContain(expectedShellCache);
+  expect(keys).toContain(expectedAssetCache);
 
   await addPanamBench(page);
   const preserved = await page.evaluate(async (dbName) => {
