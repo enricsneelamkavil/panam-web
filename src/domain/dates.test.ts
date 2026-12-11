@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   addDays,
   addMonths,
+  formatDueDate,
   addYears,
   compareLocalDates,
   dayOfWeek,
@@ -215,5 +216,24 @@ describe("period engine", () => {
     ]);
     expect(sampleDates("2026-12-09", "2026-12-01", 1)).toEqual([]);
     expect(() => sampleDates("2026-12-01", "2026-12-08", 0)).toThrow();
+  });
+});
+
+
+describe("formatDueDate", () => {
+  it("formats 2024-01-15 as Monday, 15 January 2024", () => {
+    expect(formatDueDate("2024-01-15")).toBe("Monday, 15 January 2024");
+  });
+  it("formats 2024-06-01 as Saturday, 1 June 2024", () => {
+    expect(formatDueDate("2024-06-01")).toBe("Saturday, 1 June 2024");
+  });
+  it("formats 2024-12-25 as Wednesday, 25 December 2024", () => {
+    expect(formatDueDate("2024-12-25")).toBe("Wednesday, 25 December 2024");
+  });
+  it("throws on invalid date string", () => {
+    expect(() => formatDueDate("invalid")).toThrow("Invalid time value");
+  });
+  it("throws on empty string", () => {
+    expect(() => formatDueDate("")).toThrow("Invalid time value");
   });
 });

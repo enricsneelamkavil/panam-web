@@ -235,3 +235,16 @@ export function allocateEqually(total: Paise, parts: number): Paise[] {
 export function allocateByPercent(total: Paise, percentsInBasisPoints: readonly number[]): Paise[] {
   return allocate(total, percentsInBasisPoints);
 }
+
+/** Format a rupee amount in compact INR notation (e.g. "₹1.2K", "₹5.5L").
+ * Accepts integer paise; divides internally by PAISE_PER_RUPEE (100) before formatting.
+ * Identical options used in `profile-screen.tsx` and `analyze-screen.tsx`.
+ */
+export function formatCompactRupees(value: Paise): string {
+  return new Intl.NumberFormat("en-IN", {
+    style: "currency",
+    currency: "INR",
+    notation: "compact",
+    maximumFractionDigits: 1,
+  }).format(value / PAISE_PER_RUPEE);
+}

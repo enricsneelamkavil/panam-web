@@ -8,6 +8,7 @@ import {
   assertPaise,
   clampPaise,
   formatPaise,
+  formatCompactRupees,
   isPaise,
   negatePaise,
   parseRupees,
@@ -105,5 +106,23 @@ describe("largest-remainder allocation", () => {
     expect(() => allocate(10, [-1, 2])).toThrow();
     expect(() => allocate(10, [0, 0])).toThrow();
     expect(() => allocateEqually(10, 0)).toThrow();
+  });
+});
+
+describe("formatCompactRupees", () => {
+  it("converts 1500 paise to ₹15", () => {
+    expect(formatCompactRupees(1500)).toBe("₹15");
+  });
+  it("converts -1500 paise to -₹15", () => {
+    expect(formatCompactRupees(-1500)).toBe("-₹15");
+  });
+  it("converts 0 paise to ₹0", () => {
+    expect(formatCompactRupees(0)).toBe("₹0");
+  });
+  it("converts 150000 paise to ₹1.5K", () => {
+    expect(formatCompactRupees(150000)).toBe("₹1.5K");
+  });
+  it("converts 10000000 paise to ₹1L", () => {
+    expect(formatCompactRupees(10000000)).toBe("₹1L");
   });
 });

@@ -308,3 +308,17 @@ export function sampleDates(
   if (dates[dates.length - 1] !== endInclusive) dates.push(endInclusive);
   return dates;
 }
+
+/**
+ * Format a due date / flow date string in EN-IN locale, UTC timezone.
+ * Identical options used in `dues-screen.tsx` and `flow-screen.tsx`.
+ */
+export function formatDueDate(date: string): string {
+  return new Intl.DateTimeFormat("en-IN", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(`${date}T00:00:00Z`));
+}
