@@ -31,7 +31,10 @@ import {
 } from "../../src/data/repositories/sync-review";
 import { recordCardPayment } from "../../src/data/repositories/card-payment-commands";
 import { recordRecurringPayment } from "../../src/data/repositories/linked-payments";
-import { downloadedWorkspaceSelected } from "../../src/data/repositories/local-workspace";
+import {
+  downloadedWorkspaceSelected,
+  legacyWorkspaceOwner,
+} from "../../src/data/repositories/local-workspace";
 
 const NOW = Date.UTC(2025, 0, 1);
 
@@ -51,6 +54,7 @@ export const api = {
   recordCardPayment,
   recordRecurringPayment,
   downloadedWorkspaceSelected,
+  legacyWorkspaceOwner,
   async open(name: string) {
     return openDb(name);
   },

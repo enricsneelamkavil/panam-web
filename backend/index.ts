@@ -3,6 +3,7 @@ import { syncService } from "./sync";
 import { readWorkspaceInput, workspaceService } from "./workspace";
 import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { getSessionCookie } from "better-auth/cookies";
 import { z } from "zod";
 
 import {
@@ -130,15 +131,27 @@ export function createApi(env: BackendEnvironment) {
       throw new HttpError(403, "Request origin is invalid.");
     }
     if (method === "GET" && path === "/api/health") return json({ service: "panam-b1" });
-    if (method === "POST" && path === "/api/auth/sign-out") return authRequest(request, path, {});
-
     const headers = new Headers();
     const cookie = request.headers.get("cookie");
     if (cookie) headers.set("Cookie", cookie);
+    if (method === "POST" && path === "/api/auth/sign-out") {
+      const response = await authRequest(request, path, {});
+      // Better Auth clears the cookie even if deleting its session fails. Keep it
+      // available for a retry until the original cookie can no longer authenticate.
+      if (
+        response.ok &&
+        (await auth.api.getSession({ headers, query: { disableRefresh: true } }))
+      ) {
+        throw new HttpError(503, "Server sign-out could not be confirmed. Try again.");
+      }
+      return response;
+    }
     const session = await auth.api.getSession({ headers, query: { disableRefresh: true } });
 
     if (method === "POST" && path === "/api/auth/sign-in/anonymous") {
       if (session) throw new HttpError(409, "Sign out before creating another identity.");
+      if (getSessionCookie(headers))
+        throw new HttpError(409, "Clear your previous session before starting guest sign-in.");
       await rateLimit(authDb, "guest-signup", 100);
       return authRequest(request, path, {});
     }

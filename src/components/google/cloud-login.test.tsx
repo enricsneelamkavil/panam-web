@@ -30,6 +30,7 @@ function setOnline(online: boolean) {
 
 beforeEach(() => {
   mocks.action.mockReset();
+  mocks.replace.mockReset();
   mocks.search.delete("auth");
   setOnline(true);
 });
@@ -37,6 +38,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   localStorage.clear();
+  sessionStorage.clear();
   setOnline(true);
 });
 
@@ -60,20 +62,67 @@ describe("CloudLogin entry", () => {
     expect(google.compareDocumentPosition(guest) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     mocks.action.mockResolvedValue({});
     fireEvent.click(google);
-    expect(mocks.action).toHaveBeenCalledExactlyOnceWith("/api/auth/sign-in/social");
     expect(await screen.findByRole("alert")).toHaveTextContent("Google could not start");
+    expect(mocks.action.mock.calls).toEqual([["/api/auth/sign-out"], ["/api/auth/sign-in/social"]]);
     expect(screen.queryByRole("button", { name: "Continue without an account" })).toBeNull();
   });
 
-  it("starts the guest session and lets the protected entry authorize it without a sign-in flash", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(signedOut()));
+  it("verifies a new guest session before letting the protected entry open", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(signedOut())
+        .mockResolvedValueOnce(Response.json({ ...session, guest: true })),
+    );
     mocks.action.mockResolvedValue({});
     render(<CloudLogin />);
     fireEvent.click(await screen.findByRole("button", { name: "Continue as guest" }));
     await waitFor(() => expect(mocks.replace).toHaveBeenCalledExactlyOnceWith("/today/"));
-    expect(mocks.action).toHaveBeenCalledExactlyOnceWith("/api/auth/sign-in/anonymous");
+    expect(mocks.action.mock.calls).toEqual([
+      ["/api/auth/sign-out"],
+      ["/api/auth/sign-in/anonymous"],
+    ]);
     expect(screen.getByRole("status")).toHaveTextContent("Opening Panam");
     expect(screen.queryByRole("button", { name: "Sign in with Google" })).toBeNull();
+  });
+
+  it("preserves the lock when guest sign-in returns 204 without a valid session", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(signedOut));
+    mocks.action.mockResolvedValue({});
+    render(<CloudLogin />);
+    fireEvent.click(await screen.findByRole("button", { name: "Continue as guest" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "could not verify the guest session",
+    );
+    expect(mocks.replace).not.toHaveBeenCalled();
+    expect(localStorage.getItem("panam.cloud.signed-out")).toMatch(/^locked:/);
+  });
+
+  it("keeps a temporary recovery guest locked if authentication is interrupted", async () => {
+    let finish!: (value: object) => void;
+    const fetch = vi.fn().mockImplementation(signedOut);
+    vi.stubGlobal("fetch", fetch);
+    mocks.action.mockResolvedValueOnce({}).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const view = render(<CloudLogin />);
+    fireEvent.click(await screen.findByRole("button", { name: "Recover a guest account" }));
+    fireEvent.change(screen.getByLabelText("Recovery code"), {
+      target: { value: "synthetic-code" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Recover account" }));
+    await waitFor(() => expect(mocks.action).toHaveBeenCalledTimes(2));
+    view.unmount();
+    finish({});
+    render(<CloudLogin />);
+    expect(await screen.findByRole("button", { name: "Recover a guest account" })).toBeVisible();
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(mocks.action).toHaveBeenCalledTimes(2);
+    expect(mocks.replace).not.toHaveBeenCalled();
   });
 
   it("opens the protected route for a valid returning session without rendering sign-in controls", async () => {

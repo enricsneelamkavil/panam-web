@@ -78,6 +78,10 @@ test.describe("cloud entry without service workers", () => {
                   expiresAt: session === "expired" ? 1 : Date.now() + 60_000,
                 });
           }
+          if (path === "/api/auth/sign-out") {
+            session = "absent";
+            return new Response(null, { status: 204 });
+          }
           if (path === "/api/workspace" && request.method === "GET") {
             downloads += 1;
             await waitingForWorkspace.pending;
@@ -123,6 +127,19 @@ test.describe("cloud entry without service workers", () => {
         0,
       );
       expect(downloads).toBe(0);
+
+      await page.route(
+        "**/api/auth/sign-in/social",
+        (route) => {
+          return route.fulfill({ json: { url: server.origin + "/login/?auth=failed" } });
+        },
+        { times: 1 },
+      );
+      await google(page).click();
+      await expect(page.getByText("Google sign-in could not be completed.")).toBeVisible();
+      await expect(overview(page)).toHaveCount(0);
+      expect(downloads).toBe(0);
+      await page.unroute("**/api/auth/sign-in/social");
 
       await page.route("**/api/auth/sign-in/social", (route) => {
         expect(route.request().method()).toBe("POST");

@@ -32,6 +32,7 @@ import {
   type WorkspaceConflictReview,
 } from "@/data/repositories/workspace-conflict";
 import {
+  cloudAccessLock,
   cloudAuthEnabled,
   cloudSessionInvalidEvent,
   cloudSignOutEvent,
@@ -65,6 +66,12 @@ type GateState =
   | { status: "authorized"; workspace: Workspace };
 
 const offlineAccessMessage = "Connect to the internet to verify your session.";
+
+function checkWorkspaceAccess(signal: AbortSignal, expiresAt?: number) {
+  signal.throwIfAborted();
+  if (cloudAccessLock() || (expiresAt !== undefined && expiresAt <= Date.now()))
+    throw new WorkspaceSessionChanged(true);
+}
 
 function WorkspaceReady({ children }: { children: ReactNode }) {
   const { status, errorMessage, reload } = useAppInit();
@@ -143,11 +150,7 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
       authorization.current = controller;
       const { signal } = controller;
       let session: CloudSession | null = null;
-      const check = () => {
-        signal.throwIfAborted();
-        if (session?.expiresAt !== undefined && session.expiresAt <= Date.now())
-          throw new WorkspaceSessionChanged(true);
-      };
+      const check = () => checkWorkspaceAccess(signal, session?.expiresAt);
       const access = { signal, check };
 
       try {
@@ -323,7 +326,8 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
       authorization.current?.abort();
       rememberCloudSession(null);
       openedWorkspace = undefined;
-      setGate({ status: "checking" });
+      if (cloudAccessLock()) flushSync(() => setGate({ status: "checking" }));
+      else setGate({ status: "checking" });
       restartValidation();
     }
     function onPageHide(event: PageTransitionEvent) {
@@ -368,11 +372,7 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
     setClaiming(true);
     try {
       const { session } = workspace;
-      const check = () => {
-        signal.throwIfAborted();
-        if (session.expiresAt !== undefined && session.expiresAt <= Date.now())
-          throw new WorkspaceSessionChanged(true);
-      };
+      const check = () => checkWorkspaceAccess(signal, session.expiresAt);
       await verifyWorkspaceSession(session.ownerId, { signal, check });
       const owner = await legacyWorkspaceOwner(session.ownerId, check);
       check();
@@ -424,11 +424,7 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
     )
       return;
     reviewOperation.current = signal;
-    const check = () => {
-      signal.throwIfAborted();
-      if (session.expiresAt !== undefined && session.expiresAt <= Date.now())
-        throw new WorkspaceSessionChanged(true);
-    };
+    const check = () => checkWorkspaceAccess(signal, session.expiresAt);
     const access = { signal, check };
 
     setReviewPending(

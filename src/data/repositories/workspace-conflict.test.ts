@@ -238,21 +238,29 @@ describe("workspace conflict selection", () => {
     expect(workspaceText(await captureWorkspace(local))).toBe(workspaceText(original));
   });
 
-  it("retains an installed copy from a different epoch without selecting it", async () => {
+  it("allows the original while retaining the mismatched cache and all pending work", async () => {
     await hydrateWorkspace(owner, original, await digestOf(original), {
       epoch: other,
       revision: 3,
     });
-    await expect(selectReviewedWorkspace(await review(), true, access)).rejects.toBeInstanceOf(
-      WorkspaceReviewStale,
-    );
     const cache = new PanamDatabase(cloudName);
     try {
-      expect((await cache.meta.get(checkpointKey))?.value).toEqual({ epoch: other, revision: 3 });
-      expect(workspaceText(await captureWorkspace(createRepoContext(cache)))).toBe(
-        workspaceText(original),
+      await unitOfWorkFor(cache).people.create({ name: "Pending edit in the mismatched copy" });
+      await cache.meta.put({ key: conflictKey, value: { reason: "fixture conflict" } });
+      const meta = await cache.meta.toArray();
+      const cached = workspaceText(await captureWorkspace(createRepoContext(cache)));
+      const reviewed = await review();
+      await expect(selectReviewedWorkspace(reviewed, true, access)).rejects.toBeInstanceOf(
+        WorkspaceReviewStale,
       );
       expect(await downloadedWorkspaceSelection(owner)).toBeUndefined();
+      await selectReviewedWorkspace(reviewed, false, access);
+      expect(await downloadedWorkspaceSelection(owner)).toBe(false);
+      expect(await legacyWorkspaceOwner()).toBe(owner);
+      expect((await cache.meta.get(checkpointKey))?.value).toEqual({ epoch: other, revision: 3 });
+      expect(await cache.meta.toArray()).toEqual(meta);
+      expect(workspaceText(await captureWorkspace(createRepoContext(cache)))).toBe(cached);
+      expect(workspaceText(await captureWorkspace(local))).toBe(workspaceText(original));
     } finally {
       cache.close();
     }

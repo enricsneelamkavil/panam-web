@@ -9,6 +9,7 @@ import {
   syncWorkspace,
   type SyncResult,
 } from "@/data/repositories/workspace-sync";
+import { cloudAccessLock } from "@/lib/cloud-session";
 import { useAppInit } from "@/state/app-init";
 import { cloudSessionInvalidEvent, useCloudSession } from "@/state/cloud-workspace";
 
@@ -46,7 +47,8 @@ export function useWorkspaceSync() {
     }
 
     async function sync() {
-      if (lifetime.signal.aborted || document.visibilityState !== "visible") return;
+      if (lifetime.signal.aborted || cloudAccessLock() || document.visibilityState !== "visible")
+        return;
       if (!navigator.onLine) {
         setStatus("offline");
         return;

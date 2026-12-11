@@ -1,14 +1,28 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
-import { cloudAction, readCloudAuthorization, rememberCloudSession } from "@/lib/cloud-session";
+import {
+  cloudAccessLock,
+  cloudAction,
+  cloudSignOutEvent,
+  cloudSignOutPending,
+  completeCloudSignIn,
+  lockForCloudSignIn,
+  readCloudAuthorization,
+  readCloudSession,
+  rememberCloudSession,
+  retryCloudSignOut,
+  withCloudAuthRequest,
+} from "@/lib/cloud-session";
 import { ThemeToggle } from "@/components/layout/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
 
-type EntryState = "checking" | "ready" | "offline" | "error" | "authenticating" | "opening";
+type EntryState =
+  "checking" | "ready" | "offline" | "error" | "revocation-pending" | "authenticating" | "opening";
+const googleAttemptKey = "panam.cloud.google-attempt";
 
 export function CloudLogin() {
   const router = useRouter();
@@ -23,12 +37,25 @@ export function CloudLogin() {
   const [attempt, setAttempt] = useState(0);
   const [message, setMessage] = useState("");
   const [recovery, setRecovery] = useState(false);
-  const [replacement, setReplacement] = useState("");
+  const [replacement, setReplacement] = useState<{ code: string; lock: string } | null>(null);
+  const auth = useRef<AbortController | null>(null);
+  const resumedSignOut = useRef<string | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    void readCloudAuthorization(signal)
+    async function authorizeEntry() {
+      const lock = cloudAccessLock();
+      // Only the tab that initiated Google sign-in may finish this attempt.
+      if (lock && sessionStorage.getItem(googleAttemptKey) === lock) {
+        const session = outcome !== "failed" && (await readCloudSession(signal));
+        signal.throwIfAborted();
+        sessionStorage.removeItem(googleAttemptKey);
+        if (session && completeCloudSignIn(lock)) return { status: "online", session } as const;
+      }
+      return readCloudAuthorization(signal);
+    }
+    void authorizeEntry()
       .then(({ status, session }) => {
         if (signal.aborted) return;
         if (session) {
@@ -36,7 +63,15 @@ export function CloudLogin() {
           router.replace("/today/");
         } else if (status === "signed-out") {
           rememberCloudSession(null);
-          setEntry("ready");
+          const lock = cloudAccessLock();
+          setEntry(
+            cloudSignOutPending() ? "revocation-pending" : navigator.onLine ? "ready" : "offline",
+          );
+          // A document navigation can interrupt confirmation from the old page.
+          if (lock?.startsWith("pending:online:") && resumedSignOut.current !== lock) {
+            resumedSignOut.current = lock;
+            void retryCloudSignOut();
+          }
         } else {
           setEntry("offline");
         }
@@ -45,7 +80,7 @@ export function CloudLogin() {
         if (!signal.aborted) setEntry("error");
       });
     return () => controller.abort();
-  }, [attempt, router]);
+  }, [attempt, outcome, router]);
 
   function retry() {
     setMessage("");
@@ -54,12 +89,41 @@ export function CloudLogin() {
   }
 
   useEffect(() => {
+    function onSignOut() {
+      auth.current?.abort();
+      setReplacement(null);
+      retry();
+    }
+    function onStorage(event: StorageEvent) {
+      if (event.key === cloudSignOutEvent) onSignOut();
+    }
+    function onPageHide() {
+      auth.current?.abort();
+    }
+    function onPageShow(event: PageTransitionEvent) {
+      if (event.persisted) onSignOut();
+    }
+    window.addEventListener(cloudSignOutEvent, onSignOut);
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("pageshow", onPageShow);
+    return () => {
+      auth.current?.abort();
+      window.removeEventListener(cloudSignOutEvent, onSignOut);
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("pageshow", onPageShow);
+    };
+  }, []);
+
+  useEffect(() => {
     if (entry !== "offline") return;
     window.addEventListener("online", retry);
     return () => window.removeEventListener("online", retry);
   }, [entry]);
 
-  function openWorkspace() {
+  function openWorkspace(lock: string) {
+    if (!completeCloudSignIn(lock)) return;
     setEntry("opening");
     router.replace("/today/");
   }
@@ -70,31 +134,58 @@ export function CloudLogin() {
       setEntry("offline");
       return;
     }
+    const lock = lockForCloudSignIn();
+    if (!lock) {
+      setEntry("revocation-pending");
+      return;
+    }
+    const controller = new AbortController();
+    auth.current?.abort();
+    auth.current = controller;
+    const current = () => !controller.signal.aborted && cloudAccessLock() === lock;
     setEntry("authenticating");
     setMessage("");
-    let guestCreated = false;
-    try {
-      if (google) {
-        const response = await cloudAction("/api/auth/sign-in/social");
-        if (!response.url) throw new Error("Google could not start.");
-        window.location.assign(response.url);
-        return;
-      }
-      await cloudAction("/api/auth/sign-in/anonymous");
-      guestCreated = true;
-      if (code) {
-        const result = await cloudAction("/api/guest/recover", { code });
-        if (!result.code) throw new Error("Recovery could not be completed.");
-        setReplacement(result.code);
+    await withCloudAuthRequest(async () => {
+      if (!current()) return;
+      let guestCreated = false;
+      try {
+        // A rejected session can still have a browser cookie. Clear it only
+        // after the user chooses which authentication flow to start.
+        await cloudAction("/api/auth/sign-out");
+        if (!current()) return;
+        if (google) {
+          const response = await cloudAction("/api/auth/sign-in/social");
+          if (!current()) return;
+          if (!response.url) throw new Error("Google could not start.");
+          sessionStorage.setItem(googleAttemptKey, lock);
+          window.location.assign(response.url);
+          return;
+        }
+        await cloudAction("/api/auth/sign-in/anonymous");
+        if (!current()) return;
+        guestCreated = true;
+        // Verifying the temporary guest before redemption would assign it an owner.
+        const result = code ? await cloudAction("/api/guest/recover", { code }) : null;
+        if (!current()) return;
+        if (code && !result?.code) throw new Error("Recovery could not be completed.");
+        const session = await readCloudSession(controller.signal);
+        if (!current()) return;
+        if (!session?.guest)
+          throw new Error("Panam could not verify the guest session. Try again.");
+        if (result?.code) {
+          setReplacement({ code: result.code, lock });
+          setEntry("ready");
+        } else {
+          openWorkspace(lock);
+        }
+      } catch (error) {
+        if (!current()) return;
+        if (code && guestCreated) await cloudAction("/api/auth/sign-out").catch(() => {});
+        if (!current()) return;
+        setMessage(error instanceof Error ? error.message : "Sign-in failed.");
         setEntry("ready");
-        return;
       }
-      openWorkspace();
-    } catch (error) {
-      if (code && guestCreated) await cloudAction("/api/auth/sign-out").catch(() => {});
-      setMessage(error instanceof Error ? error.message : "Sign-in failed.");
-      setEntry("ready");
-    }
+    });
   }
 
   function recover(event: FormEvent<HTMLFormElement>) {
@@ -132,7 +223,17 @@ export function CloudLogin() {
               {notice}
             </p>
           ) : null}
-          {entry === "offline" || entry === "error" ? (
+          {entry === "revocation-pending" ? (
+            <>
+              <p role="status" className="text-sm">
+                You’re signed out on this device. Server sign-out is unconfirmed. Connect to the
+                internet and retry to finish signing out.
+              </p>
+              <Button className="w-full" onClick={() => void retryCloudSignOut()}>
+                Finish signing out
+              </Button>
+            </>
+          ) : entry === "offline" || entry === "error" ? (
             <>
               <p role="alert" className="text-sm">
                 {entry === "offline"
@@ -146,8 +247,8 @@ export function CloudLogin() {
           ) : replacement ? (
             <>
               <p>Save your new recovery code before continuing.</p>
-              <code className="block break-all">{replacement}</code>
-              <Button onClick={openWorkspace}>Continue to Panam</Button>
+              <code className="block break-all">{replacement.code}</code>
+              <Button onClick={() => openWorkspace(replacement.lock)}>Continue to Panam</Button>
             </>
           ) : (
             <>
@@ -162,6 +263,10 @@ export function CloudLogin() {
               >
                 Continue as guest
               </Button>
+              <p className="text-sm text-muted-foreground">
+                Continuing as guest creates a new account. Use your recovery code to open an
+                existing guest workspace.
+              </p>
               <Button variant="ghost" disabled={busy} onClick={() => setRecovery(!recovery)}>
                 Recover a guest account
               </Button>

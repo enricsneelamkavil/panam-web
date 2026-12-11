@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   logout: vi.fn(),
-  cloudAction: vi.fn(),
+  signOutCloudSession: vi.fn(),
   replace: vi.fn(),
   cloudAuthEnabled: false,
   identity: {
@@ -23,7 +23,7 @@ vi.mock("@/lib/cloud-session", () => ({
   get cloudAuthEnabled() {
     return mocks.cloudAuthEnabled;
   },
-  cloudAction: mocks.cloudAction,
+  signOutCloudSession: mocks.signOutCloudSession,
 }));
 
 vi.mock("@/state/app-init", () => ({
@@ -64,7 +64,7 @@ beforeEach(() => {
   mocks.cloudAuthEnabled = false;
   Object.assign(mocks.identity, baseIdentity());
   mocks.logout.mockReset();
-  mocks.cloudAction.mockReset();
+  mocks.signOutCloudSession.mockReset();
   mocks.replace.mockReset();
 });
 
@@ -164,16 +164,16 @@ describe("ProfileMenu", () => {
     await waitFor(() => expect(mocks.logout).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith("/login/"));
     expect(screen.queryByRole("menu")).toBeNull();
-    expect(mocks.cloudAction).not.toHaveBeenCalled();
+    expect(mocks.signOutCloudSession).not.toHaveBeenCalled();
   });
 
-  it("reuses existing cloud sign-out endpoint", async () => {
+  it("delegates cloud logout to the session gate without waiting for server sign-out", () => {
     mocks.cloudAuthEnabled = true;
-    mocks.cloudAction.mockResolvedValue({});
+    mocks.signOutCloudSession.mockReturnValue(new Promise(() => {}));
     render(<ProfileMenu />);
     openMenu();
     fireEvent.click(screen.getByRole("menuitem", { name: "Sign out" }));
-    await waitFor(() => expect(mocks.cloudAction).toHaveBeenCalledWith("/api/auth/sign-out"));
+    expect(mocks.signOutCloudSession).toHaveBeenCalledOnce();
     expect(mocks.logout).not.toHaveBeenCalled();
   });
 

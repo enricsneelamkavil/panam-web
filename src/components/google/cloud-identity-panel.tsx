@@ -1,13 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
-import { cloudAction } from "@/lib/cloud-session";
+import { cloudAction, signOutCloudSession } from "@/lib/cloud-session";
 import { useCloudSession } from "@/state/cloud-workspace";
 
 export function CloudIdentityPanel() {
+  const router = useRouter();
   const session = useCloudSession();
   const [message, setMessage] = useState("");
   const [code, setCode] = useState("");
@@ -30,8 +31,7 @@ export function CloudIdentityPanel() {
     setMessage("");
     try {
       const result = await cloudAction(path);
-      if (path.endsWith("/sign-out")) window.location.replace("/login/");
-      else if (result.url) window.location.assign(result.url);
+      if (result.url) window.location.assign(result.url);
       else if (result.code) setCode(result.code);
       else if (result.connected !== undefined)
         setMessage(
@@ -87,7 +87,14 @@ export function CloudIdentityPanel() {
             </Button>
           </>
         )}
-        <Button variant="outline" disabled={busy} onClick={() => void act("/api/auth/sign-out")}>
+        <Button
+          variant="outline"
+          disabled={busy}
+          onClick={() => {
+            void signOutCloudSession();
+            if (!navigator.onLine) router.replace("/login/");
+          }}
+        >
           Sign out
         </Button>
       </div>

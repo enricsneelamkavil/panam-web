@@ -191,6 +191,39 @@ describe.skipIf(!database)("B1 with isolated PostgreSQL", () => {
     expect(redirect.searchParams.get("redirect_uri")).toBe(`${origin}/api/auth/callback/google`);
   });
 
+  it.each(["expires", "is revoked by guest recovery"])(
+    "requires explicit recovery when a guest session %s before its browser cookie",
+    async (cause) => {
+      const stale = await guest();
+      const original = await owner(stale);
+      const { code } = await (await call("/api/guest/recovery-code", stale, {})).json();
+      let recoveryCode = code;
+      if (cause === "expires") {
+        await identityDb.query(
+          `UPDATE public.session SET "expiresAt" = now() - interval '1 second'
+           WHERE "userId" = (SELECT auth_user_id FROM panam.owner_identities WHERE owner_id = $1)`,
+          [original.ownerId],
+        );
+      } else {
+        const recovered = await call("/api/guest/recover", await guest(), { code });
+        expect(recovered.status).toBe(200);
+        recoveryCode = (await recovered.json()).code;
+      }
+      expect((await call("/api/session", stale)).status).toBe(401);
+
+      const signup = await call("/api/auth/sign-in/anonymous", stale, {});
+      expect({ status: signup.status, changedCookie: signup.headers.has("set-cookie") }).toEqual({
+        status: 409,
+        changedCookie: false,
+      });
+
+      expect((await call("/api/auth/sign-out", stale, {})).status).toBe(204);
+      const fresh = await guest();
+      expect((await call("/api/guest/recover", fresh, { code: recoveryCode })).status).toBe(200);
+      expect(await owner(fresh)).toMatchObject({ ownerId: original.ownerId, guest: true });
+    },
+  );
+
   it("recovers a guest atomically with a one-time code and revokes the previous identity", async () => {
     const original = await guest();
     const { ownerId } = await owner(original);

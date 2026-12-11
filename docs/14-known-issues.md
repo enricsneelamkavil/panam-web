@@ -978,3 +978,22 @@ Webpack production export succeeded on Node 24.15.0 and generated the expected *
 - CL11 still owns broader stale-intent and synchronization verification. Physical iOS Safari, installed PWA,
   abrupt termination, the broader parallel matrix and hosted acceptance remain open under FP-1.2, FR6.2 and
   CL12. [CL7.1 verification record](10-implementation-roadmap.md#cl71--offline-authorization-and-revalidation)
+
+## CL8 — logout, account switching and session recovery
+
+- CL8 reproduced the stale-cookie signup response on local PostgreSQL after forced server expiry and after
+  guest recovery revoked the old session on a second device. Guest signup now rejects a stale cookie.
+  The login screen clears the previous session after the user chooses an authentication method. An existing
+  guest workspace still requires its recovery code. Natural browser-cookie expiry was not separately timed.
+- Offline logout locks access locally. The login screen reports unconfirmed server sign-out and offers a retry
+  once connected. The browser must retain its site data to preserve the local lock across restarts. Cross-tab
+  notification uses browser storage events. If storage writes are blocked, other tabs recheck on focus or
+  navigation. Work already accepted by the server before logout can still commit and is reconciled through
+  same-owner replay.
+- When a CL6 review detects an installed cache for a different workspace identity, refresh can resolve stale
+  review data but cannot reconcile a persistent identity mismatch. The bound original may still be used or
+  exported through CL6, and an independent device profile can access the verified cloud workspace. Neither
+  action reconciles the preserved cache or its pending work. In-place recovery needs a product decision and
+  is deferred. CL9 guest recovery UX and CL11 broader synchronization verification remain separate.
+- Physical iOS Safari, installed PWA and hosted acceptance remain open. Synthetic callback fixtures do not
+  exercise live Google OAuth.

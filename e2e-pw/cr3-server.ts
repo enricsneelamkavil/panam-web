@@ -40,6 +40,7 @@ export async function serveCr3Export(exportDir: string) {
   let api: ReturnType<typeof createApi> | undefined;
   const pushes: { body: string; status: number }[] = [];
   let pushMode: "normal" | "hold" | "lose-once" = "normal";
+  let heldPushes: { started: number; disconnected: number } | undefined;
 
   const server = createServer(async (req, res) => {
     if (offline) {
@@ -56,6 +57,14 @@ export async function serveCr3Export(exportDir: string) {
           return;
         }
         const isPush = url.pathname === "/api/sync/push";
+        if (isPush && heldPushes) {
+          const held = heldPushes;
+          held.started += 1;
+          res.once("close", () => {
+            held.disconnected += 1;
+          });
+          return;
+        }
         if (isPush && pushMode === "hold") {
           res.writeHead(503).end();
           return;
@@ -127,6 +136,16 @@ export async function serveCr3Export(exportDir: string) {
     },
     setPushMode(value: typeof pushMode) {
       pushMode = value;
+    },
+    holdPushes() {
+      const held = { started: 0, disconnected: 0 };
+      heldPushes = held;
+      return {
+        held,
+        release: () => {
+          heldPushes = undefined;
+        },
+      };
     },
     serveUpdate(updatePath: string) {
       root = resolve(updatePath);

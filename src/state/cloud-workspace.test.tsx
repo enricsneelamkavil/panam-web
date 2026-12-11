@@ -75,7 +75,13 @@ vi.mock("@/state/app-init", () => ({
   ),
 }));
 
-import { cloudAction, offlineCloudSession, rememberCloudSession } from "@/lib/cloud-session";
+import {
+  cloudSignOutPending,
+  offlineCloudSession,
+  rememberCloudSession,
+  retryCloudSignOut,
+  signOutCloudSession,
+} from "@/lib/cloud-session";
 import {
   cloudSessionInvalidEvent,
   LocalAppProvider,
@@ -320,9 +326,8 @@ describe("automatic workspace hydration", () => {
       const access = mocks.downloadAndHydrateWorkspace.mock.calls[0]![1] as WorkspaceAccess;
 
       if (cause === "logout") {
-        act(() =>
-          window.dispatchEvent(new StorageEvent("storage", { key: "panam.cloud.signed-out" })),
-        );
+        setOnline(false);
+        act(() => void signOutCloudSession());
       } else if (cause === "account switch") {
         act(() => window.dispatchEvent(new Event(cloudSessionInvalidEvent)));
       } else if (cause === "unmount") {
@@ -560,23 +565,31 @@ describe("login-first application gating", () => {
     expect(screen.getByText(ledger)).toBeVisible();
   });
 
-  it("invalidates a stale session response when same-tab sign-out succeeds", async () => {
+  it("invalidates a stale session response before server sign-out settles", async () => {
     const pending = deferred<Response>();
+    const signOut = deferred<Response>();
     const transport = vi
       .fn<typeof fetch>()
       .mockImplementationOnce(() => pending.promise)
-      .mockResolvedValueOnce(new Response(null, { status: 204 }))
-      .mockResolvedValueOnce(new Response(null, { status: 401 }));
+      .mockImplementationOnce(() => signOut.promise);
     vi.stubGlobal("fetch", transport);
     vi.stubGlobal("crypto", { randomUUID: () => "synthetic-sign-out-event" });
     renderWorkspace();
+    let confirmation: Promise<void> | undefined;
     await act(async () => {
-      await cloudAction("/api/auth/sign-out");
+      confirmation = signOutCloudSession();
       pending.resolve(Response.json(session));
     });
     expect(await screen.findByRole("link", { name: "Sign in" })).toBeVisible();
     expect(mocks.legacyWorkspaceOwner).not.toHaveBeenCalled();
     expect(screen.queryByText(ledger)).toBeNull();
+    expect(cloudSignOutPending()).toBe(true);
+    await act(async () => {
+      signOut.resolve(new Response(null, { status: 204 }));
+      await confirmation;
+    });
+    expect(cloudSignOutPending()).toBe(false);
+    expect(transport).toHaveBeenCalledTimes(2);
   });
 
   it("drops the protected view before back-forward cache restoration and rechecks authorization", async () => {
@@ -648,10 +661,45 @@ describe("offline authorization marker", () => {
     rememberCloudSession({ ...session, expiresAt: Date.now() + 60_000 });
     expect(offlineCloudSession()).not.toBeNull();
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 204 })));
-    await cloudAction("/api/auth/sign-out");
+    await signOutCloudSession();
     expect(offlineCloudSession()).toBeNull();
     expect(localStorage.getItem(markerKey)).toBeNull();
     expect(document.cookie).not.toContain("panam_offline_owner=");
+  });
+
+  it("ignores pre-CL8 sign-out broadcast IDs written before subsequent sign-in", () => {
+    localStorage.setItem("panam.cloud.signed-out", "00000000-0000-4000-8000-000000000003");
+    const previous = { ...session, expiresAt: Date.now() + 60_000 };
+    rememberCloudSession(previous);
+    expect(offlineCloudSession()).toEqual(previous);
+  });
+
+  it("stays locked through an offline sign-out and a failed server revocation retry", async () => {
+    const expiresAt = Date.now() + 60_000;
+    const previous = { ...session, expiresAt };
+    rememberCloudSession(previous);
+    const transport = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", transport);
+    setOnline(false);
+    await signOutCloudSession();
+    expect(transport).not.toHaveBeenCalled();
+    expect(cloudSignOutPending()).toBe(true);
+    rememberCloudSession(previous);
+    expect(offlineCloudSession()).toBeNull();
+
+    setOnline(true);
+    renderWorkspace();
+    expect(await screen.findByRole("link", { name: "Sign in" })).toBeVisible();
+    expect(transport).not.toHaveBeenCalled();
+    await retryCloudSignOut();
+    expect(cloudSignOutPending()).toBe(true);
+    expect(screen.queryByText(ledger)).toBeNull();
+    await retryCloudSignOut();
+    expect(cloudSignOutPending()).toBe(false);
+    expect(screen.queryByText(ledger)).toBeNull();
   });
 });
 

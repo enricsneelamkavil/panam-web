@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { LogOut, UserRound } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
-import { cloudAction, cloudAuthEnabled } from "@/lib/cloud-session";
+import { cloudAuthEnabled, signOutCloudSession } from "@/lib/cloud-session";
 import { useAppInit } from "@/state/app-init";
 
 import { ProfileAvatar } from "./profile-avatar";
@@ -128,9 +128,8 @@ export function ProfileMenu() {
     setError("");
     try {
       if (cloudAuthEnabled) {
-        await cloudAction("/api/auth/sign-out");
-        dismiss(true);
-        window.location.replace("/login/");
+        void signOutCloudSession();
+        if (!navigator.onLine) router.replace("/login/");
       } else {
         const result = await app.logout();
         if (!result.ok) throw new Error(result.error.message);
