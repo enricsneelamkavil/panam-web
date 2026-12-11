@@ -19,9 +19,12 @@ export type UpstoxHoldingDraft = {
 export async function saveUpstoxAccessToken(ctx: RepoContext, accessToken: string): Promise<void> {
   if (!accessToken.trim())
     throw new Error("Access token required; no `api_secret` in browser; no novel auth.");
-  await runUnitOfWork(ctx, (uow) =>
-    secretsService(uow.ctx).set({ kind: "oauth", refId: "upstox", plaintext: accessToken.trim() }),
-  );
+  const saved = await secretsService(ctx).set({
+    kind: "oauth",
+    refId: "upstox",
+    plaintext: accessToken.trim(),
+  });
+  if (!saved.ok) throw new Error(saved.error.message);
 }
 export async function clearUpstoxAccessToken(ctx: RepoContext): Promise<void> {
   const records = await secretsService(ctx).listByKind("oauth");

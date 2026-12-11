@@ -3,8 +3,7 @@
  *
  * - One non-extractable AES-GCM-256 master key, generated on first use and
  *   stored in `meta.masterKey` as a `CryptoKey` (structured clone keeps it
- *   non-extractable, so the raw key bytes never exist in JS — verified in
- *   `secrets.test.ts` against `fake-indexeddb`).
+ *   non-extractable). IndexedDB serializes key selection across connections.
  * - Every secret is stored as `{ ciphertext, iv }` with a fresh 96-bit IV
  *   per encryption; plaintext exists only inside `set`/`get` and is never
  *   returned by list operations, logged, or placed in an `AppError`.
@@ -13,6 +12,8 @@
  *   let it auto-commit (`09` §6.4, `unit-of-work.ts`).
  */
 
+import Dexie from "dexie";
+
 import type { Instant, UUID } from "@/domain/models/entities";
 import type { SecretKind, SecretRecord } from "@/domain/models/supporting";
 import { newId } from "@/lib/ids";
@@ -20,7 +21,7 @@ import { err, ok, type AppError, type Result } from "@/lib/result";
 
 import type { RepoContext } from "../repositories/run";
 import { write } from "../repositories/run";
-import { ALL_STORES } from "../db/schema";
+import type { PanamDatabase } from "../db/schema";
 
 const MASTER_KEY_META = "masterKey";
 const IV_BYTES = 12;
@@ -44,45 +45,66 @@ function unreadable(): AppError {
   };
 }
 
-/** Reads a non-extractable key or prepares one for atomic initialization with the secret. */
-async function readMasterKey(
-  ctx: RepoContext,
-): Promise<Result<{ key: CryptoKey; created: boolean }>> {
-  if (typeof crypto === "undefined" || !crypto.subtle) return err(cryptoUnavailable());
-  const stored = (await ctx.db.meta.get(MASTER_KEY_META))?.value;
-  if (stored instanceof CryptoKey) return ok({ key: stored, created: false });
+function storageUnavailable(): AppError {
+  return { kind: "storage", code: "secret.write-failed", message: "Could not save the secret." };
+}
+
+async function readMasterKey(db: PanamDatabase): Promise<Result<CryptoKey | null>> {
+  const row = await db.meta.get(MASTER_KEY_META);
+  if (!row) return ok(null);
+  const key = row.value;
+  if (
+    typeof CryptoKey === "undefined" ||
+    !(key instanceof CryptoKey) ||
+    key.type !== "secret" ||
+    key.extractable ||
+    key.algorithm.name !== "AES-GCM" ||
+    !("length" in key.algorithm) ||
+    key.algorithm.length !== 256 ||
+    !key.usages.includes("encrypt") ||
+    !key.usages.includes("decrypt")
+  ) {
+    return err(unreadable());
+  }
+  return ok(key);
+}
+
+async function readOrAllowInitialization(db: PanamDatabase): Promise<Result<CryptoKey | null>> {
+  const stored = await readMasterKey(db);
+  if (!stored.ok || stored.value) return stored;
+  // Missing key plus ciphertext indicates loss, not a fresh database.
+  return (await db.secrets.count()) === 0 ? stored : err(unreadable());
+}
+
+async function committedMasterKey(db: PanamDatabase): Promise<Result<CryptoKey>> {
+  const existing = await db.transaction("r", [db.meta, db.secrets], () =>
+    readOrAllowInitialization(db),
+  );
+  if (!existing.ok) return existing;
+  if (existing.value) return ok(existing.value);
+
+  let candidate: CryptoKey;
   try {
-    const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
+    candidate = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
       "encrypt",
       "decrypt",
     ]);
-    return ok({ key, created: true });
   } catch {
     return err(cryptoUnavailable());
   }
-}
 
-async function loadMasterKey(ctx: RepoContext): Promise<Result<CryptoKey>> {
-  if (typeof crypto === "undefined" || !crypto.subtle) return err(cryptoUnavailable());
-  const stored = (await ctx.db.meta.get(MASTER_KEY_META))?.value;
-  if (stored instanceof CryptoKey) return ok(stored);
-  return err(cryptoUnavailable());
-}
-
-/** Writes the encrypted secret and, on first use, master key without idle-transaction gaps. */
-async function writeSecret(
-  ctx: RepoContext,
-  record: SecretRecord,
-  createdKey: CryptoKey | null,
-): Promise<void> {
-  await ctx.db.transaction("rw", [...ALL_STORES], async () => {
-    if (createdKey) await ctx.db.meta.put({ key: MASTER_KEY_META, value: createdKey });
-    await ctx.db.secrets.put(record);
+  // Recheck under the same write lock on every connection. Use the winner only after commit.
+  return db.transaction("rw", [db.meta, db.secrets], async () => {
+    const stored = await readOrAllowInitialization(db);
+    if (!stored.ok) return stored;
+    if (stored.value) return ok(stored.value);
+    await db.meta.add({ key: MASTER_KEY_META, value: candidate });
+    return ok(candidate);
   });
 }
 
 export type SecretsService = {
-  /** Encrypts `plaintext` and stores it. Returns the record (no plaintext). */
+  /** Encrypts `plaintext` and stores it outside any caller transaction. Returns only the ID. */
   set(input: {
     kind: SecretKind;
     refId?: string;
@@ -100,20 +122,23 @@ export function secretsService(ctx: RepoContext): SecretsService {
 
   return {
     async set({ kind, refId, plaintext, createdAt }) {
+      if (typeof crypto === "undefined" || !crypto.subtle) return err(cryptoUnavailable());
+      if (Dexie.currentTransaction) return err(storageUnavailable());
+
+      const master = await committedMasterKey(db).catch(() => err(storageUnavailable()));
+      if (!master.ok) return master;
+      const connection = db.backendDB();
+      if (!connection) return err(storageUnavailable());
+
       let ciphertext: ArrayBuffer;
       let iv: Uint8Array<ArrayBuffer>;
-      let createdKey: CryptoKey | null = null;
-      // WebCrypto work must finish before opening an IndexedDB transaction.
-      const master = await readMasterKey(ctx);
-      if (!master.ok) return master;
       try {
         iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
         ciphertext = await crypto.subtle.encrypt(
           { name: "AES-GCM", iv },
-          master.value.key,
+          master.value,
           encoder.encode(plaintext),
         );
-        if (master.value.created) createdKey = master.value.key;
       } catch {
         return err(cryptoUnavailable());
       }
@@ -126,8 +151,14 @@ export function secretsService(ctx: RepoContext): SecretsService {
         iv,
         createdAt: createdAt ?? ctx.now(),
       };
-      await writeSecret(ctx, record, createdKey);
-      return ok({ id: record.id });
+      return db
+        .transaction("rw", db.secrets, async () => {
+          // A reset or connection reopen during encryption can change the database underneath us.
+          if (db.backendDB() !== connection) return err(storageUnavailable());
+          await db.secrets.add(record);
+          return ok({ id: record.id });
+        })
+        .catch(() => err(storageUnavailable()));
     },
 
     async get(id) {
@@ -139,8 +170,10 @@ export function secretsService(ctx: RepoContext): SecretsService {
           message: "That secret is no longer stored.",
         });
       }
-      const key = await loadMasterKey(ctx);
+      if (typeof crypto === "undefined" || !crypto.subtle) return err(cryptoUnavailable());
+      const key = await readMasterKey(db);
       if (!key.ok) return key;
+      if (!key.value) return err(unreadable());
       try {
         const plain = await crypto.subtle.decrypt(
           { name: "AES-GCM", iv: record.iv },

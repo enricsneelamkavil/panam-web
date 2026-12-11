@@ -476,6 +476,21 @@ Eight gaps (G1–G8) and seven unresolved decisions (UD-1–UD-7, including lock
 approval before CL10.2. No production, schema, dependency, authentication or backup-behaviour change; all
 424 functional checklist entries remain; CL10.2 and CL10.3 are not implemented.
 
+### AL1 — local app-lock security prerequisites
+
+AL1 runs before CL12 hosted acceptance. CL10.2 remains blocked pending the app-lock security and
+recovery prerequisites.
+
+- **AL1.1 — Local key initialization, complete.** Select and commit the authoritative key in an
+  IndexedDB transaction before encrypting secrets. Preserve existing keys and ciphertext. An
+  unavailable original key requires a separate recovery decision.
+- **AL1.2 — Pending.** Establish an approved migration and recovery path for workspaces with missing,
+  forgotten or unreadable passphrases. Verify owner-bound passphrase authentication, effective local
+  protection and enrollment readiness before changing legacy unlock behavior.
+- **AL1.3 — Pending.** Design and verify owner-bound WebAuthn enrollment and credential identity,
+  ownership, replacement and recovery. Cover challenge, origin, relying-party and signature
+  verification, legacy credential migration, and cross-owner isolation.
+
 ## 14. CR reliability baseline and execution plan
 
 CR1 is documentation-only and establishes the baseline at `0df27372a0096c2bf7c0b487812da9c1a541eabc` on `reliability-cr1-baseline`; S1.2 (`6160bf1`) is an ancestor. The 424 functional checklist entries are unchanged. Targeted checks used Node 24.15.0, a Webpack static export and synthetic browser profiles. The standard Turbopack build still fails before compilation because its worker cannot bind a port, including an elevated rerun; this matches the existing environment limitation. The Webpack export completed all 64 routes. Relevant local tests passed: 11 frontend tests across `app-init`, storage and restore concurrency; 10 local backend tests across sync, workspace, quota and maintenance, with four hosted/database-gated cases skipped. The eight-case offline/theme E2E selection failed because of stale selectors and service-worker activation/cache issues; details and the hydration probe are in `docs/14-known-issues.md#fp-12-pwa--offline--not-complete-stopped-per-priority-change`. No product behavior is marked verified by this baseline alone.

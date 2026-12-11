@@ -152,15 +152,13 @@ export async function connectGoogle(
     scope: response.scope ?? scopes.join(" "),
     tokenType: response.token_type ?? "Bearer",
   };
-  const saved = await runUnitOfWork(ctx, (uow) =>
-    secretsService(uow.ctx).set({
-      kind: "oauth",
-      refId: "google",
-      plaintext: JSON.stringify(token),
-    }),
-  ).catch(() => null);
-  const withId = saved?.ok ? { ...token, secretId: saved.value.id } : token;
-  return withId;
+  const saved = await secretsService(ctx).set({
+    kind: "oauth",
+    refId: "google",
+    plaintext: JSON.stringify(token),
+  });
+  if (!saved.ok) throw new Error(saved.error.message);
+  return { ...token, secretId: saved.value.id };
 }
 export async function reauthorizeGoogle(
   ctx: RepoContext,

@@ -6,7 +6,6 @@ import { Button } from "@/components/ui/button";
 import { EditButton } from "@/components/ui/icon-action-button";
 import { extractPdfWithOcr, type PdfTextResult } from "@/data/pdf";
 import { secretsService } from "@/data/secrets/aes";
-import { runUnitOfWork } from "@/data/repositories/unit-of-work";
 import { importCandidatesRepository } from "@/data/repositories/import-candidates";
 import {
   applyConfirmedCandidate,
@@ -104,14 +103,13 @@ export function StatementImportScreen({
       setParsed(result);
       setStatus(extracted.hasExtractableText ? "ready" : "noExtractableText");
       if (rememberPassword && password) {
-        await runUnitOfWork(ctx, (uow) =>
-          secretsService(uow.ctx).set({
-            kind: "pdfStatement",
-            refId: selected.name,
-            plaintext: password,
-          }),
-        );
-        setRememberPassword(false);
+        const saved = await secretsService(ctx).set({
+          kind: "pdfStatement",
+          refId: selected.name,
+          plaintext: password,
+        });
+        if (saved.ok) setRememberPassword(false);
+        else setError(`Could not remember the PDF password. ${saved.error.message}`);
       }
       setMessage(
         extracted.hasExtractableText

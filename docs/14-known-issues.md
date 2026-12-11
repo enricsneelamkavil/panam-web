@@ -504,6 +504,22 @@ CR3 records the local serial acceptance above. Installed-PWA and physical-device
 
 In the Milestone 3 Chromium smoke check on an isolated profile, saving a new passphrase returned “Transaction committed too early” from the existing encrypted-secret write. Unlocking with a previously configured passphrase succeeded. No persistence change was made in the redesign. The stored passphrase is encrypted as a secret; the app lock remains a UI gate and does not encrypt the IndexedDB ledger.
 
+### AL1 — local secret initialization and app-lock migration
+
+- **AL1.1.** Concurrent first-time saves could replace `meta.masterKey` after another secret had been
+  written. Key selection now commits once per IndexedDB database before encryption. A missing key
+  with existing secret rows, an unusable key, or failed decryption is reported as unreadable. Existing
+  ciphertext is preserved. Records encrypted with an overwritten key remain unreadable without
+  the original key. The initialization guarantee applies to tabs running the corrected code.
+- **AL1.2 — Pending.** Approve migration and recovery for protected devices without a usable local
+  passphrase, including forgotten passphrases and unreadable encrypted records. Verify actual local
+  authentication and protection readiness. An existing record alone does not establish readiness.
+- **AL1.3 — Pending.** Verify owner-bound WebAuthn enrollment, credential identity and ownership,
+  challenge, origin, relying-party and signature verification, replacement and recovery, legacy
+  credential migration, and cross-owner isolation.
+- **CL10.2 remains blocked** by the app-lock migration and security prerequisites. Complete AL1 before
+  CL12 hosted acceptance. AL1.1 leaves current unlock behavior in place.
+
 ## B2.3 cloud sync
 
 - **Hosted synthetic checks passed.** The protected preview passed staged migration and hydration beyond 4 MiB, cross-user workspace and sync HTTP checks, and same-account sync. The owner verified Google sign-in, guest linking, Gmail access and refresh, and independent Profile B hydration. Chromium passed a disconnected cold launch with a pending edit, recovery on reconnect, and denial after sign-out.
