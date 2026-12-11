@@ -49,19 +49,19 @@ reproduced in FR1 or this documentation cleanup. Re-run the pinned local gate to
 
 ## Stack
 
-| Concern          | Choice                                                                                                  |
-| ---------------- | ------------------------------------------------------------------------------------------------------- |
-| Framework        | Next.js 16 (App Router, `output: "export"`, `trailingSlash`, unoptimized images)                        |
-| UI               | React 19, Tailwind CSS 4, shadcn/ui-compatible owned primitives (Radix), Lucide icons                   |
-| Language         | TypeScript 5.9, strict + `noUncheckedIndexedAccess` + `exactOptionalPropertyTypes`                      |
-| State            | Zustand for UI/session only; DB-derived data via live queries; no entity collections in stores (D-19)   |
+| Concern          | Choice                                                                                                                                                                     |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Framework        | Next.js 16 (App Router, `output: "export"`, `trailingSlash`, unoptimized images)                                                                                           |
+| UI               | React 19, Tailwind CSS 4, shadcn/ui-compatible owned primitives (Radix), Lucide icons                                                                                      |
+| Language         | TypeScript 5.9, strict + `noUncheckedIndexedAccess` + `exactOptionalPropertyTypes`                                                                                         |
+| State            | Zustand for UI/session only; DB-derived data via live queries; no entity collections in stores (D-19)                                                                      |
 | Persistence      | Dexie 4 / IndexedDB offline replica; repositories + `UnitOfWork`; ordered `.upgrade()` migrations; derived `events`; optional owner-scoped Neon PostgreSQL cloud workspace |
-| Money            | integer paise (`Paise`); `Math.round(x*100)` at import boundary; display via `Intl` INR `en-IN` (D-02)  |
-| Validation       | Zod (env, untrusted input, backup codecs)                                                               |
-| Unit/integration | Vitest + Testing Library + jsdom + fake-indexeddb + fast-check                                          |
-| E2E              | Playwright (Chromium + mobile Safari emulation) on a production static build                            |
-| Backup           | Legacy **v1** import + v1-compatible export; native **v2** strict full-fidelity (D-07)                  |
-| Security         | Local encrypted `secrets` (AES-GCM, non-extractable key); optional server-side vault/owner isolation; strict CSP; no telemetry (D-23) |
+| Money            | integer paise (`Paise`); `Math.round(x*100)` at import boundary; display via `Intl` INR `en-IN` (D-02)                                                                     |
+| Validation       | Zod (env, untrusted input, backup codecs)                                                                                                                                  |
+| Unit/integration | Vitest + Testing Library + jsdom + fake-indexeddb + fast-check                                                                                                             |
+| E2E              | Playwright (Chromium + mobile Safari emulation) on a production static build                                                                                               |
+| Backup           | Legacy **v1** import + v1-compatible export; native **v2** strict full-fidelity (D-07)                                                                                     |
+| Security         | Local encrypted `secrets` (AES-GCM, non-extractable key); optional server-side vault/owner isolation; strict CSP; no telemetry (D-23)                                      |
 
 ## Requirements
 
@@ -212,6 +212,7 @@ Active (this repo, web-first, references resolve in-repo):
 - `docs/12-performance-report.md` — persistence performance + known limitations
 - `docs/13-functional-feature-checklist.md` — **master granular functional feature checklist**, original mobile behavior, current web status, acceptance, tests, platform limits
 - `docs/14-known-issues.md` — current incomplete work, blockers, audit findings, and deferred verification
+- `docs/15-login-first-cloud-architecture.md` — **CL1 login-first cloud architecture plan** (decisions D-CL-01…09 + CL1–CL12 sequence)
 - `docs/backend-implementation-plan.md` — approved B0 cloud direction and implemented B1–B5 status
 
 Historical (retained, not required, not active requirements): `docs/archive/` — original migration audit set

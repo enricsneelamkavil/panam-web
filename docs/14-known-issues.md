@@ -43,22 +43,15 @@ records the local regression evidence by milestone.
 
 **FIR3 statement review concurrency.** Extraction, review decisions, and approval share the owner workspace lock.
 Review requests carry a revision stored in existing statement metadata. Re-extraction and corrections are blocked
-after any approval to preserve the ledger link and provenance. Investment re-extraction is tracked separately.
-10. **FIR4.** Investment extraction, review saves, and valuation approval share the owner workspace lock. Review
-    revisions reject stale edits. Applied reviews retain valuation evidence and links, and the source remains readable.
-11. Investment duplicate/overlap UI overstates implemented checks; the backend can silently skip flagged candidates.
-12. The investment UI exposes fewer real actions than the API appears to support; purchase/sale/dividend/cash-flow
-    approval remains review-only.
-13. **FIR9.** A normal re-upload deduplicates against the deleted source. A review with an approved or linked
-    statement row or an applied investment can explicitly restore the byte-identical PDF. Restoration uses a local
-    file and the existing review. Reviews without an approval cannot restore bytes because their extraction is still
-    editable and retained decisions must stay attached to the original rows.
-14. **FIR9.** Explicit removal clears staged email bodies, released PDF bytes and verbatim review excerpts.
-    Parsed financial fields, decisions, source identities, fingerprints and links remain. Historical removals can
-    be retried through bulk source deletion to scrub excerpts retained by older code.
-15. **FIR8.1.** Statement and investment status reflects saved review decisions. An explicit source read can ask for
-    a password without changing a completed review. Linked sources and applied valuations have distinct row labels.
-16. **FIR6.** Local Gmail repeat detection recognizes both attachment and indexed review-row fingerprints.
+after any approval to preserve the ledger link and provenance. Investment re-extraction is tracked separately. 10. **FIR4.** Investment extraction, review saves, and valuation approval share the owner workspace lock. Review
+revisions reject stale edits. Applied reviews retain valuation evidence and links, and the source remains readable. 11. Investment duplicate/overlap UI overstates implemented checks; the backend can silently skip flagged candidates. 12. The investment UI exposes fewer real actions than the API appears to support; purchase/sale/dividend/cash-flow
+approval remains review-only. 13. **FIR9.** A normal re-upload deduplicates against the deleted source. A review with an approved or linked
+statement row or an applied investment can explicitly restore the byte-identical PDF. Restoration uses a local
+file and the existing review. Reviews without an approval cannot restore bytes because their extraction is still
+editable and retained decisions must stay attached to the original rows. 14. **FIR9.** Explicit removal clears staged email bodies, released PDF bytes and verbatim review excerpts.
+Parsed financial fields, decisions, source identities, fingerprints and links remain. Historical removals can
+be retried through bulk source deletion to scrub excerpts retained by older code. 15. **FIR8.1.** Statement and investment status reflects saved review decisions. An explicit source read can ask for
+a password without changing a completed review. Linked sources and applied valuations have distinct row labels. 16. **FIR6.** Local Gmail repeat detection recognizes both attachment and indexed review-row fingerprints.
 
 **CR7.1 — locally resolved by FIR9:** a just-staged attachment from an old message was eligible before the fix. Migration 015
 records staging time. Legacy attachments receive a full grace period from migration since their original staging
@@ -203,14 +196,14 @@ existing CR3 Webpack cloud export, independent native IndexedDB contexts, produc
 real guest sessions, and a fresh loopback PostgreSQL 17 cluster per engine. The harness drove individual sync passes
 and transport interruptions. Service workers were disabled for this test. CR3 covers worker and restart behavior.
 
-| Scenario | Observed result on both engines |
-| --- | --- |
-| Publication | An incomplete two-chunk upload stayed invisible and resumed at chunk one. Identical duplicate chunks succeeded. Changed bytes at an occupied ordinal and cross-owner submissions returned 409. Concurrent publish requests returned the same receipt. A different manifest was rejected, and replaying the original publication after ledger edits preserved revision 10. |
-| Concurrent changes | Two independent commands raced from revision zero. The losing device kept its command, rebased it without an explicit choice, and both records converged. An offline edit from revision two conflicted with a second remote rename made from revision three. Review showed the latest remote name and compatible reapply preserved the chosen local name. |
-| Deletion | Reapply of a stale edit failed and preserved its pending ID. Choosing the cloud deletion archived that exact command. A fresh command at the current checkpoint could not recreate the tombstoned ID. |
-| Interrupted sync | Of four queued financial commands, one expense committed before the next push was interrupted. The sender retained the other three IDs in order. An interrupted pull left the second device at revision six. Retry completed revisions seven through ten. Each original command received its original acknowledgement on replay. Reusing the transfer command ID with changed contents returned 422. |
-| Financial effects | The 1,234-paise expense, 2,500-paise transfer, 4,000-paise card settlement and 999-paise recurring payment produced exactly four transactions. Each journal revision contained its transaction and affected account IDs together with any linked payment or occurrence. The final bank balance was 91,267 paise, the wallet held 2,500 paise and card debt was 11,000 paise. |
-| Final state | Both canonical workspace serializations matched the authenticated PostgreSQL download. Both devices had checkpoint revision 10 in the same epoch, empty active and parked queues, and no conflict marker. Both opened Accounts through the production UI. |
+| Scenario           | Observed result on both engines                                                                                                                                                                                                                                                                                                                                                                      |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Publication        | An incomplete two-chunk upload stayed invisible and resumed at chunk one. Identical duplicate chunks succeeded. Changed bytes at an occupied ordinal and cross-owner submissions returned 409. Concurrent publish requests returned the same receipt. A different manifest was rejected, and replaying the original publication after ledger edits preserved revision 10.                            |
+| Concurrent changes | Two independent commands raced from revision zero. The losing device kept its command, rebased it without an explicit choice, and both records converged. An offline edit from revision two conflicted with a second remote rename made from revision three. Review showed the latest remote name and compatible reapply preserved the chosen local name.                                            |
+| Deletion           | Reapply of a stale edit failed and preserved its pending ID. Choosing the cloud deletion archived that exact command. A fresh command at the current checkpoint could not recreate the tombstoned ID.                                                                                                                                                                                                |
+| Interrupted sync   | Of four queued financial commands, one expense committed before the next push was interrupted. The sender retained the other three IDs in order. An interrupted pull left the second device at revision six. Retry completed revisions seven through ten. Each original command received its original acknowledgement on replay. Reusing the transfer command ID with changed contents returned 422. |
+| Financial effects  | The 1,234-paise expense, 2,500-paise transfer, 4,000-paise card settlement and 999-paise recurring payment produced exactly four transactions. Each journal revision contained its transaction and affected account IDs together with any linked payment or occurrence. The final bank balance was 91,267 paise, the wallet held 2,500 paise and card debt was 11,000 paise.                         |
+| Final state        | Both canonical workspace serializations matched the authenticated PostgreSQL download. Both devices had checkpoint revision 10 in the same epoch, empty active and parked queues, and no conflict marker. Both opened Accounts through the production UI.                                                                                                                                            |
 
 Node 24.15.0 results were **2/2 serial browser cases**, one per engine, **34/34 frontend and domain tests**, and
 **10 passing backend cases**. Two isolated-Neon cases remained gated. The focused FIR10 statement run selected three
@@ -230,13 +223,13 @@ still pointed to CR3, so CR5 branched directly from the requested CR4 commit. Ve
 fresh loopback PostgreSQL 17 with migrations 001–015, and mocked provider calls. CR5 reused B5 quota and lifecycle
 tests, the V1 and V2 backup suites, and the FIR9, FIR10, CR3 and CR4 acceptance evidence. CR7.1 remains resolved.
 
-| Scenario | Local result |
-| --- | --- |
-| Source quota | One of two competing uploads used the final eight bytes at a 16-byte test limit. A duplicate consumed zero additional bytes. After the permitted source deletion freed eight bytes, a request one byte above the limit failed and the original rejected upload succeeded. A second owner had independent usage and could not delete the first owner's source. The financial workspace stayed identical. |
-| Artwork quota and retry | A shared account logo and UPI image occupied one object at the exact test cap. The mock stored the image and lost the reply. PostgreSQL kept the original workspace and revision until retry. Retry reused the object key and committed one revision. Further growth was rejected. The expense and 68,767-paise bank balance survived. |
-| Maintenance | Dry-run and unauthorized execution preserved records and objects. The runner honored owner, page and proof-row limits, forwarded the cursor and stopped before starting an owner when the time budget was exhausted. An authorized mock deletion failure was reported for retry. A reference committed under the workspace lock between inventory and deletion protected its object. Active statement bytes, saved credentials, recovery records, the financial ledger, unfinished migration chunks, sync journals and referenced artwork survived. |
-| Restore and guards | V1/V2 and malformed-file checks passed. A second restore aborted to the first restore's committed state. Local restore preserved device credentials and owner bindings. Restore and reset rejected the downloaded cloud copy and preserved its checkpoint, queued command and ledger. |
-| Browser quota error | Chromium and Playwright WebKit both reported the restore quota error and retained the exact database snapshot on reopen, including the transaction ID, account link and 68,767-paise balance. The test injected `QuotaExceededError` at the IndexedDB write boundary during replacement. Chromium's quota override did not induce a write failure in this run. |
+| Scenario                | Local result                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Source quota            | One of two competing uploads used the final eight bytes at a 16-byte test limit. A duplicate consumed zero additional bytes. After the permitted source deletion freed eight bytes, a request one byte above the limit failed and the original rejected upload succeeded. A second owner had independent usage and could not delete the first owner's source. The financial workspace stayed identical.                                                                                                                                             |
+| Artwork quota and retry | A shared account logo and UPI image occupied one object at the exact test cap. The mock stored the image and lost the reply. PostgreSQL kept the original workspace and revision until retry. Retry reused the object key and committed one revision. Further growth was rejected. The expense and 68,767-paise bank balance survived.                                                                                                                                                                                                              |
+| Maintenance             | Dry-run and unauthorized execution preserved records and objects. The runner honored owner, page and proof-row limits, forwarded the cursor and stopped before starting an owner when the time budget was exhausted. An authorized mock deletion failure was reported for retry. A reference committed under the workspace lock between inventory and deletion protected its object. Active statement bytes, saved credentials, recovery records, the financial ledger, unfinished migration chunks, sync journals and referenced artwork survived. |
+| Restore and guards      | V1/V2 and malformed-file checks passed. A second restore aborted to the first restore's committed state. Local restore preserved device credentials and owner bindings. Restore and reset rejected the downloaded cloud copy and preserved its checkpoint, queued command and ledger.                                                                                                                                                                                                                                                               |
+| Browser quota error     | Chromium and Playwright WebKit both reported the restore quota error and retained the exact database snapshot on reopen, including the transaction ID, account link and 68,767-paise balance. The test injected `QuotaExceededError` at the IndexedDB write boundary during replacement. Chromium's quota override did not induce a write failure in this run.                                                                                                                                                                                      |
 
 **Confirmed fix.** The pre-fix regression in `backend/object-storage-lifecycle.test.ts` reproduced deletion of a
 newly replaced object when HEAD failed after an old inventory result. `backend/object-storage-lifecycle.ts`
@@ -623,31 +616,45 @@ owner and SHA-256. The review shows up to ten ledger candidates per source row.
 **Basis:** commit `c092a02787c2a2269f7347cb8d2a0b5b8295bc17`; protected preview `https://panam-b2-preview-fundesigns-projects.vercel.app` (Vercel `dpl_Dv2j1AzPEHtKhWgpXor4e4S76vtT`); Neon `panamb2` deployment `5`; isolated `panam_b1_dev`; migrations `001`–`013` applied + checksum-verified. **No production; no real Gmail; no real documents; no investment; no provider orphan deletion; no vault key rotation; no FP-1.2; no git push.** Reused repo synthetic fixtures + `.vercel/b2-run-protected.py` + historical ignored `.vercel/b2-hosted-sync.mjs` helper; synthetic encrypted/unencrypted PDFs (pattern from `backend/unlock-proofs.test.ts`); temporary Vercel protection-bypass created + **revoked** (`protectionBypassCount=0`; `ssoProtection=all_except_custom_domains` preserved; unauth→302); app-level temp session signed-out. No runtime credentials modified. No secrets printed.
 
 ### Section 1 — authentication & isolation: PASSED (hosted)
+
 Guest auth (204); session persistence; logout (204) + blocked after; protected workspace (401); unauthenticated **financial imports / credentials / retention / documents** denied (401); **cross-user** owner-header rejected (409); **cross-owner** workspace + sync + saved-password isolation; **Gmail locked** (`PANAM_GMAIL_VERIFICATION=locked`, 403); **two independent browser profiles, same synthetic owner** + separate synthetic owner. historical ignored `.vercel/b2-hosted-sync.mjs` helper hosted re-run PASSED (cloud workspace, 18 import candidates, exact baseline `balanceMinor=100000` preserved, cross-owner `404/409`, convergence). (One transient Vercel-SSO `200` on a cold `/api/session` once; stable `401`.)
+
 - **Google OAuth manual owner steps (not run; not blocked Gmail, blocked synthetic-Google-linked):** `POST /api/auth/sign-in/social`, `POST /api/google/link`, `POST /api/google/gmail`, `POST /api/google/gmail/check`, `GET /api/integrations/google/callback` require live Google + owner consent + Google-linked synthetic owner; `PANAM_GMAIL_VERIFICATION=locked` blocks live Gmail. Not executed. Section-1 `financialImport` requires **non-guest Google-linked** (`linkedSubject`, `if(financialImport && guest) 403`).
 
 ### Section 2 — transaction email acceptance: BLOCKED (hosted); local real-PG + two-device covered (not re-run)
+
 Synthetic staged transaction emails require synthetic **Google-linked** owner + seeded `panam.email_import_*`; **no hosted seeding endpoint**; live Gmail `locked` blocks `/api/financial-imports/start|step`. `reviews`/`connect|rule|start|step|stop` require `financialImport`. **Not marked passed.** Backed locally by `backend/transaction-email-review.test.ts`, `backend/financial-imports.test.ts`, `backend/browser-sync.test.ts` (not re-run per scope). Guest `financialImport`→403 verified.
 
 ### Section 3 — bank + credit-card statement acceptance: PARTIAL (hosted)
+
 PASSED hosted: manual PDF upload; **staged attachment entry path exists** (not hosted-seeded); non-PDF rejected; **duplicate source detection** (sha256); `source` `Prior` idempotent; password-required flow reachable; `x-panam-workspace-owner` + RLS; saved-password metadata-only list; **credential field rejection**; **explicit-consent requirement** (`confirmedUnlocked`); no secret leakage; **retention of dedup evidence after source deletion**; individual + bulk source deletion; dry-run. NOTE saved-password remember/delete **not reached hosted** because successful unlock didn't occur (see defect D-B53B-1).
 BLOCKED hosted: staged-attachment seeding; `saveExtraction` + `fieldProvenance`; `decide save`; individual + bulk `approve`; repeated-approval idempotency; exact bank balance / credit-card debt; specialized safeguards; cross-device convergence **of statement imports**; **saved-password remember + replacement + reuse + deletion hosted**. Backed locally by `statement-imports`, `statement-integration`, `unlock-proofs`, `reconciliation` (not re-run). `approveLine` requires cloud workspace + synthetic bank/creditCard account + category + confirmed `statementDraft`.
+
 ### Section 4 — reconciliation acceptance: PARTIAL
+
 `POST /api/financial-imports/reconcile` reachable + auth-checked (not 404/401). BLOCKED hosted: manual + staged-email + overlapping-statement reconciliation, explicit linking, ambiguous matches, stale decisions, balance discrepancies, no-silent-overwrite/no-balance-adjustment — needs synthetic Google-linked owner + seeded staged emails + approved overlapping statements; local `backend/reconciliation.test.ts` + `transaction-email-review` two-device not hosted. `approveLine` duplicate check + `transaction_id` idempotency; `statement_passwords` separate. Not marked passed. Baseline exact-balance convergence proven hosted (B2 sync).
+
 ### Section 5 — retention acceptance: PASSED (hosted, synthetic) + partial
+
 PASSED: individual `delete-source`; bulk `retention/bulk-delete` (kind statement); logical storage `retention/storage` + `retention/objects/storage`; `objects/maintenance` **dry-run**; `objects/orphans` read-only; `retention/cleanup` **dry-run**; **saved-password deletion** API + schema (not reached due to D-B53B-1); preserved dedup evidence; owner isolation; **no actual provider orphan cleanup / bucket-wide deletion**; no provider creds. `delete-source` clears bytes + `source_deleted_at`, retains hash/fingerprints/decisions/ledger links; `sourceDeletedAt`. UNTESTED hosted: shared attachment protection; preserved-approved-records (approval blocked); saved-password deletion end-to-end (D-B53B-1); transaction-email bulk. B5.3c owns actual provider-level object-storage test + orphan cleanup. Backed locally `import-retention`, `object-storage-lifecycle`, `unlock-proofs`.
+
 ### Section 6 — browser acceptance: PARTIAL
+
 historical ignored `.vercel/b2-hosted-sync.mjs` helper hosted **Chromium desktop** PASSED (cloud workspace, hydration, two profiles, sync conflict, convergence; offline API-abort not FP-1.2/SW). Added **desktop Chromium + mobile WebKit (iPhone 13)** smoke: app loads, title, navigation `/accounts/`→`/today/`, **0 page errors**. Online workflows/loading/error/review/nav backed by hosted checks + local Playwright (not full hosted rerun). **FP-1.2/offline-SW not investigated.** Mobile WebKit available; no real device.
+
 ### Section 7 — security & reporting: compliant
+
 Unique synthetic `B53B-*` fixtures; existing synthetic workspaces not modified (new synthetic owners; synthetic statements only); no secrets/unsanitized connection errors; `PANAM_GMAIL_VERIFICATION=locked`; deployment protection preserved; **temp verification credentials revoked**; exact expected-vs-actual recorded; **passed/failed/blocked/untested distinguished; unexecuted NOT marked passed.**
 
 ### DEFECT D-B53B-1 (failed; severity: MEDIUM; no broad rework started)
+
 **Repro:** protected preview `POST /api/financial-imports/statements/source` (multipart valid PDF) then `POST /api/financial-imports/statements/unlock` `{id,accountId:null,ruleId:null,institution:null}` (no/with/wrong `password`).
 **Expected:** `status=unlocked` (unencrypted); `password-required`; `incorrect-password`; `unlocked` + `unlockToken` for encrypted w/ correct synthetic password (as `backend/unlock-proofs.test.ts` + local `extractStatementPdf`).
 **Actual:** `status=malformed` hosted for valid synthetic PDFs incl. repo `e2e/fixtures/panam-b31-q7k4m2.pdf` + `unlock-proofs` `encryptedPdf`, while **stored `source_bytes` are byte-identical** and **local `extractStatementPdf` on same bytes → `ok`**. **Root cause hypothesis (not confirmed):** Neon Function runtime `pdfjs-dist` extraction failure vs local Node; not `source` integrity (sha256 verified) / not origin / not auth.
 **Impact:** section-3 hosted `unlock` + downstream remember/replace/reuse + statement `approve` not verifiable hosted; `unlockToken` absent → `POST .../passwords` → 400; `operation=delete` unreached in this run. **Does not affect auth/isolation/retention/duplicate/source** (passed). Local real-PG suites still green (not re-run). Not claiming hosted statement acceptance. Owner should confirm pdfjs behavior on Neon `nodejs24`.
 
 ### Manual owner actions remaining (not executed)
+
 1. **Synthetic Google-linked synthetic owner** for section-2/3/4 (no live Gmail; `locked`); register synthetic Google test account + callbacks on stable preview (documented B1 §4); not used here.
 2. **Confirm D-B53B-1** (Neon pdfjs `malformed`) then re-run hosted section-3.
 3. **Synthetic cloud workspace + synthetic bank/creditCard account + category + confirmed draft** for hosted `approve` + reconciliation; synthetic staged `email_import_*` seeding (no hosted endpoint) for staged-email + shared-attachment + transaction-email checks.
@@ -686,16 +693,21 @@ Confirmed owner `f288c378-a6cb-4045-8280-f69cd1b39aa4`; **committed cloud worksp
 **Prior defects resolved:** **D-B53B-1** (hosted pdfjs `malformed`→WorkerMessageHandler fix, `panamb2`=8, B5.3b.1 `cf27471`); **cloud-workspace not published/enrolled** (B5.3b.2b; now `migration_runs initial_committed`+`panam-cloud-<owner>`); **B53B2 names/openings superseded** (B5.3b.2c actual synthetic baseline).
 
 ### Previously deferred → now executable (not marked passed until evidence)
+
 B5.3b §3 `saveExtraction`/`fieldProvenance`/`approve`, `approveLine`, §4 reconciliation, §3/§4 saved-password, §5 shared/approved retention — **no longer blocked by D-B53B-1**; **still require owner authenticated browser** (not fabricated).
 
 ### Passed (independently accessible + reused evidence)
+
 baseline/ownership/isolation; staged `b53b2a` `12/12/2`+sha256+`target_id`; **source-level `approveLine` safeguards + dup + idempotency + specialized**; `reviewInput`; `emailDraft`; `commitWorkspaceCommand`; `reconcile` endpoint; `panam.statement_passwords` AES-GCM; `unlockToken` single-use; `confirmedUnlocked`; `unlock-proofs` **4/4**; hosted B5.3b.1 statement unlock; B2 hosted sync convergence + baseline preserved.
 
 ### Blocked / untested (owner browser; NOT passed)
+
 `linkedSubject`+non-guest hosted `financialImport`; `reviews` `save|approve|ignore`; exact-paise + balances; statement `source/extract/decide`+`approve`; saved-password remember/reuse/replace/delete+replay hosted; `reconcile` execution + explicit link + ambiguous + stale; two-profile convergence; retention after approved; specialized hosted routing; shared-attachment. **One consolidated manual checklist** below (not per-action stops).
 
 ### Consolidated manual checklist (owner authenticated as `f288c378-a6cb-4045-8280-f69cd1b39aa4`, protected preview, synthetic only; no session tokens shared; `locked`; protection on)
+
 **Send back:** page, action, fixture, UI result, `panam.transactions` +1/0, bank/card before→after (paise), `unlockToken` NOT shared, password NOT shared, `GET /api/financial-imports/reviews`, `/api/workspace`, `/api/sync/pull`, screenshots (no secrets).
+
 1. `/financial-imports`, `/login`→synthetic Google. `GET /api/financial-imports/reviews`.
 2. **Transaction emails** `b53b2-b53b2a-gmail-bank-debit|bank-credit|card-purchase|card-refund` (+`duplicate`,`ambiguous`,`overlap`,`card-payment`,`transfer`,`emi`): `fieldProvenance`, suggestions, correct account/category/amount, `approve` individual+bulk, repeat→no dup; balances. `duplicate`→11200 bank `0f371534`. specialized→matching workflow.
 3. **Statements** `b53b2-b53b2a-gmail-stmt-bank|stmt-card` + attached PDF (+generated synthetic encrypted): `POST statements/source`,`unlock`,`save`,`decide`,`approve`; `fieldProvenance`; summary; discrepancy; corrected mapping; individual+bulk; dup/overlap; exact bank/card.
@@ -704,12 +716,15 @@ baseline/ownership/isolation; staged `b53b2a` `12/12/2`+sha256+`target_id`; **so
 6. **Retention** last synthetic `b53b2a`: individual `delete-source`; bounded bulk; approved+dedup retained; shared attachment until final ref; cross-owner denied; no provider.
 
 ### Remaining production blockers (not B5.3b.3 acceptance)
+
 B5.3c provider-level object storage + provider orphan cleanup + provider backup; scheduler; production quota; `repairOrphans`; 24h grace prod; production deployment + auth; `repairOrphans` NOT implemented; no production.
 
 ### Expected vs actual + reconciliation
+
 Expected calculated paise (not asserted executed) in acceptance checklist §B5.3b.3. **Actual now:** bank **1202300**, card **23300**, `panam.transactions`=3, `b53b2a` `12/12/2`, `statement_imports=0`, `statement_passwords=0`, `cross_owner_leak=0`.
 
 ### Local commit
+
 `7561f8d` + this docs commit. No push.
 
 ## B5.3c — Actual Hosted Object Storage Verification (isolated `panam-private`; `panamb2`=8; no provider cleanup executed)
@@ -717,30 +732,38 @@ Expected calculated paise (not asserted executed) in acceptance checklist §B5.3
 **No code change; no new defect proven; no schema/prod/push; no existing object deletion; no bucket-wide; no provider backup erase; no scheduler/quota; no FP-1.2/investment; `locked`; protection.** B5.3b.3 blocked/untested preserved; `b53b2a` retained. Reuse `backend/object-storage-lifecycle.ts`, `backend/import-retention.ts`, `Storage`, `neon.ts`, retention.
 
 ### Actual provider PASSED (not mocked; operator-level; own `b53c-*` namespace; cleaned `remaining=0`)
+
 `panam-private` **private**; anonymous denied; `PutObject`/`GetObject`/`HeadObject`; byte length; **SHA256**; `ListObjectsV2`+pagination; `NextContinuationToken`; missing `NotFound`; `DeleteObject`; repeated delete safe; missing-after; not bucket-wide.
 
 ### Source-verified app-level (NOT hosted-executed as owner)
+
 owner `${owner}/`; `withOwner`+RLS; `lockWorkspace`; `key.startsWith(owner+'/')` `denied-cross-owner`; `references` shared/cross-kind; `panam.objects`; `panam_b1_app`; `GetObjectCommand` presigned owner; `x-panam-workspace-owner`; `PANAM_PRIVATE_BUCKET=panam-private`.
 
 ### Lifecycle / cleanup safety source + reused local evidence; app-level hosted NOT executed
+
 24h `OBJECT_GRACE_HOURS=24`; `OBJECT_PAGE_LIMIT=200`; `recent`; `pending`; `PROTECTED_PREFIXES`; `orphanReason`; `protectedReason`; `dryRun` default; `inventoryAndOrphans` `mutated=false`; `physicalDelete` recheck + commit-metadata-first + `DeleteObjectCommand` + `object-storage-error-retry` + missing safe + `protected`/`protected-recheck`; `runMaintenance`.
 **`runMaintenance(dryRun:false)` NOT invoked (can't guarantee exclusively-created restriction; no app session).**
 
 ### Passed / blocked / deferred (not marking unexecuted passed)
+
 PASSED: actual provider upload/retrieve/sha256/length/private/pagination/missing/repeated-delete + cleanup-own + operator-vs-app distinction + source safeguards + `panam.objects` counts.
 BLOCKED: app-level `GET/POST retention/objects/*` hosted as owner; `runMaintenance` app; `physicalDelete(dryRun:false)` app; cross-owner app; shared/approved retention hosted.
 DEFERRED: age-24h `recent`-vs-expired; active vs expired; eligible expired-unreferenced (no clock change; not fabricated); pending; provider-failure injection; interrupted retry actual; `provider-only` app; **`repairOrphans` NOT implemented.**
 
 ### Storage accounting
+
 actual provider + `panam.objects`; `referencedLogicalBytes`/`physicalObjectBytes`; `providerBackupsNotMeasured`; no provider backup deletion claim; no production total-quota.
 
 ### Remaining synthetic objects / cleanup
+
 my `b53c-*` cleaned `remaining=0`; no existing touched; `b53b2a` retained; no provider objects; no bucket-wide.
 
 ### Remaining production blockers
+
 scheduler; quota; provider backup; `repairOrphans`; 24h grace prod; production deploy + auth; **`repairOrphans` NOT implemented**; no production.
 
 ### Local commit
+
 `9ae1fa8` + this docs commit. No push.
 
 ## B5.4a — Storage Quotas & Resource Limits Planning (planning only; no implementation)
@@ -776,6 +799,7 @@ Added `workspace` artwork, investment source, migration chunk hooks + `email_imp
 **Provider-after-metadata `object-storage-error-retry`+provider-only+retry; NOT cross-provider atomic; no persistent deletion journal/schema; `repairOrphans` NOT.**
 **`backend/maintenance.test.ts` 3** PG+mock; `tsc`+`eslint`+`npm run build`.
 **Remaining before activation:** scheduler; `PANAM_MAINTENANCE_SECRET`; monitoring; persistent deletion journal; `repairOrphans`; provider backup; prod; grace; no scheduler activated. docs §B5.4c.
+
 ## SI1 — Local security and financial integrity integration
 
 **Local merge:** financial baseline `6c484e7` + security baseline `6131fa4`; two conflicts were resolved by preserving FIR10.1 session-expiry assertions and security recovery-code checks, and combining FIR document-review/reconciliation imports with S3 credential-envelope imports. Both input histories remain ancestors; S1.2 `6160bf1` remains ancestor. Migrations `001`–`015` are present and ordered; the functional checklist total remains **424**. FR3 documentation-reference corrections are present; active-doc reference check passes (28 documents).
@@ -787,3 +811,27 @@ Webpack production export succeeded on Node 24.15.0 and generated the expected *
 **Security scope:** S2 containment and Gmail fetch restrictions remain unchanged. S3 rotation is a local operator tool for synthetic credentials only. No actual or hosted credential rotation, Google OAuth revocation, hosted database access, Gmail access, or deployment was performed. The seven S6 documentation reference failures were resolved by the merged FR3 corrections; current reference check is clean.
 
 **Remaining:** local backend modules with non-PostgreSQL external providers remain covered by mocks or skips; hosted integration acceptance is unverified. Scanner heuristics may miss unknown credential formats; scanner output is not a guarantee of no secrets. Hosted migration, hosted credential rotation, actual Google token revocation when required, and hosted-dependent acceptance remain unverified.
+
+## CL1 — login-first cloud architecture plan (2026-12-11, documentation-only)
+
+- **Plan committed on `cloud-cl1-architecture` (base `9e5865c`, S1.2 `6160bf1` ancestor):**
+  [docs/15-login-first-cloud-architecture.md](15-login-first-cloud-architecture.md). No production code, schema,
+  hosted service, credential, deployment, or push; the 424-entry functional checklist is unchanged.
+- **Recorded:** current first-launch/onboarding (`src/app/login/page.tsx`, `src/state/app-init.tsx`,
+  `src/components/layout/app-shell.tsx`), cloud Google/guest entry and recovery (`src/components/google/cloud-login.tsx`,
+  `backend/auth.ts`, `backend/index.ts`), session/offline restrictions (`src/lib/cloud-session.ts`,
+  `src/state/cloud-workspace.tsx`), workspace provisioning/publication/hydration (`backend/workspace.ts`,
+  `backend/staged-migration.ts`, `src/data/repositories/cloud-workspace.ts`, `src/components/backup/cloud-workspace-panel.tsx`),
+  outbox/sync (`src/data/repositories/sync-outbox.ts`, `src/data/repositories/workspace-sync.ts`,
+  `src/state/use-workspace-sync.ts`, `backend/sync.ts`), logout/switching, preference sync scope, and backup disposition.
+- **Open product decisions requiring owner approval (D-CL-01…09, none implemented):** first-launch offline behaviour;
+  guest vs Google entry; existing local workspace migration (explicit confirm, never auto-publish); cloud+local
+  coexistence (reviewable conflict, never silent merge); sign-out retention; account switching; guest recovery
+  presentation; preference sync scope; manual backup responsibilities. See plan §4.
+- **CL1–CL12 sequence** (plan §5): CL1 plan → CL2 ratify decisions → CL3 new-device auto-hydration → CL4 login-first
+  gating → CL5 existing-local-user migration offer → CL6 coexistence conflict UX → CL7 session/offline window policy →
+  CL8 sign-out/account-switch → CL9 guest recovery + Google linking UI → CL10 preference sync scope → CL11 sync edges
+  - verification → CL12 hosted acceptance/cutover gates. Existing verified CR/FIR/B functionality is reused, not rebuilt.
+- **Blockers carried forward unchanged:** hosted verification blocked (CR6); S1.2 hosted containment unproven and key
+  retirement open (`80c1e80` not an ancestor of `main`); Gmail locked; D-11 Google verification open; FP-1.2 incomplete;
+  no authoritative Neon cutover claimed.
