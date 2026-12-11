@@ -201,6 +201,15 @@ limit. The full application suite, build and browser tests were not rerun. All 4
 The CR2.2 six-worker runs passed 17/28 and 21/30. Startup assertions, Add-panel detachment, worker control and
 aborted route fetches were the failure clusters. CR3 uses serial acceptance and leaves the parallel matrix open.
 
+**2026-12-11 focused repeat:** on the accepted FR6.1 + CL3.0 baseline, a fresh 64-route Webpack export and ten
+representative cases produced **3 passed / 7 failed with six workers** and **7 passed / 3 failed with one
+worker**. The serial run lasted 17.4 minutes; direct-navigation cases stalled for 8.2 and 7.1 minutes despite
+30-second test timeouts. Startup/error-boundary pages and static-server broken pipes were captured. Post-run
+load averages were 38.74/30.24/17.62. The failure is reproduced, but a parallel-only cause is not established.
+No timeout or harness/product change was made. Exact configuration, selection and limits are in the
+[FR6.2 roadmap record](10-implementation-roadmap.md#fr62--parallel-browser-stability-investigation). A future
+repeat needs an idle host and focused browser/request tracing, not a speculative fix. All 424 entries remain.
+
 ## CR4 — sync integrity and device convergence (2026-12-11)
 
 Base `d840ce3bea9af93343f779ed20ad91beee57105e` was clean and included S1.2. The serial browser test used the

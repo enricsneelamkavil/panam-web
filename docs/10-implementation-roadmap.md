@@ -366,6 +366,37 @@ transaction/investment/email parser cases outside the three-module limit remain 
 checkpoint did not run the full application suite, build or browser tests and does not mark any functional
 checklist item verified. All 424 functional checklist entries are preserved.
 
+### FR6.2 — parallel browser-stability investigation
+
+FR6.2 used the isolated `panam-web-fr62` worktree on `refactor-fr6-2-browser-stability`, fast-forwarded through
+both CL3.0 (`663d123`) and the accepted FR6.1 commit (`918266e`). The unrelated FR4 checkout was not touched.
+Node 24.15.0 and Playwright 1.65.1 ran a fresh Webpack export (64 routes, 180 precache entries) through the
+existing Python static server on `127.0.0.1:3100`, with CI unset, no retries and the existing 30-second test /
+5-second assertion timeouts. Engines were Chromium 159.0.8154.6 and Playwright WebKit 27.2 (iPhone 13
+emulation) on arm64 macOS 27.2.1.
+
+Only five representative tests were selected on each engine (ten cases): first launch, workspace navigation,
+mobile Add, direct Accounts navigation/refresh, and initial service-worker/offline loading. The entire browser
+suite was not run. The exact commands were:
+
+```sh
+npx playwright test e2e/smoke.spec.ts e2e/offline-pwa.spec.ts --workers=6 --grep 'first launch|navigation reaches|mobile bottom|direct navigation and refresh|initial online load registers'
+npx playwright test e2e/smoke.spec.ts e2e/offline-pwa.spec.ts --workers=1 --grep 'first launch|navigation reaches|mobile bottom|direct navigation and refresh|initial online load registers'
+```
+
+| Run                       | Result              | Evidence                                                                                                                                                                                                                               |
+| ------------------------- | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Six workers, both engines | 3 passed / 7 failed | 43.4 seconds. All five Chromium cases and mobile WebKit mobile-Add/direct-navigation cases failed before their subject assertions. Captured pages included `Opening Panam…` and `This page couldn’t load`. Python logged broken pipes. |
+| One worker, both engines  | 7 passed / 3 failed | 17.4 minutes. Chromium initial-PWA and direct-navigation cases failed, as did mobile-WebKit direct navigation. The direct-navigation cases took 8.2 and 7.1 minutes despite 30-second test timeouts.                                   |
+
+The six-worker failure reproduced immediately, but the serial control also failed and exhibited extreme
+wall-clock stalls. Post-run load averages were 38.74, 30.24 and 17.62. This does not establish a parallel-only
+cause or distinguish browser/resource contention from static-serving and navigation failures. Broken pipes are
+recorded as observations, not a proven root cause. No hydration defect is claimed from tests that did not reach
+their hydration assertions. No timeout increase, test-harness change, production change or speculative fix was
+made. A later diagnostic repeat should start on an idle host with one engine and browser/request tracing for
+the direct-navigation case. All 424 functional checklist entries remain unchanged.
+
 ## 11. CR reliability baseline and execution plan
 
 CR1 is documentation-only and establishes the baseline at `0df27372a0096c2bf7c0b487812da9c1a541eabc` on
