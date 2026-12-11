@@ -69,39 +69,45 @@ function workspaceRequest(signal: AbortSignal, init?: RequestInit) {
   });
 }
 
-export async function downloadAndHydrateWorkspace(
-  ownerId: string,
-  access: WorkspaceAccess,
-  candidate?: LocalCandidate,
-  receipt?: WorkspaceReceipt,
-) {
+export async function readVerifiedCloudWorkspace(ownerId: string, access: WorkspaceAccess) {
   access.check();
   const response = await workspaceRequest(access.signal);
   access.check();
   if (response.status === 401) throw new WorkspaceSessionChanged(true);
   if (response.status === 404 && missingWorkspace.safeParse(await response.json()).success) {
     access.check();
-    return "missing";
+    return null;
   }
   if (!response.ok) throw new Error("The cloud workspace could not be downloaded. Try again.");
 
   const value = downloadSchema.parse(await response.json());
   access.check();
-  if (value.ownerId !== ownerId)
-    throw new Error("The downloaded workspace belongs to another owner.");
+  if (value.ownerId !== ownerId) throw new WorkspaceSessionChanged(false);
   if (value.checkpoint.epoch !== value.id) throw new Error("Invalid cloud workspace checkpoint.");
+  const workspace = validateWorkspace(value.workspace);
+  const digest = await sha256(new TextEncoder().encode(workspaceText(workspace)));
+  access.check();
+  if (digest !== value.digest) throw new Error("The downloaded workspace checksum did not match.");
+  return { ...value, workspace };
+}
+
+export async function downloadAndHydrateWorkspace(
+  ownerId: string,
+  access: WorkspaceAccess,
+  candidate?: LocalCandidate,
+  receipt?: WorkspaceReceipt,
+) {
+  const value = await readVerifiedCloudWorkspace(ownerId, access);
+  if (!value) return "missing";
   if (
     receipt &&
     (value.id !== receipt.id ||
       (value.checkpoint.revision === 0 && value.digest !== receipt.digest))
   )
     throw new Error("The downloaded workspace did not match the migration receipt.");
-  const workspace = validateWorkspace(value.workspace);
-  const digest = await sha256(new TextEncoder().encode(workspaceText(workspace)));
-  access.check();
-  if (digest !== value.digest) throw new Error("The downloaded workspace checksum did not match.");
   await verifyWorkspaceSession(ownerId, access);
-  const install = () => hydrateWorkspace(ownerId, workspace, digest, value.checkpoint, access);
+  const install = () =>
+    hydrateWorkspace(ownerId, value.workspace, value.digest, value.checkpoint, access);
   if (candidate?.selection === true) {
     const db = new PanamDatabase(candidate.name);
     try {
@@ -318,11 +324,17 @@ export async function localWorkspaceIsEmpty(name: string) {
   }
 }
 
-type LocalCandidate = {
+export type LocalWorkspaceCandidate = {
   name: string;
   legacyOwner: string | undefined;
-  selection: true | undefined;
+  selection: boolean | undefined;
 };
+
+type LocalCandidate = LocalWorkspaceCandidate & { selection: true | undefined };
+
+export function localWorkspaceName(ownerId: string, legacyOwner: string | undefined) {
+  return legacyOwner && legacyOwner !== ownerId ? `panam-owner-${ownerId}` : "panam";
+}
 
 export async function selectHydratedWorkspace(
   ownerId: string,

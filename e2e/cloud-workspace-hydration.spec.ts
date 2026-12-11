@@ -171,7 +171,9 @@ test("bootstraps, rehydrates and reuses isolated owner data while preserving the
     await addLedger(c, "panam");
     const before = await ledger(c, "panam");
     await c.goto("/today/");
-    await expect(c.getByRole("button", { name: "Use this device’s workspace" })).toBeVisible();
+    await expect(c.getByRole("heading", { name: "Choose a workspace" })).toBeVisible();
+    await expect(c.getByRole("region", { name: "Original local workspace" })).toBeVisible();
+    await expect(c.getByRole("region", { name: "Cloud workspace" })).toBeVisible();
     await expect(overview(c)).toHaveCount(0);
     expect(workspaceText((await ledger(c, "panam")).workspace)).toBe(
       workspaceText(before.workspace),

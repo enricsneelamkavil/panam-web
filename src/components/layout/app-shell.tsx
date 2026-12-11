@@ -14,6 +14,8 @@ import { TransactionWorkspace } from "@/components/transactions/transaction-work
 import { cn } from "@/lib/utils";
 import { cloudAuthEnabled } from "@/lib/cloud-session";
 import { useAppInit } from "@/state/app-init";
+import { useCloudSession } from "@/state/cloud-workspace";
+import { isDownloadedWorkspace } from "@/data/repositories/cloud-workspace";
 import { usePWA } from "@/state/service-worker";
 import { Wordmark } from "./wordmark";
 import { AppLockController, AppLockOverlay } from "@/components/layout/app-lock";
@@ -95,6 +97,13 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const appInit = useAppInit();
+  const cloudSession = useCloudSession();
+  const currentWorkspace =
+    cloudSession && appInit.repoContext
+      ? isDownloadedWorkspace(appInit.repoContext, cloudSession.ownerId)
+        ? "Cloud workspace"
+        : "Original local workspace"
+      : null;
   const pwa = usePWA();
   const [panel, setPanel] = useState<"add" | "more" | null>(null);
   const [revision, setRevision] = useState(0);
@@ -303,6 +312,11 @@ export function AppShell({ children }: { children: ReactNode }) {
           ) : null}
           <AppLockOverlay>
             <AppBreadcrumbs />
+            {currentWorkspace && (
+              <p className="mb-2 text-xs text-muted-foreground">
+                Viewing {currentWorkspace.toLowerCase()}
+              </p>
+            )}
             {cloudAuthEnabled && (
               <CloudMigrationOffer show={pathname.replace(/\/$/, "") !== "/backup"} />
             )}

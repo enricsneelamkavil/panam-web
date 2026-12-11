@@ -12,18 +12,24 @@ import {
   WorkspaceSessionChanged,
   type WorkspaceAccess,
 } from "@/data/repositories/cloud-workspace";
-import { downloadedWorkspaceSelected } from "@/data/repositories/local-workspace";
+import {
+  commitWorkspaceSelection,
+  legacyWorkspaceOwner,
+} from "@/data/repositories/local-workspace";
 import {
   canOfferLocalMigration,
-  installWorkspaceReceipt,
   publishReviewedWorkspace,
   readWorkspaceReceipt,
   reviewLocalMigration,
 } from "@/data/repositories/local-workspace-migration";
-import { formatPaise } from "@/domain/money";
+import { WorkspaceSummary } from "./workspace-summary";
 import { cloudSignOutEvent, type CloudSession } from "@/lib/cloud-session";
 import { useAppInit } from "@/state/app-init";
-import { cloudSessionInvalidEvent, useCloudSession } from "@/state/cloud-workspace";
+import {
+  cloudSessionInvalidEvent,
+  useCloudSession,
+  useReviewCloudWorkspace,
+} from "@/state/cloud-workspace";
 
 function accessFor(session: CloudSession, { signal }: AbortController): WorkspaceAccess {
   return {
@@ -95,6 +101,7 @@ type Status = {
 export function CloudWorkspacePanel() {
   const { repoContext: ctx, restoring } = useAppInit();
   const session = useCloudSession();
+  const reviewCloudWorkspace = useReviewCloudWorkspace();
   const ownerId = session?.ownerId ?? "";
   const downloaded = ctx && isDownloadedWorkspace(ctx, ownerId);
   const [pending, setPending] = useState<{ label: string; cancellable: boolean } | null>(null);
@@ -159,6 +166,10 @@ export function CloudWorkspacePanel() {
       await action(access);
     } catch (error) {
       if (!controller.signal.aborted) {
+        if (error instanceof WorkspaceSessionChanged) {
+          window.dispatchEvent(new Event(cloudSessionInvalidEvent));
+          return;
+        }
         setError(
           error instanceof Error ? error.message : "Could not complete the workspace operation.",
         );
@@ -172,14 +183,11 @@ export function CloudWorkspacePanel() {
     }
   }
 
-  async function openCopy(useCloud: boolean, access: WorkspaceAccess) {
-    if (useCloud) {
-      const receipt = await readWorkspaceReceipt(ownerId, access);
-      if (!receipt) throw new Error("No cloud workspace has been migrated.");
-      await installWorkspaceReceipt(ownerId, receipt, access);
-    }
+  async function returnToOriginal(access: WorkspaceAccess) {
+    const legacyOwner = await legacyWorkspaceOwner();
     await verifyWorkspaceSession(ownerId, access);
-    await downloadedWorkspaceSelected(ownerId, useCloud, access);
+    if (!(await commitWorkspaceSelection(ownerId, { selection: true, legacyOwner }, false, access)))
+      throw new Error("The workspace selection changed. Check again.");
     access.check();
     window.location.reload();
   }
@@ -244,13 +252,7 @@ export function CloudWorkspacePanel() {
             </Button>
           )}
         {!downloaded && current?.committed && !preview && (
-          <Button
-            variant="outline"
-            disabled={busy}
-            onClick={() =>
-              void run("Verifying cloud workspace…", (access) => openCopy(true, access))
-            }
-          >
+          <Button variant="outline" disabled={busy} onClick={() => reviewCloudWorkspace?.()}>
             Open cloud copy
           </Button>
         )}
@@ -258,9 +260,7 @@ export function CloudWorkspacePanel() {
           <Button
             variant="outline"
             disabled={busy}
-            onClick={() =>
-              void run("Opening original workspace…", (access) => openCopy(false, access))
-            }
+            onClick={() => void run("Opening original workspace…", returnToOriginal)}
           >
             Return to original workspace
           </Button>
@@ -273,24 +273,7 @@ export function CloudWorkspacePanel() {
             Confirming will transfer these financial records and portable settings to your signed-in
             cloud workspace. Your original data will remain on this device.
           </p>
-          <dl className="grid gap-x-4 text-sm sm:grid-cols-2">
-            <div className="flex justify-between gap-2">
-              <dt>Net worth</dt>
-              <dd>{formatPaise(report.netWorth.netWorthMinor)}</dd>
-            </div>
-            <div className="flex justify-between gap-2">
-              <dt>Credit card due</dt>
-              <dd>{formatPaise(report.cardDue)}</dd>
-            </div>
-            {Object.entries(report.counts)
-              .filter(([, count]) => count > 0)
-              .map(([name, count]) => (
-                <div key={name} className="flex justify-between gap-2">
-                  <dt className="capitalize">{name.replace(/([a-z])([A-Z])/g, "$1 $2")}</dt>
-                  <dd>{count}</dd>
-                </div>
-              ))}
-          </dl>
+          <WorkspaceSummary report={report} />
           <p className="text-sm text-muted-foreground">
             Device credentials, device binding and sync metadata stay on this device. Events are
             rebuilt from the copied records.

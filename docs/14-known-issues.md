@@ -949,3 +949,16 @@ Webpack production export succeeded on Node 24.15.0 and generated the expected *
 - **Remaining verification:** Turbopack's local worker port failed even outside the sandbox. The migration
   scenario ran on a fresh Webpack export with service workers blocked. The seven hosted-only backend cases
   remain gated. Hosted acceptance and expanded coexistence review remain scheduled separately.
+
+## CL6 — safe workspace conflict resolution
+
+- A failed or inconsistent cloud lookup leaves workspace choice gated. Retry when the session and
+  connection are available. The CL5 publication path remains a separate, explicit operation.
+- Cloud summaries describe the verified server revision. Pending device edits can make an installed
+  cloud replica differ from that summary. Choosing it preserves those commands and conflicts for the
+  existing sync review. Normal sync handles revisions accepted after the final server read.
+- An interrupted selection may leave a verified, unopened cache. The original ledger and the server
+  history are preserved. An existing cache with a mismatched workspace identity requires resolution
+  outside this flow and is retained.
+- The focused browser run used a synthetic guest session and blocked service workers. Hosted acceptance,
+  offline policy changes and account-switching UX remain in their existing milestones.

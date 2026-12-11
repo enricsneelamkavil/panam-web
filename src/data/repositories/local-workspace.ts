@@ -103,12 +103,32 @@ export async function downloadedWorkspaceSelection(ownerId: string) {
   }
 }
 
-export async function selectDownloadedWorkspaceAutomatically(
+export function selectDownloadedWorkspaceAutomatically(
   ownerId: string,
   previous: true | undefined,
   legacyOwner: string | undefined,
   signal: AbortSignal,
   check: () => void,
+) {
+  return commitWorkspaceSelection(
+    ownerId,
+    { selection: previous, legacyOwner },
+    true,
+    {
+      signal,
+      check,
+    },
+    false,
+  );
+}
+
+/** Compare both device bindings and commit an explicit choice in one transaction. */
+export async function commitWorkspaceSelection(
+  ownerId: string,
+  previous: { selection: boolean | undefined; legacyOwner: string | undefined },
+  useCloud: boolean | undefined,
+  { signal, check }: { signal: AbortSignal; check: () => void },
+  explicit = true,
 ) {
   const db = await openDeviceBindings();
   try {
@@ -132,13 +152,20 @@ export async function selectDownloadedWorkspaceAutomatically(
       selection.onsuccess = () => {
         try {
           check();
-          if (owner.result !== legacyOwner) return;
-          if (selection.result === true) {
+          if (owner.result !== previous.legacyOwner) return;
+          if (!explicit && selection.result === true) {
             selected = true;
-          } else if (selection.result === previous) {
-            store.put(true, key);
-            selected = true;
+            return;
           }
+          if (selection.result !== previous.selection) return;
+          if (useCloud === undefined) {
+            store.delete(key);
+          } else {
+            // Keep ownership of the preserved original even when the cloud copy is chosen.
+            if (explicit && owner.result === undefined) store.add(ownerId, "legacy-owner");
+            store.put(useCloud, key);
+          }
+          selected = true;
         } catch (error) {
           failure = error;
           abort();

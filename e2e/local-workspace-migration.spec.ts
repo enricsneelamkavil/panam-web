@@ -126,11 +126,13 @@ test("reviews and explicitly migrates the original ledger, safely resumes a lost
     await offer.getByRole("link", { name: "Review migration" }).click();
     await expect(page).toHaveURL(/\/backup\/#cloud-workspace$/);
     const panel = page.locator("#cloud-workspace");
-    const review = () => panel.getByRole("button", { name: "Review migration" }).click();
+    const review = async () => {
+      await panel.getByRole("button", { name: "Review migration" }).click();
+      await expect(panel.getByRole("heading", { name: "Review local workspace" })).toBeVisible();
+    };
     const confirm = () => panel.getByRole("button", { name: "Confirm migration" }).click();
 
     await review();
-    await expect(panel.getByRole("heading", { name: "Review local workspace" })).toBeVisible();
     await expect(panel.getByText("Net worth", { exact: true })).toBeVisible();
     await expect(panel.getByText("₹849.45", { exact: true })).toBeVisible();
     await expect(panel.getByText("₹150.00", { exact: true })).toBeVisible();
@@ -201,7 +203,13 @@ test("reviews and explicitly migrates the original ledger, safely resumes a lost
     );
     expect(workspaceText(await readWorkspace(page, "panam"))).toBe(workspaceText(original));
 
-    await panel.getByRole("button", { name: "Open cloud copy" }).click();
+    const openCloud = panel.getByRole("button", { name: "Open cloud copy" });
+    await openCloud.click();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(openCloud).toBeVisible();
+    expect(workspaceText(await readWorkspace(page, "panam"))).toBe(workspaceText(original));
+    await openCloud.click();
+    await page.getByRole("button", { name: "Continue with cloud workspace" }).click();
     await expect(panel.getByRole("button", { name: "Return to original workspace" })).toBeVisible();
     await panel.getByRole("button", { name: "Return to original workspace" }).click();
     await expect(panel.getByRole("button", { name: "Open cloud copy" })).toBeVisible();

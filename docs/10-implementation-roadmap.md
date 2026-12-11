@@ -260,7 +260,7 @@ stripped from the test environment so no hosted service or private credential ca
 lists every skipped suite with an explicit notice that a local disposable-PostgreSQL run is **not** full backend
 acceptance.
 
-Observed results: `verify:fast` passed (typecheck, lint, 30 active documents resolve, secret scan 566 file(s)); `verify:frontend` passed with the unchanged 85/85/80/85 thresholds and produced the static export (63 HTML pages, 141 precache URLs, `out/sw-precache.json` manifest); `verify:backend` passed **116 passed / 0 failed / 7 skipped** across 23 files, with the seven environment-gated suites (browser-sync, financial-imports, rollback, staged-migration, sync, vault-rotation, workspace) reported skipped; Playwright collected 57 tests in 18 files and a single chromium smoke case passed in 2.9 s — the full browser suite was not run in this checkpoint and the FR6.2 parallel-run finding stands. Wiring `docs:check` into `verify:fast` caught one pre-existing stale reference (`out/sw-precache.json`, a gitignored build artifact) in `docs/14-known-issues.md`, corrected without losing the historical record.
+Observed results: `verify:fast` passed (typecheck, lint, 30 active documents resolve, secret scan 566 file(s)); `verify:frontend` passed with the unchanged 85/85/80/85 thresholds and produced the static export (63 HTML pages, 141 precache URLs, generated service-worker manifest); `verify:backend` passed **116 passed / 0 failed / 7 skipped** across 23 files, with the seven environment-gated suites (browser-sync, financial-imports, rollback, staged-migration, sync, vault-rotation, workspace) reported skipped; Playwright collected 57 tests in 18 files and a single chromium smoke case passed in 2.9 s — the full browser suite was not run in this checkpoint and the FR6.2 parallel-run finding stands. Wiring `docs:check` into `verify:fast` caught one pre-existing stale reference (the gitignored service-worker manifest) in `docs/14-known-issues.md`, corrected without losing the historical record.
 
 All acceptance requirements are preserved: coverage thresholds, every test suite, documentation reference checks, secret scanning, static-export verification, hosted verification requirements (S1.2/CR6 stay blocked) and the Node 24.15.0 runtime pin. All 424 functional checklist entries are unchanged.
 
@@ -354,6 +354,30 @@ mobile WebKit passed the isolated migration scenario on loopback PostgreSQL, inc
 stale review, an interrupted publication acknowledgement, and exact ledger and relationship preservation.
 Staged secret checks and diff whitespace checks passed. All 424 functional checklist entries are
 unchanged. [Migration limitations](14-known-issues.md#cl5--explicit-local-workspace-migration)
+
+### CL6 — safe workspace conflict resolution
+
+The signed-in workspace gate verifies cloud availability for meaningful original local data. An
+owner-bound cloud receipt and a validated download identify coexistence. Only an authenticated,
+owner-matched absence permits the CL5 migration offer. The review uses CL5 record counts, net worth
+and card debt and keeps the financial shell closed until the user chooses a workspace. Matching counts
+and balances do not decide which history to open.
+
+The user can continue with the cloud workspace, open or export the original, or cancel. Opening a
+workspace compares the reviewed local records, cloud ID, digest and revision, and device bindings under
+the current session. The original and the owner’s cloud replica stay separate. An installed replica
+retains its queued commands, conflicts and checkpoint. Backup continues to offer explicit switching
+between workspaces. Canceling a review opened from Backup returns to the authorized original view
+without saving a workspace preference.
+
+**Local verification:** On Node 24.15.0, 608 frontend/domain tests passed. Coverage was 94.53% statements,
+86.46% branches, 97.65% functions and 97.44% lines. `verify:fast` passed and `verify:backend` passed 116
+tests with seven environment-gated skips. The `verify:frontend` build step hit the known Turbopack
+worker-port failure inside and outside the sandbox. Default and cloud-enabled Webpack builds both
+generated 64 static routes. The FR6.2 harness passed CL6 conflict review, CL3.1 hydration and CL5 migration
+in Chromium and mobile WebKit on disposable loopback PostgreSQL, for six passes total. The staged and export
+secret scans and whitespace checks passed. All 424 functional checklist entries remain unchanged.
+[CL6 limits](14-known-issues.md#cl6--safe-workspace-conflict-resolution)
 
 ## 14. CR reliability baseline and execution plan
 

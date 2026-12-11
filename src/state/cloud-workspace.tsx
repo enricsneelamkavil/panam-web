@@ -6,20 +6,31 @@ import Link from "next/link";
 import { flushSync } from "react-dom";
 
 import { Button } from "@/components/ui/button";
+import { downloadBackupFile } from "@/components/backup/backup-download";
+import { WorkspaceConflict } from "@/components/backup/workspace-conflict";
 import {
   bootstrapEmptyWorkspace,
   cloudWorkspaceName,
   downloadAndHydrateWorkspace,
   hasDownloadedWorkspace,
   localWorkspaceIsEmpty,
+  localWorkspaceName,
   selectHydratedWorkspace,
   verifyWorkspaceSession,
   WorkspaceSessionChanged,
+  type LocalWorkspaceCandidate,
 } from "@/data/repositories/cloud-workspace";
 import {
   legacyWorkspaceOwner,
   downloadedWorkspaceSelection,
 } from "@/data/repositories/local-workspace";
+import {
+  exportReviewedOriginal,
+  reviewWorkspaceConflict,
+  selectReviewedWorkspace,
+  WorkspaceReviewStale,
+  type WorkspaceConflictReview,
+} from "@/data/repositories/workspace-conflict";
 import {
   cloudAuthEnabled,
   cloudSessionInvalidEvent,
@@ -34,6 +45,8 @@ export { cloudSessionInvalidEvent } from "@/lib/cloud-session";
 
 const CloudSessionContext = createContext<CloudSession | null>(null);
 export const useCloudSession = () => useContext(CloudSessionContext);
+const ReviewCloudWorkspaceContext = createContext<(() => void) | null>(null);
+export const useReviewCloudWorkspace = () => useContext(ReviewCloudWorkspaceContext);
 
 export function LocalAppProvider({ children }: { children: ReactNode }) {
   return cloudAuthEnabled ? children : <AppInitProvider>{children}</AppInitProvider>;
@@ -41,8 +54,14 @@ export function LocalAppProvider({ children }: { children: ReactNode }) {
 
 type Workspace = { session: CloudSession; databaseName: string | null };
 type GateState =
-  | { status: "checking" | "preparing" | "sign-in" }
-  | { status: "error"; message: string }
+  | { status: "checking" | "preparing" | "sign-in" | "review-paused" }
+  | {
+      status: "review";
+      session: CloudSession;
+      review: WorkspaceConflictReview;
+      signal: AbortSignal;
+    }
+  | { status: "error"; message: string; canCancelReview?: boolean }
   | { status: "authorized"; workspace: Workspace };
 
 const offlineAccessMessage = "Connect to the internet to verify your session.";
@@ -70,6 +89,14 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
   const [gate, setGate] = useState<GateState>({ status: "checking" });
   const [attempt, setAttempt] = useState(0);
   const [claiming, setClaiming] = useState(false);
+  const [reviewPending, setReviewPending] = useState<string | null>(null);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  const [reviewStale, setReviewStale] = useState(false);
+
+  const manualReviewOwner = useRef<string | null>(null);
+  const resumedOriginalOwner = useRef<string | null>(null);
+  const pausedReviewOwner = useRef<string | null>(null);
+  const reviewOperation = useRef<AbortSignal | null>(null);
 
   const authorization = useRef<AbortController | null>(null);
 
@@ -82,17 +109,25 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
 
     function requireSignIn() {
       rememberCloudSession(null);
+      manualReviewOwner.current = null;
+      resumedOriginalOwner.current = null;
+      pausedReviewOwner.current = null;
       setGate({ status: "sign-in" });
       router.replace("/login/");
     }
 
     function denyOfflineAccess() {
-      setGate({ status: "error", message: offlineAccessMessage });
+      setGate({
+        status: "error",
+        message: offlineAccessMessage,
+        canCancelReview: !!manualReviewOwner.current,
+      });
     }
 
     async function validate() {
       if (cancelled || active) return;
       active = true;
+      setGate((state) => (state.status === "review" ? { status: "checking" } : state));
       authorization.current?.abort();
       const controller = new AbortController();
       authorization.current = controller;
@@ -129,6 +164,14 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
           );
         }
 
+        if (manualReviewOwner.current !== ownerId) manualReviewOwner.current = null;
+        if (resumedOriginalOwner.current !== ownerId) resumedOriginalOwner.current = null;
+        if (pausedReviewOwner.current !== ownerId) pausedReviewOwner.current = null;
+        if (pausedReviewOwner.current === ownerId && checked) {
+          setGate({ status: "review-paused" });
+          return;
+        }
+
         const [owner, selection] = await Promise.all([
           legacyWorkspaceOwner(),
           downloadedWorkspaceSelection(ownerId),
@@ -137,19 +180,48 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
         const installed = selection !== false && (await hasDownloadedWorkspace(ownerId));
         check();
         let useCloud = selection === true && installed;
-        const localName = owner === ownerId ? "panam" : owner ? `panam-owner-${ownerId}` : null;
+        const localName = owner ? localWorkspaceName(ownerId, owner) : null;
+        const candidate = {
+          name: localWorkspaceName(ownerId, owner),
+          legacyOwner: owner,
+          selection,
+        };
+        const manualReview = manualReviewOwner.current === ownerId;
 
-        if (!checked && !useCloud) {
+        if (!checked && (!useCloud || manualReview)) {
           rememberCloudSession(null);
           denyOfflineAccess();
           return;
         }
 
-        if (checked && !useCloud && selection !== false) {
-          const candidate = { name: localName ?? "panam", legacyOwner: owner, selection };
-          const empty = await localWorkspaceIsEmpty(candidate.name);
+        async function openReview(candidate: LocalWorkspaceCandidate) {
+          if (!session) return false;
+          setGate({ status: "preparing" });
+          const review = await reviewWorkspaceConflict(ownerId, candidate, access);
           check();
-          if (empty) {
+          if (!review) return false;
+          setReviewError(null);
+          setReviewStale(false);
+          setGate({ status: "review", session, review, signal });
+          return true;
+        }
+
+        if (manualReview && useCloud) throw new WorkspaceReviewStale();
+        const resumeOriginal = resumedOriginalOwner.current === ownerId && localName !== null;
+        if (checked && !useCloud && (manualReview || (selection !== false && !resumeOriginal))) {
+          const empty = !manualReview && (await localWorkspaceIsEmpty(candidate.name));
+          check();
+          if (!empty) {
+            if (await openReview(candidate)) return;
+            check();
+            if (manualReview) throw new WorkspaceReviewStale();
+          }
+          if (empty && selection !== false) {
+            const candidate = {
+              name: localWorkspaceName(ownerId, owner),
+              legacyOwner: owner,
+              selection,
+            };
             setGate({ status: "preparing" });
             let cloudReady = installed;
             if (!installed) {
@@ -168,9 +240,15 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
               useCloud = await selectHydratedWorkspace(ownerId, candidate, access);
               check();
             }
+            // Records can arrive while CL3 is preparing a workspace on another connection.
+            if (!useCloud && !(await localWorkspaceIsEmpty(candidate.name))) {
+              check();
+              if (await openReview(candidate)) return;
+            }
           }
         }
 
+        check();
         if (checked) rememberCloudSession(useCloud ? session : null);
         openedOwner = ownerId;
         setGate({
@@ -189,8 +267,9 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
           }
           setGate({
             status: "error",
+            canCancelReview: !!manualReviewOwner.current,
             message: session
-              ? "Could not open your workspace. Try again."
+              ? "Could not open your workspace or verify cloud workspace availability. Try again."
               : "Could not verify your session. Try again.",
           });
         }
@@ -281,20 +360,124 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
     }
   }
 
+  function restartGate() {
+    authorization.current?.abort();
+    setGate({ status: "checking" });
+    setAttempt((value) => value + 1);
+  }
+
+  function cancelReview(ownerId?: string) {
+    if (manualReviewOwner.current) {
+      // Leaving a review from Backup restores the already open original for this session.
+      resumedOriginalOwner.current = manualReviewOwner.current;
+    } else if (ownerId) {
+      pausedReviewOwner.current = ownerId;
+    }
+    manualReviewOwner.current = null;
+    restartGate();
+  }
+
+  async function handleReview(
+    session: CloudSession,
+    review: WorkspaceConflictReview,
+    signal: AbortSignal,
+    selection?: boolean,
+  ) {
+    if (
+      authorization.current?.signal !== signal ||
+      signal.aborted ||
+      reviewOperation.current === signal
+    )
+      return;
+    reviewOperation.current = signal;
+    const check = () => {
+      signal.throwIfAborted();
+      if (session.expiresAt !== undefined && session.expiresAt <= Date.now())
+        throw new WorkspaceSessionChanged(true);
+    };
+    const access = { signal, check };
+
+    setReviewPending(
+      selection === undefined ? "Preparing the original backup…" : "Checking both workspaces…",
+    );
+    setReviewError(null);
+    try {
+      if (selection === undefined) {
+        const json = await exportReviewedOriginal(review, access);
+        check();
+        downloadBackupFile(json, `panam-original-v2-${new Date().toISOString().slice(0, 10)}.json`);
+        return;
+      }
+
+      await selectReviewedWorkspace(review, selection, access);
+      check();
+      manualReviewOwner.current = null;
+      resumedOriginalOwner.current = null;
+      rememberCloudSession(selection ? session : null);
+      setGate({
+        status: "authorized",
+        workspace: {
+          session,
+          databaseName: selection ? cloudWorkspaceName(session.ownerId) : review.local.name,
+        },
+      });
+    } catch (error) {
+      if (signal.aborted) return;
+      if (error instanceof WorkspaceSessionChanged) {
+        window.dispatchEvent(new Event(cloudSessionInvalidEvent));
+      } else {
+        const stale = error instanceof WorkspaceReviewStale;
+        setReviewStale(stale);
+        setReviewError(
+          stale ? error.message : "Could not verify the workspace operation. Try again.",
+        );
+      }
+    } finally {
+      if (reviewOperation.current === signal) {
+        reviewOperation.current = null;
+        setReviewPending(null);
+      }
+    }
+  }
+
+  if (gate.status === "review") {
+    const { session, review, signal } = gate;
+    return (
+      <WorkspaceConflict
+        review={review}
+        pending={reviewPending}
+        error={reviewError}
+        stale={reviewStale}
+        onSelect={(useCloud) => void handleReview(session, review, signal, useCloud)}
+        onExport={() => void handleReview(session, review, signal)}
+        onCancel={() => cancelReview(session.ownerId)}
+        onRefresh={restartGate}
+      />
+    );
+  }
+
   const workspace = gate.status === "authorized" ? gate.workspace : null;
   if (workspace?.databaseName) {
     return (
       <CloudSessionContext.Provider value={workspace.session}>
-        <AppInitProvider
-          key={workspace.databaseName}
-          databaseName={workspace.databaseName}
-          pauseOnOpenJobs
-          preserveCategorySnapshot={
-            workspace.databaseName === cloudWorkspaceName(workspace.session.ownerId)
-          }
+        <ReviewCloudWorkspaceContext.Provider
+          value={() => {
+            manualReviewOwner.current = workspace.session.ownerId;
+            resumedOriginalOwner.current = null;
+            restartGate();
+          }}
         >
-          <WorkspaceReady>{children}</WorkspaceReady>
-        </AppInitProvider>
+          <AppInitProvider
+            key={workspace.databaseName}
+            databaseName={workspace.databaseName}
+            pauseOnOpenJobs
+            preserveCategorySnapshot={
+              workspace.databaseName === cloudWorkspaceName(workspace.session.ownerId)
+            }
+          >
+            <WorkspaceReady>{children}</WorkspaceReady>
+          </AppInitProvider>
+        </ReviewCloudWorkspaceContext.Provider>
       </CloudSessionContext.Provider>
     );
   }
@@ -303,14 +486,29 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
       {gate.status === "error" ? (
         <>
           <p role="alert">{gate.message}</p>
-          <Button
-            onClick={() => {
-              setGate({ status: "checking" });
-              setAttempt((value) => value + 1);
-            }}
-          >
-            Try again
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={restartGate}>Try again</Button>
+            {gate.canCancelReview && (
+              <Button variant="outline" onClick={() => cancelReview()}>
+                Cancel
+              </Button>
+            )}
+          </div>
+        </>
+      ) : gate.status === "review-paused" ? (
+        <>
+          <h1 className="text-xl font-semibold">Workspace choice canceled</h1>
+          <p role="status">Both workspaces were kept. Review them again when you’re ready.</p>
+          <div>
+            <Button
+              onClick={() => {
+                pausedReviewOwner.current = null;
+                restartGate();
+              }}
+            >
+              Review workspaces
+            </Button>
+          </div>
         </>
       ) : gate.status === "sign-in" ? (
         <>

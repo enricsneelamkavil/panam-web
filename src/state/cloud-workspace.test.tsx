@@ -16,6 +16,9 @@ const mocks = vi.hoisted(() => ({
   verifyWorkspaceSession: vi.fn(),
   hasDownloadedWorkspace: vi.fn(),
   replace: vi.fn(),
+  reviewWorkspaceConflict: vi.fn(),
+  selectReviewedWorkspace: vi.fn(),
+  exportReviewedOriginal: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => {
@@ -36,6 +39,13 @@ vi.mock("@/data/repositories/cloud-workspace", async (importOriginal) => ({
 vi.mock("@/data/repositories/local-workspace", () => ({
   legacyWorkspaceOwner: mocks.legacyWorkspaceOwner,
   downloadedWorkspaceSelection: mocks.downloadedWorkspaceSelection,
+}));
+
+vi.mock("@/data/repositories/workspace-conflict", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/data/repositories/workspace-conflict")>()),
+  reviewWorkspaceConflict: mocks.reviewWorkspaceConflict,
+  selectReviewedWorkspace: mocks.selectReviewedWorkspace,
+  exportReviewedOriginal: mocks.exportReviewedOriginal,
 }));
 
 vi.mock("@/lib/cloud-session", async (importOriginal) => {
@@ -67,6 +77,9 @@ vi.mock("@/state/app-init", () => ({
 import { cloudAction, rememberCloudSession } from "@/lib/cloud-session";
 import { cloudSessionInvalidEvent, LocalAppProvider, WorkspaceGate } from "./cloud-workspace";
 import type { WorkspaceAccess } from "@/data/repositories/cloud-workspace";
+import { workspaceReport } from "@/data/cloud/workspace";
+import { defaultSettings } from "@/domain/models/supporting";
+import type { WorkspaceConflictReview } from "@/data/repositories/workspace-conflict";
 
 const OTHER = "00000000-0000-4000-8000-000000000002";
 const session = { ownerId: OWNER, guest: true };
@@ -102,6 +115,9 @@ beforeEach(() => {
   mocks.selectHydratedWorkspace.mockReset().mockResolvedValue(true);
   mocks.hasDownloadedWorkspace.mockReset().mockResolvedValue(true);
   mocks.replace.mockReset();
+  mocks.reviewWorkspaceConflict.mockReset().mockResolvedValue(null);
+  mocks.selectReviewedWorkspace.mockReset().mockResolvedValue(undefined);
+  mocks.exportReviewedOriginal.mockReset().mockResolvedValue("{}");
   setOnline(true);
 });
 
@@ -450,4 +466,123 @@ describe("login-first application gating", () => {
     expect(screen.getByTestId("active-database")).toContainElement(screen.getByText(ledger));
     expect(mocks.readCloudSession).not.toHaveBeenCalled();
   });
+});
+
+describe("workspace coexistence gate", () => {
+  const report = workspaceReport({
+    version: 1,
+    backup: {
+      accounts: [],
+      categories: [],
+      transactions: [],
+      investments: [],
+      investmentOccurrences: [],
+      recurringPayments: [],
+      recurringOccurrences: [],
+      people: [],
+      lendingEntries: [],
+      splitAllocations: [],
+      creditCardEMIs: [],
+      emiInstallments: [],
+      cardPayments: [],
+      loans: [],
+      loanInstallments: [],
+      settings: defaultSettings(0),
+    },
+    importBatches: [],
+    importCandidates: [],
+    jobRuns: [],
+    syncLog: [],
+  });
+  const review: WorkspaceConflictReview = {
+    ownerId: OWNER,
+    local: {
+      name: "panam",
+      legacyOwner: OWNER,
+      selection: undefined,
+      body: "local snapshot",
+      report,
+    },
+    cloud: { id: OTHER, digest: "a".repeat(64), checkpoint: { epoch: OTHER, revision: 1 }, report },
+  };
+
+  beforeEach(() => {
+    mocks.readCloudSession.mockResolvedValue(session);
+    mocks.legacyWorkspaceOwner.mockResolvedValue(OWNER);
+    mocks.downloadedWorkspaceSelection.mockResolvedValue(undefined);
+    mocks.hasDownloadedWorkspace.mockResolvedValue(false);
+    mocks.localWorkspaceIsEmpty.mockResolvedValue(false);
+    mocks.reviewWorkspaceConflict.mockResolvedValue(review);
+  });
+
+  it("keeps both ledgers gated through review, cancellation and explicit cloud selection", async () => {
+    renderWorkspace();
+    const choice = await screen.findByRole("heading", { name: "Choose a workspace" });
+    expect(choice).toBeVisible();
+    expect(screen.queryByText(ledger)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await screen.findByRole("heading", { name: "Workspace choice canceled" });
+    expect(screen.queryByText(ledger)).toBeNull();
+    expect(mocks.selectReviewedWorkspace).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Review workspaces" }));
+    const selection = deferred<void>();
+    mocks.selectReviewedWorkspace.mockReturnValue(selection.promise);
+    fireEvent.click(await screen.findByRole("button", { name: "Continue with cloud workspace" }));
+    expect(mocks.selectReviewedWorkspace).toHaveBeenCalledWith(review, true, expect.anything());
+    expect(screen.queryByText(ledger)).toBeNull();
+    selection.resolve();
+    expect(await screen.findByTestId("active-database")).toHaveAttribute(
+      "data-database",
+      `panam-cloud-${OWNER}`,
+    );
+    expect(mocks.bootstrapEmptyWorkspace).not.toHaveBeenCalled();
+  });
+
+  it("keeps remote lookup failure separate from the claim and migration paths", async () => {
+    mocks.reviewWorkspaceConflict.mockRejectedValueOnce(new TypeError("Network failed"));
+    renderWorkspace();
+    await screen.findByRole("alert");
+    expect(screen.queryByText(ledger)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Use this device’s workspace" })).toBeNull();
+    expect(mocks.bootstrapEmptyWorkspace).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("heading", { name: "Choose a workspace" })).toBeVisible();
+  });
+
+  it.each(["logout", "expiry", "account switch"] as const)(
+    "discards a pending conflict selection on %s",
+    async (cause) => {
+      const expiresAt = Date.now() + (cause === "expiry" ? 400 : 60_000);
+      mocks.readCloudSession.mockResolvedValueOnce({ ...session, expiresAt });
+      const selection = deferred<void>();
+      mocks.selectReviewedWorkspace.mockReturnValue(selection.promise);
+      renderWorkspace();
+      fireEvent.click(await screen.findByRole("button", { name: "Continue with cloud workspace" }));
+      const access = mocks.selectReviewedWorkspace.mock.calls[0]![2] as WorkspaceAccess;
+      if (cause === "account switch") {
+        mocks.readCloudSession.mockResolvedValue({ ownerId: OTHER, guest: true });
+        mocks.hasDownloadedWorkspace.mockResolvedValue(true);
+        mocks.downloadedWorkspaceSelection.mockResolvedValue(true);
+        act(() => window.dispatchEvent(new Event("focus")));
+      } else {
+        mocks.readCloudSession.mockResolvedValue(null);
+        if (cause === "logout")
+          act(() => window.dispatchEvent(new Event(cloudSessionInvalidEvent)));
+      }
+
+      await waitFor(() => expect(access.signal.aborted).toBe(true));
+      await act(async () => selection.resolve());
+      expect(screen.queryByRole("heading", { name: "Choose a workspace" })).toBeNull();
+      if (cause === "account switch") {
+        expect(await screen.findByTestId("active-database")).toHaveAttribute(
+          "data-database",
+          `panam-cloud-${OTHER}`,
+        );
+      } else {
+        expect(screen.queryByText(ledger)).toBeNull();
+        expect(mocks.replace).toHaveBeenCalledWith("/login/");
+      }
+    },
+  );
 });

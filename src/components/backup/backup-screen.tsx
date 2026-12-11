@@ -12,6 +12,8 @@ import { backupRepository } from "@/data/repositories/backup";
 import { useAppInit } from "@/state/app-init";
 import { useRepoContext } from "@/state/use-repo-context";
 
+import { downloadBackupFile } from "./backup-download";
+
 type PendingRestore = { raw: string; parsed: ParsedBackup; fileName: string };
 
 export function BackupScreen() {
@@ -50,15 +52,7 @@ export function BackupScreen() {
     setStatus(null);
     try {
       const json = await backupRepository(ctx).exportJson(format);
-      const blob = new Blob([json], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `panam-${format}-${new Date().toISOString().slice(0, 10)}.json`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
+      downloadBackupFile(json, `panam-${format}-${new Date().toISOString().slice(0, 10)}.json`);
       setStatus(
         `${format === "v2" ? "Native Panam Web V2 (default/full-fidelity)" : "Legacy iOS-compatible V1 (lossy)"} downloaded. No secrets.`,
       );
