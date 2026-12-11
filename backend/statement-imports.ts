@@ -21,6 +21,11 @@ import {
   duplicateDecisionSchema,
   type DuplicateDecision,
 } from "../src/lib/import-duplicate-review";
+import {
+  requireStagedAttachment,
+  restoreDocumentSource,
+  retentionService,
+} from "./import-retention";
 import { HttpError } from "./auth";
 import { withOwner } from "./db";
 import {
@@ -510,6 +515,9 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
       const file = form.get("file"),
         messageId = form.get("messageId"),
         attachmentId = form.get("attachmentId");
+      const restoreId = form.get("restoreId");
+      if (restoreId !== null && (!(file instanceof File) || !uuid.safeParse(restoreId).success))
+        throw new HttpError(400, "Choose the original PDF to restore the review source.");
       let bytes: Buffer,
         name: string,
         sha: string,
@@ -553,13 +561,23 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
         throw new HttpError(400, "The selected source is not a valid PDF.");
       return withOwner(db, owner, async (client) => {
         await lockWorkspace(client, owner);
+        if (typeof restoreId === "string")
+          return restoreDocumentSource(client, owner, "statement", restoreId, sha, bytes);
         const prior = (
-          await client.query<{ id: string }>(
-            "SELECT id FROM panam.statement_imports WHERE sha256=decode($1,'hex')",
+          await client.query<{ id: string; source_deleted_at: Date | null }>(
+            "SELECT id,source_deleted_at FROM panam.statement_imports WHERE sha256=decode($1,'hex')",
             [sha],
           )
         ).rows[0];
-        if (prior) return { id: prior.id, duplicate: true, filename: name };
+        if (prior)
+          return {
+            id: prior.id,
+            duplicate: true,
+            filename: name,
+            sourceRemoved: !!prior.source_deleted_at,
+          };
+        if (sourceAttachment)
+          await requireStagedAttachment(client, sourceAttachment, sourceMessage, sha);
         // B5.4b per-owner quota (concurrency-safe under lockWorkspace; no schema; no ledger effect)
         const { assertStorageQuota } = await import("./storage-quota");
         await assertStorageQuota(client, owner, {
@@ -751,38 +769,7 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
       if (containsCredentialField(input))
         throw new HttpError(400, "Credential values cannot be stored with statement review data.");
       if (input.operation === "delete-source")
-        return withOwner(db, owner, async (client) => {
-          await lockWorkspace(client, owner);
-          const source = (
-            await client.query<{ attachment_id: string | null }>(
-              "SELECT attachment_id FROM panam.statement_imports WHERE id=$1 FOR UPDATE",
-              [input.id],
-            )
-          ).rows[0];
-          if (!source) throw new HttpError(404, "Statement source not found.");
-          const attachmentId = source.attachment_id;
-          await client.query(
-            "UPDATE panam.statement_imports SET source_deleted_at=coalesce(source_deleted_at,clock_timestamp()),attachment_id=NULL,source_bytes=NULL WHERE id=$1",
-            [input.id],
-          );
-          if (attachmentId) {
-            const referenced = await client.query(
-              "SELECT 1 FROM panam.statement_imports WHERE attachment_id=$1 AND source_deleted_at IS NULL LIMIT 1",
-              [attachmentId],
-            );
-            const investmentReferenced = await client.query(
-              "SELECT 1 FROM panam.investment_imports WHERE attachment_id=$1 AND source_deleted_at IS NULL LIMIT 1",
-              [attachmentId],
-            );
-            if (!referenced.rowCount && !investmentReferenced.rowCount)
-              await client.query("DELETE FROM panam.email_import_attachments WHERE id=$1", [
-                attachmentId,
-              ]);
-          }
-          // The transaction commits metadata and bytes together. Hash, extracted facts, line fingerprints,
-          // decisions, and ledger links remain available for deduplication and audit.
-          return { deleted: true };
-        });
+        return retentionService(db).deleteStatementSource(owner, input.id);
       if (input.operation === "approve") {
         const outcomes = [] as {
           id: string;

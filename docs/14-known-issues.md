@@ -48,16 +48,21 @@ after any approval to preserve the ledger link and provenance. Investment re-ext
 11. Investment duplicate/overlap UI overstates implemented checks; the backend can silently skip flagged candidates.
 12. The investment UI exposes fewer real actions than the API appears to support; purchase/sale/dividend/cash-flow
     approval remains review-only.
-13. Re-uploading identical bytes after source deletion reports a duplicate but cannot restore the deleted source.
-14. Retained extracted/source/provenance evidence is broader than generalized retention UI copy states.
+13. **FIR9.** A normal re-upload deduplicates against the deleted source. A review with an approved or linked
+    statement row or an applied investment can explicitly restore the byte-identical PDF. Restoration uses a local
+    file and the existing review. Reviews without an approval cannot restore bytes because their extraction is still
+    editable and retained decisions must stay attached to the original rows.
+14. **FIR9.** Explicit removal clears staged email bodies, released PDF bytes and verbatim review excerpts.
+    Parsed financial fields, decisions, source identities, fingerprints and links remain. Historical removals can
+    be retried through bulk source deletion to scrub excerpts retained by older code.
 15. **FIR8.1.** Statement and investment status reflects saved review decisions. An explicit source read can ask for
     a password without changing a completed review. Linked sources and applied valuations have distinct row labels.
 16. **FIR6.** Local Gmail repeat detection recognizes both attachment and indexed review-row fingerprints.
 
-**Additional source-confirmed retention defect:** `backend/import-retention.ts` ignores the grace cutoff for
-unreferenced staged attachments (`void cutoff`), and `email_import_attachments` has no timestamp from which age can be
-derived. Such attachments can therefore be selected for cleanup without the documented grace-period proof. This is
-**unresolved**; no backend code was changed in the documentation cleanup.
+**FIR9 attachment cleanup:** a just-staged attachment from an old message was eligible before the fix. Migration 015
+records staging time. Legacy attachments receive a full grace period from migration since their original staging
+times are unknown. Cleanup requires an attachment to be strictly older than the cutoff and unreferenced at deletion
+time. Explicit deletion can release a source immediately while protecting any shared attachment.
 
 ## S1.2 — reversible backend containment / unresolved key retirement
 

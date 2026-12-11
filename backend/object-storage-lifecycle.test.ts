@@ -164,17 +164,24 @@ it("grace period + active upload + migration/recovery + recently-created protect
 it("physical deletion retry-safe + missing safe + provider error recoverable + separate failure domains", async () => {
   const key = `${owner}/sync/retry.png`;
   put(key, new Date(Date.now() - 48 * 3600_000));
-  // provider delete error -> retry; metadata already removed; not inconsistent
   s3.failDelete = true;
-  const r1 = await svc.physicalDelete(owner, [key], { dryRun: false });
-  expect(r1.results?.[0]?.status).toBe("object-storage-error-retry");
-  // missing object safe
-  s3.failDelete = false;
+  try {
+    const r1 = await svc.physicalDelete(owner, [key], { dryRun: false });
+    expect(r1.results?.[0]?.status).toBe("object-storage-error-retry");
+    expect(r1.removed).toBe(0);
+    expect(s3.objects.has(key)).toBe(true);
+  } finally {
+    s3.failDelete = false;
+  }
+  const retryPlan = await svc.inventoryAndOrphans(owner);
+  expect(retryPlan.candidates).toContainEqual(expect.objectContaining({ key }));
   const r2 = await svc.physicalDelete(owner, [key], { dryRun: false });
-  expect(r2.results?.[0]?.status).not.toBe("denied-cross-owner");
+  expect(r2.results?.[0]?.status).toBe("removed");
+  expect(s3.objects.has(key)).toBe(false);
   // retry again safe
   const r3 = await svc.physicalDelete(owner, [key], { dryRun: false });
-  expect(r3.results?.[0]?.status).toBeDefined();
+  expect(r3.results?.[0]?.status).toBe("removed");
+  expect(s3.objects.has(key)).toBe(false);
 });
 
 it("concurrent upload + cleanup safe; cross-user denied; protected creds + ledger + recovery", async () => {

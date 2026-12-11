@@ -175,6 +175,25 @@ describe("Statement review status", () => {
     expect(screen.getByText("Linked to existing transaction", { exact: true })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Re-read source" })).toBeNull();
   });
+
+  it("restores an approved source only through an explicit PDF upload to its existing review", async () => {
+    const statement = syntheticStatement({
+      sourceDeletedAt: "2026-02-02T00:00:00Z",
+      lines: statementLines(1, 0, 0),
+    });
+    const client = makeClient({ statements: [statement] });
+    render(<StatementReviews client={client} ownerId="owner-1" />);
+    const input = await screen.findByLabelText("Restore original PDF");
+    expect(client.request).not.toHaveBeenCalled();
+    const file = new File(["%PDF-1.4 test"], "original.pdf", { type: "application/pdf" });
+    fireEvent.change(input, { target: { files: [file] } });
+    await waitFor(() => expect(client.request).toHaveBeenCalledTimes(1));
+    const [endpoint, form] = vi.mocked(client.request).mock.calls[0]!;
+    expect(endpoint).toBe("/statements/source");
+    expect(form).toBeInstanceOf(FormData);
+    expect((form as FormData).get("restoreId")).toBe(statement.id);
+    expect((form as FormData).get("file")).toBe(file);
+  });
 });
 
 describe("StatementReviews", () => {
@@ -338,11 +357,14 @@ describe("StatementReviews", () => {
     fireEvent.click(screen.getByRole("button", { name: /remove source/i }));
     const dialog = await screen.findByRole("alertdialog", { name: /confirm source removal/i });
     expect(
-      within(dialog).getByText(/approved ledger transactions will be preserved/i),
+      within(dialog).getByText(
+        /approved ledger transactions, review decisions, source fingerprints and links remain/i,
+      ),
     ).toBeInTheDocument();
     expect(
-      within(dialog).getByText(/not delete or reverse any transactions already approved/i),
+      within(dialog).getByText(/saved passwords stay until separately deleted/i),
     ).toBeInTheDocument();
+    expect(within(dialog).getByText(/removes the PDF and verbatim excerpts/i)).toBeVisible();
     fireEvent.click(
       within(dialog).getByRole("button", { name: /remove source, keep ledger transactions/i }),
     );

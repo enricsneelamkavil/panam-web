@@ -507,6 +507,52 @@ it.skipIf(!process.env.PANAM_B41_TEST_URL)(
       expect(await list(one.request)).toEqual(await list(two));
       expect(byId(await list(two), ids.manual).status).toBe("ignored");
       expect(byId(await list(two), ids.foreign).extraction?.money?.decimal).toBe("8.09");
+
+      const removing = await stage(
+        "Source being removed",
+        `${debit}\nDescription: Raw concurrent excerpt`,
+      );
+      const deletion = await operator.connect();
+      let concurrentReview: Promise<EmailReview[]> | undefined;
+      try {
+        await deletion.query("BEGIN");
+        const pid = (await deletion.query<{ pid: number }>("SELECT pg_backend_pid() AS pid"))
+          .rows[0]!.pid;
+        // Hold the deletion transaction open while first-time review reads the staged message.
+        await deletion.query("SELECT id FROM panam.email_import_messages WHERE id=$1 FOR UPDATE", [
+          removing,
+        ]);
+        await deletion.query(
+          "UPDATE panam.email_import_messages SET body=NULL,body_format=NULL,content_omitted=true WHERE id=$1",
+          [removing],
+        );
+        concurrentReview = list(two);
+        await expect
+          .poll(
+            async () =>
+              (
+                await operator.query(
+                  "SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))",
+                  [pid],
+                )
+              ).rowCount,
+          )
+          .toBeGreaterThan(0);
+        await deletion.query("COMMIT");
+        expect(byId(await concurrentReview, removing).extraction?.description ?? null).toBeNull();
+        expect(
+          (
+            await operator.query(
+              "SELECT extraction->>'description' AS description FROM panam.transaction_email_reviews WHERE message_id=$1",
+              [removing],
+            )
+          ).rows[0],
+        ).toEqual({ description: null });
+      } finally {
+        await deletion.query("ROLLBACK");
+        deletion.release();
+        await concurrentReview?.catch(() => undefined);
+      }
     } finally {
       devices.forEach((db) => db.close());
       await Promise.all([original.destroy(), operator.end(), api.close(), otherApi.close()]);

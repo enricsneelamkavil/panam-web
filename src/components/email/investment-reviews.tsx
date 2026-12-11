@@ -30,6 +30,7 @@ import { DeleteButton } from "@/components/ui/icon-action-button";
 import { controlClass } from "@/components/ui/finance";
 import { useRepoContext } from "@/state/use-repo-context";
 import { workspaceSyncRequestedEvent } from "@/state/use-workspace-sync";
+import { RestoreImportSource } from "./restore-import-source";
 import type { FinancialImportsClient } from "./financial-imports";
 
 const ENDPOINT = "/investments";
@@ -176,8 +177,15 @@ export function InvestmentReviews({ client, ownerId }: { client: Client; ownerId
         headers: { "X-Panam-Workspace-Owner": ownerId },
         body: form,
       });
-      const body = (await response.json().catch(() => null)) as { error?: string } | null;
+      const body = (await response.json().catch(() => null)) as {
+        error?: string;
+        sourceRemoved?: boolean;
+      } | null;
       if (!response.ok) throw new Error(body?.error ?? "Could not add this investment statement.");
+      if (body?.sourceRemoved)
+        setError(
+          "This PDF matches a removed source. Reviews with an applied row can restore the original PDF.",
+        );
       setPage(0);
       reloadNow();
     } catch (e) {
@@ -575,6 +583,16 @@ function InvestmentCard({
           Source removed. Approved financial records are preserved.
         </p>
       )}
+      {imp.sourceDeletedAt && extractionLocked && (
+        <RestoreImportSource
+          client={client}
+          endpoint={ENDPOINT}
+          id={imp.id}
+          busy={busy}
+          onRestored={onChanged}
+          onError={onError}
+        />
+      )}
 
       {/* extracted summary + provenance */}
       <div className="grid gap-1 rounded-md bg-muted/30 p-2 sm:grid-cols-2">
@@ -667,21 +685,25 @@ function InvestmentCard({
           className="space-y-2 rounded-md border p-3"
         >
           <p className="text-sm">
-            Remove this source? <strong>Approved financial records are preserved.</strong>{" "}
-            Extraction evidence, source digest and applied links remain for deduplication; only
-            source bytes are removed. Unrelated documents are unaffected.
+            Remove this source? This removes the PDF and verbatim excerpts. Shared attachments stay
+            until their final active reference is removed. Applied valuations, source fingerprints
+            and review links remain. Saved passwords stay until separately deleted.
           </p>
           <div className="flex gap-2">
             <Button
               variant="destructive"
               disabled={busy}
               onClick={async () => {
-                await client.json(z.unknown(), `${ENDPOINT}/decide`, {
-                  operation: "delete-source",
-                  id: imp.id,
-                });
-                setConfirmDelete(false);
-                onChanged();
+                try {
+                  await client.json(z.unknown(), `${ENDPOINT}/decide`, {
+                    operation: "delete-source",
+                    id: imp.id,
+                  });
+                  setConfirmDelete(false);
+                  onChanged();
+                } catch (error) {
+                  onError(error instanceof Error ? error.message : "Could not remove the source.");
+                }
               }}
             >
               Confirm remove source

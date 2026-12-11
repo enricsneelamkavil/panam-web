@@ -44,7 +44,6 @@ type Source = {
   sender: string;
   subject: string;
   received_at: Date;
-  body: string | null;
   body_format: "plain" | "html" | null;
   targets: string[];
 };
@@ -115,10 +114,23 @@ async function storedReview(
     "SELECT version, extraction, confirmed, decision, transaction_id, linked_existing FROM panam.transaction_email_reviews WHERE message_id=$1";
   const existing = (await client.query<StoredReview>(sql, [source.id])).rows[0];
   if (existing) return existing;
+  // Source removal locks the message before clearing its body and review excerpt.
+  // Read the body again under a shared lock before deriving any persisted evidence.
+  const current = (
+    await client.query<{ body: string | null; body_format: Source["body_format"] }>(
+      "SELECT body,body_format FROM panam.email_import_messages WHERE id=$1 FOR SHARE",
+      [source.id],
+    )
+  ).rows[0];
   let extraction: EmailExtraction | null = null;
   try {
     extraction = emailExtraction.parse(
-      extractEmailTransaction(source.sender, source.subject, source.body, source.body_format),
+      extractEmailTransaction(
+        source.sender,
+        source.subject,
+        current?.body ?? null,
+        current?.body_format ?? null,
+      ),
     );
   } catch {
     // Keep the source available for manual correction. Parser errors can include source text.
@@ -391,7 +403,7 @@ export function transactionEmailReview(db: Pool) {
       return withOwner(db, owner, async (client) => {
         const ctx = await context(client);
         const { rows } = await client.query<Source>(
-          `SELECT m.id,m.sender,m.subject,m.received_at,m.body,m.body_format,rules.targets
+          `SELECT m.id,m.sender,m.subject,m.received_at,m.body_format,rules.targets
            ${fromSources} ORDER BY m.received_at DESC,m.id DESC LIMIT $1 OFFSET $2`,
           [pageSize + 1, offset],
         );
@@ -491,7 +503,7 @@ export function transactionEmailReview(db: Pool) {
               await lockWorkspace(client, owner);
               const source = (
                 await client.query<Source>(
-                  `SELECT m.id,m.sender,m.subject,m.received_at,m.body,m.body_format,rules.targets
+                  `SELECT m.id,m.sender,m.subject,m.received_at,m.body_format,rules.targets
                ${fromSources} WHERE m.id=$1`,
                   [selection.id],
                 )

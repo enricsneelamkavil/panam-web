@@ -179,7 +179,7 @@ export function RetentionControls({ client }: { client: FinancialImportsClient }
                 Per file: PDF {fmtBytes(quota.individualPdfBytes)} · artwork{" "}
                 {fmtBytes(quota.individualArtworkBytes)}. Per-owner limits don&apos;t guarantee
                 project-wide capacity; existing records always readable/exportable/deletable;
-                nothing auto-deleted.
+                cleanup follows the grace period below.
               </div>
             </div>
           ) : null}
@@ -194,8 +194,8 @@ export function RetentionControls({ client }: { client: FinancialImportsClient }
           Run cleanup
         </Button>
         <span className="text-sm text-muted-foreground">
-          Removes abandoned uploads + unreferenced attachments + expired proofs after grace. Dry-run
-          default.
+          Cleanup removes abandoned uploads, unreferenced attachments and expired proofs only after
+          the grace period. A dry run only lists eligible items.
         </span>
       </div>
       {/* bulk source deletion (owner-scoped; safe; retryable) */}
@@ -224,8 +224,10 @@ export function RetentionControls({ client }: { client: FinancialImportsClient }
             />
           </label>
           <p className="text-sm text-muted-foreground">
-            Removes listed sources&apos; bytes + raw content. Approved records, dedup evidence,
-            shared attachments and Gmail originals preserved. Per-item retry.
+            Removes Panam’s staged email bodies, PDF bytes and verbatim review excerpts. A shared
+            attachment stays until its final active reference is removed. Gmail originals, approved
+            financial records, review decisions, source fingerprints and links remain. Saved
+            passwords stay until separately deleted.
           </p>
           <div className="flex gap-2">
             <DeleteButton

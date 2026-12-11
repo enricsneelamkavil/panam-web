@@ -877,7 +877,15 @@ it("source deletion preserves applied valuation + dedup evidence; retry-safe; un
   const extraction = extractInvestmentDocument(unlocked.text!, []);
   await one.request(
     `${INV}/extract`,
-    post({ id, revision: id, candidates: extraction.candidates }),
+    post({
+      id,
+      revision: id,
+      candidates: extraction.candidates,
+      metadata: {
+        provenance: extraction.provenance,
+        rejected: [{ text: "Raw rejected excerpt", reason: "synthetic" }],
+      },
+    }),
   );
   const lineId = (
     (await (await one.request(INV)).json()) as {
@@ -900,6 +908,7 @@ it("source deletion preserves applied valuation + dedup evidence; retry-safe; un
       investmentId,
     ])
   ).rows[0].current_value_minor;
+  const appliedReview = await investmentReview(id);
   // delete source
   expect(
     (await one.request(`${INV}/decide`, post({ operation: "delete-source", id }))).status,
@@ -930,11 +939,31 @@ it("source deletion preserves applied valuation + dedup evidence; retry-safe; un
       ])
     ).rows[0].current_value_minor,
   ).toBe(valBefore);
-  // identical re-upload dedupes to same source
+  const removedReview = await investmentReview(id);
+  expect(removedReview.lines[0]).toMatchObject({
+    fingerprint: appliedReview.lines[0]!.fingerprint,
+    decision: "applied",
+    investmentId,
+    extracted: { sourceText: "", provenance: { isin: { sourceText: null } } },
+  });
+  expect(removedReview.metadata).not.toHaveProperty("rejected");
+  // A normal re-upload finds the removed review without restoring it.
   const form = new FormData();
   form.set("file", new File([new Uint8Array(bytes)], "cas.pdf", { type: "application/pdf" }));
   const re = await one.request(`${INV}/source`, { method: "POST", body: form });
-  expect(await re.json()).toMatchObject({ id, duplicate: true });
+  expect(await re.json()).toMatchObject({ id, duplicate: true, sourceRemoved: true });
+  expect(await investmentReview(id)).toEqual(removedReview);
+  form.set("restoreId", id);
+  const restore = await one.request(`${INV}/source`, { method: "POST", body: form });
+  expect(await restore.json()).toMatchObject({ id, restored: true });
+  expect(await investmentReview(id)).toEqual({ ...removedReview, sourceDeletedAt: null });
+  expect(
+    (
+      await operator.query("SELECT current_value_minor FROM panam.investments WHERE id=$1", [
+        investmentId,
+      ])
+    ).rows[0].current_value_minor,
+  ).toBe(valBefore);
 });
 
 it("encrypted investment PDF unlock reuses PDF password management; no password material leaked", async () => {

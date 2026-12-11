@@ -23,6 +23,11 @@ import {
   extractInvestmentDocument,
   type InvestmentCandidate,
 } from "../src/domain/import/investmentDocument";
+import {
+  requireStagedAttachment,
+  restoreDocumentSource,
+  retentionService,
+} from "./import-retention";
 import { HttpError } from "./auth";
 import { withOwner } from "./db";
 import {
@@ -106,6 +111,9 @@ export function investmentImports(db: Pool, keys: Record<string, string>, active
       const file = form.get("file");
       const messageId = form.get("messageId");
       const attachmentId = form.get("attachmentId");
+      const restoreId = form.get("restoreId");
+      if (restoreId !== null && (!(file instanceof File) || !uuid.safeParse(restoreId).success))
+        throw new HttpError(400, "Choose the original PDF to restore the review source.");
       let bytes: Buffer,
         name: string,
         sha: string,
@@ -143,13 +151,23 @@ export function investmentImports(db: Pool, keys: Record<string, string>, active
         throw new HttpError(400, "The selected source is not a valid PDF.");
       return withOwner(db, owner, async (client) => {
         await lockWorkspace(client, owner);
+        if (typeof restoreId === "string")
+          return restoreDocumentSource(client, owner, "investment", restoreId, sha, bytes);
         const prior = (
-          await client.query<{ id: string }>(
-            "SELECT id FROM panam.investment_imports WHERE sha256=decode($1,'hex')",
+          await client.query<{ id: string; source_deleted_at: Date | null }>(
+            "SELECT id,source_deleted_at FROM panam.investment_imports WHERE sha256=decode($1,'hex')",
             [sha],
           )
         ).rows[0];
-        if (prior) return { id: prior.id, duplicate: true, filename: name };
+        if (prior)
+          return {
+            id: prior.id,
+            duplicate: true,
+            filename: name,
+            sourceRemoved: !!prior.source_deleted_at,
+          };
+        if (sourceAttachment)
+          await requireStagedAttachment(client, sourceAttachment, sourceMessage, sha);
         // B5.4b.1 per-owner source-document quota (existing investment upload path; storage only; no investment feature change)
         const { assertStorageQuota } = await import("./storage-quota");
         await assertStorageQuota(client, owner, {
@@ -354,40 +372,7 @@ export function investmentImports(db: Pool, keys: Record<string, string>, active
         throw new HttpError(400, "Credential values cannot be stored with investment review data.");
 
       if (input.operation === "delete-source")
-        return withOwner(db, owner, async (client) => {
-          await lockWorkspace(client, owner);
-          const source = (
-            await client.query<{ attachment_id: string | null }>(
-              "SELECT attachment_id FROM panam.investment_imports WHERE id=$1 FOR UPDATE",
-              [input.id],
-            )
-          ).rows[0];
-          if (!source) throw new HttpError(404, "Investment source not found.");
-          const attachmentId = source.attachment_id;
-          await client.query(
-            "UPDATE panam.investment_imports SET source_deleted_at=coalesce(source_deleted_at,clock_timestamp()),attachment_id=NULL,source_bytes=NULL WHERE id=$1",
-            [input.id],
-          );
-          if (attachmentId) {
-            // only remove shared staged attachment after last active investment reference gone;
-            // never remove a staged attachment still referenced by a statement import.
-            const referenced = await client.query(
-              "SELECT 1 FROM panam.investment_imports WHERE attachment_id=$1 AND source_deleted_at IS NULL LIMIT 1",
-              [attachmentId],
-            );
-            const statementRef = await client.query(
-              "SELECT 1 FROM panam.statement_imports WHERE attachment_id=$1 AND source_deleted_at IS NULL LIMIT 1",
-              [attachmentId],
-            );
-            if (!referenced.rowCount && !statementRef.rowCount)
-              await client.query("DELETE FROM panam.email_import_attachments WHERE id=$1", [
-                attachmentId,
-              ]);
-          }
-          // sha256, extracted evidence, decisions, links remain for dedup/audit.
-          return { deleted: true };
-        });
-
+        return retentionService(db).deleteInvestmentSource(owner, input.id);
       if (input.operation !== "approve")
         return withOwner(db, owner, async (client) => {
           await lockWorkspace(client, owner);

@@ -1122,7 +1122,7 @@ it("overlapping statement periods require explicit confirmation to record a sepa
 });
 
 it("preserves a Gmail alert and two statement sources for one ledger transaction", async () => {
-  const { one, two, operator, categoryId } = ctx;
+  const { one, two, other, operator, categoryId } = ctx;
   const bank = await freshAccount(operator, one.ownerId, "bank", "1234", 1_000_000);
   const marker = `EMAILDUP ${randomUUID().slice(0, 8)}`;
   // stage B4.1 transaction email on same account/amount/date/direction
@@ -1144,7 +1144,7 @@ it("preserves a Gmail alert and two statement sources for one ledger transaction
       one.ownerId,
       messageId,
       sender,
-      `INR 1,000.00 debited from A/c XX1234 on 2026-11-05.\nMerchant: ${marker}`,
+      `INR 1,000.00 debited from A/c XX1234 on 2026-11-05.\nMerchant: ${marker}\nDescription: Raw alert excerpt\nUPI ref: FIR9123456`,
     ],
   );
   await operator.query(
@@ -1194,11 +1194,8 @@ it("preserves a Gmail alert and two statement sources for one ledger transaction
   const transactionId = emailJson.outcomes[0]!.transactionId;
 
   // A statement that matches the alert requires a decision before approval.
-  const statement = await uploadStatement(
-    one.request,
-    syntheticStatementPdf(hdfc(`05/11/2026 UPI/${marker} 1,000.00 DR`), BANK_PASSWORD),
-    "dup-vs-email.pdf",
-  );
+  const bytes = syntheticStatementPdf(hdfc(`05/11/2026 UPI/${marker} 1,000.00 DR`), BANK_PASSWORD);
+  const statement = await uploadStatement(one.request, bytes, "dup-vs-email.pdf");
   const u = await unlock(one.request, statement.id, { password: BANK_PASSWORD, accountId: bank });
   const p = parseStatementDocument(u.text!, [], []);
   await saveDrafts(
@@ -1306,19 +1303,33 @@ it("preserves a Gmail alert and two statement sources for one ledger transaction
         )
       ).status,
     ).toBe(200);
-    expect(await reviewSnapshot(source.id)).toMatchObject({
-      sourceDeletedAt: expect.any(String),
-      lines: linked.lines,
-    });
+    const removed = await reviewSnapshot(source.id);
+    expect(removed.sourceDeletedAt).toEqual(expect.any(String));
+    const original = linked.lines[0]!;
+    const { sourceText: extractedExcerpt, ...extracted } = original.extracted;
+    const { sourceText: confirmedExcerpt, ...confirmed } = original.confirmed!;
+    expect(extractedExcerpt).toEqual(expect.any(String));
+    expect(confirmedExcerpt).toEqual(expect.any(String));
+    expect(removed.lines).toEqual([{ ...original, extracted, confirmed }]);
+    if (source.id === stagedId) {
+      const evidence = removed.metadata?.fieldProvenance as Record<string, { sourceText: unknown }>;
+      expect(Object.keys(evidence).length).toBeGreaterThan(0);
+      expect(Object.values(evidence).every(({ sourceText }) => sourceText === null)).toBe(true);
+    }
   }
   const retainedEmail = () =>
     operator.query(
-      "SELECT extraction,confirmed,decision,transaction_id FROM panam.transaction_email_reviews WHERE owner_id=$1 AND message_id=$2",
+      "SELECT extraction,confirmed,decision,transaction_id,reference_key FROM panam.transaction_email_reviews WHERE owner_id=$1 AND message_id=$2",
       [one.ownerId, messageId],
     );
   const emailBeforeDeletion = await retainedEmail();
   await retentionService(ctx.appPool).deleteStagedEmail(one.ownerId, messageId);
-  expect((await retainedEmail()).rows).toEqual(emailBeforeDeletion.rows);
+  const originalEmail = emailBeforeDeletion.rows[0];
+  expect(originalEmail.extraction.description).toBe("Raw alert excerpt");
+  expect(originalEmail.reference_key).toEqual(expect.any(String));
+  expect((await retainedEmail()).rows).toEqual([
+    { ...originalEmail, extraction: { ...originalEmail.extraction, description: null } },
+  ]);
   expect(
     (await operator.query("SELECT body FROM panam.email_import_messages WHERE id=$1", [messageId]))
       .rows[0].body,
@@ -1358,6 +1369,35 @@ it("preserves a Gmail alert and two statement sources for one ledger transaction
       ])
     ).rows,
   ).toEqual(txBefore.rows);
+  const removedReview = await reviewSnapshot(statement.id);
+  const restore = (request: typeof fetch, pdf: Uint8Array, explicit = true) => {
+    const form = new FormData();
+    form.set("file", new File([new Uint8Array(pdf)], "restore.pdf", { type: "application/pdf" }));
+    if (explicit) form.set("restoreId", statement.id);
+    return request(`${STATEMENTS}/source`, { method: "POST", body: form });
+  };
+  expect(await (await restore(one.request, bytes, false)).json()).toMatchObject({
+    id: statement.id,
+    duplicate: true,
+    sourceRemoved: true,
+  });
+  expect((await restore(other.request, bytes)).status).toBe(404);
+  expect((await restore(one.request, new Uint8Array(Buffer.from("%PDF-1.4 wrong")))).status).toBe(
+    404,
+  );
+  expect(await reviewSnapshot(statement.id)).toEqual(removedReview);
+  const restored = await Promise.all([restore(one.request, bytes), restore(two, bytes)]);
+  const outcomes = await Promise.all(restored.map((response) => response.json()));
+  expect(outcomes).toEqual(
+    expect.arrayContaining([
+      { id: statement.id, duplicate: true, restored: true },
+      { id: statement.id, duplicate: true, restored: false },
+    ]),
+  );
+  expect(await reviewSnapshot(statement.id)).toEqual({ ...removedReview, sourceDeletedAt: null });
+  expect(
+    (await unlock(one.request, statement.id, { password: BANK_PASSWORD, accountId: bank })).status,
+  ).toBe("unlocked");
   expect(ledgerBefore).toMatchObject({ balance: 900_000, transactions: 1 });
   expect(await statementLedger(bank)).toEqual(ledgerBefore);
 });

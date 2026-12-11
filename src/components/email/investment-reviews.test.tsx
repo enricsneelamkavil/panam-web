@@ -273,7 +273,13 @@ describe("InvestmentReviews", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: /Remove source/ })).toBeTruthy());
     screen.getByRole("button", { name: /Remove source/ }).click();
     await waitFor(() => expect(screen.getByRole("alertdialog")).toBeTruthy());
-    expect(screen.getByText(/Approved financial records are preserved/)).toBeTruthy();
+    expect(
+      screen.getByText(/Applied valuations, source fingerprints and review links remain/),
+    ).toBeVisible();
+    expect(screen.getByText(/Saved passwords stay until separately deleted/)).toBeVisible();
+    expect(
+      screen.getByText(/Shared attachments stay until their final active reference is removed/),
+    ).toBeVisible();
     expect(screen.getByRole("button", { name: /Confirm remove source/ })).toBeTruthy();
   });
 

@@ -49,6 +49,7 @@ import { DeleteButton } from "@/components/ui/icon-action-button";
 import { controlClass } from "@/components/ui/finance";
 import { useRepoContext } from "@/state/use-repo-context";
 import { workspaceSyncRequestedEvent } from "@/state/use-workspace-sync";
+import { RestoreImportSource } from "./restore-import-source";
 import type { FinancialImportsClient } from "./financial-imports";
 
 const STATEMENT_ENDPOINT = "/statements";
@@ -1173,6 +1174,16 @@ function StatementCard({
         )}
       </div>
 
+      {!sourceAvailable && importedCount > 0 && (
+        <RestoreImportSource
+          client={client}
+          endpoint={STATEMENT_ENDPOINT}
+          id={statement.id}
+          busy={busy}
+          onRestored={onChanged}
+          onError={onError}
+        />
+      )}
       {/* Source deletion */}
       {sourceAvailable && (
         <div className="border-t pt-3">
@@ -1190,12 +1201,12 @@ function StatementCard({
             >
               <p className="font-medium">Remove this statement source?</p>
               <p>
-                The uploaded PDF bytes will be deleted. Extracted fields, line decisions and source
-                evidence are kept for deduplication and audit.
+                This removes the PDF and verbatim excerpts from the review. A shared attachment
+                stays until its final active reference is removed.
               </p>
               <p className="font-medium">
-                Approved ledger transactions will be preserved. Removing the source does not delete
-                or reverse any transactions already approved into your ledger.
+                Approved ledger transactions, review decisions, source fingerprints and links
+                remain. Saved passwords stay until separately deleted.
               </p>
               <p className="text-xs text-muted-foreground">
                 Cloud sync journals and any provider backups have separate retention and are not
@@ -1602,14 +1613,17 @@ function StatementAdder({
       });
       const body = (await response.json().catch(() => null)) as {
         duplicate?: boolean;
+        sourceRemoved?: boolean;
         filename?: string;
         error?: string;
       } | null;
       if (!response.ok) throw new Error(body?.error ?? "Could not add this statement.");
       setNote(
-        body?.duplicate
-          ? "This PDF was already added; reopening it."
-          : `Added ${body?.filename ?? file.name}.`,
+        body?.sourceRemoved
+          ? "This PDF matches a removed source. Reviews with an approved row can restore the original PDF."
+          : body?.duplicate
+            ? "This PDF is already available in your reviews."
+            : `Added ${body?.filename ?? file.name}.`,
       );
       setFile(null);
       if (inputRef.current) inputRef.current.value = "";

@@ -2,10 +2,11 @@
  * B5.1a real-PostgreSQL verification (isolated disposable; synthetic; no live Gmail).
  */
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, expect, it as vitestIt } from "vitest";
+import { afterAll, beforeAll, expect, it as vitestIt, vi } from "vitest";
 
-import { pool } from "./db";
+import { pool, withOwner } from "./db";
 import { retentionService } from "./import-retention";
+import { lockWorkspace } from "./workspace";
 
 const it = vitestIt.skipIf(!process.env.PANAM_B51_TEST_URL);
 
@@ -34,6 +35,25 @@ afterAll(async () => {
   await operator.end();
 });
 
+it("does not plan or delete a freshly staged unreferenced attachment", async () => {
+  const message = randomUUID();
+  const attachment = randomUUID();
+  await operator.query(
+    "INSERT INTO panam.email_import_messages(owner_id,id,gmail_id,sender,subject,received_at) VALUES ($1,$2,$3,'synthetic','Synthetic',now()-interval '30 days')",
+    [owner, message, message],
+  );
+  await operator.query(
+    "INSERT INTO panam.email_import_attachments(owner_id,id,message_id,gmail_part_id,filename,sha256,bytes) VALUES ($1,$2,$3,'1','test.pdf','synthetic',$4)",
+    [owner, attachment, message, Buffer.from("synthetic")],
+  );
+  expect((await retention.cleanup(owner)).unreferencedAttachments).not.toContain(attachment);
+  await retention.cleanup(owner, { dryRun: false });
+  expect(
+    (await operator.query("SELECT 1 FROM panam.email_import_attachments WHERE id=$1", [attachment]))
+      .rowCount,
+  ).toBe(1);
+});
+
 async function makeStatement(
   ownerId: string,
   sha: Buffer,
@@ -53,6 +73,112 @@ async function makeStatement(
     );
   return id;
 }
+
+async function makeAttachment(ownerId: string, createdAt: Date) {
+  const messageId = randomUUID();
+  const id = randomUUID();
+  await operator.query(
+    "INSERT INTO panam.email_import_messages(owner_id,id,gmail_id,sender,subject,received_at) VALUES ($1,$2,$3,'synthetic','Synthetic',now())",
+    [ownerId, messageId, messageId],
+  );
+  await operator.query(
+    "INSERT INTO panam.email_import_attachments(owner_id,id,message_id,gmail_part_id,filename,sha256,bytes,created_at) VALUES ($1,$2,$3,'1','test.pdf','synthetic',$4,$5)",
+    [ownerId, id, messageId, Buffer.from("synthetic"), createdAt],
+  );
+  return id;
+}
+
+it("plans attachments strictly older than the cutoff and only deletes eligible owner rows", async () => {
+  const now = Date.now();
+  const cutoff = now - 24 * 3600_000;
+  const aged = await makeAttachment(owner, new Date(cutoff - 1));
+  const boundary = await makeAttachment(owner, new Date(cutoff));
+  const recent = await makeAttachment(owner, new Date(cutoff + 1));
+  const referenced = await makeAttachment(owner, new Date(cutoff - 2));
+  const foreign = await makeAttachment(other, new Date(cutoff - 3));
+  await makeStatement(owner, Buffer.alloc(32, 21), null, true, referenced);
+  const activeEmpty = await makeStatement(owner, Buffer.alloc(32, 22), Buffer.from("%PDF-1.4"));
+  await operator.query("UPDATE panam.statement_imports SET metadata=$2 WHERE id=$1", [
+    activeEmpty,
+    { institution: "Synthetic", reviewRevision: randomUUID() },
+  ]);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  try {
+    const dry = await retention.cleanup(owner);
+    expect(dry.dryRun).toBe(true);
+    expect(dry.unreferencedAttachments).toEqual([aged]);
+    expect(dry.removed.attachments).toBe(0);
+    expect(dry.abandonedStatements).not.toContain(activeEmpty);
+    const attachments = async () =>
+      (
+        await operator.query(
+          "SELECT id FROM panam.email_import_attachments WHERE id=ANY($1::uuid[])",
+          [[aged, boundary, recent, referenced, foreign]],
+        )
+      ).rows
+        .map(({ id }) => id)
+        .sort();
+    expect(await attachments()).toEqual([aged, boundary, recent, referenced, foreign].sort());
+    expect((await retention.cleanup(owner, { dryRun: false })).removed.attachments).toBe(1);
+    expect(await attachments()).toEqual([boundary, recent, referenced, foreign].sort());
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("waits for a concurrent reference and rechecks it before cleanup", async () => {
+  const attachmentId = await makeAttachment(owner, new Date(Date.now() - 48 * 3600_000));
+  const statementId = randomUUID();
+  let reportLocked!: (pid: number) => void;
+  let reportError!: (error: unknown) => void;
+  const locked = new Promise<number>((resolve, reject) => {
+    reportLocked = resolve;
+    reportError = reject;
+  });
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const reference = withOwner(appPool, owner, async (client) => {
+    await lockWorkspace(client, owner);
+    await client.query(
+      "INSERT INTO panam.statement_imports(owner_id,id,source_name,sha256,attachment_id) VALUES($1,$2,'reference.pdf',$3,$4)",
+      [owner, statementId, Buffer.alloc(32, 23), attachmentId],
+    );
+    reportLocked(
+      (await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]!.pid,
+    );
+    await hold;
+  });
+  void reference.catch(reportError);
+  const pid = await locked;
+  const cleanup = retention.cleanup(owner, { dryRun: false });
+  try {
+    await expect
+      .poll(
+        async () =>
+          (
+            await operator.query(
+              "SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))",
+              [pid],
+            )
+          ).rowCount,
+      )
+      .toBeGreaterThan(0);
+  } finally {
+    release();
+  }
+  await reference;
+  const result = await cleanup;
+  expect(result.unreferencedAttachments).not.toContain(attachmentId);
+  expect(
+    (
+      await operator.query("SELECT 1 FROM panam.email_import_attachments WHERE id=$1", [
+        attachmentId,
+      ])
+    ).rowCount,
+  ).toBe(1);
+});
 
 it("owner-scoped individual deletion preserves approved ledger + dedup + sha; cross-user denial", async () => {
   const sha = Buffer.alloc(32, 1);
