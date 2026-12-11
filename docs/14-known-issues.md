@@ -77,10 +77,11 @@ time. Explicit deletion can release a source immediately while protecting any sh
   constraint. They cover B2.1 workspace publication, B2.2 sync, B2.3 staged migration and browser sync, B2 rollback, and
   B3 Financial Imports on isolated Neon with synthetic Gmail. Gmail fetch restrictions and S1.2 containment remain in
   place.
-- The repository-wide test gate remains open. FIR10 branch coverage was 79.95% against 80%. Pre-FIR `34bb6f6` was
-  already below the threshold at 79.72%. The unrelated B1 Google-link session assertion also failed on both commits
-  because the existing response includes `expiresAt`. Turbopack hit a local worker-port permission error. The
-  Webpack static export and all eight relevant browser cases passed.
+- **FIR10.1 closed both outstanding local test failures.** Branch coverage rose from 79.95% to 80.18% against the
+  unchanged 80% threshold. The B1 Google-link test verifies the existing expiry contract against PostgreSQL and
+  confirms that an expired session is rejected. All 506 frontend/domain tests and 12 affected backend tests passed.
+  The six hosted cases remain unverified. The earlier Turbopack worker-port permission error remains an environment
+  limitation. FIR10's Webpack static export and eight relevant browser passes remain the latest build and browser evidence.
 - Hosted containment, production recovery and actual credential/key retirement remain outstanding. The dedicated
   remediation branch has not been merged into the FIR baseline. See [S1.2](#s12--reversible-backend-containment--unresolved-key-retirement).
 

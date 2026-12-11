@@ -92,7 +92,7 @@ describe.skipIf(!database)("B1 with isolated PostgreSQL", () => {
   async function owner(cookie: string) {
     const response = await call("/api/session", cookie);
     expect(response.status).toBe(200);
-    return (await response.json()) as { ownerId: string; guest: boolean };
+    return (await response.json()) as { ownerId: string; guest: boolean; expiresAt: number };
   }
 
   async function simulateConsent(
@@ -241,7 +241,22 @@ describe.skipIf(!database)("B1 with isolated PostgreSQL", () => {
       .getSetCookie()
       .find((value) => value.includes("session_token="))!
       .split(";")[0]!;
-    expect(await owner(linkedCookie)).toEqual({ ownerId: original.ownerId, guest: false });
+    const linked = await owner(linkedCookie);
+    const { rows: sessions } = await identityDb.query<{ id: string; expiresAt: Date }>(
+      `SELECT s.id, s."expiresAt"
+       FROM public.session s JOIN public.account a ON a."userId" = s."userId"
+       WHERE a."providerId" = 'google' AND a."accountId" = $1`,
+      [subject],
+    );
+    expect(sessions).toHaveLength(1);
+    const [persisted] = sessions;
+    expect(linked).toEqual({
+      ownerId: original.ownerId,
+      guest: false,
+      expiresAt: persisted!.expiresAt.getTime(),
+    });
+    expect(Number.isSafeInteger(linked.expiresAt)).toBe(true);
+    expect(linked.expiresAt).toBeGreaterThan(Date.now());
     const stored = await identityDb.query(
       'SELECT "accessToken", "refreshToken", "idToken" FROM public.account WHERE "accountId" = $1',
       [subject],
@@ -252,6 +267,12 @@ describe.skipIf(!database)("B1 with isolated PostgreSQL", () => {
     const otherOwner = await owner(other);
     const collision = await simulateConsent(other, "link", subject);
     expect((await call(collision, other)).headers.get("location")).toContain("auth=conflict");
+    expect(await owner(other)).toEqual(otherOwner);
+    await identityDb.query(
+      'UPDATE public.session SET "expiresAt" = now() - interval \'1 second\' WHERE id = $1',
+      [persisted!.id],
+    );
+    expect((await call("/api/session", linkedCookie)).status).toBe(401);
     expect(await owner(other)).toEqual(otherOwner);
   });
 

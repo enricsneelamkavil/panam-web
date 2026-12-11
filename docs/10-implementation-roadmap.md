@@ -59,7 +59,7 @@ Panam Web is an independent, local-first web application with an optional cloud-
 | Area                 | Status / evidence                                                                                                                                                                                                                                                                                                                                                          |
 | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Commit               | `5bc98dc` (`FR2.3: remove verified unused props and exports`) on `refactor-fr3-docs`; `main` is at the same local commit and is three commits ahead of `origin/main`.                                                                                                                                                    |
-| Test/build evidence  | **FIR10:** 505 frontend/domain tests and eight financial-import browser tests passed. The cloud-enabled static export passed with Webpack. The repository gate remains open at 79.95% branch coverage against 80%, with one unrelated B1 backend assertion failing. See §2.2. |
+| Test/build evidence  | **FIR10.1:** 506 frontend/domain tests passed with 80.18% branch coverage against 80%. All 12 affected backend tests passed, including B1 Google linking. FIR10's eight browser passes and Webpack static export remain the latest browser and build evidence. See §2.2–2.3. |
 | Routes/build         | 59 `page.tsx` route files; no dynamic entity segments; static query-param detail routes. Static output count was not remeasured in FR1/FR3.                                                                                                                                                                                                                               |
 | Phase 0              | Scaffolding subset complete; remote CI and other non-blocking roadmap items remain; not claiming full close.                                                                                                                                                                                                                                                            |
 | Phase 1              | **Complete:** pure tested `src/domain/`; D-09 corrections X-1…X-10; no `any`.                                                                                                                                                                                                                                                                                                 |
@@ -142,6 +142,21 @@ all 64 pages. Typecheck, lint, documentation references and diff checks passed.
 
 The functional checklist retains all 424 entries. Outstanding limits, hosted skips and security work are listed in
 [known issues](14-known-issues.md#fir10-local-acceptance-and-open-gates).
+
+### 2.3 FIR10.1 local repository gate
+
+Both outstanding local test failures are resolved on Node 24.15.0. Refund matching tests cover the exact one-paise
+tolerance, rejection at two paise, chargeback wording in the note when the merchant is blank, and amount ranking
+independent of input order. All 506 frontend/domain tests passed. Coverage reached 87.20% statements, 80.18% branches
+(1,416 of 1,766), 86.35% functions and 90.13% lines. The 80% branch threshold is unchanged.
+
+All 12 affected backend tests passed on disposable PostgreSQL. The B1 test verifies that Google sign-in preserves the
+linked owner, reports the persisted session expiry in epoch milliseconds, and rejects the session after expiry while
+the other owner's session stays valid. The workspace uses this expiry for offline access and revalidation.
+S1.2 containment and Gmail verification checks passed. Production code is unchanged.
+
+The six hosted-only backend cases remain unverified. FIR10's migration, static export and browser results were carried
+forward from the test-only change. Typecheck, lint, documentation references and diff checks passed.
 
 ---
 

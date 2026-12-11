@@ -48,14 +48,16 @@ describe("refund matching", () => {
     expect(matchRefund(credit(), [debit]).matched).toBeNull();
   });
 
-  it("allows the one-paise tolerance", () => {
+  it("allows a refund one paise above the debit and rejects one two paise above it", () => {
     const debit = transaction({
       type: "expense",
-      amountMinor: 8_001,
+      amountMinor: 7_999,
       localDate: "2026-12-01",
       merchantName: "Amazon",
     });
     expect(matchRefund(credit(), [debit]).matched?.id).toBe(debit.id);
+    const excessive = credit({ amountMinor: 8_001 });
+    expect(matchRefund(excessive, [debit])).toEqual({ candidate: excessive, matched: null });
   });
 
   it("rejects a credit outside the 30-day window or before the debit", () => {
@@ -136,6 +138,22 @@ describe("refund matching", () => {
     expect(result.matched?.id).toBe(debit.id);
   });
 
+  it("uses chargeback wording from the note when the credit merchant contains only whitespace", () => {
+    const debit = transaction({
+      type: "expense",
+      amountMinor: 8_000,
+      localDate: "2026-12-01",
+      merchantName: "Amazon",
+    });
+    const undescribed = credit({ merchantName: "   ", note: "" });
+    expect(matchRefund(undescribed, [debit])).toEqual({ candidate: undescribed, matched: null });
+    const described = credit({ merchantName: "   ", note: "Card chargeback" });
+    expect(matchRefund(described, [debit])).toMatchObject({
+      candidate: { type: "refund" },
+      matched: { id: debit.id },
+    });
+  });
+
   it("matches against the debit note when the merchant is missing", () => {
     const debit = transaction({
       type: "expense",
@@ -160,6 +178,7 @@ describe("refund matching", () => {
       merchantName: "Amazon",
     });
     expect(matchRefund(credit({ amountMinor: 8_900 }), [near, far]).matched?.id).toBe(near.id);
+    expect(matchRefund(credit({ amountMinor: 8_900 }), [far, near]).matched?.id).toBe(near.id);
 
     const older = transaction({
       type: "expense",
