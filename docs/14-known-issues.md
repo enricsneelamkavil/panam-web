@@ -917,5 +917,20 @@ Webpack production export succeeded on Node 24.15.0 and generated the expected *
 - **Remaining verification:** the focused run blocked service workers. FR6.2 parallel browser instability and the
   broader cloud/offline browser matrix remain open. Older opt-in cloud browser fixtures that expect a fresh
   owner to enter manual claim still need local-workspace fixtures or updated startup expectations.
-- **Remaining product scope:** CL4 routing, CL5 migration offer, CL6 coexistence selection and CL7 offline
-  policy remain open. Hosted acceptance and authoritative cutover remain CL12 work.
+- **Remaining product scope at CL3.1:** CL4 routing, CL5 migration offer, CL6 coexistence selection and CL7
+  offline policy. The CL4 result is recorded below. Hosted acceptance and authoritative cutover remain CL12 work.
+
+## CL4 — login-first application gating
+
+- **Verified locally:** protected direct navigation, refresh during session checks and hydration, mocked Google
+  sign-in, disposable PostgreSQL guest sign-in, clean returning-session routing, expiry, cross-tab sign-out
+  and the default local path passed on Chromium and mobile WebKit.
+  [CL4 verification record](10-implementation-roadmap.md#cl4--login-first-application-gating)
+- **Browser limits:** service-worker verification covered authorized and expired offline reloads within a
+  running browser process. The broader cold-restart, worker-upgrade and parallel matrix remains open under
+  FR6.2 and FP-1.2. An initial mobile WebKit trial reported interrupted static navigation requests. The
+  final run passed the same error and content-gating assertions after removing sign-in fallback prefetching
+  and checking expired authorization in a separate tab.
+- **Remaining acceptance:** Google was mocked and guest data was synthetic. Hosted acceptance and
+  authoritative cutover remain open for CL12. Migration offers, coexistence selection and offline policy
+  changes remain in their scheduled milestones.

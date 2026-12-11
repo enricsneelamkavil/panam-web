@@ -1,13 +1,12 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const OWNER = "00000000-0000-0000-0000-000000000001";
+const OWNER = "00000000-0000-4000-8000-000000000001";
 
 const mocks = vi.hoisted(() => ({
   cloudAuthEnabled: true,
   readCloudSession: vi.fn(),
-  offlineCloudSession: vi.fn(),
-  rememberCloudSession: vi.fn(),
+  appInit: { status: "ready", errorMessage: null as string | null, reload: vi.fn() },
   legacyWorkspaceOwner: vi.fn(),
   downloadedWorkspaceSelection: vi.fn(),
   selectHydratedWorkspace: vi.fn(),
@@ -39,17 +38,19 @@ vi.mock("@/data/repositories/local-workspace", () => ({
   downloadedWorkspaceSelection: mocks.downloadedWorkspaceSelection,
 }));
 
-vi.mock("@/lib/cloud-session", () => ({
-  get cloudAuthEnabled() {
-    return mocks.cloudAuthEnabled;
-  },
-  cloudSignOutEvent: "panam.cloud.signed-out",
-  offlineCloudSession: mocks.offlineCloudSession,
-  readCloudSession: mocks.readCloudSession,
-  rememberCloudSession: mocks.rememberCloudSession,
-}));
+vi.mock("@/lib/cloud-session", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/cloud-session")>();
+  return {
+    ...actual,
+    get cloudAuthEnabled() {
+      return mocks.cloudAuthEnabled;
+    },
+    rememberCloudSession: vi.fn(actual.rememberCloudSession),
+  };
+});
 
 vi.mock("@/state/app-init", () => ({
+  useAppInit: () => mocks.appInit,
   AppInitProvider: ({
     databaseName,
     children,
@@ -63,7 +64,8 @@ vi.mock("@/state/app-init", () => ({
   ),
 }));
 
-import { cloudSessionInvalidEvent, WorkspaceGate } from "./cloud-workspace";
+import { cloudAction, rememberCloudSession } from "@/lib/cloud-session";
+import { cloudSessionInvalidEvent, LocalAppProvider, WorkspaceGate } from "./cloud-workspace";
 import type { WorkspaceAccess } from "@/data/repositories/cloud-workspace";
 
 const OTHER = "00000000-0000-4000-8000-000000000002";
@@ -85,8 +87,12 @@ function setOnline(online: boolean) {
 beforeEach(() => {
   mocks.cloudAuthEnabled = true;
   mocks.readCloudSession.mockReset();
-  mocks.offlineCloudSession.mockReset().mockReturnValue(null);
-  mocks.rememberCloudSession.mockReset();
+  vi.stubGlobal("fetch", async () => {
+    const session = await mocks.readCloudSession();
+    return session ? Response.json(session) : new Response(null, { status: 401 });
+  });
+  mocks.appInit.status = "ready";
+  mocks.appInit.errorMessage = null;
   mocks.legacyWorkspaceOwner.mockReset().mockResolvedValue(undefined);
   mocks.downloadedWorkspaceSelection.mockReset().mockResolvedValue(true);
   mocks.localWorkspaceIsEmpty.mockReset().mockResolvedValue(true);
@@ -100,7 +106,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  rememberCloudSession(null);
   window.localStorage.clear();
+  vi.unstubAllGlobals();
 });
 
 describe("WorkspaceGate startup access", () => {
@@ -139,10 +147,9 @@ describe("WorkspaceGate startup access", () => {
     window.dispatchEvent(new StorageEvent("storage", { key: "panam.cloud.signed-out" }));
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Connect"));
     expect(screen.queryByText("Financial workspace data")).toBeNull();
-    expect(mocks.rememberCloudSession).toHaveBeenCalledWith(null);
+    expect(rememberCloudSession).toHaveBeenCalledWith(null);
 
     view.unmount();
-    mocks.offlineCloudSession.mockReturnValue(null);
     render(
       <WorkspaceGate>
         <p>Financial workspace data</p>
@@ -260,7 +267,7 @@ describe("automatic workspace hydration", () => {
       await screen.findByRole("button", { name: "Use this device’s workspace" }),
     ).toBeVisible();
     expect(screen.queryByText(ledger)).toBeNull();
-    expect(mocks.rememberCloudSession).toHaveBeenLastCalledWith(null);
+    expect(rememberCloudSession).toHaveBeenLastCalledWith(null);
   });
 
   it("keeps interrupted downloads gated and retries without bootstrapping", async () => {
@@ -320,7 +327,7 @@ describe("automatic workspace hydration", () => {
 
   it("opens only an already installed and selected cache during authorized offline startup", async () => {
     setOnline(false);
-    mocks.offlineCloudSession.mockReturnValue({ ...session, expiresAt: Date.now() + 60_000 });
+    rememberCloudSession({ ...session, expiresAt: Date.now() + 60_000 });
     mocks.downloadedWorkspaceSelection.mockResolvedValue(true);
     mocks.hasDownloadedWorkspace.mockResolvedValue(true);
     renderWorkspace();
@@ -331,12 +338,116 @@ describe("automatic workspace hydration", () => {
 
   it("blocks expired offline authorization even when the installed cache exists", async () => {
     setOnline(false);
-    mocks.offlineCloudSession.mockReturnValue(null);
+    rememberCloudSession({ ...session, expiresAt: Date.now() + 60_000 });
+    window.localStorage.setItem(
+      "panam.cloud.offline-owner",
+      JSON.stringify({ ...session, expiresAt: Date.now() - 1 }),
+    );
     mocks.downloadedWorkspaceSelection.mockResolvedValue(true);
     mocks.hasDownloadedWorkspace.mockResolvedValue(true);
     renderWorkspace();
     expect(await screen.findByRole("alert")).toHaveTextContent("Connect");
     expect(screen.queryByText(ledger)).toBeNull();
     expect(mocks.downloadAndHydrateWorkspace).not.toHaveBeenCalled();
+  });
+});
+
+describe("login-first application gating", () => {
+  it.each([null, { ...session, expiresAt: 0 }])(
+    "requires sign-in before reading device data for a missing or expired online session",
+    async (session) => {
+      mocks.readCloudSession.mockResolvedValue(session);
+      renderWorkspace();
+      expect(await screen.findByRole("link", { name: "Sign in" })).toHaveAttribute(
+        "href",
+        expect.stringMatching(/^\/login\/?$/),
+      );
+      expect(mocks.replace).toHaveBeenCalledExactlyOnceWith("/login/");
+      expect(mocks.legacyWorkspaceOwner).not.toHaveBeenCalled();
+      expect(screen.queryByText(ledger)).toBeNull();
+    },
+  );
+
+  it("keeps network/service errors retryable without redirecting to sign-in", async () => {
+    mocks.readCloudSession
+      .mockRejectedValueOnce(new Error("Service unavailable"))
+      .mockResolvedValue(session);
+    renderWorkspace();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not verify your session");
+    expect(mocks.replace).not.toHaveBeenCalled();
+    expect(screen.queryByText(ledger)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText(ledger)).toBeVisible();
+  });
+
+  it("mounts the app only after the authorized database is ready and offers a storage retry", async () => {
+    mocks.readCloudSession.mockResolvedValue(session);
+    mocks.appInit.status = "loading";
+    const view = renderWorkspace();
+    expect(await screen.findByText("Opening your workspace…")).toBeVisible();
+    expect(screen.queryByText(ledger)).toBeNull();
+
+    mocks.appInit.status = "error";
+    view.rerender(
+      <WorkspaceGate>
+        <p>{ledger}</p>
+      </WorkspaceGate>,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("Local storage could not be opened");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(mocks.appInit.reload).toHaveBeenCalledOnce();
+    expect(screen.queryByText(ledger)).toBeNull();
+
+    mocks.appInit.status = "ready";
+    view.rerender(
+      <WorkspaceGate>
+        <p>{ledger}</p>
+      </WorkspaceGate>,
+    );
+    expect(screen.getByText(ledger)).toBeVisible();
+  });
+
+  it("invalidates a stale session response when same-tab sign-out succeeds", async () => {
+    const pending = deferred<Response>();
+    const transport = vi
+      .fn<typeof fetch>()
+      .mockImplementationOnce(() => pending.promise)
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(new Response(null, { status: 401 }));
+    vi.stubGlobal("fetch", transport);
+    vi.stubGlobal("crypto", { randomUUID: () => "synthetic-sign-out-event" });
+    renderWorkspace();
+    await act(async () => {
+      await cloudAction("/api/auth/sign-out");
+      pending.resolve(Response.json(session));
+    });
+    expect(await screen.findByRole("link", { name: "Sign in" })).toBeVisible();
+    expect(mocks.legacyWorkspaceOwner).not.toHaveBeenCalled();
+    expect(screen.queryByText(ledger)).toBeNull();
+  });
+
+  it("drops the protected view before back-forward cache restoration and rechecks authorization", async () => {
+    mocks.readCloudSession.mockResolvedValueOnce(session).mockResolvedValue(null);
+    renderWorkspace();
+    expect(await screen.findByText(ledger)).toBeVisible();
+
+    act(() => window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })));
+    expect(screen.queryByText(ledger)).toBeNull();
+    act(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+    expect(await screen.findByRole("link", { name: "Sign in" })).toBeVisible();
+    expect(screen.queryByText(ledger)).toBeNull();
+  });
+
+  it("preserves the local-only provider without calling cloud authorization", () => {
+    mocks.cloudAuthEnabled = false;
+    render(
+      <LocalAppProvider>
+        <WorkspaceGate>
+          <p>{ledger}</p>
+        </WorkspaceGate>
+      </LocalAppProvider>,
+    );
+    expect(screen.getByTestId("active-database")).toContainElement(screen.getByText(ledger));
+    expect(mocks.readCloudSession).not.toHaveBeenCalled();
   });
 });

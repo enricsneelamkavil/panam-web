@@ -260,21 +260,13 @@ stripped from the test environment so no hosted service or private credential ca
 lists every skipped suite with an explicit notice that a local disposable-PostgreSQL run is **not** full backend
 acceptance.
 
-Observed results: `verify:fast` passed (typecheck, lint, 30 active documents resolve, secret scan 561 tracked
-files); `verify:frontend` passed with the unchanged 85/85/80/85 thresholds and produced the static export
-(63 HTML pages, 141 precache URLs, `out/sw-precache.json` manifest); `verify:backend` passed
-**116 passed / 0 failed / 7 skipped** across 23 files, with the seven environment-gated suites (browser-sync,
-financial-imports, rollback, staged-migration, sync, vault-rotation, workspace) reported skipped; Playwright
-collected 57 tests in 18 files and a single chromium smoke case passed in 2.9 s — the full browser suite was not
-run in this checkpoint and the FR6.2 parallel-run finding stands. Wiring `docs:check` into `verify:fast` caught
-one pre-existing stale reference (`out/sw-precache.json`, a gitignored build artifact) in
-`docs/14-known-issues.md`, corrected without losing the historical record.
+Observed results: `verify:fast` passed (typecheck, lint, 30 active documents resolve, secret scan 566 file(s)); `verify:frontend` passed with the unchanged 85/85/80/85 thresholds and produced the static export (63 HTML pages, 141 precache URLs, `out/sw-precache.json` manifest); `verify:backend` passed **116 passed / 0 failed / 7 skipped** across 23 files, with the seven environment-gated suites (browser-sync, financial-imports, rollback, staged-migration, sync, vault-rotation, workspace) reported skipped; Playwright collected 57 tests in 18 files and a single chromium smoke case passed in 2.9 s — the full browser suite was not run in this checkpoint and the FR6.2 parallel-run finding stands. Wiring `docs:check` into `verify:fast` caught one pre-existing stale reference (`out/sw-precache.json`, a gitignored build artifact) in `docs/14-known-issues.md`, corrected without losing the historical record.
 
-All acceptance requirements are preserved: coverage thresholds, every test suite, documentation reference checks,
-secret scanning, static-export verification, hosted verification requirements (S1.2/CR6 stay blocked) and the
-Node 24.15.0 runtime pin. All 424 functional checklist entries are unchanged.
+All acceptance requirements are preserved: coverage thresholds, every test suite, documentation reference checks, secret scanning, static-export verification, hosted verification requirements (S1.2/CR6 stay blocked) and the Node 24.15.0 runtime pin. All 424 functional checklist entries are unchanged.
 
 ## 9. CR — reliability verification series
+
+CR1 is documentation-only and establishes the baseline at `0df27372a0096c2bf7c0b487812da9c1a541eabc` on `reliability-cr1-baseline`; S1.2 (`6160bf1`) is an ancestor. The 424 functional checklist entries are unchanged. Targeted checks used Node 24.15.0, a Webpack static export and synthetic browser profiles. The standard Turbopack build still fails before compilation because its worker cannot bind a port, including an elevated rerun; this matches the existing environment limitation. The Webpack export completed all 64 routes. Relevant local tests passed: 11 frontend tests across `app-init`, storage and restore concurrency; 10 local backend tests across sync, workspace, quota and maintenance, with four hosted/database-gated cases skipped. The eight-case offline/theme E2E selection failed because of stale selectors and service-worker activation/cache issues; details and the hydration probe are in `docs/14-known-issues.md#fp-12-pwa--offline--not-complete-stopped-per-priority-change`. No product behavior is marked verified by this baseline alone.
 
 ## 10. CL — login-first cloud transition series
 
@@ -291,16 +283,7 @@ CL3–CL11 implement the flows; CL12 owns hosted acceptance and cutover gates un
 
 ## 11. CR reliability baseline and execution plan
 
-CR1 is documentation-only and establishes the baseline at `0df27372a0096c2bf7c0b487812da9c1a541eabc` on
-`reliability-cr1-baseline`; S1.2 (`6160bf1`) is an ancestor. The 424 functional checklist entries are unchanged.
-Targeted checks used Node 24.15.0, a Webpack static export and synthetic browser profiles. The standard Turbopack
-build still fails before compilation because its worker cannot bind a port, including an elevated rerun; this matches
-the existing environment limitation. The Webpack export completed all 64 routes. Relevant local tests passed: 11
-frontend tests across `app-init`, storage and restore concurrency; 10 local backend tests across sync, workspace,
-quota and maintenance, with four hosted/database-gated cases skipped. The eight-case offline/theme E2E selection
-failed because of stale selectors and service-worker activation/cache issues; details and the hydration probe are in
-`docs/14-known-issues.md#fp-12-pwa--offline--not-complete-stopped-per-priority-change`. No product behavior is marked
-verified by this baseline alone.
+CR1 is documentation-only and establishes the baseline at `0df27372a0096c2bf7c0b487812da9c1a541eabc` on `reliability-cr1-baseline`; S1.2 (`6160bf1`) is an ancestor. The 424 functional checklist entries are unchanged. Targeted checks used Node 24.15.0, a Webpack static export and synthetic browser profiles. The standard Turbopack build still fails before compilation because its worker cannot bind a port, including an elevated rerun; this matches the existing environment limitation. The Webpack export completed all 64 routes. Relevant local tests passed: 11 frontend tests across `app-init`, storage and restore concurrency; 10 local backend tests across sync, workspace, quota and maintenance, with four hosted/database-gated cases skipped. The eight-case offline/theme E2E selection failed because of stale selectors and service-worker activation/cache issues; details and the hydration probe are in `docs/14-known-issues.md#fp-12-pwa--offline--not-complete-stopped-per-priority-change`. No product behavior is marked verified by this baseline alone.
 
 ## 12. CL — login-first cloud transition series
 
@@ -314,4 +297,63 @@ requiring owner approval, and the CL1–CL12 sequence reconciled with the implem
 CR1–CR6 reliability work (reused, not rebuilt). No production code, schema, hosted service, or deployment changed;
 the 424-entry checklist is unchanged; hosted verification remains blocked per CR6 and S1.2. CL2 ratifies the decisions;
 CL3–CL11 implement the flows; CL12 owns hosted acceptance and cutover gates under separate execution authorization.
+
+## 13. CL3.1 — automatic workspace hydration
+
+Implemented in `cloud-cl3-auto-hydration` from `bcf552c`, following the
+[CL3.0 implementation plan](16-cl3-hydration-implementation.md). Online authentication opens a selected, installed
+owner cache directly. With an empty local candidate, the app selects an installed cache or downloads and validates
+the authoritative cloud workspace. A confirmed missing workspace permits publication of defaults and the standard
+21 presets after a fresh local-data check. A concurrent initializer is resolved by downloading its committed
+workspace. Explicit local selection and local financial records retain the existing claim and migration paths.
+
+**Local verification:** 43 focused frontend tests and 566 full frontend/domain tests passed across 80 files.
+Existing coverage gates passed at 94.53% statements, 86.46% branches, 97.65% functions and 97.44% lines.
+Two workspace/sync backend tests passed and two hosted scenarios were skipped. The cloud Webpack export generated
+64 static routes. The focused Chromium and mobile WebKit scenarios both passed using independent browser
+processes, a dedicated loopback export server and a fresh PostgreSQL 17 cluster per engine. Both preserved exact
+transaction IDs, linked account IDs, paise balances, cached pending work and the original local ledger.
+Typecheck, targeted ESLint, documentation references, tracked/staged/export secret scans and diff whitespace
+checks passed. All 424 functional checklist entries remain unchanged.
+[Verification boundaries](14-known-issues.md#cl31--automatic-workspace-hydration)
+
+### CL4 — login-first application gating
+
+Implemented on `cloud-cl4-login-first` from accepted CL3.1 at `d58abbc`. Cloud entry uses the same session
+authorization check on sign-in and protected routes. Google is primary and guest sign-in is secondary.
+A missing or expired online session leads to sign-in. The protected layout waits for authorization, owner
+resolution, CL3.1 workspace hydration or reuse, and local database readiness before mounting the financial
+shell. A restored browser page rechecks authorization before presenting the workspace. The existing offline
+authorization and explicit original-workspace selection rules continue to apply. The default export retains
+local onboarding.
+
+**Local verification:** 64 affected tests passed across 7 files. The full frontend/domain run passed 579 tests
+across 81 files. Coverage passed at 94.53% statements, 86.46% branches, 97.65% functions and 97.44% lines. Fresh
+cloud-enabled and default Webpack exports each generated 64 static routes. Chromium and mobile WebKit passed
+all six CL4 scenarios, including service-worker-controlled reload, authorized and expired offline access, and
+cross-tab logout. Both engines also passed the CL3.1 hydration and original-ledger preservation scenarios.
+Typecheck, targeted ESLint, documentation references, tracked/staged/export secret scans and whitespace checks
+passed. All 424 functional checklist entries remain unchanged.
+[Verification limits](14-known-issues.md#cl4--login-first-application-gating)
+
+## 14. CR reliability baseline and execution plan
+
+CR1 is documentation-only and establishes the baseline at `0df27372a0096c2bf7c0b487812da9c1a541eabc` on `reliability-cr1-baseline`; S1.2 (`6160bf1`) is an ancestor. The 424 functional checklist entries are unchanged. Targeted checks used Node 24.15.0, a Webpack static export and synthetic browser profiles. The standard Turbopack build still fails before compilation because its worker cannot bind a port, including an elevated rerun; this matches the existing environment limitation. The Webpack export completed all 64 routes. Relevant local tests passed: 11 frontend tests across `app-init`, storage and restore concurrency; 10 local backend tests across sync, workspace, quota and maintenance, with four hosted/database-gated cases skipped. The eight-case offline/theme E2E selection failed because of stale selectors and service-worker activation/cache issues; details and the hydration probe are in `docs/14-known-issues.md#fp-12-pwa--offline--not-complete-stopped-per-priority-change`. No product behavior is marked verified by this baseline alone.
+
+## 15. CL — login-first cloud transition series
+
+The **CL series** plans the transition from local-first onboarding with optional cloud connectivity to a
+login-first, automatically synchronized, offline-capable cloud mode. **CL1 is documentation-only** (branch
+`cloud-cl1-architecture`, base `9e5865c`): the plan lives at
+[docs/15-login-first-cloud-architecture.md](15-login-first-cloud-architecture.md). It records the current
+auth/onboarding/workspace/migration/sync implementation with exact source paths, the target new-user / returning-user /
+new-device / existing-local-user / guest experience, preserved safety requirements, product decisions D-CL-01…09
+requiring owner approval, and the CL1–CL12 sequence reconciled with the implemented B1–B5 cloud path and the verified
+CR1–CR6 reliability work (reused, not rebuilt). No production code, schema, hosted service, or deployment changed;
+the 424-entry checklist is unchanged; hosted verification remains blocked per CR6 and S1.2. CL2 ratifies the decisions;
+CL3–CL11 implement the flows; CL12 owns hosted acceptance and cutover gates under separate execution authorization.
+
+## 16. CR reliability baseline and execution plan
+
+CR1 is documentation-only and establishes the baseline at `0df27372a0096c2bf7c0b487812da9c1a541eabc` on `reliability-cr1-baseline`; S1.2 (`6160bf1`) is an ancestor. The 424 functional checklist entries are unchanged. Targeted checks used Node 24.15.0, a Webpack static export and synthetic browser profiles. The standard Turbopack build still fails before compilation because its worker cannot bind a port, including an elevated rerun; this matches the existing environment limitation. The Webpack export completed all 64 routes. Relevant local tests passed: 11 frontend tests across `app-init`, storage and restore concurrency; 10 local backend tests across sync, workspace, quota and maintenance, with four hosted/database-gated cases skipped. The eight-case offline/theme E2E selection failed because of stale selectors and service-worker activation/cache issues; details and the hydration probe are in `docs/14-known-issues.md#fp-12-pwa--offline--not-complete-stopped-per-priority-change`. No product behavior is marked verified by this baseline alone.
 

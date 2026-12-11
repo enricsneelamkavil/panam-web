@@ -41,9 +41,9 @@ export class WorkspaceSessionChanged extends Error {
 
 export type WorkspaceAccess = { signal: AbortSignal; check: () => void };
 
-export async function verifyWorkspaceSession(ownerId: string, { check }: WorkspaceAccess) {
+export async function verifyWorkspaceSession(ownerId: string, { check, signal }: WorkspaceAccess) {
   check();
-  const session = await readCloudSession();
+  const session = await readCloudSession(signal);
   check();
   if (!session || (session.expiresAt !== undefined && session.expiresAt <= Date.now()))
     throw new WorkspaceSessionChanged(true);

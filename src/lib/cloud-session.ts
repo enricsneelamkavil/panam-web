@@ -9,6 +9,7 @@ const sessionSchema = z.object({
 });
 const offlineKey = "panam.cloud.offline-owner";
 export const cloudSignOutEvent = "panam.cloud.signed-out";
+export const cloudSessionInvalidEvent = "panam-cloud-session-invalid";
 
 // This marker authorizes no server requests. It ties an offline-only workspace
 // selection to the browser's cookie data and expires with the verified session.
@@ -44,11 +45,36 @@ export function rememberCloudSession(session: CloudSession | null) {
 
 export type CloudSession = z.infer<typeof sessionSchema>;
 
-export async function readCloudSession(): Promise<CloudSession | null> {
-  const response = await fetch("/api/session", { cache: "no-store", credentials: "same-origin" });
+export async function readCloudSession(signal?: AbortSignal): Promise<CloudSession | null> {
+  const response = await fetch("/api/session", {
+    cache: "no-store",
+    credentials: "same-origin",
+    ...(signal ? { signal } : {}),
+  });
   if (response.status === 401) return null;
   if (!response.ok) throw new Error("Panam could not check your session. Try again.");
-  return sessionSchema.parse(await response.json());
+  const session = sessionSchema.parse(await response.json());
+  return session.expiresAt !== undefined && session.expiresAt <= Date.now() ? null : session;
+}
+
+type CloudAuthorization =
+  | { status: "online" | "offline"; session: CloudSession }
+  | { status: "signed-out" | "unavailable"; session: null };
+
+export async function readCloudAuthorization(signal: AbortSignal): Promise<CloudAuthorization> {
+  if (navigator.onLine) {
+    try {
+      const session = await readCloudSession(signal);
+      signal.throwIfAborted();
+      return session ? { status: "online", session } : { status: "signed-out", session };
+    } catch (error) {
+      signal.throwIfAborted();
+      if (!(error instanceof TypeError)) throw error;
+    }
+  }
+
+  const session = offlineCloudSession();
+  return session ? { status: "offline", session } : { status: "unavailable", session };
 }
 
 export async function cloudAction(path: string, body?: object) {
@@ -61,6 +87,7 @@ export async function cloudAction(path: string, body?: object) {
   });
   if (response.ok && path === "/api/auth/sign-out") {
     rememberCloudSession(null);
+    window.dispatchEvent(new Event(cloudSessionInvalidEvent));
     try {
       localStorage.setItem(cloudSignOutEvent, crypto.randomUUID());
     } catch {

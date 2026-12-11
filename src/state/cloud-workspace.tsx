@@ -2,6 +2,8 @@
 
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { flushSync } from "react-dom";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -20,15 +22,15 @@ import {
 } from "@/data/repositories/local-workspace";
 import {
   cloudAuthEnabled,
+  cloudSessionInvalidEvent,
   cloudSignOutEvent,
-  offlineCloudSession,
-  readCloudSession,
+  readCloudAuthorization,
   rememberCloudSession,
   type CloudSession,
 } from "@/lib/cloud-session";
-import { AppInitProvider } from "@/state/app-init";
+import { AppInitProvider, useAppInit } from "@/state/app-init";
 
-export const cloudSessionInvalidEvent = "panam-cloud-session-invalid";
+export { cloudSessionInvalidEvent } from "@/lib/cloud-session";
 
 const CloudSessionContext = createContext<CloudSession | null>(null);
 export const useCloudSession = () => useContext(CloudSessionContext);
@@ -38,15 +40,37 @@ export function LocalAppProvider({ children }: { children: ReactNode }) {
 }
 
 type Workspace = { session: CloudSession; databaseName: string | null };
+type GateState =
+  | { status: "checking" | "preparing" | "sign-in" }
+  | { status: "error"; message: string }
+  | { status: "authorized"; workspace: Workspace };
+
+const offlineAccessMessage = "Connect to the internet to verify your session.";
+
+function WorkspaceReady({ children }: { children: ReactNode }) {
+  const { status, errorMessage, reload } = useAppInit();
+  if (status === "ready") return children;
+  return (
+    <main className="grid min-h-dvh content-center gap-4 px-6">
+      {status === "loading" ? (
+        <p role="status">Opening your workspace…</p>
+      ) : (
+        <>
+          <h1 className="text-xl font-semibold">Could not open your workspace</h1>
+          <p role="alert">{errorMessage ?? "Local storage could not be opened."}</p>
+          <Button onClick={reload}>Try again</Button>
+        </>
+      )}
+    </main>
+  );
+}
 
 function CloudWorkspace({ children }: { children: ReactNode }) {
   const router = useRouter();
-  const [workspace, setWorkspace] = useState<Workspace | null>(null);
-  const [error, setError] = useState("");
+  const [gate, setGate] = useState<GateState>({ status: "checking" });
   const [attempt, setAttempt] = useState(0);
   const [claiming, setClaiming] = useState(false);
 
-  const [preparing, setPreparing] = useState(false);
   const authorization = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -55,6 +79,16 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
     let revalidate = false;
     let expiry: number | undefined;
     let openedOwner: string | undefined;
+
+    function requireSignIn() {
+      rememberCloudSession(null);
+      setGate({ status: "sign-in" });
+      router.replace("/login/");
+    }
+
+    function denyOfflineAccess() {
+      setGate({ status: "error", message: offlineAccessMessage });
+    }
 
     async function validate() {
       if (cancelled || active) return;
@@ -72,33 +106,21 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
       const access = { signal, check };
 
       try {
-        setError("");
-        let checked = false;
-        session = navigator.onLine
-          ? await readCloudSession()
-              .then((value) => {
-                checked = true;
-                return value;
-              })
-              .catch((error: unknown) => {
-                if (error instanceof TypeError) return offlineCloudSession();
-                throw error;
-              })
-          : offlineCloudSession();
+        const result = await readCloudAuthorization(signal);
+        session = result.session;
         check();
+        if (result.status === "signed-out") {
+          requireSignIn();
+          return;
+        }
         if (!session) {
-          setWorkspace(null);
-          if (checked) {
-            rememberCloudSession(null);
-            router.replace("/login/");
-          } else {
-            setError("Connect to the internet to verify your session.");
-          }
+          denyOfflineAccess();
           return;
         }
 
+        const checked = result.status === "online";
         const { ownerId, expiresAt } = session;
-        if (openedOwner !== ownerId) setWorkspace(null);
+        if (openedOwner !== ownerId) setGate({ status: "preparing" });
         window.clearTimeout(expiry);
         if (expiresAt !== undefined) {
           expiry = window.setTimeout(
@@ -119,8 +141,7 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
 
         if (!checked && !useCloud) {
           rememberCloudSession(null);
-          setWorkspace(null);
-          setError("Connect to the internet to verify your session.");
+          denyOfflineAccess();
           return;
         }
 
@@ -129,7 +150,7 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
           const empty = await localWorkspaceIsEmpty(candidate.name);
           check();
           if (empty) {
-            setPreparing(true);
+            setGate({ status: "preparing" });
             let cloudReady = installed;
             if (!installed) {
               const result = await downloadAndHydrateWorkspace(ownerId, access, candidate);
@@ -152,36 +173,58 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
 
         if (checked) rememberCloudSession(useCloud ? session : null);
         openedOwner = ownerId;
-        setWorkspace({ session, databaseName: useCloud ? cloudWorkspaceName(ownerId) : localName });
+        setGate({
+          status: "authorized",
+          workspace: { session, databaseName: useCloud ? cloudWorkspaceName(ownerId) : localName },
+        });
       } catch (error) {
         if (!signal.aborted) {
-          setWorkspace(null);
           if (error instanceof WorkspaceSessionChanged) {
             rememberCloudSession(null);
             if (error.signedOut) {
-              router.replace("/login/");
+              if (navigator.onLine) requireSignIn();
+              else denyOfflineAccess();
               return;
             }
           }
-          setError("Could not verify your session or open the workspace. Try again.");
+          setGate({
+            status: "error",
+            message: session
+              ? "Could not open your workspace. Try again."
+              : "Could not verify your session. Try again.",
+          });
         }
       } finally {
         active = false;
-        if (!cancelled) {
-          setPreparing(false);
-          if (revalidate) {
-            revalidate = false;
-            void validate();
-          }
+        if (!cancelled && revalidate) {
+          revalidate = false;
+          void validate();
         }
       }
+    }
+    function restartValidation() {
+      if (active) revalidate = true;
+      else void validate();
     }
     function invalidate() {
       authorization.current?.abort();
       rememberCloudSession(null);
-      setWorkspace(null);
-      if (active) revalidate = true;
-      else void validate();
+      openedOwner = undefined;
+      setGate({ status: "checking" });
+      restartValidation();
+    }
+    function onPageHide(event: PageTransitionEvent) {
+      authorization.current?.abort();
+      window.clearTimeout(expiry);
+      revalidate = false;
+      if (event.persisted) {
+        openedOwner = undefined;
+        // A restored page must reauthorize before its previous workspace can be shown.
+        flushSync(() => setGate({ status: "checking" }));
+      }
+    }
+    function onPageShow(event: PageTransitionEvent) {
+      if (event.persisted) restartValidation();
     }
     function onSignOut(event: StorageEvent) {
       if (event.key === cloudSignOutEvent) invalidate();
@@ -190,6 +233,8 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
     window.addEventListener("focus", validate);
     window.addEventListener("online", validate);
     window.addEventListener("storage", onSignOut);
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("pageshow", onPageShow);
     window.addEventListener(cloudSessionInvalidEvent, invalidate);
     return () => {
       cancelled = true;
@@ -198,6 +243,8 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
       window.removeEventListener("focus", validate);
       window.removeEventListener("online", validate);
       window.removeEventListener("storage", onSignOut);
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("pageshow", onPageShow);
       window.removeEventListener(cloudSessionInvalidEvent, invalidate);
     };
   }, [attempt, router]);
@@ -216,17 +263,25 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
       await verifyWorkspaceSession(session.ownerId, { signal, check });
       const owner = await legacyWorkspaceOwner(session.ownerId, check);
       check();
-      setWorkspace({
-        session,
-        databaseName: owner === session.ownerId ? "panam" : `panam-owner-${session.ownerId}`,
+      setGate({
+        status: "authorized",
+        workspace: {
+          session,
+          databaseName: owner === session.ownerId ? "panam" : `panam-owner-${session.ownerId}`,
+        },
       });
-    } catch {
-      if (!signal.aborted) setError("The workspace could not be opened.");
+    } catch (error) {
+      if (!signal.aborted) {
+        if (error instanceof WorkspaceSessionChanged)
+          window.dispatchEvent(new Event(cloudSessionInvalidEvent));
+        else setGate({ status: "error", message: "The workspace could not be opened." });
+      }
     } finally {
       setClaiming(false);
     }
   }
 
+  const workspace = gate.status === "authorized" ? gate.workspace : null;
   if (workspace?.databaseName) {
     return (
       <CloudSessionContext.Provider value={workspace.session}>
@@ -238,17 +293,33 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
             workspace.databaseName === cloudWorkspaceName(workspace.session.ownerId)
           }
         >
-          {children}
+          <WorkspaceReady>{children}</WorkspaceReady>
         </AppInitProvider>
       </CloudSessionContext.Provider>
     );
   }
   return (
     <main className="grid min-h-dvh content-center gap-4 px-6">
-      {error ? (
+      {gate.status === "error" ? (
         <>
-          <p role="alert">{error}</p>
-          <Button onClick={() => setAttempt((value) => value + 1)}>Try again</Button>
+          <p role="alert">{gate.message}</p>
+          <Button
+            onClick={() => {
+              setGate({ status: "checking" });
+              setAttempt((value) => value + 1);
+            }}
+          >
+            Try again
+          </Button>
+        </>
+      ) : gate.status === "sign-in" ? (
+        <>
+          <p role="status">Sign in to open your workspace.</p>
+          <Button asChild>
+            <Link href="/login/" prefetch={false}>
+              Sign in
+            </Link>
+          </Button>
         </>
       ) : workspace ? (
         <>
@@ -262,7 +333,9 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
           </Button>
         </>
       ) : (
-        <p role="status">{preparing ? "Preparing your workspace…" : "Checking your session…"}</p>
+        <p role="status">
+          {gate.status === "preparing" ? "Preparing your workspace…" : "Checking your session…"}
+        </p>
       )}
     </main>
   );

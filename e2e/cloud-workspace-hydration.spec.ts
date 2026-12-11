@@ -123,9 +123,7 @@ test("bootstraps, rehydrates and reuses isolated owner data while preserving the
     await b.route("**/api/workspace", (route) => route.abort(), { times: 1 });
     await b.goto("/today/");
     await expect(
-      b
-        .getByRole("alert")
-        .filter({ hasText: "Could not verify your session or open the workspace" }),
+      b.getByRole("alert").filter({ hasText: "Could not open your workspace" }),
     ).toBeVisible();
     await expect(overview(b)).toHaveCount(0);
     await b.getByRole("button", { name: "Try again" }).click();
