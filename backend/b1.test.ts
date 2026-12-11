@@ -216,7 +216,9 @@ describe.skipIf(!database)("B1 with isolated PostgreSQL", () => {
       expect(stored.rows).toEqual([{ matches: true }]);
       expect((await call(recoverPath, candidate, { code })).status).toBe(400);
       expect((await rotatedCall(recoverPath, candidate, { code })).status).toBe(200);
-      expect(await owner(candidate)).toEqual(workspace);
+      const recovered = await owner(candidate);
+      expect(recovered).toMatchObject({ ownerId: workspace.ownerId, guest: true });
+      expect(recovered.expiresAt).toBeGreaterThan(Date.now());
       expect((await rotatedCall("/api/session", original)).status).toBe(401);
       expect((await rotatedCall(recoverPath, await guest(), { code })).status).toBe(400);
     } finally {
@@ -257,7 +259,9 @@ describe.skipIf(!database)("B1 with isolated PostgreSQL", () => {
     );
     expect(attempts.map((response) => response.status).sort()).toEqual([200, 400]);
     const winner = attempts.findIndex((response) => response.ok);
-    expect(await owner(contenders[winner]!)).toEqual(workspace);
+    const recovered = await owner(contenders[winner]!);
+    expect(recovered).toMatchObject({ ownerId: workspace.ownerId, guest: true });
+    expect(recovered.expiresAt).toBeGreaterThan(Date.now());
     expect((await call("/api/session", original)).status).toBe(401);
     expect(await owner(occupied)).toEqual(otherWorkspace);
     expect((await readLedger(workspace.ownerId)).rows).toEqual(before.rows);

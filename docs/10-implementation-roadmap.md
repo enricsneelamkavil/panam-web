@@ -313,7 +313,7 @@ incomplete; app-lock functionality remains a UI-only gate.
 
 ## 10. Local security and financial integrity integration (SI1)
 
-The local `integrate-security-local` baseline merges FIR10.1 (`6c484e7`) with security S2/S3/S6 (`6131fa4`) without rewriting either track. Migrations 001–015 and the 424-entry functional checklist remain intact. Local vault credential re-encryption is implemented and testable with synthetic keys; no hosted credential rotation has been performed. Full acceptance details and remaining verification blockers are recorded in `docs/14-known-issues.md`.
+The local `integrate-security-local` baseline merges FIR10.1 (`6c484e7`) with security S2/S3/S6 (`6131fa4`) without rewriting either track. SI1.1 verified a fresh disposable migration through 015, the integrated backend regressions and the Webpack static export. Migrations 001–015 and the 424-entry functional checklist remain intact. Local vault credential re-encryption was tested with synthetic keys; no hosted credential rotation has been performed. Detailed counts and remaining hosted-only limits are recorded in `docs/14-known-issues.md`.
 
 Original phase infrastructure is **not** discarded; it is subsumed into modules and current baseline. Historical `docs/archive/10-implementation-roadmap.md` retained. Current status above supersedes active sequencing only.
 

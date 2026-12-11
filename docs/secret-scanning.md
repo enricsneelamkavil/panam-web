@@ -9,7 +9,7 @@ npm run secrets:export -- out
 npm run test:secrets
 ```
 
-The staged mode reads staged Git blobs and should pass before every commit. Tracked mode scans files tracked by Git; export mode scans only the explicitly supplied directory, such as the production `out/` export. Findings return a non-zero exit code and include only a file path plus detection category. Credential values are never printed. Files above 5 MiB are reported as not scanned and fail closed.
+The staged mode reads staged Git blobs and should pass before every commit. Tracked mode scans files tracked by Git; export mode scans only the explicitly supplied directory, such as the production `out/` export. Findings return a non-zero exit code and include only a file path plus detection category. Credential values are never printed. Files above 25 MiB are reported as not scanned and fail closed.
 
 The scanner is a lightweight heuristic, not a guarantee that a repository is secret-free. It detects private credential filenames, private-key blocks, credential-bearing database URLs, and common Google, OAuth, AWS, recovery-HMAC, vault-keyring, and object-storage patterns. It deliberately avoids scanning ignored private environment files. Review scanner findings without copying matched content into terminals, tickets, prompts, or logs. Add narrowly scoped patterns and synthetic tests when new credential formats are introduced; do not exclude broad paths to silence findings.
 
