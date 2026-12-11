@@ -62,11 +62,18 @@ it("links a repeat alert only after selecting its existing ledger transaction", 
     canApprove: false,
   };
   const approve = vi.fn();
+  let linked = false;
   const client = {
     json: vi.fn((_schema: unknown, _path: string, body?: unknown) => {
       if (!body)
-        return Promise.resolve({ reviews: [review], accounts: [], categories: [], more: false });
+        return Promise.resolve({
+          reviews: [linked ? { ...review, status: "imported", linkedExisting: true } : review],
+          accounts: [],
+          categories: [],
+          more: false,
+        });
       approve(body);
+      linked = true;
       return Promise.resolve({ outcomes: [{ id: SOURCE, status: "imported", transactionId }] });
     }),
   } as unknown as FinancialImportsClient;
@@ -84,6 +91,8 @@ it("links a repeat alert only after selecting its existing ledger transaction", 
       ],
     }),
   );
+  expect(await screen.findByText(/Linked to existing transaction/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Link to this transaction" })).toBeNull();
 });
 
 it.each([

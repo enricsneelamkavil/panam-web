@@ -103,6 +103,80 @@ function makeClient(
 
 afterEach(() => vi.clearAllMocks());
 
+function statementLines(imported: number, ignored: number, pending: number): Statement["lines"] {
+  return Array.from({ length: imported + ignored + pending }, (_, index) => ({
+    id: `55555555-5555-4555-8555-${String(index).padStart(12, "0")}`,
+    statementId: STATEMENT_ID,
+    fingerprint: "fp",
+    extracted: { amountMinor: 500, isCredit: false, localDate: "2026-01-05", description: "Cafe" },
+    confirmed: null,
+    decision: index < imported ? "imported" : index < imported + ignored ? "ignored" : null,
+    transactionId: index < imported ? "ledger-entry" : null,
+  }));
+}
+
+async function statementHeader() {
+  const title = await screen.findByRole("heading", { name: "synthetic-statement.pdf" });
+  return within(title.closest("li")!.firstElementChild as HTMLElement);
+}
+
+describe("Statement review status", () => {
+  it.each([
+    [0, 5, 0, "Ignored"],
+    [5, 0, 0, "Approved"],
+    [3, 2, 0, "Review complete"],
+    [3, 1, 1, "Partially reviewed"],
+    [0, 2, 3, "Partially reviewed"],
+    [0, 0, 5, "Needs review"],
+    [0, 0, 0, "Incomplete extraction"],
+  ])(
+    "shows %i approved, %i ignored and %i pending as %s",
+    async (imported, ignored, pending, label) => {
+      const statement = syntheticStatement({ lines: statementLines(imported, ignored, pending) });
+      render(
+        <StatementReviews client={makeClient({ statements: [statement] })} ownerId="owner-1" />,
+      );
+      expect((await statementHeader()).getByText(label, { exact: true })).toBeVisible();
+    },
+  );
+
+  it("keeps a completed review visible after a fresh read requires a password", async () => {
+    const statement = syntheticStatement({ lines: statementLines(0, 5, 0) });
+    const api = makeClient({
+      statements: [statement],
+      postResult: () => ({ status: "password-required" }),
+    });
+    render(<StatementReviews client={api} ownerId="owner-1" />);
+    const header = await statementHeader();
+    expect(header.getByText("Ignored", { exact: true })).toBeVisible();
+    expect(screen.queryByLabelText("PDF password")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Re-read source" }));
+    expect(await screen.findByLabelText("PDF password")).toBeVisible();
+    expect(header.getByText("Ignored", { exact: true })).toBeVisible();
+    expect(header.queryByText("Password required", { exact: true })).toBeNull();
+  });
+
+  it("shows a persisted linked row as resolved and retains it after source removal", async () => {
+    const lines = statementLines(1, 0, 0).map((line) => ({ ...line, linkedExisting: true }));
+    const statement = syntheticStatement({ lines });
+    const removed = syntheticStatement({ lines, sourceDeletedAt: "2026-02-02T00:00:00Z" });
+    const { rerender } = render(
+      <StatementReviews client={makeClient({ statements: [statement] })} ownerId="owner-1" />,
+    );
+    expect((await statementHeader()).getByText("Approved", { exact: true })).toBeVisible();
+    expect(
+      await screen.findByText("Linked to existing transaction", { exact: true }),
+    ).toBeVisible();
+    expect(screen.queryByText(/1 approved/)).toBeNull();
+    rerender(<StatementReviews client={makeClient({ statements: [removed] })} ownerId="owner-1" />);
+    await waitFor(async () =>
+      expect((await statementHeader()).getByText("Source removed", { exact: true })).toBeVisible(),
+    );
+    expect(screen.getByText("Linked to existing transaction", { exact: true })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Re-read source" })).toBeNull();
+  });
+});
+
 describe("StatementReviews", () => {
   it.each([
     { action: "Link to this transaction", target: "existing-transaction" },
@@ -154,7 +228,12 @@ describe("StatementReviews", () => {
             }
           : {
               outcomes: [
-                { id: LINE_ID, status: "imported", transactionId: "existing-transaction" },
+                {
+                  id: LINE_ID,
+                  status: "imported",
+                  transactionId: "existing-transaction",
+                  linkedExisting: Boolean(target),
+                },
               ],
             },
     });
@@ -179,6 +258,11 @@ describe("StatementReviews", () => {
         },
       }),
     );
+    expect(
+      await screen.findByText(
+        target ? "Source row linked to an existing transaction." : "Statement row approved.",
+      ),
+    ).toBeVisible();
   });
   it("shows a loading state then an empty state", async () => {
     const client = makeClient({ statements: [] });

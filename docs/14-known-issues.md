@@ -50,8 +50,8 @@ after any approval to preserve the ledger link and provenance. Investment re-ext
     approval remains review-only.
 13. Re-uploading identical bytes after source deletion reports a duplicate but cannot restore the deleted source.
 14. Retained extracted/source/provenance evidence is broader than generalized retention UI copy states.
-15. Statement/investment status presentation has inaccuracies (including “approved” when all lines were ignored and
-    password-required investment documents shown as incomplete rather than password-required).
+15. **FIR8.1.** Statement and investment status reflects saved review decisions. An explicit source read can ask for
+    a password without changing a completed review. Linked sources and applied valuations have distinct row labels.
 16. **FIR6.** Local Gmail repeat detection recognizes both attachment and indexed review-row fingerprints.
 
 **Additional source-confirmed retention defect:** `backend/import-retention.ts` ignores the grace cutoff for

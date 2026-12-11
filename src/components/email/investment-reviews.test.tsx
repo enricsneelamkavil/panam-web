@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { InvestmentReviews } from "./investment-reviews";
@@ -71,14 +71,17 @@ function imp(over: Partial<InvestmentImportView> = {}): InvestmentImportView {
   };
 }
 
-function client(imports: InvestmentImportView[]): FinancialImportsClient {
+function client(
+  imports: InvestmentImportView[],
+  unlockStatus: "unlocked" | "password-required" = "unlocked",
+): FinancialImportsClient {
   return {
     json: vi.fn(async (schema: { parse: (v: unknown) => unknown }, path = "") => {
       if (path.startsWith("/investments?") || path === "/investments")
         return schema.parse({ imports });
       if (path === "/investments/unlock")
         return schema.parse({
-          status: "unlocked",
+          status: unlockStatus,
           text: holdingLine().extracted.sourceText,
           pageCount: 1,
         });
@@ -106,6 +109,53 @@ function mockPasswords(credentials: unknown[] = []) {
       }),
   ) as never;
 }
+
+describe("Investment review status", () => {
+  it.each([
+    [0, 5, 0, "Ignored"],
+    [5, 0, 0, "Applied"],
+    [3, 2, 0, "Review complete"],
+    [3, 1, 1, "Partially reviewed"],
+    [0, 2, 3, "Partially reviewed"],
+    [0, 0, 5, "Ready for review"],
+    [0, 0, 0, "Incomplete extraction"],
+  ])(
+    "shows %i applied, %i ignored and %i pending as %s",
+    async (applied, ignored, pending, label) => {
+      mockPasswords();
+      const lines = Array.from({ length: applied + ignored + pending }, (_, index) =>
+        holdingLine({
+          id: `55555555-5555-4555-8555-${String(index).padStart(12, "0")}`,
+          ordinal: index,
+          decision: index < applied ? "applied" : index < applied + ignored ? "ignored" : null,
+          investmentId: index < applied ? INVESTMENT_ID : null,
+        }),
+      );
+      render(<InvestmentReviews client={client([imp({ lines })])} ownerId={INVESTMENT_ID} />);
+      const card = await screen.findByRole("article", { name: "cdsl-cas.pdf" });
+      expect(within(card.querySelector("header")!).getByText(label, { exact: true })).toBeVisible();
+      expect(within(card).queryByText("Confirmed", { exact: true })).toBeNull();
+    },
+  );
+
+  it("keeps Applied visible when explicitly reading the source requires another password", async () => {
+    mockPasswords();
+    const review = imp({
+      lines: [holdingLine({ decision: "applied", investmentId: INVESTMENT_ID })],
+    });
+    render(
+      <InvestmentReviews client={client([review], "password-required")} ownerId={INVESTMENT_ID} />,
+    );
+    const card = await screen.findByRole("article", { name: "cdsl-cas.pdf" });
+    const header = within(card.querySelector("header")!);
+    expect(header.getByText("Applied")).toBeVisible();
+    expect(within(card).queryByLabelText("PDF password")).toBeNull();
+    fireEvent.click(within(card).getByRole("button", { name: "Read source" }));
+    expect(await within(card).findByLabelText("PDF password")).toBeVisible();
+    expect(header.getByText("Applied")).toBeVisible();
+    expect(header.queryByText(/password/i)).toBeNull();
+  });
+});
 
 describe("InvestmentReviews", () => {
   it.each([false, true])("reads sources with applied evidence locked (%s)", async (applied) => {
@@ -166,6 +216,7 @@ describe("InvestmentReviews", () => {
         quantity: { value: "2.500", source: "2.500" },
         amountMinor: { minor: 500_000, source: "5000.00" },
         marketValueMinor: null,
+        possibleDuplicate: true,
       },
     };
     render(
@@ -176,6 +227,8 @@ describe("InvestmentReviews", () => {
     );
     await waitFor(() => expect(screen.getAllByText(/Purchase/i).length).toBeGreaterThan(0));
     expect(screen.getAllByText(/Review only/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/use existing contribution \/ cash-flow workflows/i)).toBeVisible();
+    expect(screen.getByText("Possible duplicate")).toBeVisible();
     expect(screen.getByText(/not applied/i)).toBeTruthy();
     expect(screen.getByText(/2\.500/)).toBeTruthy();
     // valuation approval counts only holding/valuation lines, not transactions
@@ -198,7 +251,7 @@ describe("InvestmentReviews", () => {
     await waitFor(() => expect(screen.getByText(/Ambiguous identifier/)).toBeTruthy());
     expect(screen.getByText(/Quantity discrepancy/)).toBeTruthy();
     expect(screen.getByText(/Possible duplicate/)).toBeTruthy();
-    expect(screen.getByText(/Overlapping statement check/)).toBeTruthy();
+    expect(screen.queryByText(/Overlapping statement check/)).toBeNull();
     expect(screen.getByText(/Confirm investment mapping/)).toBeTruthy();
     expect(screen.getAllByText(/xplicit confirmation required/i).length).toBeGreaterThan(0);
   });

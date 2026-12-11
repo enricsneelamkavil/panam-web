@@ -430,6 +430,16 @@ it.skipIf(!process.env.PANAM_B41_TEST_URL)(
       expect(linked.flat()).toMatchObject(
         Array(2).fill({ status: "imported", transactionId: linkedTransactionId }),
       );
+      const refreshed = await list(two);
+      expect(byId(refreshed, posted.id)).toMatchObject({
+        status: "imported",
+        linkedExisting: false,
+      });
+      expect(byId(refreshed, duplicate.id)).toMatchObject({
+        status: "imported",
+        linkedExisting: true,
+        transactionId: linkedTransactionId,
+      });
       expect(await decide(two, approve(duplicate))).toMatchObject([
         { status: "failed", message: expect.stringMatching(/different approval decision/i) },
       ]);

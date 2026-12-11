@@ -500,7 +500,9 @@ export function TransactionEmailReviews({
                   <h3 className="font-medium break-words">{review.subject || "(No subject)"}</h3>
                   <p className="text-sm break-words text-muted-foreground">
                     {review.sender} · Received {received.format(new Date(review.receivedAt))} ·{" "}
-                    {labels[review.status]}
+                    {review.linkedExisting && terminal && review.status === "imported"
+                      ? "Linked to existing transaction"
+                      : labels[review.status]}
                   </p>
                   {review.draft.amountMinor && (
                     <p>

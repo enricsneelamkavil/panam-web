@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { importReviewProgress } from "./import-review-progress";
 
 import { isLocalDate } from "@/domain/dates";
 import type { StatementFacts } from "@/domain/import/statementDocument";
@@ -78,6 +79,7 @@ const storedLine = z.object({
   extracted: statementLineSchema.passthrough(),
   confirmed: statementDraftSchema.passthrough().nullable(),
   transactionId: z.string().nullable(),
+  linkedExisting: z.boolean().optional(),
   decision: z.enum(["ignored", "imported"]).nullable(),
 });
 export type StoredStatementLine = z.infer<typeof storedLine>;
@@ -120,6 +122,7 @@ export const statementOutcomeSchema = z.object({
   id: z.uuid(),
   status: z.enum(["imported", "failed"]),
   transactionId: z.string().optional(),
+  linkedExisting: z.boolean().optional(),
   message: z.string().optional(),
 });
 export type StatementOutcome = z.infer<typeof statementOutcomeSchema>;
@@ -207,6 +210,8 @@ export type StatementStatusKey =
   | "needs-review"
   | "incomplete-extraction"
   | "partially-reviewed"
+  | "review-complete"
+  | "ignored"
   | "approved"
   | "source-removed";
 
@@ -218,6 +223,8 @@ export const STATEMENT_STATUS_LABEL: Record<StatementStatusKey, string> = {
   "needs-review": "Needs review",
   "incomplete-extraction": "Incomplete extraction",
   "partially-reviewed": "Partially reviewed",
+  "review-complete": "Review complete",
+  ignored: "Ignored",
   approved: "Approved",
   "source-removed": "Source removed",
 };
@@ -228,21 +235,12 @@ export function statementStatus(
   session?: { unlocked?: boolean; malformed?: boolean; passwordRequired?: boolean },
 ): StatementStatusKey {
   if (statement.sourceDeletedAt) return "source-removed";
+  const progress = importReviewProgress(statement.lines);
+  if (progress === "accepted") return "approved";
+  if (progress === "pending") return "needs-review";
+  if (progress !== "empty") return progress;
   if (session?.malformed) return "malformed";
   if (session?.passwordRequired) return "password-required";
-  const lines = statement.lines;
-  const hasImportedDecision = lines.some((line) => line.decision === "imported");
-  const hasIgnoredDecision = lines.some((line) => line.decision === "ignored");
-  const hasNoDecision = lines.some((line) => line.decision === null || line.decision === undefined);
-  if (lines.length > 0) {
-    if (hasImportedDecision && !hasIgnoredDecision && lines.every((line) => line.decision === "imported"))
-      return "approved";
-    if (hasIgnoredDecision && lines.every((line) => line.decision === "ignored"))
-      return "needs-review";
-    if (hasImportedDecision || hasIgnoredDecision) return "partially-reviewed";
-    if (!hasNoDecision && lines.every((line) => line.decision === null)) return "needs-review";
-    return "needs-review";
-  }
   // Extraction saved but no transaction lines were found.
   if (statement.metadata) return "incomplete-extraction";
   // Unlocked this session but extraction not saved yet.

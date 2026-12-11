@@ -98,6 +98,7 @@ export const emailReview = z.object({
   receivedAt: z.iso.datetime(),
   sourceFormat: z.enum(["plain", "html"]).nullable(),
   status: emailReviewStatus,
+  linkedExisting: z.boolean().optional(),
   extraction: emailExtraction.nullable(),
   draft: emailDraft,
   confirmed: z.boolean(),

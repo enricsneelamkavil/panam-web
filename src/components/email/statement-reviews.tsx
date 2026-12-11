@@ -375,6 +375,8 @@ function StatementCard({
 
   const sourceAvailable = !statement.sourceDeletedAt;
   const importedCount = statement.lines.filter((line) => line.decision === "imported").length;
+  const linkedCount = statement.lines.filter((line) => line.linkedExisting).length;
+  const approvedCount = importedCount - linkedCount;
   const ignoredCount = statement.lines.filter((line) => line.decision === "ignored").length;
   const locked = importedCount > 0 || !sourceAvailable;
   const persistedLines = statement.lines;
@@ -851,7 +853,8 @@ function StatementCard({
           : UNKNOWN_LABEL}
         {" · "}Source {sourceAvailable ? "available" : "removed"}
         {` · ${persistedLines.length} line${persistedLines.length === 1 ? "" : "s"}`}
-        {importedCount > 0 && ` · ${importedCount} approved`}
+        {approvedCount > 0 && ` · ${approvedCount} approved`}
+        {linkedCount > 0 && ` · ${linkedCount} linked to existing transactions`}
         {ignoredCount > 0 && ` · ${ignoredCount} ignored`}
       </p>
 
@@ -1308,7 +1311,11 @@ function LineEditor({
                   onChange={() => onToggle(line.sourceLineId!)}
                 />
               ) : null}
-              {imported && <Badge tone="muted">Approved</Badge>}
+              {imported && (
+                <Badge tone="muted">
+                  {serverLine?.linkedExisting ? "Linked to existing transaction" : "Approved"}
+                </Badge>
+              )}
               {ignored && <Badge tone="muted">Ignored</Badge>}
               {!line.decision && duplicate && <Badge tone="amber">Possible duplicate</Badge>}
               {!line.decision && serverDuplicate && !duplicate && (
@@ -1441,7 +1448,7 @@ function LineEditor({
               </Choice>
             </div>
 
-            {duplicate && (
+            {!line.decision && duplicate && (
               <p className="text-xs">Possible duplicate in your ledger — check before approving.</p>
             )}
             {specialized && (
@@ -1889,6 +1896,10 @@ export function StatementReviews({
     return true;
   }, [ctx, ownerId]);
 
+  const successfulOutcomes = outcomes.filter((outcome) => outcome.status === "imported");
+  const linkedOutcomes = successfulOutcomes.filter((outcome) => outcome.linkedExisting).length;
+  const approvedOutcomes = successfulOutcomes.length - linkedOutcomes;
+
   return (
     <section className="admin-section space-y-3" aria-labelledby="statement-reviews">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1936,12 +1947,23 @@ export function StatementReviews({
             ))}
         </ul>
       )}
-      {outcomes.some((o) => o.status === "imported") && (
-        <p role="status" className="text-sm">
-          {outcomes.filter((o) => o.status === "imported").length} line
-          {outcomes.filter((o) => o.status === "imported").length === 1 ? "" : "s"} approved into
-          your ledger.
-        </p>
+      {successfulOutcomes.length > 0 && (
+        <div role="status" className="space-y-1 text-sm">
+          {approvedOutcomes > 0 && (
+            <p>
+              {approvedOutcomes === 1
+                ? "Statement row approved."
+                : `${approvedOutcomes} statement rows approved.`}
+            </p>
+          )}
+          {linkedOutcomes > 0 && (
+            <p>
+              {linkedOutcomes === 1
+                ? "Source row linked to an existing transaction."
+                : `${linkedOutcomes} source rows linked to existing transactions.`}
+            </p>
+          )}
+        </div>
       )}
 
       {!data && !error && <p role="status">Loading statements…</p>}

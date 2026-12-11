@@ -731,7 +731,7 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
         const rows = ids.length
           ? (
               await client.query(
-                'SELECT id,statement_id AS "statementId",fingerprint,extracted,confirmed,transaction_id AS "transactionId",decision FROM panam.statement_review_lines WHERE statement_id=ANY($1::uuid[]) ORDER BY ordinal',
+                'SELECT id,statement_id AS "statementId",fingerprint,extracted,confirmed,transaction_id AS "transactionId",linked_existing AS "linkedExisting",decision FROM panam.statement_review_lines WHERE statement_id=ANY($1::uuid[]) ORDER BY ordinal',
                 [ids],
               )
             ).rows
@@ -788,6 +788,7 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
           id: string;
           status: "imported" | "failed";
           transactionId?: string;
+          linkedExisting?: boolean;
           message?: string;
         }[];
         for (const lineId of input.selected) {
@@ -1149,7 +1150,12 @@ async function approveLine(
   const row = await readStatementLine(client, statementId, lineId);
   if (row.decision === "imported" && row.transaction_id) {
     checkApprovalRetry(row.transaction_id, row.linked_existing, decision?.linkTransactionId);
-    return { id: lineId, status: "imported" as const, transactionId: row.transaction_id };
+    return {
+      id: lineId,
+      status: "imported" as const,
+      transactionId: row.transaction_id,
+      linkedExisting: row.linked_existing,
+    };
   }
   const draft = await approvalDraft(client, statementId, revision, row);
   const accountRow = (
@@ -1167,7 +1173,7 @@ async function approveLine(
   const target = resolveDuplicateDecision(review.duplicateToken, review.matches, decision);
   if (target) {
     await recordStatementLink(client, statementId, lineId, target, true);
-    return { id: lineId, status: "imported" as const, transactionId: target };
+    return { id: lineId, status: "imported" as const, transactionId: target, linkedExisting: true };
   }
   const category = await client.query(
     "SELECT 1 FROM panam.categories WHERE id=$1 AND deleted_at_ms IS NULL",
@@ -1224,7 +1230,7 @@ async function approveLine(
     Buffer.byteLength(JSON.stringify(changes)),
   );
   await recordStatementLink(client, statementId, lineId, id, false);
-  return { id: lineId, status: "imported" as const, transactionId: id };
+  return { id: lineId, status: "imported" as const, transactionId: id, linkedExisting: false };
 }
 
 async function recordStatementLink(

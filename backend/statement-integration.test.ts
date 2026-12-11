@@ -1282,7 +1282,12 @@ it("preserves a Gmail alert and two statement sources for one ledger transaction
     linkGmailAttachment(two),
   ]);
   expect(results).toEqual(
-    results.map((result) => ({ ...result, status: "imported", transactionId })),
+    results.map((result) => ({
+      ...result,
+      status: "imported",
+      transactionId,
+      linkedExisting: true,
+    })),
   );
   for (const source of reviews) {
     const linked = await reviewSnapshot(source.id);
@@ -1290,6 +1295,7 @@ it("preserves a Gmail alert and two statement sources for one ledger transaction
       id: source.lines[0]!.id,
       transactionId,
       decision: "imported",
+      linkedExisting: true,
       extracted: source.lines[0]!.extracted,
     });
     expect(

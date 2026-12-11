@@ -424,6 +424,7 @@ export function transactionEmailReview(db: Pool) {
             receivedAt: source.received_at.toISOString(),
             sourceFormat: source.body_format,
             status,
+            linkedExisting: stored.linked_existing,
             extraction,
             draft,
             confirmed: !!confirmed,

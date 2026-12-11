@@ -7,6 +7,7 @@ import { extractInvestmentDocument } from "@/domain/import/investmentDocument";
 import { formatPaise } from "@/domain/money";
 import type { Investment } from "@/domain/models/entities";
 import { investmentsRepository } from "@/data/repositories/investments";
+import { importReviewProgress } from "@/lib/import-review-progress";
 import { savedPasswordsSchema, type SavedPassword } from "@/lib/statement-review";
 import {
   ASSET_LABEL,
@@ -324,7 +325,7 @@ function InvestmentCard({
   const [malformed, setMalformed] = useState(false);
   const [unlocking, setUnlocking] = useState(false);
   const [unlockError, setUnlockError] = useState("");
-  const [sessionUnlocked, setSessionUnlocked] = useState(imp.lines.length > 0);
+  const [sessionUnlocked, setSessionUnlocked] = useState(false);
   const [rawText, setRawText] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [approving, setApproving] = useState(false);
@@ -340,27 +341,22 @@ function InvestmentCard({
     (line) => line.decision === "applied" || line.transactionId !== null,
   );
 
-  // Count line decisions for status derivation
-  const hasAppliedDecision = imp.lines.some((line) => line.decision === "applied");
-  const hasIgnoredDecision = imp.lines.some((line) => line.decision === "ignored");
-  const allApplied = imp.lines.length > 0 && imp.lines.every((line) => line.decision === "applied");
-  const allIgnored = imp.lines.length > 0 && imp.lines.every((line) => line.decision === "ignored");
-  const someApplied = hasAppliedDecision && !allApplied;
-  const someIgnored = hasIgnoredDecision && !allIgnored;
-
+  const progress = importReviewProgress(imp.lines);
   const status = imp.sourceDeletedAt
     ? "Source removed"
-    : imp.lines.length === 0
-      ? "Incomplete extraction"
-      : sessionUnlocked
-        ? allApplied
-          ? "Applied"
-          : allIgnored
-            ? "Ignored"
-            : someApplied || someIgnored
-              ? "Partially reviewed"
-              : "Ready for review"
-        : "Password / re-read required";
+    : progress === "empty"
+      ? malformed
+        ? "Malformed source"
+        : passwordRequired
+          ? "Password required"
+          : "Incomplete extraction"
+      : {
+          accepted: "Applied",
+          ignored: "Ignored",
+          "review-complete": "Review complete",
+          "partially-reviewed": "Partially reviewed",
+          pending: "Ready for review",
+        }[progress];
   const holdings = useMemo(
     () => imp.lines.filter((l) => l.kind === "holding-snapshot" || l.kind === "valuation-update"),
     [imp.lines],
@@ -592,8 +588,8 @@ function InvestmentCard({
 
       {imp.lines.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          Incomplete extraction. Re-read source or correct unsupported fields manually; nothing is
-          fabricated.
+          No investment rows were extracted.
+          {!imp.sourceDeletedAt && " Re-read the source to review unsupported fields."}
         </p>
       ) : (
         <>
@@ -730,6 +726,7 @@ function HoldingLine({
         {c.isin && <Badge tone="muted">ISIN {c.isin}</Badge>}
         <Badge tone="muted">{asset}</Badge>
         {line.decision === "applied" && <Badge tone="info">Applied</Badge>}
+        {line.decision === "ignored" && <Badge tone="muted">Ignored</Badge>}
       </div>
       <div className="grid gap-1 sm:grid-cols-2">
         {field("Quantity", c.quantity?.value ?? UNKNOWN)}
@@ -758,9 +755,9 @@ function HoldingLine({
         {match.ambiguous && <Badge tone="amber">Ambiguous match</Badge>}
         {c.ambiguousMatch && <Badge tone="amber">Ambiguous identifier</Badge>}
         {c.quantityDiscrepancy && <Badge tone="amber">Quantity discrepancy</Badge>}
-        {c.possibleDuplicate && line.decision !== "applied" && <Badge tone="amber">Possible duplicate</Badge>}
-        {line.decision === "applied" && <Badge tone="info">Confirmed</Badge>}
-        <Badge tone="amber">Overlapping statement check</Badge>
+        {c.possibleDuplicate && line.decision !== "applied" && (
+          <Badge tone="amber">Possible duplicate</Badge>
+        )}
       </div>
       {/* explicit investment mapping confirmation */}
       {approvable && !line.decision && (
@@ -780,16 +777,17 @@ function HoldingLine({
           </select>
         </label>
       )}
-      {match.investment ? (
-        <p className="text-xs text-muted-foreground">
-          Suggested match: {match.investment.name} (confirm; explicit confirmation required)
-        </p>
-      ) : (
-        <p className="text-xs text-muted-foreground">
-          No reliable automatic match; confirm an existing investment explicitly. Explicit
-          confirmation required.
-        </p>
-      )}
+      {!line.decision &&
+        (match.investment ? (
+          <p className="text-xs text-muted-foreground">
+            Suggested match: {match.investment.name} (confirm; explicit confirmation required)
+          </p>
+        ) : (
+          <p className="text-xs text-muted-foreground">
+            No reliable automatic match; confirm an existing investment explicitly. Explicit
+            confirmation required.
+          </p>
+        ))}
     </article>
   );
 }
@@ -805,6 +803,7 @@ function TransactionLine({ line }: { line: InvestmentLine }) {
       <div className="flex flex-wrap items-center gap-1">
         <Badge tone="muted">{KIND_LABEL[line.kind]}</Badge>
         <Badge tone="amber">{tk}</Badge>
+        {line.decision === "ignored" && <Badge tone="muted">Ignored</Badge>}
         <strong>{c.securityName ?? UNKNOWN}</strong>
         {c.isin && <Badge tone="muted">ISIN {c.isin}</Badge>}
       </div>
