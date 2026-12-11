@@ -379,6 +379,15 @@ in Chromium and mobile WebKit on disposable loopback PostgreSQL, for six passes 
 secret scans and whitespace checks passed. All 424 functional checklist entries remain unchanged.
 [CL6 limits](14-known-issues.md#cl6--safe-workspace-conflict-resolution)
 
+### CL7.0 — offline authorization policy review
+
+Reviewed on `cloud-cl7-offline-policy` from accepted CL6. No production change. Offline access already
+uses the remaining fixed server session lifetime and only an installed, selected owner cache; no
+authorization rebuild is required. The current seven-day value is an implicit Better Auth default
+because Panam uses `disableRefresh: true`; replay retention currently has no horizon. The policy, replay
+decision, narrow revalidation hardening and required regression tests are recorded in
+[docs/17-cl7-offline-authorization.md](17-cl7-offline-authorization.md).
+
 ## 14. CR reliability baseline and execution plan
 
 CR1 is documentation-only and establishes the baseline at `0df27372a0096c2bf7c0b487812da9c1a541eabc` on `reliability-cr1-baseline`; S1.2 (`6160bf1`) is an ancestor. The 424 functional checklist entries are unchanged. Targeted checks used Node 24.15.0, a Webpack static export and synthetic browser profiles. The standard Turbopack build still fails before compilation because its worker cannot bind a port, including an elevated rerun; this matches the existing environment limitation. The Webpack export completed all 64 routes. Relevant local tests passed: 11 frontend tests across `app-init`, storage and restore concurrency; 10 local backend tests across sync, workspace, quota and maintenance, with four hosted/database-gated cases skipped. The eight-case offline/theme E2E selection failed because of stale selectors and service-worker activation/cache issues; details and the hydration probe are in `docs/14-known-issues.md#fp-12-pwa--offline--not-complete-stopped-per-priority-change`. No product behavior is marked verified by this baseline alone.
