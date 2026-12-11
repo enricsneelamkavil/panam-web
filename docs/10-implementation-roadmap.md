@@ -23,6 +23,8 @@ Complete **Panam** as a standalone financial management web application. Existin
 
 **Functionality first; minimal verification during implementation; comprehensive testing and refinement at the end.** Build complete functional modules, preserve all existing financial functionality and data, use logical commits, and do not mark unverified functionality complete. **FP-1.2 stopped/not complete; FP-1.3 app lock currently deferred** pending explicit feature work; known issues in `docs/14-known-issues.md`; existing implemented app-lock functionality is preserved. No push; no original iOS access. The active feature checklist remains `docs/13-functional-feature-checklist.md`, currently **424 items with unchanged actual statuses**; FP-15 does not retroactively mark items verified.
 
+**CL2 ratified:** all nine product decisions D-CL-01 through D-CL-09 are approved. No behaviour change. Documentation-only checkpoint. Roadmap and known-issues updated to reflect approved decisions and revised backup scope.
+
 ### Phase 2 — Future expansion (deferred)
 
 The **Yours** application and broader personal management platform are deferred to **product Phase 2**. Do not audit, access, or integrate Yours during Phase 1. No Phase-2 product work in Phase-1 checkpoints. This product phase does not mark existing persistence/infrastructure gates complete; §6 below remains required.

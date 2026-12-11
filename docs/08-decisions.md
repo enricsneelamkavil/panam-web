@@ -502,7 +502,7 @@ These must be settled before Phase 1, because they alter every entity:
 
 ## 6. Approval record
 
-**Recorded 2026-12-01.** Eight of nine open decisions were approved as recommended. One remains open.
+**Recorded 2026-12-11.** CL2 decisions D-CL-01 through D-CL-09 ratified by product owner. Eight of nine open decisions were approved as recommended. One remains open (D-11).
 
 | ID   | Question                        | Decision                                                                                               | Outcome                                    | Blocks                    |
 | ---- | ------------------------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------ | ------------------------- |
@@ -523,12 +523,23 @@ These must be settled before Phase 1, because they alter every entity:
 | D-33 | UI components                   | shadcn-compatible, owned source                                                                        | **Approved 2026-12-01**                    | Phases 3–11               |
 | D-34 | Service worker timing           | Phase 3                                                                                                | **Approved 2026-12-01**                    | Phase 3                   |
 | D-35 | Fixtures/test infrastructure    | Land before their dependent phase                                                                      | **Approved 2026-12-01**                    | Phases 1, 2, 8            |
+| D-CL-01 | Online authentication required for initial setup. | Online auth required for initial setup in cloud build.                                                | **Approved CL2**                           | —                         |
+| D-CL-02 | Google primary authentication, guest secondary. | Google primary, guest secondary offered; Google listed first.                                         | **Approved CL2**                           | —                         |
+| D-CL-03 | Automatically detect existing local data and offer migration with explicit confirmation. | Auto-detect local data + guided offer; explicit confirm required; never auto-publish.               | **Approved CL2**                           | —                         |
+| D-CL-04 | Explicit workspace selection when cloud and local financial data coexist. No automatic merge, overwrite or deletion. | Conflict review; both copies preserved; never silent merge/overwrite/delete.                       | **Approved CL2**                           | —                         |
+| D-CL-05 | Retain locked cached workspace and pending operations after sign-out. | Keep cache, locked, queues intact on sign-out.                                                       | **Approved CL2**                           | —                         |
+| D-CL-06 | Isolated per-owner databases for account switching. | Per-owner separate DBs + device binding, pending-queue warning on switch.                             | **Approved CL2**                           | —                         |
+| D-CL-07 | Preserve guest recovery codes, Google linking and manual backup capabilities. | One-time code shown once + replacement; lost code → portable export; Google linking preserved.       | **Approved CL2**                           | —                         |
+| D-CL-08 | Synchronize financial preferences. Keep device-specific settings local. Exact field classification will be verified during CL10. | Sync `settings` row; device-local items (theme, lock, secrets) never leave the device.             | **Approved CL2**                           | CL10                      |
+| D-CL-09 | Revised and approved — manual backup download and upload only. | Manual backup download + restore only; no cloud backup system, no Google Drive integration, no scheduled backups. | **Approved CL2**                           | CL10                      |
 
-**Historical-record note:** the approval table above is preserved as recorded on 2026-12-01. In particular, it retains
+**Historical-record note:** the approval table above is preserved as recorded on 2026-12-01, with CL2 additions recorded on 2026-12-11. In particular, it retains
 the original `date-fns` approval even though FR2.2 later removed both date packages in favor of the pure helpers in
 `src/domain/dates.ts`; see §2.2.
 
 **Consequence for Phase 0:** every decision that changes the data contract (D-02, D-03, D-07, D-01, D-24) is now settled. Phase 0 can start as soon as the build agent is enabled.
+
+**Consequence for CL2:** all nine product decisions D-CL-01 through D-CL-09 are ratified. No behaviour change. Documentation-only checkpoint. Updated records in `docs/08-decisions.md`, `docs/15-login-first-cloud-architecture.md`, `docs/10-implementation-roadmap.md`, and `docs/14-known-issues.md`. 424 functional checklist entries unchanged.
 
 **Consequence for launch:** D-11 does not block development. Gmail and Drive work in Testing mode for the owner's Google account and for self-hosters who supply their own client ID. It blocks only a public, verified Gmail import.
 

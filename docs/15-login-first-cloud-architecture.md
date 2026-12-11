@@ -109,21 +109,22 @@ Each flow lists the current gap against the target.
 
 ---
 
-## 4. Product decisions requiring owner approval
+## 4. Ratified product decisions (CL2)
 
-None are implemented by this document. Recommended defaults preserve current safeguards.
+All nine product decisions D-CL-01 through D-CL-09 have been approved by the product owner.
+No behaviour change is introduced by this documentation update.
 
-| ID      | Decision                                        | Options                                                                                                                     | Risks                                                                                          | Recommended default                                                                      |
-| ------- | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| D-CL-01 | First-launch offline behaviour                  | (a) require online sign-in on first launch; (b) allow offline local-only first launch in cloud build                        | (b) creates an unenrolled local workspace that later needs conflict handling                   | (a) online-first; offline only for a previously enrolled cache within session expiry     |
-| D-CL-02 | Guest vs Google entry                           | (a) both offered, Google first; (b) Google only; (c) guest only                                                             | (b) drops recovery path for users without Google; (c) drops simplest entry                     | (a) keep both, Google listed first                                                       |
-| D-CL-03 | Existing local workspace migration              | (a) explicit preview+confirm publish; (b) automatic publish on first cloud sign-in; (c) keep local-only until manual action | (b) risks accidental replacement of a cloud workspace; (c) leaves users stuck in two-copy mode | (a) explicit confirm, plus an automatic _offer_ when cloud is empty (never auto-publish) |
-| D-CL-04 | Cloud workspace + local data on the same device | (a) reviewable conflict (`unenrolled-local-edits`), separate copies; (b) auto-merge; (c) block                              | (b) risks silent merge/duplication                                                             | (a) conflict review; both copies preserved; never silent                                 |
-| D-CL-05 | Sign-out cached-data retention                  | (a) keep cache, locked, queues intact; (b) purge local cloud copy on sign-out                                               | (b) loses pending offline work and forces re-hydration                                         | (a) current behaviour; optional explicit purge later                                     |
-| D-CL-06 | Account switching                               | (a) per-owner separate DBs + device binding, pending-queue warning; (b) single active workspace with auto-switch            | (a) UX complexity; (b) risk of cross-owner mixing                                              | (a) separate owner-scoped copies, explicit switch                                        |
-| D-CL-07 | Guest recovery presentation                     | (a) one-time code shown once at issue + replacement after recovery; lost code → portable export                             | —                                                                                              | (a) current behaviour; add clear copy about limitations                                  |
-| D-CL-08 | Preference synchronization                      | (a) sync `settings` row; keep device-local list (theme, app lock, secrets) explicit; (b) sync everything                    | (b) leaks device-local secrets/lock into sync                                                  | (a) current disposition; document the device-local list                                  |
-| D-CL-09 | Manual backup responsibilities                  | (a) cloud is not a backup; v1/v2 manual export + owner-controlled external copy stays required; (b) treat cloud as backup   | (b) shares Neon failure modes                                                                  | (a) keep manual backups; cloud adds sync, not sole custody                               |
+| ID      | Decision                                        | Status    |
+| ------- | ----------------------------------------------- | --------- |
+| D-CL-01 | Online authentication required for initial setup. | **Approved** |
+| D-CL-02 | Google primary authentication, guest secondary. | **Approved** |
+| D-CL-03 | Automatically detect existing local data and offer migration with explicit confirmation. | **Approved** |
+| D-CL-04 | Explicit workspace selection when cloud and local financial data coexist. No automatic merge, overwrite or deletion. | **Approved** |
+| D-CL-05 | Retain locked cached workspace and pending operations after sign-out. | **Approved** |
+| D-CL-06 | Isolated per-owner databases for account switching. | **Approved** |
+| D-CL-07 | Preserve guest recovery codes, Google linking and manual backup capabilities. | **Approved** |
+| D-CL-08 | Synchronize financial preferences. Keep device-specific settings local. Exact field classification will be verified during CL10. | **Approved** |
+| D-CL-09 | Revised and approved — manual backup download and upload only. | **Approved** |
 
 ---
 

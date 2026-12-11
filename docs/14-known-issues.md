@@ -257,6 +257,8 @@ PWA implementation is preserved as recoverable WIP (`public/sw.js`, `public/offl
 FP-1.2 was **not** marked complete; service-worker race/WebKit debugging intentionally stopped.
 CR3 records the local serial acceptance above. Installed-PWA and physical-device coverage remain open.
 
+**CL2 impact:** FP-1.2 remains incomplete per priority change. No service-worker races will be debugged during CL2.
+
 ### Historical E2E reports and CR1 / CR2.1 rechecks
 
 - CR1's earlier eight-case run failed on stale onboarding/theme selectors, the obsolete `panam-shell-v1` assertion,
