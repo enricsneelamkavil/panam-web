@@ -1,11 +1,4 @@
-import {
-  createCipheriv,
-  createDecipheriv,
-  createHmac,
-  randomBytes,
-  randomUUID,
-  timingSafeEqual,
-} from "node:crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 
@@ -35,6 +28,11 @@ import {
   uniqueSources,
   writeReviewMetadata,
 } from "./document-review";
+import {
+  statementPasswordAad,
+  openVaultCredential,
+  sealVaultCredential,
+} from "./vault-credentials";
 import { commitWorkspaceCommand } from "./sync";
 import {
   checkApprovalRetry,
@@ -275,13 +273,12 @@ export function sealStatementPassword(
   keyId: string,
   keyValue: string,
 ) {
-  const key = Buffer.from(keyValue, "base64url");
-  if (key.length !== 32) throw new Error("Invalid statement credential key.");
-  const nonce = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", key, nonce);
-  cipher.setAAD(Buffer.from(JSON.stringify([owner, scope])));
-  const ciphertext = Buffer.concat([cipher.update(password, "utf8"), cipher.final()]);
-  return { nonce, tag: cipher.getAuthTag(), ciphertext, keyId };
+  return sealVaultCredential(
+    password,
+    keyId,
+    { [keyId]: keyValue },
+    statementPasswordAad(owner, scope),
+  );
 }
 
 export function openStatementPassword(
@@ -291,12 +288,12 @@ export function openStatementPassword(
   keys: Record<string, string>,
 ) {
   try {
-    const key = Buffer.from(keys[record.key_id] ?? "", "base64url");
-    if (key.length !== 32) throw new Error("Missing key");
-    const decipher = createDecipheriv("aes-256-gcm", key, record.nonce);
-    decipher.setAAD(Buffer.from(JSON.stringify([owner, scope])));
-    decipher.setAuthTag(record.tag);
-    return Buffer.concat([decipher.update(record.ciphertext), decipher.final()]).toString("utf8");
+    const bytes = openVaultCredential(record, keys, statementPasswordAad(owner, scope));
+    try {
+      return bytes.toString("utf8");
+    } finally {
+      bytes.fill(0);
+    }
   } catch {
     throw new HttpError(
       422,

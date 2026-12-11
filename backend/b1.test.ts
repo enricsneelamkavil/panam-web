@@ -1,4 +1,4 @@
-import { generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
+import { createHmac, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
 import {
   LoginTicket,
   OAuth2Client,
@@ -28,13 +28,14 @@ describe.skipIf(!database)("B1 with isolated PostgreSQL", () => {
   }
 
   let api: ReturnType<typeof createApi>;
+  let env: ReturnType<typeof backendEnvironment>;
   let app: ReturnType<typeof pool>;
   let ledger: ReturnType<typeof pool>;
   let identityDb: ReturnType<typeof pool>;
   const syntheticGoogleSubject = () => `b1-${randomUUID()}`;
 
   beforeAll(() => {
-    const env = backendEnvironment({
+    env = backendEnvironment({
       APP_ORIGIN: origin,
       BETTER_AUTH_URL: origin,
       BETTER_AUTH_SECRET: testKey,
@@ -51,6 +52,7 @@ describe.skipIf(!database)("B1 with isolated PostgreSQL", () => {
       AWS_ACCESS_KEY_ID: "synthetic",
       AWS_SECRET_ACCESS_KEY: "synthetic",
       PANAM_PRIVATE_BUCKET: "panam-private",
+      PANAM_GMAIL_VERIFICATION: "locked",
     });
     api = createApi(env);
     app = pool(env.PANAM_DATABASE_URL);
@@ -62,8 +64,14 @@ describe.skipIf(!database)("B1 with isolated PostgreSQL", () => {
     if (api) await Promise.all([api.close(), app.end(), ledger.end(), identityDb.end()]);
   });
 
-  function call(path: string, cookie?: string, body?: object, requestOrigin = origin) {
-    return api.fetch(
+  function call(
+    path: string,
+    cookie?: string,
+    body?: object,
+    requestOrigin = origin,
+    target = api,
+  ) {
+    return target.fetch(
       new Request(`https://function.invalid${path}`, {
         method: body ? "POST" : "GET",
         headers: {
@@ -92,7 +100,13 @@ describe.skipIf(!database)("B1 with isolated PostgreSQL", () => {
   async function owner(cookie: string) {
     const response = await call("/api/session", cookie);
     expect(response.status).toBe(200);
-    return (await response.json()) as { ownerId: string; guest: boolean; expiresAt: number };
+    const { ownerId, guest, expiresAt } = (await response.json()) as {
+      ownerId: string;
+      guest: boolean;
+      expiresAt: number;
+    };
+    expect(Number.isSafeInteger(expiresAt)).toBe(true);
+    return { ownerId, guest, expiresAt };
   }
 
   async function simulateConsent(
@@ -171,15 +185,114 @@ describe.skipIf(!database)("B1 with isolated PostgreSQL", () => {
     expect((await call("/api/guest/recover", await guest(), { code })).status).toBe(400);
   });
 
+  it("retires old-key codes, preserves guest sessions and replaces the digest under the new key", async () => {
+    const original = await guest();
+    const workspace = await owner(original);
+    const issuePath = "/api/guest/recovery-code";
+    const recoverPath = "/api/guest/recover";
+    const oldIssue = await call(issuePath, original, {});
+    expect(oldIssue.status).toBe(200);
+    const oldCode: string = (await oldIssue.json()).code;
+    const newKey = randomBytes(32).toString("base64url");
+    const rotated = createApi({ ...env, GUEST_RECOVERY_HMAC_KEY: newKey });
+    const rotatedCall = (path: string, cookie?: string, body?: object) =>
+      call(path, cookie, body, origin, rotated);
+    try {
+      const candidate = await guest();
+      expect((await rotatedCall(recoverPath, candidate, { code: oldCode })).status).toBe(400);
+      const session = await rotatedCall("/api/session", original);
+      expect(session.status).toBe(200);
+      expect(await session.json()).toMatchObject(workspace);
+
+      const issue = await rotatedCall(issuePath, original, {});
+      expect(issue.status).toBe(200);
+      expect(issue.headers.get("cache-control")).toContain("no-store");
+      const code: string = (await issue.json()).code;
+      const digest = createHmac("sha256", Buffer.from(newKey, "base64url")).update(code).digest();
+      const stored = await identityDb.query<{ matches: boolean }>(
+        "SELECT digest = $2 AS matches FROM panam.guest_recovery WHERE owner_id = $1",
+        [workspace.ownerId, digest],
+      );
+      expect(stored.rows).toEqual([{ matches: true }]);
+      expect((await call(recoverPath, candidate, { code })).status).toBe(400);
+      expect((await rotatedCall(recoverPath, candidate, { code })).status).toBe(200);
+      expect(await owner(candidate)).toEqual(workspace);
+      expect((await rotatedCall("/api/session", original)).status).toBe(401);
+      expect((await rotatedCall(recoverPath, await guest(), { code })).status).toBe(400);
+    } finally {
+      await rotated.close();
+    }
+  });
+
+  it("lets only one concurrent redemption claim a guest workspace and preserves its ledger", async () => {
+    const original = await guest();
+    const workspace = await owner(original);
+    const occupied = await guest();
+    const otherWorkspace = await owner(occupied);
+    await withOwner(ledger, workspace.ownerId, (client) =>
+      client.query(
+        `INSERT INTO panam.transactions (
+          owner_id, id, created_at_ms, updated_at_ms, device_id, amount_minor, occurred_at_ms,
+          local_date, note, type, is_split, is_lending_repayment, is_card_payment_settlement
+        ) VALUES ($1, 's2-entry', 1, 1, 'b1', 125, 1, '1970-01-01', '', 'expense', false, false, false)`,
+        [workspace.ownerId],
+      ),
+    );
+    const readLedger = (ownerId: string) =>
+      withOwner(ledger, ownerId, (client) =>
+        client.query("SELECT * FROM panam.transactions WHERE id = 's2-entry'"),
+      );
+    const before = await readLedger(workspace.ownerId);
+    expect(before.rowCount).toBe(1);
+    expect((await readLedger(otherWorkspace.ownerId)).rowCount).toBe(0);
+
+    const issue = await call("/api/guest/recovery-code", original, {});
+    expect(issue.status).toBe(200);
+    const { code } = await issue.json();
+    const recoverPath = "/api/guest/recover";
+    expect((await call(recoverPath, occupied, { code })).status).toBe(409);
+    const contenders = await Promise.all([guest(), guest()]);
+    const attempts = await Promise.all(
+      contenders.map((cookie) => call(recoverPath, cookie, { code })),
+    );
+    expect(attempts.map((response) => response.status).sort()).toEqual([200, 400]);
+    const winner = attempts.findIndex((response) => response.ok);
+    expect(await owner(contenders[winner]!)).toEqual(workspace);
+    expect((await call("/api/session", original)).status).toBe(401);
+    expect(await owner(occupied)).toEqual(otherWorkspace);
+    expect((await readLedger(workspace.ownerId)).rows).toEqual(before.rows);
+    expect((await readLedger(otherWorkspace.ownerId)).rowCount).toBe(0);
+  });
+
+  it("rate-limits valid-format redemption failures per guest independently of code issuance", async () => {
+    const cookie = await guest();
+    const recoverPath = "/api/guest/recover";
+    const issuePath = "/api/guest/recovery-code";
+    const code = randomBytes(32).toString("base64url");
+    for (let attempt = 0; attempt < 5; attempt++) {
+      expect((await call(recoverPath, cookie, { code })).status).toBe(400);
+    }
+    expect((await call(recoverPath, cookie, { code })).status).toBe(429);
+    expect((await call(recoverPath, await guest(), { code })).status).toBe(400);
+    for (let attempt = 0; attempt < 5; attempt++) {
+      expect((await call(issuePath, cookie, {})).status).toBe(200);
+    }
+    expect((await call(issuePath, cookie, {})).status).toBe(429);
+  });
+
   it("links Google in place and preserves both ledgers on a provider collision", async () => {
     const cookie = await guest();
     const original = await owner(cookie);
+    const issue = await call("/api/guest/recovery-code", cookie, {});
+    expect(issue.status).toBe(200);
+    const { code } = await issue.json();
     const subject = syntheticGoogleSubject();
     const callback = await simulateConsent(cookie, "link", subject);
     expect((await call(callback, await guest())).headers.get("location")).toContain("auth=failed");
     const result = await call(callback, cookie);
     expect(result.headers.get("location")).toContain("auth=linked");
     expect((await call("/api/session", cookie)).status).toBe(401);
+    expect((await call("/api/guest/recover", await guest(), { code })).status).toBe(400);
     const binding = await identityDb.query(
       `SELECT i.owner_id, u."isAnonymous"
       FROM public.account a JOIN panam.owner_identities i ON i.auth_user_id = a."userId"
@@ -257,6 +370,7 @@ describe.skipIf(!database)("B1 with isolated PostgreSQL", () => {
     });
     expect(Number.isSafeInteger(linked.expiresAt)).toBe(true);
     expect(linked.expiresAt).toBeGreaterThan(Date.now());
+    expect((await call("/api/guest/recovery-code", linkedCookie, {})).status).toBe(409);
     const stored = await identityDb.query(
       'SELECT "accessToken", "refreshToken", "idToken" FROM public.account WHERE "accountId" = $1',
       [subject],

@@ -1,10 +1,11 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { CodeChallengeMethod, OAuth2Client } from "google-auth-library";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 
 import { currentOwner, HttpError, lockIdentity, type Session } from "./auth";
 import { transaction, withOwner } from "./db";
+import { googleRefreshAad, openVaultCredential, sealVaultCredential } from "./vault-credentials";
 import type { BackendEnvironment } from "./env";
 
 const GMAIL = "https://www.googleapis.com/auth/gmail.readonly";
@@ -201,15 +202,6 @@ export async function finishGoogle(
 
 type VaultRow = { id: string; key_id: string; nonce: Buffer; tag: Buffer; ciphertext: Buffer };
 
-function vaultKey(env: BackendEnvironment, keyId: string) {
-  if (!Object.hasOwn(env.keys, keyId)) throw new Error("Vault key unavailable.");
-  return Buffer.from(env.keys[keyId]!, "base64url");
-}
-
-function metadata(ownerId: string, integrationId: string, id: string, keyId: string) {
-  return Buffer.from(JSON.stringify([ownerId, integrationId, id, "google_refresh", keyId]));
-}
-
 async function vaultRow(client: PoolClient, integrationId: string) {
   const { rows } = await client.query<VaultRow>(
     "SELECT id, key_id, nonce, tag, ciphertext FROM panam.vault_secrets WHERE integration_id = $1 AND purpose = 'google_refresh' FOR UPDATE",
@@ -227,16 +219,14 @@ async function saveToken(
   token: string,
 ) {
   const keyId = env.VAULT_ACTIVE_KEY_ID;
-  const nonce = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", vaultKey(env, keyId), nonce);
-  cipher.setAAD(metadata(ownerId, integrationId, id, keyId));
-  const ciphertext = Buffer.concat([cipher.update(token, "utf8"), cipher.final()]);
+  const aad = googleRefreshAad(ownerId, integrationId, id, keyId);
+  const { nonce, tag, ciphertext } = sealVaultCredential(token, keyId, env.keys, aad);
   await client.query(
     `INSERT INTO panam.vault_secrets (owner_id, id, integration_id, purpose, key_id, nonce, tag, ciphertext)
      VALUES ($1, $2, $3, 'google_refresh', $4, $5, $6, $7)
      ON CONFLICT (owner_id, id) DO UPDATE SET key_id = excluded.key_id, nonce = excluded.nonce,
        tag = excluded.tag, ciphertext = excluded.ciphertext`,
-    [ownerId, id, integrationId, keyId, nonce, cipher.getAuthTag(), ciphertext],
+    [ownerId, id, integrationId, keyId, nonce, tag, ciphertext],
   );
 }
 
@@ -262,12 +252,13 @@ export async function refreshGmailToken(
     if (!integration) return null;
     const row = await vaultRow(client, integration.id);
     if (!row) return null;
-    const decipher = createDecipheriv("aes-256-gcm", vaultKey(env, row.key_id), row.nonce);
-    decipher.setAAD(metadata(ownerId, integration.id, row.id, row.key_id));
-    decipher.setAuthTag(row.tag);
-    const original = Buffer.concat([decipher.update(row.ciphertext), decipher.final()]).toString(
-      "utf8",
+    const bytes = openVaultCredential(
+      row,
+      env.keys,
+      googleRefreshAad(ownerId, integration.id, row.id, row.key_id),
     );
+    const original = bytes.toString("utf8");
+    bytes.fill(0);
     const response = await fetch("https://oauth2.googleapis.com/token", {
       method: "POST",
       signal: AbortSignal.timeout(8_000),

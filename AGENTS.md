@@ -66,6 +66,15 @@ the existing Vercel deployment URL; no product renaming/rebranding; preserve wor
 
 ## Hard rules
 
+### Credential handling
+
+- Never print private environment file contents or include credential values in reports, prompts, or logs.
+- Inspect environment variable names without exposing their values; report credential presence and validation outcomes only.
+- Use synthetic credentials in tests. Never use real provider credentials or rotate actual credentials as part of implementation or testing.
+- Avoid broad `grep`, `cat`, or environment-dump commands that could expose secrets. Do not inspect ignored private environment files.
+- Treat accidentally exposed credentials as compromised and notify the owner without repeating the value.
+- Before committing, run `npm run secrets:staged`. Run `npm run secrets:tracked` for tracked-source checks and `npm run secrets:export -- <directory>` to scan a production export explicitly. The scanner does not inspect ignored private environment files automatically.
+
 - **Do not rewrite application logic.** No behavior changes without an approved decision; document first.
   No novel product features; no new features in documentation-only checkpoints. **Functionality-first parity:**
   reproduce currently implemented mobile features from `docs/13-functional-feature-checklist.md` before visual
