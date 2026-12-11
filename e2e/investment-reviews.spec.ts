@@ -118,7 +118,9 @@ test("investment review renders on desktop and mobile with synthetic fixtures", 
   // Source deletion confirmation preserves approved records
   await page.getByRole("button", { name: /Remove source/i }).click();
   const dialog = page.getByRole("alertdialog", { name: /Confirm source removal/i });
-  await expect(dialog.getByText(/Approved financial records are preserved/)).toBeVisible();
+  await expect(
+    dialog.getByText(/Applied valuations, source fingerprints and review links remain/),
+  ).toBeVisible();
 
   // No horizontal overflow on representative desktop + mobile.
   const width = page.viewportSize()!.width;

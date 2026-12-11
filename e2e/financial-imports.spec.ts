@@ -273,7 +273,7 @@ test("confirms corrected details and approves only selected reviewed transaction
     .getByRole("checkbox", { name: "Select Synthetic transaction for bulk approval" })
     .check();
   await panel.getByRole("button", { name: "Approve selected (1)" }).click();
-  await expect(panel.getByText(/ · Imported/)).toBeVisible();
+  await expect(panel.getByText(/ · Successfully reconciled/)).toBeVisible();
   await expect(panel.getByRole("link", { name: "View ledger transaction" })).toHaveAttribute(
     "href",
     `/flow/detail/?id=${importedId}`,

@@ -16,10 +16,11 @@ defects + outstanding risks); this file records currently observed incomplete wo
   arithmetic remains in `src/domain/dates.ts`.
 - **FR2.3 — completed (`5bc98dc`):** removed verified unused props/exports. No financial behavior change.
 
-## FI2.0 — Financial Imports source audit (completed; findings open)
+## FI2.0 — Financial Imports source audit and resolutions
 
-**Evidence level:** read-only source audit. No finding below was newly reproduced at runtime; no hosted/live service was
-accessed; no code was repaired by FI2.0. These are source-confirmed defects/contract gaps, not completed acceptance.
+FI2.0 was a read-only source audit. The entries below track subsequent FIR changes and outstanding findings.
+The [FIR10 roadmap checkpoint](10-implementation-roadmap.md#22-fir10-integrated-financial-integrity-acceptance)
+records the local regression evidence by milestone.
 
 1. **FIR5 / FIR7.** The frontend accepts partial statement metadata, including signed balances. The frontend parser
    and subsequent backend review writes retain unknown metadata extensions.
@@ -59,10 +60,29 @@ after any approval to preserve the ledger link and provenance. Investment re-ext
     a password without changing a completed review. Linked sources and applied valuations have distinct row labels.
 16. **FIR6.** Local Gmail repeat detection recognizes both attachment and indexed review-row fingerprints.
 
-**FIR9 attachment cleanup:** a just-staged attachment from an old message was eligible before the fix. Migration 015
+**CR7.1 — locally resolved by FIR9:** a just-staged attachment from an old message was eligible before the fix. Migration 015
 records staging time. Legacy attachments receive a full grace period from migration since their original staging
 times are unknown. Cleanup requires an attachment to be strictly older than the cutoff and unreferenced at deletion
 time. Explicit deletion can release a source immediately while protecting any shared attachment.
+
+## FIR10 local acceptance and open gates
+
+- Cross-source linking requires the cloud review. Byte-identical PDFs share one owner-scoped document identity within
+  each review type. The preview offers up to ten ledger candidates per row. Legacy accepted candidates without FIR2
+  receipts remain closed and carry no inferred transaction association.
+- Investment imports apply valuations only. Purchases, sales, dividends, fees and taxes remain review-only in this
+  workflow. PDF restoration requires an explicit upload of the original byte-identical file to an existing approved
+  or applied review. Sync journals and provider backups have separate retention.
+- Hosted migration and real Gmail acceptance remain pending. Six hosted-only backend cases were skipped under the local
+  constraint. They cover B2.1 workspace publication, B2.2 sync, B2.3 staged migration and browser sync, B2 rollback, and
+  B3 Financial Imports on isolated Neon with synthetic Gmail. Gmail fetch restrictions and S1.2 containment remain in
+  place.
+- The repository-wide test gate remains open. FIR10 branch coverage was 79.95% against 80%. Pre-FIR `34bb6f6` was
+  already below the threshold at 79.72%. The unrelated B1 Google-link session assertion also failed on both commits
+  because the existing response includes `expiresAt`. Turbopack hit a local worker-port permission error. The
+  Webpack static export and all eight relevant browser cases passed.
+- Hosted containment, production recovery and actual credential/key retirement remain outstanding. The dedicated
+  remediation branch has not been merged into the FIR baseline. See [S1.2](#s12--reversible-backend-containment--unresolved-key-retirement).
 
 ## S1.2 — reversible backend containment / unresolved key retirement
 

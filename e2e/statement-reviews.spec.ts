@@ -30,6 +30,7 @@ const facts = {
 
 const syntheticStatement = {
   id: statementId,
+  revision: statementId,
   sourceName: "synthetic-statement.pdf",
   sha256: "a".repeat(64),
   metadata: { ...facts, fieldProvenance: {} },
@@ -103,8 +104,10 @@ test("statement review renders on desktop and mobile with synthetic fixtures", a
     if (path === "/api/financial-imports/statements") {
       return route.fulfill({ json: { statements: [syntheticStatement] } });
     }
-    if (path === "/api/financial-imports/statements/passwords") return route.fulfill({ json: { credentials: [] } });
-    if (path.endsWith("/passwords")) return route.fulfill({ json: { saved: true, credential: {} } });
+    if (path === "/api/financial-imports/statements/passwords")
+      return route.fulfill({ json: { credentials: [] } });
+    if (path.endsWith("/passwords"))
+      return route.fulfill({ json: { saved: true, credential: {} } });
     return route.fulfill({ json: {} });
   });
 
@@ -130,7 +133,11 @@ test("statement review renders on desktop and mobile with synthetic fixtures", a
   // Source deletion confirmation preserves approved ledger transactions.
   await page.getByRole("button", { name: /remove source/i }).click();
   const dialog = page.getByRole("alertdialog", { name: /confirm source removal/i });
-  await expect(dialog.getByText(/approved ledger transactions will be preserved/i)).toBeVisible();
+  await expect(
+    dialog.getByText(
+      /approved ledger transactions, review decisions, source fingerprints and links remain/i,
+    ),
+  ).toBeVisible();
   await expect(
     dialog.getByRole("button", { name: /remove source, keep ledger transactions/i }),
   ).toBeVisible();

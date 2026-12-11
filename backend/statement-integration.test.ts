@@ -19,10 +19,12 @@ import {
   hydrateWorkspace,
 } from "../src/data/repositories/cloud-workspace";
 import { createRepoContext } from "../src/data/repositories/run";
-import { syncWorkspace } from "../src/data/repositories/workspace-sync";
+import { hasQueuedWorkspaceChanges, syncWorkspace } from "../src/data/repositories/workspace-sync";
 import { runUnitOfWork } from "../src/data/repositories/unit-of-work";
 import { createTestDatabase } from "../src/data/testing/harness";
 import { parseStatementDocument } from "../src/domain/import/statementDocument";
+import { flowTotals } from "../src/domain/services/aggregation";
+import { emailReviews, reviewResult } from "../src/lib/transaction-email-review";
 import type { Checkpoint } from "../src/data/cloud/sync";
 import { pool } from "./db";
 import { backendEnvironment } from "./env";
@@ -1121,10 +1123,46 @@ it("overlapping statement periods require explicit confirmation to record a sepa
   });
 });
 
-it("preserves a Gmail alert and two statement sources for one ledger transaction", async () => {
-  const { one, two, other, operator, categoryId } = ctx;
-  const bank = await freshAccount(operator, one.ownerId, "bank", "1234", 1_000_000);
+it("reconciles a manual bank entry with a Gmail alert and two statements across devices", async () => {
+  const { one, two, other, operator, categoryId, devices, controller } = ctx;
   const marker = `EMAILDUP ${randomUUID().slice(0, 8)}`;
+  const manualContext = createRepoContext(devices[0]!);
+  expect(await syncWorkspace(manualContext, one.ownerId, controller.signal, one.request)).toBe(
+    "synced",
+  );
+  const { bank, manual } = await runUnitOfWork(manualContext, async (uow) => {
+    const account = await uow.accounts.create({
+      name: "FIR10 bank",
+      type: "bank",
+      balanceMinor: 1_000_000,
+      lastFourDigits: "1234",
+    });
+    const manual = await uow.transactions.create({
+      localDate: "2026-11-05",
+      occurredAt: Date.parse("2026-11-05T12:48:00+05:30"),
+      type: "expense",
+      note: "Recorded manually before any import",
+      merchantName: marker,
+      amountMinor: 100_000,
+      accountId: account.id,
+      categoryId,
+      isSplit: false,
+      isLendingRepayment: false,
+      isCardPaymentSettlement: false,
+    });
+    return { bank: account.id, manual };
+  });
+  const transactionId = manual.id;
+  expect(await hasQueuedWorkspaceChanges(manualContext)).toBe(true);
+  expect(await syncWorkspace(manualContext, one.ownerId, controller.signal, one.request)).toBe(
+    "synced",
+  );
+  expect(await hasQueuedWorkspaceChanges(manualContext)).toBe(false);
+  const ledgerBefore = await statementLedger(bank);
+  expect(ledgerBefore).toMatchObject({ balance: 900_000, transactions: 1 });
+  const storedManual = () =>
+    operator.query("SELECT to_jsonb(t) row FROM panam.transactions t WHERE id=$1", [transactionId]);
+  const txBefore = await storedManual();
   // stage B4.1 transaction email on same account/amount/date/direction
   const run = randomUUID(),
     rule = randomUUID(),
@@ -1153,45 +1191,66 @@ it("preserves a Gmail alert and two statement sources for one ledger transaction
   );
 
   const reviewsPath = "/api/financial-imports/reviews";
-  const listed = (await (await one.request(reviewsPath)).json()) as {
-    reviews: Array<{ id: string; version: string; draft: Record<string, unknown> | null }>;
+  const readEmail = async () => {
+    const response = await one.request(reviewsPath);
+    expect(response.status).toBe(200);
+    return emailReviews.parse(await response.json()).reviews.find(({ id }) => id === messageId)!;
   };
-  const review = listed.reviews.find((r) => r.id === messageId)!;
-  // B4.1: save corrected draft (returns new version), then approve by id+version.
-  const draft = {
-    ...review.draft,
-    amountMinor: 100_000,
-    type: "expense",
-    localDate: "2026-11-05",
-    time: null,
-    merchantName: marker,
-    note: marker,
-    accountId: bank,
-    categoryId,
-    paymentMethod: null,
-  };
+  const review = await readEmail();
   const saveEmail = await one.request(
     reviewsPath,
-    post({ operation: "save", id: review.id, version: review.version, draft }),
+    post({
+      operation: "save",
+      id: review.id,
+      version: review.version,
+      draft: {
+        ...review.draft,
+        amountMinor: 100_000,
+        type: "expense",
+        localDate: "2026-11-05",
+        time: null,
+        merchantName: marker,
+        note: marker,
+        accountId: bank,
+        categoryId,
+        paymentMethod: null,
+      },
+    }),
   );
   expect(saveEmail.status).toBe(200);
-  // re-list to obtain the version assigned by save (gen_random_uuid)
-  const relisted = (await (await one.request(reviewsPath)).json()) as {
-    reviews: Array<{ id: string; version: string }>;
+  const matching = await readEmail();
+  expect(matching).toMatchObject({
+    status: "possible_duplicate",
+    duplicateToken: expect.any(String),
+    matches: [expect.objectContaining({ id: transactionId, linkable: true })],
+  });
+  const selection = { id: matching.id, version: matching.version };
+  const approveEmail = async (request: typeof fetch, choice = selection) => {
+    const response = await request(
+      reviewsPath,
+      post({ operation: "approve", candidates: [choice] }),
+    );
+    expect(response.status).toBe(200);
+    return reviewResult.parse(await response.json()).outcomes[0];
   };
-  const savedVersion = relisted.reviews.find((r) => r.id === review.id)!.version;
-  const approveEmail = await one.request(
-    reviewsPath,
-    post({ operation: "approve", candidates: [{ id: review.id, version: savedVersion }] }),
-  );
-  const emailJson = (await approveEmail.json()) as {
-    outcomes: Array<{ status: string; transactionId: string }>;
+  expect(await approveEmail(one.request)).toMatchObject({ status: "failed" });
+  const linkEmail = {
+    ...selection,
+    duplicateToken: matching.duplicateToken!,
+    linkTransactionId: transactionId,
   };
-  expect(approveEmail.status).toBe(200);
-  expect(
-    (emailJson as { outcomes: Array<{ status: string; message?: string }> }).outcomes[0]!.status,
-  ).toBe("imported");
-  const transactionId = emailJson.outcomes[0]!.transactionId;
+  const alertLinks = await Promise.all([
+    approveEmail(one.request, linkEmail),
+    approveEmail(two, linkEmail),
+  ]);
+  for (const outcome of alertLinks)
+    expect(outcome).toMatchObject({ status: "imported", transactionId });
+  expect(await readEmail()).toMatchObject({
+    status: "imported",
+    transactionId,
+    linkedExisting: true,
+  });
+  expect(await statementLedger(bank)).toEqual(ledgerBefore);
 
   // A statement that matches the alert requires a decision before approval.
   const bytes = syntheticStatementPdf(hdfc(`05/11/2026 UPI/${marker} 1,000.00 DR`), BANK_PASSWORD);
@@ -1264,11 +1323,6 @@ it("preserves a Gmail alert and two statement sources for one ledger transaction
         transactionId,
       );
   };
-  const ledgerBefore = await statementLedger(bank);
-  const txBefore = await operator.query(
-    "SELECT to_jsonb(t) row FROM panam.transactions t WHERE id=$1",
-    [transactionId],
-  );
   const [linkManualUpload, linkGmailAttachment] = await Promise.all([
     link(one.request, reviews[0]!),
     link(two, reviews[1]!),
@@ -1362,13 +1416,7 @@ it("preserves a Gmail alert and two statement sources for one ledger transaction
       },
     ]),
   );
-  expect(
-    (
-      await operator.query("SELECT to_jsonb(t) row FROM panam.transactions t WHERE id=$1", [
-        transactionId,
-      ])
-    ).rows,
-  ).toEqual(txBefore.rows);
+  expect((await storedManual()).rows).toEqual(txBefore.rows);
   const removedReview = await reviewSnapshot(statement.id);
   const restore = (request: typeof fetch, pdf: Uint8Array, explicit = true) => {
     const form = new FormData();
@@ -1398,8 +1446,22 @@ it("preserves a Gmail alert and two statement sources for one ledger transaction
   expect(
     (await unlock(one.request, statement.id, { password: BANK_PASSWORD, accountId: bank })).status,
   ).toBe("unlocked");
-  expect(ledgerBefore).toMatchObject({ balance: 900_000, transactions: 1 });
   expect(await statementLedger(bank)).toEqual(ledgerBefore);
+  for (const [index, db] of devices.entries()) {
+    const device = createRepoContext(db);
+    expect(
+      await syncWorkspace(device, one.ownerId, controller.signal, index ? two : one.request),
+    ).toBe("synced");
+    expect(await hasQueuedWorkspaceChanges(device)).toBe(false);
+    expect((await db.accounts.get(bank))?.balanceMinor).toBe(900_000);
+    const entries = await db.transactions.filter((entry) => entry.accountId === bank).toArray();
+    expect(entries).toEqual([manual]);
+    expect(flowTotals(entries)).toMatchObject({
+      incomeMinor: 0,
+      grossExpenseMinor: 100_000,
+      netExpenseMinor: 100_000,
+    });
+  }
 });
 
 it("source deletion preserves approved transactions and deduplication evidence", async () => {

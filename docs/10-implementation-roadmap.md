@@ -59,7 +59,7 @@ Panam Web is an independent, local-first web application with an optional cloud-
 | Area                 | Status / evidence                                                                                                                                                                                                                                                                                                                                                          |
 | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Commit               | `5bc98dc` (`FR2.3: remove verified unused props and exports`) on `refactor-fr3-docs`; `main` is at the same local commit and is three commits ahead of `origin/main`.                                                                                                                                                    |
-| Test/build evidence  | **Reported, not fresh:** FR1 found 71 tracked test files; a supplied checkpoint reported 464 tests and 79.72% branch coverage against the retained 80% threshold. FR1 ran typecheck and lint successfully but did **not** run tests, coverage, build, or E2E. Reproduce the pinned gate before claiming current green status. |
+| Test/build evidence  | **FIR10:** 505 frontend/domain tests and eight financial-import browser tests passed. The cloud-enabled static export passed with Webpack. The repository gate remains open at 79.95% branch coverage against 80%, with one unrelated B1 backend assertion failing. See §2.2. |
 | Routes/build         | 59 `page.tsx` route files; no dynamic entity segments; static query-param detail routes. Static output count was not remeasured in FR1/FR3.                                                                                                                                                                                                                               |
 | Phase 0              | Scaffolding subset complete; remote CI and other non-blocking roadmap items remain; not claiming full close.                                                                                                                                                                                                                                                            |
 | Phase 1              | **Complete:** pure tested `src/domain/`; D-09 corrections X-1…X-10; no `any`.                                                                                                                                                                                                                                                                                                 |
@@ -73,8 +73,8 @@ Panam Web is an independent, local-first web application with an optional cloud-
 
 **Current conflicts/limits preserved (not silently fixed):** `repairOrphans` remains absent; payment-state ordinary-write
 and linked-edit/delete fences are not complete; `cardTransactionId` X-10 is not fully verified; `CardPayment` reversal
-is separate from `linked-payments`; people/lending linked reversal is incomplete; FI2.0 source-audit findings remain
-open; and S1.2 containment does not prove actual key retirement. See `docs/13-functional-feature-checklist.md` §3.1/§5
+is separate from `linked-payments`; people/lending linked reversal is incomplete; remaining FI2.0 findings are tracked
+in known issues; and actual key retirement remains open after S1.2 containment. See `docs/13-functional-feature-checklist.md` §3.1/§5
 and `docs/14-known-issues.md`.
 
 ### 2.1 FR1 / FR2 / FI2.0 / S1.2 checkpoint record
@@ -90,8 +90,8 @@ and `docs/14-known-issues.md`.
 - **FR2.2 — completed (`954dcf1`).** Removed `date-fns`, `date-fns-tz`, and the unused `src/lib/env.ts`; civil-date
   arithmetic remains in `src/domain/dates.ts` and browser configuration is read directly by integrations.
 - **FR2.3 — completed (`5bc98dc`).** Removed verified unused props/exports without changing financial behavior.
-- **FI2.0 — completed source audit; findings remain open.** No code was repaired and no runtime/live service was tested
-  in that audit. Principal source-confirmed findings: fresh cloud-statement metadata can fail the frontend schema;
+- **FI2.0 — historical source audit.** The audit made no code changes or runtime checks. Principal source-confirmed
+  findings at the time: fresh cloud-statement metadata can fail the frontend schema;
   local candidate approval is not repeat/concurrency-safe; matched local statement lines are queued; staged-statement
   multipart wiring is broken; staged-investment dispatch is unwired; reconciliation is preview-only; many sources
   cannot be linked to one ledger transaction; statement duplicate handling can hard-block legitimate rows; the parser
@@ -104,11 +104,44 @@ and `docs/14-known-issues.md`.
   source-verified implementation, not proof that a hosted environment is currently contained. Actual key retirement is
   not complete: the separate `security-s2` commit `80c1e80` is not an ancestor of `main` and must not be assumed present.
 
-**Pending / blocked in this checkpoint:** reproduce the current unit/coverage/build/E2E gate and close the reported
-branch-coverage shortfall with meaningful tests; keep FP-1.2 stopped but explicitly open; implement only owner-approved
-FI2.0 corrections; verify hosted containment/production recovery in an authorized environment; and perform/verify actual
-credential/key retirement. Hosted/production acceptance and secret inspection are not completed by this
-documentation-only checkpoint.
+### 2.2 FIR10 integrated financial integrity acceptance
+
+**Local FIR acceptance passed. Repository-wide and hosted acceptance remain open.** Verification used synthetic data
+on Node 24.15.0, disposable loopback PostgreSQL, mocked object storage and mocked browser API responses.
+
+| Milestone | Verified local outcomes |
+| --- | --- |
+| FIR1 | Identical statement transactions stay separately reviewable and can post as distinct transactions. |
+| FIR2 | Repeated and concurrent local approval yields one financial effect and a durable receipt. Legacy accepted rows remain closed without an invented receipt. |
+| FIR3 | Statement extraction, editing and approval serialize. Stale revisions and failed writes preserve decisions and source evidence. |
+| FIR4 | Investment valuation approval is idempotent, preserves provenance and changes the mapped valuation without posting cash flow. |
+| FIR5 | Empty and partial statement metadata parse. Signed values and unknown metadata extensions survive review. |
+| FIR6 | Local Gmail fingerprint deduplication, authenticated multipart statement upload and staged demat review dispatch pass synthetic checks. Hosted ingestion remains pending. |
+| FIR7 | A manual entry made in one device and synced to PostgreSQL reconciles to one Gmail alert and two distinct statements. Links are explicit and preserve a single ledger entry, balance effect and sync revision. |
+| FIR8 / FIR8.1 | Review labels cover pending, mixed, complete, ignored, applied and linked-existing states. An explicit password re-read preserves the completed status. |
+| FIR9 | CR7.1 is locally resolved. Strict cutoff, dry run, concurrent reference creation, shared source protection, failed provider deletion and retries passed. Explicit deletion and byte-identical restoration preserve approved records and source links. |
+
+The integrated bank fixture retained one ₹1,000 expense and a ₹9,000 balance on both devices. It cleared both outboxes
+and preserved the original transaction, cloud revision and change count through linking, source deletion and restoration.
+Existing isolated suites also verified credit-card debt signs, refunds, flow totals, valuations, stale revisions and
+owner isolation. See [statement acceptance fixture](../backend/statement-integration.test.ts).
+
+The fresh database applied all 15 migrations. The upgrade from 013 through 014 and 015 preserved every original field
+in 13 populated relations, including 26 accounts, 24 transactions, one investment, 52 statement and email review rows,
+19 investment review rows, and 30 sync changes and command receipts each. It retained eight email approvals and
+14 statement approvals. Runtime roles retained owner isolation before and after, and the legacy attachment received
+migration-time grace.
+
+The full frontend/domain run passed 505 tests across 74 files. Coverage was 87.10% statements, 79.95% branches,
+86.35% functions and 90.13% lines. The 80% branch gate remains in place and also failed at 79.72% on pre-FIR
+`34bb6f6`. The full backend run passed 106 tests, with one pre-existing B1 session assertion failure reproduced on
+`34bb6f6` and six hosted-only skips. The affected B1 assertion omits the existing `expiresAt` response field.
+All eight relevant Playwright cases passed in Chromium and mobile WebKit after aligning stale review fixtures.
+The standard Turbopack build could not bind its worker port in this environment. The Webpack static export generated
+all 64 pages. Typecheck, lint, documentation references and diff checks passed.
+
+The functional checklist retains all 424 entries. Outstanding limits, hosted skips and security work are listed in
+[known issues](14-known-issues.md#fir10-local-acceptance-and-open-gates).
 
 ---
 

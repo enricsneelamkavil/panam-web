@@ -37,6 +37,12 @@ type Source = {
   deleted: boolean;
 };
 type Attachment = { id: string; owner: string; bytes: Buffer };
+type ReviewLine = {
+  statementId: string;
+  owner: string;
+  extracted: { sourceText?: string; amountMinor: number };
+  confirmed: { sourceText?: string; amountMinor: number } | null;
+};
 type Password = {
   id: string;
   owner: string;
@@ -68,11 +74,16 @@ class FakeStatementDatabase {
   attachments: Attachment[] = [
     { id: attachmentId, owner: ownerA, bytes: Buffer.from("%PDF-synthetic") },
   ];
+  lines: ReviewLine[] = [];
   passwords: Password[] = [];
   failAttachmentDelete = false;
   private owner = "";
-  private snapshot: { sources: Source[]; attachments: Attachment[]; passwords: Password[] } | null =
-    null;
+  private snapshot: {
+    sources: Source[];
+    attachments: Attachment[];
+    passwords: Password[];
+    lines: ReviewLine[];
+  } | null = null;
   readonly db = { connect: async () => this.client } as unknown as Pool;
   private readonly client = {
     query: async (sql: string, values: unknown[] = []) => this.query(sql, values),
@@ -88,6 +99,7 @@ class FakeStatementDatabase {
         sources: this.sources,
         attachments: this.attachments,
         passwords: this.passwords,
+        lines: this.lines,
       });
       return this.result();
     }
@@ -118,15 +130,25 @@ class FakeStatementDatabase {
       }
       return this.result(row ? [{ id: row.id }] : []);
     }
-    if (sql.startsWith("SELECT 1 FROM panam.investment_imports WHERE attachment_id"))
+    if (
+      sql.startsWith("UPDATE panam.statement_review_lines SET extracted=extracted-'sourceText'")
+    ) {
+      for (const line of this.lines.filter(
+        (line) => line.owner === this.owner && line.statementId === p[0],
+      )) {
+        delete line.extracted.sourceText;
+        if (line.confirmed) delete line.confirmed.sourceText;
+      }
       return this.result();
-    if (sql.startsWith("SELECT 1 FROM panam.statement_imports WHERE attachment_id")) {
-      const rows = this.sources.filter(
-        (source) => source.owner === this.owner && source.attachmentId === p[0] && !source.deleted,
-      );
-      return this.result(rows.map(() => ({ exists: 1 })));
     }
     if (sql.startsWith("DELETE FROM panam.email_import_attachments")) {
+      if (
+        this.sources.some(
+          (source) =>
+            source.owner === this.owner && source.attachmentId === p[0] && !source.deleted,
+        )
+      )
+        return this.result();
       if (this.failAttachmentDelete) {
         this.failAttachmentDelete = false;
         throw new Error("synthetic attachment delete interruption");
@@ -447,6 +469,12 @@ it("deletes unshared staged bytes, preserves shared references, and retries an i
     sourceBytes: null,
     deleted: false,
   });
+  memory.lines.push({
+    statementId: sharedId,
+    owner: ownerA,
+    extracted: { amountMinor: 500, sourceText: "raw excerpt" },
+    confirmed: { amountMinor: 500, sourceText: "raw excerpt" },
+  });
   await service.decide(ownerA, deleteSource(pdfId));
   expect(memory.attachments).toHaveLength(1);
   memory.failAttachmentDelete = true;
@@ -454,9 +482,16 @@ it("deletes unshared staged bytes, preserves shared references, and retries an i
     "synthetic attachment delete interruption",
   );
   expect(memory.sources[1]!.deleted).toBe(false);
+  expect(memory.lines[0]!.extracted.sourceText).toBe("raw excerpt");
   expect(memory.attachments).toHaveLength(1);
   await service.decide(ownerA, deleteSource(sharedId));
   expect(memory.sources[1]!.deleted).toBe(true);
+  expect(memory.lines[0]).toMatchObject({
+    extracted: { amountMinor: 500 },
+    confirmed: { amountMinor: 500 },
+  });
+  expect(memory.lines[0]!.extracted).not.toHaveProperty("sourceText");
+  expect(memory.lines[0]!.confirmed).not.toHaveProperty("sourceText");
   expect(memory.attachments).toHaveLength(0);
   await service.decide(ownerA, deleteSource(sharedId));
   expect(memory.attachments).toHaveLength(0);
