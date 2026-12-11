@@ -1018,6 +1018,12 @@ repositories, `UnitOfWork`, financial invariants, or offline behavior.
 
 **Offline acceptance:** with the network disabled, the user can open the app, view all screens, add/edit/delete every entity, run reports, import a local PDF/file, and export a backup. Only Google and AI actions fail, with explicit messages.
 
+In cloud mode, offline access requires an installed, selected owner cache and a matching marker that expires with
+the fixed seven-day server session. Revalidation leaves session expiry fixed. An expired or rejected session locks
+the workspace and preserves pending commands. Valid same-owner authentication resumes replay through existing
+revision, conflict and idempotency checks. The marker gates application access. App lock and IndexedDB at-rest
+encryption remain deferred. [D-CL-10 through D-CL-12](08-decisions.md#6-approval-record)
+
 ---
 
 ## 11. Google integration

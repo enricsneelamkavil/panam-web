@@ -36,7 +36,7 @@ export function setupAuth(env: BackendEnvironment, database: Pool) {
       },
     },
     advanced: { useSecureCookies: new URL(env.APP_ORIGIN).protocol === "https:" },
-    session: { cookieCache: { enabled: false } },
+    session: { expiresIn: 7 * 24 * 60 * 60, cookieCache: { enabled: false } },
     onAPIError: { errorURL: `${env.APP_ORIGIN}/login/?auth=failed` },
     logger: { disabled: true },
     plugins: [anonymous({ disableDeleteAnonymousUser: true })],

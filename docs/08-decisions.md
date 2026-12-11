@@ -532,8 +532,11 @@ These must be settled before Phase 1, because they alter every entity:
 | D-CL-07 | Preserve guest recovery codes, Google linking and manual backup capabilities. | One-time code shown once + replacement; lost code → portable export; Google linking preserved.       | **Approved CL2**                           | —                         |
 | D-CL-08 | Synchronize financial preferences. Keep device-specific settings local. Exact field classification will be verified during CL10. | Sync `settings` row; device-local items (theme, lock, secrets) never leave the device.             | **Approved CL2**                           | CL10                      |
 | D-CL-09 | Revised and approved — manual backup download and upload only. | Manual backup download + restore only; no cloud backup system, no Google Drive integration, no scheduled backups. | **Approved CL2**                           | CL10                      |
+| D-CL-10 | Fixed authorization lifetime. | Seven days from server session issuance. Offline access uses the same expiry. API calls, focus, reconnect, sync and offline activity do not renew it. Fresh authentication follows the existing issuance rules. | **Approved CL7.1** | CL7 |
+| D-CL-11 | Pending command replay. | Keep pending commands on expiry, sign-out and rejection without age limits or a new timestamp. Resume automatic replay only under valid same-owner authentication with revision, conflict and idempotency checks. Broader stale-intent and sync verification belongs to CL11. | **Approved CL7.1** | CL7 / CL11 |
+| D-CL-12 | Local authorization boundary. | The client marker gates app access. App lock and at-rest encryption stay deferred. Preserve owner-bound caches, credentials and pending financial records. | **Approved CL7.1** | CL7 |
 
-**Historical-record note:** the approval table above is preserved as recorded on 2026-12-01, with CL2 additions recorded on 2026-12-11. In particular, it retains
+**Historical-record note:** the approval table preserves the 2026-12-01 record, with CL2 additions recorded on 2026-12-11 and the CL7.1 decisions above. In particular, it retains
 the original `date-fns` approval even though FR2.2 later removed both date packages in favor of the pure helpers in
 `src/domain/dates.ts`; see §2.2.
 

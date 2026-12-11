@@ -50,7 +50,7 @@ export async function serveCr3Export(exportDir: string) {
     try {
       if (url.pathname.startsWith("/api/")) {
         const allowed =
-          /^\/api\/(?:session|auth\/(?:sign-in\/anonymous|sign-out)|workspace(?:\/status|\/migration\/.*)?|sync\/(?:pull|push))$/;
+          /^\/api\/(?:session|auth\/(?:sign-in\/anonymous|sign-out)|guest\/(?:recovery-code|recover)|workspace(?:\/status|\/migration\/.*)?|sync\/(?:pull|push))$/;
         if (!api || !allowed.test(url.pathname)) {
           res.writeHead(404).end();
           return;
@@ -246,7 +246,22 @@ export async function startCr3Database(directory: string, binDir: string, origin
         VAULT_KEYS_JSON: JSON.stringify({ cr3: key() }),
       }),
     );
-    return { api, stop };
+    async function expireSession(ownerId: string) {
+      const client = new Client({ connectionString: connection("panam_b1_auth") });
+      try {
+        await client.connect();
+        const expired = await client.query(
+          `UPDATE public.session SET "expiresAt" = now()
+           WHERE "userId" = (SELECT auth_user_id FROM panam.owner_identities
+                             WHERE owner_id = $1 AND disabled_at IS NULL)`,
+          [ownerId],
+        );
+        if (expired.rowCount !== 1) throw new Error("Expected one active CR3 fixture session.");
+      } finally {
+        await client.end();
+      }
+    }
+    return { api, expireSession, stop };
   } catch (error) {
     await stop();
     throw error;

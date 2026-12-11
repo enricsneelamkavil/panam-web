@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const OWNER = "00000000-0000-4000-8000-000000000001";
@@ -74,8 +75,13 @@ vi.mock("@/state/app-init", () => ({
   ),
 }));
 
-import { cloudAction, rememberCloudSession } from "@/lib/cloud-session";
-import { cloudSessionInvalidEvent, LocalAppProvider, WorkspaceGate } from "./cloud-workspace";
+import { cloudAction, offlineCloudSession, rememberCloudSession } from "@/lib/cloud-session";
+import {
+  cloudSessionInvalidEvent,
+  LocalAppProvider,
+  useCloudSession,
+  WorkspaceGate,
+} from "./cloud-workspace";
 import type { WorkspaceAccess } from "@/data/repositories/cloud-workspace";
 import { workspaceReport } from "@/data/cloud/workspace";
 import { defaultSettings } from "@/domain/models/supporting";
@@ -369,6 +375,137 @@ describe("automatic workspace hydration", () => {
 });
 
 describe("login-first application gating", () => {
+  it.each([
+    { event: "focus", nextOwner: OTHER },
+    { event: "online", nextOwner: null },
+  ])(
+    "discards delayed authorization across $event and checks the live session",
+    async ({ event, nextOwner }) => {
+      const ownerA = { ...session, expiresAt: Date.now() + 60_000 };
+      const liveSession = nextOwner ? { ...ownerA, ownerId: nextOwner } : null;
+      const stale = deferred<typeof ownerA>();
+      const current = deferred<typeof liveSession>();
+      const mounted = vi.fn();
+      function FinancialContent() {
+        const ownerId = useCloudSession()?.ownerId;
+        useEffect(() => mounted(ownerId), [ownerId]);
+        return <p>{ledger}</p>;
+      }
+      rememberCloudSession(ownerA);
+      mocks.readCloudSession
+        .mockReturnValueOnce(stale.promise)
+        .mockReturnValueOnce(current.promise)
+        .mockResolvedValue(liveSession);
+      render(
+        <WorkspaceGate>
+          <FinancialContent />
+        </WorkspaceGate>,
+      );
+      expect(mocks.readCloudSession).toHaveBeenCalledOnce();
+
+      await act(async () => {
+        for (let count = 0; count < 3; count++) window.dispatchEvent(new Event(event));
+        stale.resolve(ownerA);
+      });
+      expect(mounted).not.toHaveBeenCalled();
+      expect(screen.queryByText(ledger)).toBeNull();
+      expect(mocks.readCloudSession).toHaveBeenCalledTimes(2);
+
+      await act(async () => current.resolve(liveSession));
+      if (nextOwner) {
+        expect(await screen.findByTestId("active-database")).toHaveAttribute(
+          "data-database",
+          `panam-cloud-${nextOwner}`,
+        );
+        expect(mounted).toHaveBeenCalledExactlyOnceWith(nextOwner);
+        expect(offlineCloudSession()?.ownerId).toBe(nextOwner);
+      } else {
+        expect(await screen.findByRole("link", { name: "Sign in" })).toBeVisible();
+        expect(mounted).not.toHaveBeenCalled();
+        expect(offlineCloudSession()).toBeNull();
+      }
+      expect(mocks.readCloudSession).toHaveBeenCalledTimes(nextOwner ? 3 : 2);
+    },
+  );
+
+  it.each([{ ...session, ownerId: OTHER }, null])(
+    "checks for a different or rejected session before opening an installed cache (%j)",
+    async (replacement) => {
+      const initial = { ...session, expiresAt: Date.now() + 60_000 };
+      const verification = deferred<typeof replacement>();
+      rememberCloudSession(initial);
+      mocks.readCloudSession
+        .mockResolvedValueOnce(initial)
+        .mockReturnValueOnce(verification.promise);
+      renderWorkspace();
+      await waitFor(() => expect(mocks.readCloudSession).toHaveBeenCalledTimes(2));
+      expect(screen.queryByText(ledger)).toBeNull();
+
+      await act(async () => verification.resolve(replacement));
+      expect(screen.queryByTestId("active-database")).toBeNull();
+      expect(offlineCloudSession()).toBeNull();
+      if (replacement) {
+        expect(screen.getByRole("alert")).toBeVisible();
+        mocks.readCloudSession.mockResolvedValue(replacement);
+        fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+        expect(await screen.findByTestId("active-database")).toHaveAttribute(
+          "data-database",
+          `panam-cloud-${OTHER}`,
+        );
+      } else {
+        expect(screen.getByRole("link", { name: "Sign in" })).toBeVisible();
+      }
+    },
+  );
+
+  it("keeps the authorized cache mounted and coalesces a burst of revalidation events", async () => {
+    const pending = deferred<typeof session>();
+    mocks.readCloudSession.mockResolvedValue(session);
+    renderWorkspace();
+    const database = await screen.findByTestId("active-database");
+    expect(mocks.readCloudSession).toHaveBeenCalledTimes(2);
+    mocks.readCloudSession.mockReturnValueOnce(pending.promise);
+
+    await act(async () => {
+      for (let count = 0; count < 3; count++) {
+        window.dispatchEvent(new Event("focus"));
+        window.dispatchEvent(new Event("online"));
+      }
+      pending.resolve(session);
+    });
+    expect(mocks.readCloudSession).toHaveBeenCalledTimes(4);
+    expect(screen.getByTestId("active-database")).toBe(database);
+  });
+
+  it("falls back to the existing offline authorization if the pre-mount check loses its connection", async () => {
+    const cached = { ...session, expiresAt: Date.now() + 60_000 };
+    rememberCloudSession(cached);
+    mocks.readCloudSession
+      .mockResolvedValueOnce({ ...cached, expiresAt: cached.expiresAt + 60_000 })
+      .mockRejectedValueOnce(new TypeError("Connection interrupted"));
+    renderWorkspace();
+    expect(await screen.findByText(ledger)).toBeVisible();
+    expect(offlineCloudSession()).toEqual(cached);
+  });
+
+  it("clears a rejected marker even when the queued check has to run offline", async () => {
+    const cached = { ...session, expiresAt: Date.now() + 60_000 };
+    const pending = deferred<null>();
+    rememberCloudSession(cached);
+    mocks.readCloudSession.mockReturnValueOnce(pending.promise);
+    renderWorkspace();
+
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      setOnline(false);
+      pending.resolve(null);
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent("Connect");
+    expect(screen.queryByText(ledger)).toBeNull();
+    expect(offlineCloudSession()).toBeNull();
+    expect(mocks.readCloudSession).toHaveBeenCalledOnce();
+  });
+
   it.each([null, { ...session, expiresAt: 0 }])(
     "requires sign-in before reading device data for a missing or expired online session",
     async (session) => {
@@ -443,9 +580,10 @@ describe("login-first application gating", () => {
   });
 
   it("drops the protected view before back-forward cache restoration and rechecks authorization", async () => {
-    mocks.readCloudSession.mockResolvedValueOnce(session).mockResolvedValue(null);
+    mocks.readCloudSession.mockResolvedValue(session);
     renderWorkspace();
     expect(await screen.findByText(ledger)).toBeVisible();
+    mocks.readCloudSession.mockResolvedValue(null);
 
     act(() => window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })));
     expect(screen.queryByText(ledger)).toBeNull();
@@ -465,6 +603,55 @@ describe("login-first application gating", () => {
     );
     expect(screen.getByTestId("active-database")).toContainElement(screen.getByText(ledger));
     expect(mocks.readCloudSession).not.toHaveBeenCalled();
+  });
+});
+
+describe("offline authorization marker", () => {
+  const markerKey = "panam.cloud.offline-owner";
+
+  it("rejects both new and stored authorization at the exact expiry boundary", async () => {
+    const cached = { ...session, expiresAt: Date.now() + 60_000 };
+    rememberCloudSession(cached);
+    expect(offlineCloudSession()).toEqual(cached);
+
+    const time = vi.spyOn(Date, "now").mockReturnValue(cached.expiresAt);
+    try {
+      expect(offlineCloudSession()).toBeNull();
+      rememberCloudSession(cached);
+      expect(localStorage.getItem(markerKey)).toBeNull();
+      expect(document.cookie).not.toContain("panam_offline_owner=");
+      mocks.readCloudSession.mockResolvedValue(cached);
+      renderWorkspace();
+      expect(await screen.findByRole("link", { name: "Sign in" })).toBeVisible();
+      expect(mocks.legacyWorkspaceOwner).not.toHaveBeenCalled();
+    } finally {
+      time.mockRestore();
+    }
+  });
+
+  it.each(["missing marker", "missing cookie", "different cookie owner"])(
+    "rejects cached authorization with %s",
+    (condition) => {
+      const cached = { ...session, expiresAt: Date.now() + 60_000 };
+      rememberCloudSession(cached);
+      expect(offlineCloudSession()).toEqual(cached);
+      if (condition === "missing marker") localStorage.removeItem(markerKey);
+      if (condition === "missing cookie")
+        document.cookie = "panam_offline_owner=; Max-Age=0; Path=/";
+      if (condition === "different cookie owner")
+        document.cookie = `panam_offline_owner=${OTHER}; Path=/`;
+      expect(offlineCloudSession()).toBeNull();
+    },
+  );
+
+  it("clears both copies of cached authorization after successful sign-out", async () => {
+    rememberCloudSession({ ...session, expiresAt: Date.now() + 60_000 });
+    expect(offlineCloudSession()).not.toBeNull();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 204 })));
+    await cloudAction("/api/auth/sign-out");
+    expect(offlineCloudSession()).toBeNull();
+    expect(localStorage.getItem(markerKey)).toBeNull();
+    expect(document.cookie).not.toContain("panam_offline_owner=");
   });
 });
 

@@ -38,6 +38,7 @@ async function launchProfile(info: TestInfo, server: Cr3Server, offline = false)
     ...(mobile ? devices["iPhone 13"] : devices["Desktop Chrome"]),
     baseURL: server.origin,
     offline,
+    serviceWorkers: "allow",
   });
   context.setDefaultTimeout(12_000);
   const page = context.pages()[0] ?? (await context.newPage());
@@ -94,7 +95,7 @@ async function addExpense(page: Page, note: string, rupees: string) {
   await expect(page.getByText(note, { exact: true })).toBeVisible();
 }
 
-async function readLedger(page: Page, name: string) {
+async function loadHarness(page: Page) {
   if (!(await page.evaluate(() => Boolean(window.PanamBench)))) {
     await page.addScriptTag({
       type: "module",
@@ -102,6 +103,10 @@ async function readLedger(page: Page, name: string) {
     });
     await page.waitForFunction(() => Boolean(window.PanamBench));
   }
+}
+
+async function readLedger(page: Page, name: string) {
+  await loadHarness(page);
   return page.evaluate(
     async ({ name, checkpointKey, queuePrefix }) => {
       const harness = window.PanamBench!;
@@ -166,6 +171,10 @@ async function signInGuest(page: Page) {
   await expect(
     page.getByRole("heading", { name: "Overview", exact: true, level: 1 }),
   ).toBeVisible();
+  return signedInOwner(page);
+}
+
+async function signedInOwner(page: Page) {
   const session = await page.request.get("/api/session");
   expect(session.ok()).toBe(true);
   return ((await session.json()) as { ownerId: string }).ownerId;
@@ -173,10 +182,11 @@ async function signInGuest(page: Page) {
 
 async function publishAndOpenCopy(page: Page) {
   await page.goto("/backup/");
-  await page.getByRole("button", { name: "Preview migration" }).click();
-  await page.getByRole("button", { name: "Upload synthetic workspace" }).click();
-  await expect(page.getByText(/Cloud workspace saved and reconciled/)).toBeVisible();
+  await page.getByRole("button", { name: "Review migration" }).click();
+  await page.getByRole("button", { name: "Confirm migration" }).click();
+  await expect(page.getByText(/Cloud workspace saved and verified/)).toBeVisible();
   await page.getByRole("button", { name: "Open cloud copy" }).click();
+  await page.getByRole("button", { name: "Continue with cloud workspace" }).click();
   await expect(page.getByRole("button", { name: "Return to original workspace" })).toBeVisible();
 }
 
@@ -239,9 +249,27 @@ test("cloud replica, queue, shell upgrade, lost acknowledgement and owner isolat
     pg = await startCr3Database(info.outputPath("db"), postgresBin!, server.origin);
     server.installApi(pg.api);
     run = await launchProfile(info, server);
+    // A fresh empty profile would bootstrap straight to cloud. Seed an existing original
+    // so the published copy starts at revision zero with the same financial baseline.
+    await run.page.goto("/offline.html");
+    await loadHarness(run.page);
+    await run.page.evaluate(async (name) => {
+      const harness = window.PanamBench!;
+      const db = await harness.open("panam");
+      try {
+        await harness.seedBank(db, name);
+      } finally {
+        db.close();
+      }
+    }, bank);
     const owner = await signInGuest(run.page);
+    const authHeaders = { origin: server.origin };
+    const issued = await run.page.request.post("/api/guest/recovery-code", {
+      headers: authHeaders,
+    });
+    expect(issued.status()).toBe(200);
+    const { code: recoveryCode } = (await issued.json()) as { code: string };
     await waitForServiceWorker(run.page);
-    await addAccount(run.page);
     await addExpense(run.page, onlineNote, "50");
     await publishAndOpenCopy(run.page);
     await expectShellCaches(run.page, previous.version);
@@ -266,6 +294,10 @@ test("cloud replica, queue, shell upgrade, lost acknowledgement and owner isolat
     const { page, context } = run;
     await expectColdOfflinePage(page, "/accounts/");
     await expect(page.getByText(bank, { exact: true })).toBeVisible();
+    expect(await readLedger(page, name)).toEqual(queued);
+    expect((await page.reload())?.ok()).toBe(true);
+    await expect(page.getByText(bank, { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => navigator.serviceWorker.controller?.state)).toBe("activated");
     expect(await readLedger(page, name)).toEqual(queued);
 
     // Let the worker update while the synthetic transport delays financial replay.
@@ -313,13 +345,95 @@ test("cloud replica, queue, shell upgrade, lost acknowledgement and owner isolat
       }),
     ).toBe(0);
 
-    server.setPushMode("lose-once");
+    await pg.expireSession(owner);
+    await page.evaluate(() => {
+      const key = "panam.cloud.offline-owner";
+      const marker = JSON.parse(localStorage.getItem(key)!);
+      localStorage.setItem(key, JSON.stringify({ ...marker, expiresAt: Date.now() }));
+    });
+    await expectColdOfflinePage(page, "/accounts/");
+    await assertWorkspaceLocked(page);
+    expect(await readLedger(page, name)).toEqual(afterUpdate);
+
+    server.setPushMode("normal");
     await offlineState(server, context, false);
-    await expect.poll(() => server.pushes.length).toBeGreaterThanOrEqual(2);
-    const [first, second] = server.pushes;
+    expect((await page.request.get("/api/session")).status()).toBe(401);
+    await expect(page).toHaveURL(/\/login\/$/);
+    expect(server.pushes).toHaveLength(0);
+
+    // Exercise the real outbox even when the gate now prevents the scheduler from running.
+    async function attemptReplay(requestedOwner: string) {
+      await loadHarness(page);
+      return page.evaluate(
+        async ({ name, requestedOwner }) => {
+          const harness = window.PanamBench!;
+          const db = await harness.open(name);
+          try {
+            return await harness.syncWorkspace(
+              harness.unitOfWorkFor(db).ctx,
+              requestedOwner,
+              new AbortController().signal,
+            );
+          } finally {
+            db.close();
+          }
+        },
+        { name, requestedOwner },
+      );
+    }
+    expect(await attemptReplay(owner)).toBe("session");
+    expect(server.pushes.map(({ status }) => status)).toEqual([401]);
+    const retained = await readLedger(page, name);
+    expect(retained).toEqual({
+      ...queued,
+      pending: queued.pending.map((command) => ({ ...command, base: queued.checkpoint })),
+    });
+
+    // The fixture aged the server row before the browser cookie. Explicitly sign out
+    // the expired guest before issuing a fresh browser session.
+    expect(
+      (await page.request.post("/api/auth/sign-out", { headers: authHeaders })).status(),
+    ).toBe(204);
+    expect(
+      (
+        await page.request.post("/api/auth/sign-in/anonymous", { headers: authHeaders, data: {} })
+      ).status(),
+    ).toBe(204);
+    const unrelatedOwner = await signedInOwner(page);
+    expect(unrelatedOwner).not.toBe(owner);
+    expect((await page.request.get("/api/workspace")).status()).toBe(404);
+    expect(await attemptReplay(unrelatedOwner)).toBe("session");
+    expect(server.pushes).toHaveLength(1);
+    expect(await attemptReplay(owner)).toBe("session");
+    expect(server.pushes.map(({ status }) => status)).toEqual([401, 409]);
+    expect(await readLedger(page, name)).toEqual(retained);
+
+    expect((await page.request.post("/api/auth/sign-out", { headers: authHeaders })).status()).toBe(
+      204,
+    );
+    expect(
+      (
+        await page.request.post("/api/auth/sign-in/anonymous", { headers: authHeaders, data: {} })
+      ).status(),
+    ).toBe(204);
+    expect(
+      (
+        await page.request.post("/api/guest/recover", {
+          headers: authHeaders,
+          data: { code: recoveryCode },
+        })
+      ).status(),
+    ).toBe(200);
+    expect(await (await page.request.get("/api/session")).json()).toMatchObject({ ownerId: owner });
+    const beforeReplay = server.pushes.length;
+    server.setPushMode("lose-once");
+    await page.goto("/accounts/");
+    await expect.poll(() => server.pushes.length - beforeReplay).toBeGreaterThanOrEqual(2);
+    const [first, second] = server.pushes.slice(beforeReplay);
     expect(first?.status).toBe(200);
     expect(second?.status).toBe(200);
     expect(first?.body).toBe(second?.body);
+    expect(first?.body).toBe(server.pushes[0]?.body);
     expect(JSON.parse(first!.body).id).toBe(queued.pending[0]?.id);
     await expect.poll(async () => (await readLedger(page, name)).pending).toEqual([]);
     const synced = await readLedger(page, name);
@@ -357,7 +471,15 @@ test("cloud replica, queue, shell upgrade, lost acknowledgement and owner isolat
     expect(await readLedger(run.page, name)).toEqual(synced);
 
     await offlineState(server, run.context, false);
-    const otherOwner = await signInGuest(run.page);
+    expect(
+      (
+        await run.page.request.post("/api/auth/sign-in/anonymous", {
+          headers: authHeaders,
+          data: {},
+        })
+      ).status(),
+    ).toBe(204);
+    const otherOwner = await signedInOwner(run.page);
     expect(otherOwner).not.toBe(owner);
     expect((await run.page.request.get("/api/workspace")).status()).toBe(404);
     expect(
@@ -370,7 +492,6 @@ test("cloud replica, queue, shell upgrade, lost acknowledgement and owner isolat
 
     const otherBank = "CR3 second owner bank";
     await addAccount(run.page, otherBank);
-    await publishAndOpenCopy(run.page);
     await offlineState(server, run.context, true);
     await expectColdOfflinePage(run.page, "/accounts/");
     await expect(run.page.getByText(otherBank, { exact: true })).toBeVisible();

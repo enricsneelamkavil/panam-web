@@ -388,6 +388,30 @@ because Panam uses `disableRefresh: true`; replay retention currently has no hor
 decision, narrow revalidation hardening and required regression tests are recorded in
 [docs/17-cl7-offline-authorization.md](17-cl7-offline-authorization.md).
 
+### CL7.1 — offline authorization and revalidation
+
+D-CL-10 fixes authorization at seven days from session issuance, with offline access sharing that expiry
+and no sliding renewal. D-CL-11 retains pending commands through expiry, sign-out and rejection and resumes
+automatic replay under a valid same-owner session. D-CL-12 keeps the marker as an application access gate
+and leaves app lock and at-rest encryption deferred. [Decision register](08-decisions.md#6-approval-record)
+
+The new focus and online regressions reproduced a stale owner-A mount on `e8cb1c0`. The gate now coalesces
+events during validation, suppresses superseded results and rechecks the session before opening an installed
+cloud cache online. The cache can still open under an eligible offline marker if the connection fails during
+the pre-mount check. An explicit rejection clears cached authorization even when the next check runs offline.
+
+On Node 24.15.0, `verify:fast` passed. `verify:frontend` passed 620 tests with coverage of 94.53% statements,
+86.46% branches, 97.65% functions and 97.44% lines. Its Turbopack build hit the known worker-port failure
+inside and outside the sandbox. Webpack exported all 64 static routes in both local and cloud mode.
+`verify:backend` passed 117 tests with seven environment-gated skips. All 424 functional checklist entries remain.
+
+Chromium and mobile WebKit passed six serial cases on disposable loopback PostgreSQL using the FR6.2 harness.
+The four CR3 persistent-profile cases ran with service workers enabled and covered cold launch, reload, worker
+upgrade, expiry, sign-out, and owner isolation. Expiry and a different owner left the original queue intact.
+Same-owner recovery replayed the same command through an interrupted acknowledgement and converged at the next
+revision with exact amounts. Two separate convergence cases exercised existing sync conflict handling.
+Tracked, staged and both export secret scans and `git diff --check` passed.
+
 ## 14. CR reliability baseline and execution plan
 
 CR1 is documentation-only and establishes the baseline at `0df27372a0096c2bf7c0b487812da9c1a541eabc` on `reliability-cr1-baseline`; S1.2 (`6160bf1`) is an ancestor. The 424 functional checklist entries are unchanged. Targeted checks used Node 24.15.0, a Webpack static export and synthetic browser profiles. The standard Turbopack build still fails before compilation because its worker cannot bind a port, including an elevated rerun; this matches the existing environment limitation. The Webpack export completed all 64 routes. Relevant local tests passed: 11 frontend tests across `app-init`, storage and restore concurrency; 10 local backend tests across sync, workspace, quota and maintenance, with four hosted/database-gated cases skipped. The eight-case offline/theme E2E selection failed because of stale selectors and service-worker activation/cache issues; details and the hydration probe are in `docs/14-known-issues.md#fp-12-pwa--offline--not-complete-stopped-per-priority-change`. No product behavior is marked verified by this baseline alone.

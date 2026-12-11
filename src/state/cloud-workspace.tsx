@@ -105,10 +105,9 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
     let active = false;
     let revalidate = false;
     let expiry: number | undefined;
-    let openedOwner: string | undefined;
+    let openedWorkspace: { ownerId: string; useCloud: boolean } | undefined;
 
     function requireSignIn() {
-      rememberCloudSession(null);
       manualReviewOwner.current = null;
       resumedOriginalOwner.current = null;
       pausedReviewOwner.current = null;
@@ -117,11 +116,22 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
     }
 
     function denyOfflineAccess() {
+      openedWorkspace = undefined;
       setGate({
         status: "error",
         message: offlineAccessMessage,
         canCancelReview: !!manualReviewOwner.current,
       });
+    }
+
+    function watchExpiry(expiresAt?: number) {
+      window.clearTimeout(expiry);
+      if (expiresAt !== undefined) {
+        expiry = window.setTimeout(
+          invalidate,
+          Math.min(2_147_483_647, Math.max(0, expiresAt - Date.now())),
+        );
+      }
     }
 
     async function validate() {
@@ -144,25 +154,20 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
         const result = await readCloudAuthorization(signal);
         session = result.session;
         check();
-        if (result.status === "signed-out") {
-          requireSignIn();
-          return;
-        }
+        if (result.status === "signed-out") throw new WorkspaceSessionChanged(true);
+        if (revalidate) return;
         if (!session) {
           denyOfflineAccess();
           return;
         }
 
-        const checked = result.status === "online";
+        let checked = result.status === "online";
         const { ownerId, expiresAt } = session;
-        if (openedOwner !== ownerId) setGate({ status: "preparing" });
-        window.clearTimeout(expiry);
-        if (expiresAt !== undefined) {
-          expiry = window.setTimeout(
-            invalidate,
-            Math.min(2_147_483_647, Math.max(0, expiresAt - Date.now())),
-          );
+        if (openedWorkspace?.ownerId !== ownerId) {
+          openedWorkspace = undefined;
+          setGate({ status: "preparing" });
         }
+        watchExpiry(expiresAt);
 
         if (manualReviewOwner.current !== ownerId) manualReviewOwner.current = null;
         if (resumedOriginalOwner.current !== ownerId) resumedOriginalOwner.current = null;
@@ -179,7 +184,9 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
         check();
         const installed = selection !== false && (await hasDownloadedWorkspace(ownerId));
         check();
-        let useCloud = selection === true && installed;
+        if (revalidate) return;
+        const selectedCache = selection === true && installed;
+        let useCloud = selectedCache;
         const localName = owner ? localWorkspaceName(ownerId, owner) : null;
         const candidate = {
           name: localWorkspaceName(ownerId, owner),
@@ -196,9 +203,11 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
 
         async function openReview(candidate: LocalWorkspaceCandidate) {
           if (!session) return false;
+          openedWorkspace = undefined;
           setGate({ status: "preparing" });
           const review = await reviewWorkspaceConflict(ownerId, candidate, access);
           check();
+          if (revalidate) return true;
           if (!review) return false;
           setReviewError(null);
           setReviewStale(false);
@@ -248,9 +257,27 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
           }
         }
 
+        if (revalidate) return;
+        // Recheck before opening a selected cache. Keep the normal offline fallback
+        // if the connection was lost while reading IndexedDB.
+        if (checked && selectedCache && !openedWorkspace?.useCloud) {
+          const current = await readCloudAuthorization(signal);
+          check();
+          if (current.status === "signed-out") throw new WorkspaceSessionChanged(true);
+          if (current.session && current.session.ownerId !== ownerId)
+            throw new WorkspaceSessionChanged(false);
+          if (revalidate) return;
+          if (!current.session) {
+            denyOfflineAccess();
+            return;
+          }
+          session = current.session;
+          checked = current.status === "online";
+          watchExpiry(session.expiresAt);
+        }
         check();
         if (checked) rememberCloudSession(useCloud ? session : null);
-        openedOwner = ownerId;
+        openedWorkspace = { ownerId, useCloud };
         setGate({
           status: "authorized",
           workspace: { session, databaseName: useCloud ? cloudWorkspaceName(ownerId) : localName },
@@ -259,12 +286,19 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
         if (!signal.aborted) {
           if (error instanceof WorkspaceSessionChanged) {
             rememberCloudSession(null);
+            openedWorkspace = undefined;
+            if (revalidate) {
+              setGate({ status: "checking" });
+              return;
+            }
             if (error.signedOut) {
               if (navigator.onLine) requireSignIn();
               else denyOfflineAccess();
               return;
             }
           }
+          if (revalidate) return;
+          openedWorkspace = undefined;
           setGate({
             status: "error",
             canCancelReview: !!manualReviewOwner.current,
@@ -288,7 +322,7 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
     function invalidate() {
       authorization.current?.abort();
       rememberCloudSession(null);
-      openedOwner = undefined;
+      openedWorkspace = undefined;
       setGate({ status: "checking" });
       restartValidation();
     }
@@ -297,7 +331,7 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
       window.clearTimeout(expiry);
       revalidate = false;
       if (event.persisted) {
-        openedOwner = undefined;
+        openedWorkspace = undefined;
         // A restored page must reauthorize before its previous workspace can be shown.
         flushSync(() => setGate({ status: "checking" }));
       }
@@ -309,8 +343,8 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
       if (event.key === cloudSignOutEvent) invalidate();
     }
     void validate();
-    window.addEventListener("focus", validate);
-    window.addEventListener("online", validate);
+    window.addEventListener("focus", restartValidation);
+    window.addEventListener("online", restartValidation);
     window.addEventListener("storage", onSignOut);
     window.addEventListener("pagehide", onPageHide);
     window.addEventListener("pageshow", onPageShow);
@@ -319,8 +353,8 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
       cancelled = true;
       authorization.current?.abort();
       window.clearTimeout(expiry);
-      window.removeEventListener("focus", validate);
-      window.removeEventListener("online", validate);
+      window.removeEventListener("focus", restartValidation);
+      window.removeEventListener("online", restartValidation);
       window.removeEventListener("storage", onSignOut);
       window.removeEventListener("pagehide", onPageHide);
       window.removeEventListener("pageshow", onPageShow);

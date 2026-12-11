@@ -962,3 +962,19 @@ Webpack production export succeeded on Node 24.15.0 and generated the expected *
   outside this flow and is retained.
 - The focused browser run used a synthetic guest session and blocked service workers. Hosted acceptance,
   offline policy changes and account-switching UX remain in their existing milestones.
+
+## CL7.1 — offline authorization and revalidation
+
+- Deterministic gate tests reproduced CL7.0's delayed owner-A mount on both focus and online. The gate now
+  coalesces revalidation and discards superseded authorization before mounting. It checks again when opening
+  an installed cloud cache online. A mismatch without a queued event leaves the workspace locked until retry.
+- The local marker gates app access and is mutable within the browser profile. Hidden tabs can throttle the
+  expiry timer. Returning to the app revalidates, and the server checks every protected request. App lock and
+  at-rest encryption remain deferred under FP-1.3 and G-27.
+- CR3 forced server-row expiry while the browser's session cookie was still present. A direct guest sign-in
+  returned 204 and the following session check failed in both engines. The passing fixture explicitly signs out
+  the expired session before creating a fresh guest and recovering the same owner. Natural seven-day browser
+  cookie expiry and that early-expiry sign-in edge remain outside this checkpoint's verification and recovery scope.
+- CL11 still owns broader stale-intent and synchronization verification. Physical iOS Safari, installed PWA,
+  abrupt termination, the broader parallel matrix and hosted acceptance remain open under FP-1.2, FR6.2 and
+  CL12. [CL7.1 verification record](10-implementation-roadmap.md#cl71--offline-authorization-and-revalidation)

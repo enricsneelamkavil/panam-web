@@ -153,6 +153,25 @@ describe.skipIf(!database)("B1 with isolated PostgreSQL", () => {
     return `/api/integrations/google/callback?state=${authorization.searchParams.get("state")}&code=mock-code`;
   }
 
+  it("keeps the server session fixed at seven days without renewing after the update age", async () => {
+    const day = 24 * 60 * 60 * 1000;
+    const before = Date.now();
+    const cookie = await guest();
+    const issued = await owner(cookie);
+    expect(issued.expiresAt).toBeGreaterThanOrEqual(before + 7 * day);
+    expect(issued.expiresAt).toBeLessThanOrEqual(Date.now() + 7 * day);
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(issued.expiresAt - 6 * day + 1_000);
+      expect(await owner(cookie)).toEqual(issued);
+      vi.setSystemTime(issued.expiresAt + 1);
+      expect((await call("/api/session", cookie)).status).toBe(401);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("issues cookie-only sessions, rejects foreign origins, blocks raw auth methods and revokes on logout", async () => {
     expect((await call("/api/session")).status).toBe(401);
     expect(
