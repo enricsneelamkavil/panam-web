@@ -231,10 +231,16 @@ export function statementStatus(
   if (session?.malformed) return "malformed";
   if (session?.passwordRequired) return "password-required";
   const lines = statement.lines;
-  const reviewed = lines.filter((line) => line.decision).length;
+  const hasImportedDecision = lines.some((line) => line.decision === "imported");
+  const hasIgnoredDecision = lines.some((line) => line.decision === "ignored");
+  const hasNoDecision = lines.some((line) => line.decision === null || line.decision === undefined);
   if (lines.length > 0) {
-    if (reviewed === lines.length) return "approved";
-    if (reviewed > 0) return "partially-reviewed";
+    if (hasImportedDecision && !hasIgnoredDecision && lines.every((line) => line.decision === "imported"))
+      return "approved";
+    if (hasIgnoredDecision && lines.every((line) => line.decision === "ignored"))
+      return "needs-review";
+    if (hasImportedDecision || hasIgnoredDecision) return "partially-reviewed";
+    if (!hasNoDecision && lines.every((line) => line.decision === null)) return "needs-review";
     return "needs-review";
   }
   // Extraction saved but no transaction lines were found.

@@ -339,12 +339,27 @@ function InvestmentCard({
   const extractionLocked = imp.lines.some(
     (line) => line.decision === "applied" || line.transactionId !== null,
   );
+
+  // Count line decisions for status derivation
+  const hasAppliedDecision = imp.lines.some((line) => line.decision === "applied");
+  const hasIgnoredDecision = imp.lines.some((line) => line.decision === "ignored");
+  const allApplied = imp.lines.length > 0 && imp.lines.every((line) => line.decision === "applied");
+  const allIgnored = imp.lines.length > 0 && imp.lines.every((line) => line.decision === "ignored");
+  const someApplied = hasAppliedDecision && !allApplied;
+  const someIgnored = hasIgnoredDecision && !allIgnored;
+
   const status = imp.sourceDeletedAt
     ? "Source removed"
     : imp.lines.length === 0
       ? "Incomplete extraction"
       : sessionUnlocked
-        ? "Ready for review"
+        ? allApplied
+          ? "Applied"
+          : allIgnored
+            ? "Ignored"
+            : someApplied || someIgnored
+              ? "Partially reviewed"
+              : "Ready for review"
         : "Password / re-read required";
   const holdings = useMemo(
     () => imp.lines.filter((l) => l.kind === "holding-snapshot" || l.kind === "valuation-update"),
@@ -743,7 +758,8 @@ function HoldingLine({
         {match.ambiguous && <Badge tone="amber">Ambiguous match</Badge>}
         {c.ambiguousMatch && <Badge tone="amber">Ambiguous identifier</Badge>}
         {c.quantityDiscrepancy && <Badge tone="amber">Quantity discrepancy</Badge>}
-        {c.possibleDuplicate && <Badge tone="amber">Possible duplicate</Badge>}
+        {c.possibleDuplicate && line.decision !== "applied" && <Badge tone="amber">Possible duplicate</Badge>}
+        {line.decision === "applied" && <Badge tone="info">Confirmed</Badge>}
         <Badge tone="amber">Overlapping statement check</Badge>
       </div>
       {/* explicit investment mapping confirmation */}
