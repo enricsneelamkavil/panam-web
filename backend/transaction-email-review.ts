@@ -26,6 +26,11 @@ import { HttpError } from "./auth";
 import { withOwner } from "./db";
 import { commitWorkspaceCommand } from "./sync";
 import {
+  checkApprovalRetry,
+  ledgerMatchLinkable,
+  resolveDuplicateDecision,
+} from "./reconciliation";
+import {
   decode,
   digest,
   lockWorkspace,
@@ -50,6 +55,7 @@ type StoredReview = {
   confirmed: EmailDraft | null;
   decision: "imported" | "ignored" | null;
   transaction_id: string | null;
+  linked_existing: boolean;
 };
 
 type Context = {
@@ -106,7 +112,7 @@ async function storedReview(
   source: Source,
 ): Promise<StoredReview> {
   const sql =
-    "SELECT version, extraction, confirmed, decision, transaction_id FROM panam.transaction_email_reviews WHERE message_id=$1";
+    "SELECT version, extraction, confirmed, decision, transaction_id, linked_existing FROM panam.transaction_email_reviews WHERE message_id=$1";
   const existing = (await client.query<StoredReview>(sql, [source.id])).rows[0];
   if (existing) return existing;
   let extraction: EmailExtraction | null = null;
@@ -294,12 +300,21 @@ async function duplicates(
     draft.accountId && draft.amountMinor && draft.localDate
       ? (
           await client.query<
-            EmailReview["matches"][number] & { revision: string; count: number; latest: string }
+            EmailReview["matches"][number] & {
+              revision: string;
+              count: number;
+              latest: string;
+              account_id: string | null;
+              type: string;
+              is_special: boolean;
+            }
           >(
             `SELECT t.id, t.amount_minor::text AS "amountMinor", t.local_date::text AS "localDate",
         coalesce(nullif(t.merchant_name,''), nullif(t.note,''), t.type::text) AS name,
         EXISTS (SELECT 1 FROM panam.transaction_email_reviews r WHERE r.owner_id=t.owner_id AND r.transaction_id=t.id) AS imported,
-        t.revision, count(*) OVER()::integer AS count, max(t.revision) OVER() AS latest
+        t.revision,t.account_id,t.type,
+        (t.is_lending_repayment OR t.is_card_payment_settlement) AS is_special,
+        count(*) OVER()::integer AS count, max(t.revision) OVER() AS latest
        FROM panam.transactions t
        WHERE t.deleted_at_ms IS NULL AND t.amount_minor > 0 AND (
          (t.local_date BETWEEN $1::date - 1 AND $1::date + 1 AND (
@@ -317,7 +332,7 @@ async function duplicates(
                ELSE r.extraction->>'parser' END=$6
          ))
        )
-       ORDER BY (t.amount_minor=$3) DESC, t.local_date, t.id LIMIT 10`,
+       ORDER BY (t.id=$7::text) DESC NULLS LAST, (t.amount_minor=$3) DESC, t.local_date, t.id LIMIT 10`,
             [
               draft.localDate,
               draft.accountId,
@@ -325,23 +340,42 @@ async function duplicates(
               normalizeName(draft.merchantName),
               identity?.reference ?? null,
               identity?.scope ?? null,
+              exact?.transaction_id ?? null,
             ],
           )
         ).rows
       : [];
-  const matches = nearby.map(({ id, amountMinor, localDate, name, imported }) => ({
-    id,
-    amountMinor: Number(amountMinor),
-    localDate,
-    name: name.slice(0, 150),
-    imported,
-  }));
+  const matches = nearby.map(
+    ({ id, amountMinor, localDate, name, imported, account_id, type, is_special }) => ({
+      id,
+      amountMinor: Number(amountMinor),
+      localDate,
+      name: name.slice(0, 150),
+      imported,
+      linkable:
+        !!draft.accountId &&
+        !!draft.amountMinor &&
+        !!draft.localDate &&
+        !!draft.type &&
+        (!exact || exact.transaction_id === id) &&
+        ledgerMatchLinkable(
+          {
+            accountId: draft.accountId,
+            amountMinor: draft.amountMinor,
+            localDate: draft.localDate,
+            direction: isIncomeLike(draft.type) ? "credit" : "debit",
+          },
+          { account_id, type, is_special, amount_minor: String(amountMinor) },
+        ),
+    }),
+  );
   const { count = 0, latest = "" } = nearby[0] ?? {};
   const token = nearby.length
     ? digest(
         sortedStringify([
           source.id,
           draft,
+          exact?.transaction_id ?? null,
           count,
           latest,
           nearby.map(({ id, revision }) => [id, revision]),
@@ -467,8 +501,14 @@ export function transactionEmailReview(db: Pool) {
                 input.operation === "approve" &&
                 stored.decision === "imported" &&
                 stored.transaction_id
-              )
+              ) {
+                checkApprovalRetry(
+                  stored.transaction_id,
+                  stored.linked_existing,
+                  (selection as Selection).linkTransactionId,
+                );
                 return { id: source.id, status: "imported", transactionId: stored.transaction_id };
+              }
               if (input.operation === "ignore" && stored.decision === "ignored")
                 return { id: source.id, status: "ignored" };
               if (stored.decision || stored.version !== selection.version)
@@ -532,9 +572,16 @@ async function approve(
   )
     throw new HttpError(422, problem ?? "Save confirmed transaction details before approving.");
   const match = await duplicates(client, source, stored.extraction, draft);
-  if (match.exact) throw new HttpError(409, "This transaction was already imported.");
-  if (match.matches.length && (!match.token || match.token !== selection.duplicateToken))
-    throw new HttpError(409, "Review the current ledger matches before approving.");
+  const target = resolveDuplicateDecision(
+    match.token,
+    match.matches,
+    selection,
+    match.exact?.transaction_id,
+  );
+  if (target) {
+    await recordEmailLink(client, source.id, target, true, match.exact ? null : match.key);
+    return { id: source.id, status: "imported", transactionId: target };
+  }
   const initial = await receipt(client);
   if (!initial) throw new HttpError(409, "Set up the cloud workspace before approving imports.");
   const checkpoint = await workspaceCheckpoint(client, initial.id);
@@ -577,10 +624,20 @@ async function approve(
     changes,
     Buffer.byteLength(JSON.stringify(changes)),
   );
+  await recordEmailLink(client, source.id, id, false, match.key);
+  return { id: source.id, status: "imported", transactionId: id };
+}
+
+async function recordEmailLink(
+  client: PoolClient,
+  sourceId: string,
+  transactionId: string,
+  linkedExisting: boolean,
+  referenceKey: string | null,
+) {
   await client.query(
     `UPDATE panam.transaction_email_reviews
-     SET decision='imported',transaction_id=$2,reference_key=$3,version=gen_random_uuid() WHERE message_id=$1`,
-    [source.id, id, match.key],
+     SET decision='imported',transaction_id=$2,linked_existing=$3,reference_key=$4,version=gen_random_uuid() WHERE message_id=$1`,
+    [sourceId, transactionId, linkedExisting, referenceKey],
   );
-  return { id: source.id, status: "imported", transactionId: id };
 }

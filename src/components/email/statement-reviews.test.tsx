@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { StatementReviews } from "./statement-reviews";
 import type { FinancialImportsClient } from "./financial-imports";
-import type { Statement } from "@/lib/statement-review";
+import { statementSchema, type Statement } from "@/lib/statement-review";
 
 vi.mock("@/state/use-repo-context", () => ({ useRepoContext: () => null }));
 
@@ -11,6 +11,15 @@ const STATEMENT_ID = "11111111-1111-4111-8111-111111111111";
 const LINE_ID = "22222222-2222-4222-8222-222222222222";
 const ACCOUNT_ID = "33333333-3333-4333-8333-333333333333";
 const CATEGORY_ID = "44444444-4444-4444-8444-444444444444";
+
+it("retains signed statement values and unrecognized metadata extensions", () => {
+  const metadata = {
+    openingBalance: -12345,
+    closingBalance: -567,
+    parserExtension: { entries: [1, 2] },
+  };
+  expect(statementSchema.parse(syntheticStatement({ metadata })).metadata).toEqual(metadata);
+});
 
 function baseFacts() {
   return {
@@ -95,6 +104,82 @@ function makeClient(
 afterEach(() => vi.clearAllMocks());
 
 describe("StatementReviews", () => {
+  it.each([
+    { action: "Link to this transaction", target: "existing-transaction" },
+    { action: "Record as separate transaction", target: undefined },
+  ])("requires an explicit statement duplicate decision: $action", async ({ action, target }) => {
+    const extracted = {
+      amountMinor: 500,
+      isCredit: false,
+      localDate: "2026-01-05",
+      description: "Synthetic cafe",
+    };
+    const statement = syntheticStatement({
+      lines: [
+        {
+          id: LINE_ID,
+          statementId: STATEMENT_ID,
+          fingerprint: "fp",
+          extracted,
+          confirmed: {
+            ...extracted,
+            type: "expense",
+            accountId: ACCOUNT_ID,
+            categoryId: CATEGORY_ID,
+            paymentMethod: null,
+          },
+          decision: null,
+          transactionId: null,
+        },
+      ],
+    });
+    const duplicateToken = "a".repeat(64);
+    const posts = vi.fn();
+    const client = makeClient({
+      statements: [statement],
+      onPost: posts,
+      postResult: (_path, body) =>
+        (body as { operation?: string }).operation === "matches"
+          ? {
+              duplicateToken,
+              matches: [
+                {
+                  id: "existing-transaction",
+                  amountMinor: 500,
+                  localDate: "2026-01-05",
+                  name: "Ledger cafe",
+                  linkable: true,
+                },
+              ],
+            }
+          : {
+              outcomes: [
+                { id: LINE_ID, status: "imported", transactionId: "existing-transaction" },
+              ],
+            },
+    });
+    render(<StatementReviews client={client} ownerId="owner-1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    const choose = await screen.findByRole("button", { name: action });
+    expect(posts.mock.calls).toEqual([
+      [
+        "/statements/decide",
+        { operation: "matches", id: STATEMENT_ID, revision: statement.revision, lineId: LINE_ID },
+      ],
+    ]);
+    fireEvent.click(choose);
+    await waitFor(() =>
+      expect(posts).toHaveBeenLastCalledWith("/statements/decide", {
+        operation: "approve",
+        id: STATEMENT_ID,
+        revision: statement.revision,
+        selected: [LINE_ID],
+        duplicateDecisions: {
+          [LINE_ID]: { duplicateToken, ...(target ? { linkTransactionId: target } : {}) },
+        },
+      }),
+    );
+  });
   it("shows a loading state then an empty state", async () => {
     const client = makeClient({ statements: [] });
     render(<StatementReviews client={client} ownerId="owner-1" />);

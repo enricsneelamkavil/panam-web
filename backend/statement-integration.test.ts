@@ -27,6 +27,7 @@ import type { Checkpoint } from "../src/data/cloud/sync";
 import { pool } from "./db";
 import { backendEnvironment } from "./env";
 import { createApi } from "./index";
+import { retentionService } from "./import-retention";
 import { extractStatementPdf } from "./pdf-text";
 import { statementImports } from "./statement-imports";
 
@@ -612,6 +613,135 @@ async function statementLedger(accountId: string) {
   return { balance: Number(balance_minor), transactions, revision: Number(revision), changes };
 }
 
+async function duplicateReview(
+  request: typeof fetch,
+  statementId: string,
+  revision: string,
+  lineId: string,
+) {
+  const response = await request(
+    `${STATEMENTS}/decide`,
+    post({ operation: "matches", id: statementId, revision, lineId }),
+  );
+  expect(response.status).toBe(200);
+  return (await response.json()) as {
+    duplicateToken: string;
+    matches: { id: string; linkable: boolean }[];
+  };
+}
+
+async function resolveStatement(
+  request: typeof fetch,
+  id: string,
+  revision: string,
+  lineId: string,
+  duplicateToken: string,
+  linkTransactionId?: string,
+) {
+  const response = await request(
+    `${STATEMENTS}/decide`,
+    post({
+      operation: "approve",
+      id,
+      revision,
+      selected: [lineId],
+      duplicateDecisions: { [lineId]: { duplicateToken, linkTransactionId } },
+    }),
+  );
+  expect(response.status).toBe(200);
+  return (
+    (await response.json()) as {
+      outcomes: { status: string; message?: string; transactionId?: string }[];
+    }
+  ).outcomes[0];
+}
+
+it("offers a duplicate decision for a saved statement row with an existing ledger match", async () => {
+  const { one, two, other } = ctx;
+  const { id, accountId, snapshot } = await statementConcurrencyFixture();
+  const manual = randomUUID();
+  const foreign = randomUUID();
+  const foreignAccount = await freshAccount(ctx.operator, other.ownerId, "bank", "1234", 0);
+  await ctx.operator.query(
+    `INSERT INTO panam.transactions(owner_id,id,created_at_ms,updated_at_ms,device_id,amount_minor,occurred_at_ms,local_date,note,type,account_id,is_split,is_lending_repayment,is_card_payment_settlement)
+     VALUES($1,$2,0,0,'fixture',100000,0,'2026-11-05','Recorded manually','expense',$3,false,false,false),
+           ($4,$5,0,0,'fixture',100000,0,'2026-11-05','Another owner','expense',$6,false,false,false)`,
+    [one.ownerId, manual, accountId, other.ownerId, foreign, foreignAccount],
+  );
+  const lineId = snapshot.lines[0]!.id;
+  expect((await approve(one.request, id, [lineId])).outcomes[0]?.status).toBe("failed");
+  const { duplicateToken, matches } = await duplicateReview(
+    one.request,
+    id,
+    snapshot.revision,
+    lineId,
+  );
+  expect(matches).toEqual([expect.objectContaining({ id: manual, linkable: true })]);
+  const before = await statementLedger(accountId);
+  expect(
+    await resolveStatement(other.request, id, snapshot.revision, lineId, duplicateToken, manual),
+  ).toMatchObject({ status: "failed" });
+  expect(
+    await resolveStatement(two, id, snapshot.revision, lineId, duplicateToken, foreign),
+  ).toMatchObject({ status: "failed", message: expect.stringMatching(/eligible/i) });
+  await ctx.operator.query("UPDATE panam.transactions SET revision=revision+1 WHERE id=$1", [
+    manual,
+  ]);
+  expect(
+    await resolveStatement(two, id, snapshot.revision, lineId, duplicateToken, manual),
+  ).toMatchObject({ status: "failed", message: expect.stringMatching(/current ledger matches/i) });
+  expect(await reviewSnapshot(id)).toEqual(snapshot);
+  expect(await statementLedger(accountId)).toEqual(before);
+  const fresh = await duplicateReview(one.request, id, snapshot.revision, lineId);
+  await ctx.operator.query(`
+    CREATE FUNCTION panam.fir7_reject_source_link() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN RAISE EXCEPTION 'synthetic link interruption'; END $$;
+    CREATE TRIGGER fir7_reject_source_link AFTER UPDATE ON panam.statement_review_lines
+      FOR EACH ROW WHEN (NEW.id = '${lineId}' AND NEW.linked_existing)
+      EXECUTE FUNCTION panam.fir7_reject_source_link();
+  `);
+  try {
+    expect(
+      await resolveStatement(two, id, snapshot.revision, lineId, fresh.duplicateToken, manual),
+    ).toMatchObject({ status: "failed" });
+    expect(await reviewSnapshot(id)).toEqual(snapshot);
+    expect(await statementLedger(accountId)).toEqual(before);
+  } finally {
+    await ctx.operator.query(`
+      DROP TRIGGER fir7_reject_source_link ON panam.statement_review_lines;
+      DROP FUNCTION panam.fir7_reject_source_link();
+    `);
+  }
+  expect(
+    await resolveStatement(two, id, snapshot.revision, lineId, fresh.duplicateToken, manual),
+  ).toMatchObject({ status: "imported", transactionId: manual });
+  expect(
+    await resolveStatement(two, id, snapshot.revision, lineId, fresh.duplicateToken),
+  ).toMatchObject({
+    status: "failed",
+    message: expect.stringMatching(/different approval decision/i),
+  });
+  expect(await statementLedger(accountId)).toEqual(before);
+});
+
+it("retains statement metadata extensions and signed balances across a correction", async () => {
+  const { one } = ctx;
+  const { id, parsed, drafts } = await statementConcurrencyFixture();
+  const parserExtension = { evidence: ["synthetic"] };
+  await saveDrafts(one.request, id, { ...parsed.facts, parserExtension }, drafts);
+  await saveDrafts(
+    one.request,
+    id,
+    { ...parsed.facts, openingBalance: -10000, closingBalance: -20000 },
+    drafts,
+  );
+  expect((await reviewSnapshot(id)).metadata).toMatchObject({
+    parserExtension,
+    openingBalance: -10000,
+    closingBalance: -20000,
+  });
+});
+
 it("accepts one concurrent extraction and preserves ignored rows and distinct repeated source lines", async () => {
   const { one, two } = ctx;
   const { id, parsed, snapshot } = await statementConcurrencyFixture();
@@ -922,8 +1052,8 @@ it("repeated approval after an interrupted response is idempotent; exact balance
   expect(links.rows[0].n).toBe(1);
 });
 
-it("overlapping statement periods cannot double-apply the same transaction", async () => {
-  const { one, operator, categoryId } = ctx;
+it("overlapping statement periods require explicit confirmation to record a separate transaction", async () => {
+  const { one, two, operator, categoryId } = ctx;
   const bank = await freshAccount(operator, one.ownerId, "bank", "1234", 1_000_000);
   const marker = `OVERLAP ${randomUUID().slice(0, 8)}`;
   const line = `05/11/2026 UPI/${marker} 1,000.00 DR`;
@@ -977,10 +1107,22 @@ it("overlapping statement periods cannot double-apply the same transaction", asy
     "overlap-a.pdf",
   );
   expect(reupload).toMatchObject({ id: a.id, duplicate: true });
+  const afterFirst = await statementLedger(bank);
+  const overlap = await reviewSnapshot(b.id);
+  const { duplicateToken } = await duplicateReview(two, b.id, overlap.revision, lb);
+  const separate = await resolveStatement(two, b.id, overlap.revision, lb, duplicateToken);
+  expect(separate?.transactionId).not.toBe(first.outcomes[0]!.transactionId);
+  expect(separate?.status).toBe("imported");
+  expect(await statementLedger(bank)).toEqual({
+    balance: afterFirst.balance - 100_000,
+    transactions: 2,
+    revision: afterFirst.revision + 1,
+    changes: afterFirst.changes + 1,
+  });
 });
 
-it("duplicate detection between statement transactions and previously imported transaction emails", async () => {
-  const { one, operator, categoryId } = ctx;
+it("preserves a Gmail alert and two statement sources for one ledger transaction", async () => {
+  const { one, two, operator, categoryId } = ctx;
   const bank = await freshAccount(operator, one.ownerId, "bank", "1234", 1_000_000);
   const marker = `EMAILDUP ${randomUUID().slice(0, 8)}`;
   // stage B4.1 transaction email on same account/amount/date/direction
@@ -1042,13 +1184,16 @@ it("duplicate detection between statement transactions and previously imported t
     reviewsPath,
     post({ operation: "approve", candidates: [{ id: review.id, version: savedVersion }] }),
   );
-  const emailJson = await approveEmail.json();
+  const emailJson = (await approveEmail.json()) as {
+    outcomes: Array<{ status: string; transactionId: string }>;
+  };
   expect(approveEmail.status).toBe(200);
   expect(
     (emailJson as { outcomes: Array<{ status: string; message?: string }> }).outcomes[0]!.status,
   ).toBe("imported");
+  const transactionId = emailJson.outcomes[0]!.transactionId;
 
-  // statement containing same transaction cannot silently merge; blocked
+  // A statement that matches the alert requires a decision before approval.
   const statement = await uploadStatement(
     one.request,
     syntheticStatementPdf(hdfc(`05/11/2026 UPI/${marker} 1,000.00 DR`), BANK_PASSWORD),
@@ -1073,11 +1218,142 @@ it("duplicate detection between statement transactions and previously imported t
   const result = await approve(one.request, statement.id, [lineId]);
   expect(result.outcomes[0]!.status).toBe("failed");
   expect(result.outcomes[0]!.message).toMatch(/possible matching ledger transaction/i);
-  const total = await operator.query(
-    "SELECT count(*)::int n FROM panam.transactions WHERE account_id=$1 AND note ILIKE $2",
-    [bank, `%${marker}%`],
+  const fromGmail = await stagedStatementAttachment(
+    operator,
+    one.ownerId,
+    false,
+    syntheticStatementPdf(
+      [...hdfc(`05/11/2026 UPI/${marker} 1,000.00 DR`), "Generated for Gmail"],
+      BANK_PASSWORD,
+    ),
   );
-  expect(total.rows[0].n).toBe(1); // only the email-imported one
+  const form = new FormData();
+  form.set("messageId", fromGmail.messageId);
+  form.set("attachmentId", fromGmail.attachmentId);
+  const created = await one.request(`${STATEMENTS}/source`, { method: "POST", body: form });
+  expect(created.status).toBe(200);
+  const stagedId = ((await created.json()) as { id: string }).id;
+  expect(stagedId).not.toBe(statement.id);
+  const staged = await unlock(one.request, stagedId, { password: BANK_PASSWORD, accountId: bank });
+  const parsed = parseStatementDocument(staged.text!, [], []);
+  await saveDrafts(
+    one.request,
+    stagedId,
+    parsed.facts,
+    parsed.lines.map((line) => ({
+      ...line,
+      type: "expense",
+      accountId: bank,
+      categoryId,
+      paymentMethod: null,
+    })),
+    { fieldProvenance: parsed.fieldProvenance },
+  );
+
+  const reviews = await Promise.all([reviewSnapshot(statement.id), reviewSnapshot(stagedId)]);
+  const link = async (request: typeof fetch, source: (typeof reviews)[number]) => {
+    const row = source.lines[0]!;
+    const decision = await duplicateReview(request, source.id, source.revision, row.id);
+    expect(decision.matches).toContainEqual(
+      expect.objectContaining({ id: transactionId, linkable: true }),
+    );
+    return (client: typeof fetch) =>
+      resolveStatement(
+        client,
+        source.id,
+        source.revision,
+        row.id,
+        decision.duplicateToken,
+        transactionId,
+      );
+  };
+  const ledgerBefore = await statementLedger(bank);
+  const txBefore = await operator.query(
+    "SELECT to_jsonb(t) row FROM panam.transactions t WHERE id=$1",
+    [transactionId],
+  );
+  const [linkManualUpload, linkGmailAttachment] = await Promise.all([
+    link(one.request, reviews[0]!),
+    link(two, reviews[1]!),
+  ]);
+  const results = await Promise.all([
+    linkManualUpload(one.request),
+    linkManualUpload(two),
+    linkGmailAttachment(two),
+  ]);
+  expect(results).toEqual(
+    results.map((result) => ({ ...result, status: "imported", transactionId })),
+  );
+  for (const source of reviews) {
+    const linked = await reviewSnapshot(source.id);
+    expect(linked.lines[0]).toMatchObject({
+      id: source.lines[0]!.id,
+      transactionId,
+      decision: "imported",
+      extracted: source.lines[0]!.extracted,
+    });
+    expect(
+      (
+        await one.request(
+          `${STATEMENTS}/decide`,
+          post({ operation: "delete-source", id: source.id }),
+        )
+      ).status,
+    ).toBe(200);
+    expect(await reviewSnapshot(source.id)).toMatchObject({
+      sourceDeletedAt: expect.any(String),
+      lines: linked.lines,
+    });
+  }
+  const retainedEmail = () =>
+    operator.query(
+      "SELECT extraction,confirmed,decision,transaction_id FROM panam.transaction_email_reviews WHERE owner_id=$1 AND message_id=$2",
+      [one.ownerId, messageId],
+    );
+  const emailBeforeDeletion = await retainedEmail();
+  await retentionService(ctx.appPool).deleteStagedEmail(one.ownerId, messageId);
+  expect((await retainedEmail()).rows).toEqual(emailBeforeDeletion.rows);
+  expect(
+    (await operator.query("SELECT body FROM panam.email_import_messages WHERE id=$1", [messageId]))
+      .rows[0].body,
+  ).toBeNull();
+  const refs = await operator.query(
+    "SELECT message_id::text id FROM panam.transaction_email_reviews WHERE owner_id=$1 AND transaction_id=$2 UNION ALL SELECT statement_id::text FROM panam.statement_review_lines WHERE owner_id=$1 AND transaction_id=$2",
+    [one.ownerId, transactionId],
+  );
+  expect(refs.rows.map(({ id }) => id).sort()).toEqual([messageId, statement.id, stagedId].sort());
+  const documents = await operator.query(
+    `SELECT id,message_id,attachment_id,source_bytes,encode(sha256,'hex') AS sha256
+     FROM panam.statement_imports WHERE owner_id=$1 AND id=ANY($2::uuid[])`,
+    [one.ownerId, [statement.id, stagedId]],
+  );
+  expect(documents.rows).toEqual(
+    expect.arrayContaining([
+      {
+        id: statement.id,
+        message_id: null,
+        attachment_id: null,
+        source_bytes: null,
+        sha256: reviews[0]!.sha256,
+      },
+      {
+        id: stagedId,
+        message_id: fromGmail.messageId,
+        attachment_id: null,
+        source_bytes: null,
+        sha256: reviews[1]!.sha256,
+      },
+    ]),
+  );
+  expect(
+    (
+      await operator.query("SELECT to_jsonb(t) row FROM panam.transactions t WHERE id=$1", [
+        transactionId,
+      ])
+    ).rows,
+  ).toEqual(txBefore.rows);
+  expect(ledgerBefore).toMatchObject({ balance: 900_000, transactions: 1 });
+  expect(await statementLedger(bank)).toEqual(ledgerBefore);
 });
 
 it("source deletion preserves approved transactions and deduplication evidence", async () => {
@@ -1997,8 +2273,8 @@ async function stagedStatementAttachment(
   operator: ReturnType<typeof pool>,
   owner: string,
   shared = false,
+  bytes = bankStatement(),
 ) {
-  const bytes = bankStatement();
   const sha = createHash("sha256").update(bytes).digest("hex");
   const run = randomUUID(),
     rule = randomUUID(),

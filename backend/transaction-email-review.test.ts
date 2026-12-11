@@ -408,6 +408,37 @@ it.skipIf(!process.env.PANAM_B41_TEST_URL)(
         { status: "imported", transactionId: imported[0]!.transactionId },
       ]);
       expect(byId(afterRace, dupe.id).transactionId).toBe(imported[0]!.transactionId);
+      const duplicate = byId(afterRace, dupe.id);
+      const linkedTransactionId = imported[0]!.transactionId!;
+      expect(duplicate.matches).toContainEqual(
+        expect.objectContaining({ id: linkedTransactionId, linkable: true }),
+      );
+      const linkRepeatedAlert: ReviewInput = {
+        operation: "approve",
+        candidates: [
+          {
+            ...selection(duplicate),
+            duplicateToken: duplicate.duplicateToken!,
+            linkTransactionId: linkedTransactionId,
+          },
+        ],
+      };
+      const linked = await Promise.all([
+        decide(one.request, linkRepeatedAlert),
+        decide(two, linkRepeatedAlert),
+      ]);
+      expect(linked.flat()).toMatchObject(
+        Array(2).fill({ status: "imported", transactionId: linkedTransactionId }),
+      );
+      expect(await decide(two, approve(duplicate))).toMatchObject([
+        { status: "failed", message: expect.stringMatching(/different approval decision/i) },
+      ]);
+      const retained = await operator.query(
+        "SELECT message_id,reference_key FROM panam.transaction_email_reviews WHERE owner_id=$1 AND transaction_id=$2 ORDER BY message_id",
+        [one.ownerId, linkedTransactionId],
+      );
+      expect(retained.rows.map((row) => row.message_id)).toEqual([first.id, repeated.id].sort());
+      expect(retained.rows.filter((row) => row.reference_key)).toHaveLength(1);
 
       // A later bank alert with its own reference requires an explicit possible-match decision.
       expect(byId(afterRace, ids.altered)).toMatchObject({

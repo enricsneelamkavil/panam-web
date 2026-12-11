@@ -516,7 +516,7 @@ export function TransactionEmailReviews({
                   )}
                 </div>
                 <SourceEvidence review={review} client={client} />
-                {review.matches.length > 0 && review.status !== "duplicate" && (
+                {review.matches.length > 0 && !terminal && (
                   <div className="space-y-1 text-sm">
                     <p>Check these ledger entries before approving.</p>
                     {review.matchCount > review.matches.length && (
@@ -535,6 +535,33 @@ export function TransactionEmailReviews({
                             {match.localDate} · {formatPaise(match.amountMinor)} · {match.name}
                             {match.imported && " · Email import"}
                           </Link>
+                          {match.linkable &&
+                            review.confirmed &&
+                            !review.problem &&
+                            !editing &&
+                            review.duplicateToken && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="ml-2"
+                                disabled={busy}
+                                onClick={() =>
+                                  void act({
+                                    operation: "approve",
+                                    candidates: [
+                                      {
+                                        id: review.id,
+                                        version: review.version,
+                                        duplicateToken: review.duplicateToken!,
+                                        linkTransactionId: match.id,
+                                      },
+                                    ],
+                                  })
+                                }
+                              >
+                                Link to this transaction
+                              </Button>
+                            )}
                         </li>
                       ))}
                     </ul>

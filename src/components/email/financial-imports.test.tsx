@@ -1,7 +1,9 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { FinancialImports } from "./financial-imports";
+import { FinancialImports, type FinancialImportsClient } from "./financial-imports";
+import { TransactionEmailReviews } from "./transaction-email-reviews";
+import { type EmailReview } from "@/lib/transaction-email-review";
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const SOURCE = "22222222-2222-4222-8222-222222222222";
@@ -16,6 +18,73 @@ vi.mock("@/state/cloud-workspace", () => ({
 vi.mock("@/state/use-repo-context", () => ({ useRepoContext: () => null }));
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("links a repeat alert only after selecting its existing ledger transaction", async () => {
+  const transactionId = "existing-transaction";
+  const duplicateToken = "a".repeat(64);
+  const review: EmailReview = {
+    id: SOURCE,
+    version: REVIEW,
+    sender: "sender@example.invalid",
+    subject: "Repeat alert",
+    receivedAt: date,
+    sourceFormat: null,
+    status: "duplicate",
+    extraction: null,
+    draft: {
+      amountMinor: 1000,
+      type: "expense",
+      localDate: "2026-12-01",
+      time: null,
+      merchantName: "Shop",
+      note: "",
+      accountId: "bank",
+      categoryId: "groceries",
+      paymentMethod: null,
+    },
+    confirmed: true,
+    problem: null,
+    accountSuggestion: null,
+    categorySuggestion: null,
+    matches: [
+      {
+        id: transactionId,
+        amountMinor: 1000,
+        localDate: "2026-12-01",
+        name: "Shop",
+        imported: true,
+        linkable: true,
+      },
+    ],
+    duplicateToken,
+    matchCount: 1,
+    transactionId,
+    canApprove: false,
+  };
+  const approve = vi.fn();
+  const client = {
+    json: vi.fn((_schema: unknown, _path: string, body?: unknown) => {
+      if (!body)
+        return Promise.resolve({ reviews: [review], accounts: [], categories: [], more: false });
+      approve(body);
+      return Promise.resolve({ outcomes: [{ id: SOURCE, status: "imported", transactionId }] });
+    }),
+  } as unknown as FinancialImportsClient;
+
+  render(<TransactionEmailReviews client={client} lastFetch={undefined} ownerId={OWNER} />);
+  const link = await screen.findByRole("button", { name: "Link to this transaction" });
+  expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+  expect(approve).not.toHaveBeenCalled();
+  fireEvent.click(link);
+  await waitFor(() =>
+    expect(approve).toHaveBeenCalledWith({
+      operation: "approve",
+      candidates: [
+        { id: SOURCE, version: REVIEW, duplicateToken, linkTransactionId: transactionId },
+      ],
+    }),
+  );
+});
 
 it.each([
   { kind: "statement", endpoint: "statements", label: "statement" },

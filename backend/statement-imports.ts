@@ -16,6 +16,11 @@ import { applyTransaction } from "../src/domain/services/balance";
 import { isPaymentMethodCompatible, PAYMENT_METHODS } from "../src/domain/services/payment-method";
 import { payloadSchema } from "../src/data/backup/v2";
 import type { Change } from "../src/data/cloud/sync";
+import { sortedStringify } from "../src/data/backup/json";
+import {
+  duplicateDecisionSchema,
+  type DuplicateDecision,
+} from "../src/lib/import-duplicate-review";
 import { HttpError } from "./auth";
 import { withOwner } from "./db";
 import {
@@ -26,6 +31,13 @@ import {
   writeReviewMetadata,
 } from "./document-review";
 import { commitWorkspaceCommand } from "./sync";
+import {
+  checkApprovalRetry,
+  findLedgerMatches,
+  ledgerMatchLinkable,
+  requiresSpecializedWorkflow,
+  resolveDuplicateDecision,
+} from "./reconciliation";
 import {
   decode,
   digest,
@@ -103,7 +115,9 @@ const reviewInput = z.discriminatedUnion("operation", [
     id: uuid,
     revision: uuid,
     selected: z.array(uuid).min(1).max(100),
+    duplicateDecisions: z.record(uuid, duplicateDecisionSchema).optional(),
   }),
+  z.object({ operation: z.literal("matches"), id: uuid, revision: uuid, lineId: uuid }),
   z.object({
     operation: z.literal("ignore"),
     id: uuid,
@@ -692,6 +706,7 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
             evidence.origin === "user-confirmed" && Object.hasOwn(statement.metadata, field),
         );
         const metadata = {
+          ...statement.metadata,
           ...facts,
           ...Object.fromEntries(userConfirmed.map(([field]) => [field, statement.metadata[field]])),
         };
@@ -779,7 +794,14 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
           try {
             outcomes.push(
               await withOwner(db, owner, async (client) =>
-                approveLine(client, owner, input.id, lineId, input.revision),
+                approveLine(
+                  client,
+                  owner,
+                  input.id,
+                  lineId,
+                  input.revision,
+                  input.duplicateDecisions?.[lineId],
+                ),
               ),
             );
           } catch (error) {
@@ -795,6 +817,13 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
         }
         return { outcomes };
       }
+      if (input.operation === "matches")
+        return withOwner(db, owner, async (client) => {
+          await lockWorkspace(client, owner);
+          const row = await readStatementLine(client, input.id, input.lineId);
+          const draft = await approvalDraft(client, input.id, input.revision, row);
+          return statementMatches(client, input.lineId, input.revision, draft);
+        });
       return withOwner(db, owner, async (client) => {
         await lockWorkspace(client, owner);
         const statement = await readDocumentReview(client, "statement_imports", input.id);
@@ -830,6 +859,7 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
           ]),
         );
         const revision = await writeReviewMetadata(client, "statement_imports", input.id, {
+          ...statement.metadata,
           ...input.facts,
           fieldProvenance: provenance,
         });
@@ -1026,30 +1056,30 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
   };
 }
 
-async function approveLine(
-  client: PoolClient,
-  owner: string,
-  statementId: string,
-  lineId: string,
-  revision: string,
-) {
-  await lockWorkspace(client, owner);
+async function readStatementLine(client: PoolClient, statementId: string, lineId: string) {
   const row = (
     await client.query<{
       id: string;
       confirmed: unknown;
       decision: string | null;
       transaction_id: string | null;
+      linked_existing: boolean;
     }>(
-      "SELECT id,confirmed,decision,transaction_id FROM panam.statement_review_lines WHERE statement_id=$1 AND id=$2 FOR UPDATE",
+      "SELECT id,confirmed,decision,transaction_id,linked_existing FROM panam.statement_review_lines WHERE statement_id=$1 AND id=$2 FOR UPDATE",
       [statementId, lineId],
     )
   ).rows[0];
   if (!row) throw new HttpError(404, "Statement line not found.");
-  if (row.decision === "imported" && row.transaction_id)
-    return { id: lineId, status: "imported" as const, transactionId: row.transaction_id };
-  if (row.decision)
-    throw new HttpError(409, "This statement line was ignored and cannot be approved.");
+  return row;
+}
+
+async function approvalDraft(
+  client: PoolClient,
+  statementId: string,
+  revision: string,
+  row: Awaited<ReturnType<typeof readStatementLine>>,
+) {
+  if (row.decision) throw new HttpError(409, "This statement line already has a decision.");
   const statement = await readDocumentReview(client, "statement_imports", statementId);
   checkReviewRevision(statement.revision, revision, "Statement");
   const candidate = statementDraft.safeParse(row.confirmed);
@@ -1064,27 +1094,64 @@ async function approveLine(
     (!draft.isCredit && !["expense", "taxAndFee"].includes(draft.type))
   )
     throw new HttpError(422, "Confirm a transaction type that matches the statement direction.");
-  if (
-    /\b(?:card\s+payment|payment\s+received|payment\s+thank|autopay|auto\s*debit|emi|instal+ment|transfer\s+to|transfer\s+from|cash\s+withdrawal|loan\s+repayment)\b/i.test(
-      draft.description,
-    )
-  )
+  if (requiresSpecializedWorkflow(draft.description))
     throw new HttpError(
       422,
       "Use the matching card payment, transfer, withdrawal, EMI or repayment workflow for this statement line.",
     );
-  const duplicate = await client.query(
-    `SELECT id FROM panam.transactions WHERE deleted_at_ms IS NULL AND account_id=$1 AND amount_minor=$2
-       AND local_date BETWEEN $3::date-1 AND $3::date+1
-       AND ((type IN ('income','refund','interest','dividend') AND $4::boolean) OR
-            (type IN ('expense','taxAndFee') AND NOT $4::boolean)) LIMIT 1`,
-    [draft.accountId, draft.amountMinor, draft.localDate, draft.isCredit],
-  );
-  if (duplicate.rowCount)
-    throw new HttpError(
-      409,
-      "A possible matching ledger transaction exists. Review it before importing.",
-    );
+  return draft;
+}
+
+async function statementMatches(
+  client: PoolClient,
+  lineId: string,
+  revision: string,
+  draft: z.infer<typeof statementDraft>,
+) {
+  const posting = {
+    accountId: draft.accountId,
+    amountMinor: draft.amountMinor,
+    localDate: draft.localDate,
+    direction: draft.isCredit ? ("credit" as const) : ("debit" as const),
+  };
+  const rows = await findLedgerMatches(client, posting);
+  const duplicateToken = rows.length
+    ? digest(
+        sortedStringify([
+          lineId,
+          revision,
+          draft,
+          rows[0]!.count,
+          rows[0]!.latest,
+          rows.map((row) => [row.id, row.revision]),
+        ]),
+      )
+    : null;
+  const matches = rows.map((row) => ({
+    id: row.id,
+    amountMinor: Number(row.amount_minor),
+    localDate: row.local_date,
+    name: row.name.slice(0, 150),
+    linkable: ledgerMatchLinkable(posting, row),
+  }));
+  return { duplicateToken, matches };
+}
+
+async function approveLine(
+  client: PoolClient,
+  owner: string,
+  statementId: string,
+  lineId: string,
+  revision: string,
+  decision?: DuplicateDecision,
+) {
+  await lockWorkspace(client, owner);
+  const row = await readStatementLine(client, statementId, lineId);
+  if (row.decision === "imported" && row.transaction_id) {
+    checkApprovalRetry(row.transaction_id, row.linked_existing, decision?.linkTransactionId);
+    return { id: lineId, status: "imported" as const, transactionId: row.transaction_id };
+  }
+  const draft = await approvalDraft(client, statementId, revision, row);
   const accountRow = (
     await client.query<{ row: Record<string, unknown> }>(
       "SELECT to_jsonb(a) AS row FROM panam.accounts a WHERE a.id=$1 AND a.deleted_at_ms IS NULL AND a.type IN ('bank','creditCard')",
@@ -1096,6 +1163,12 @@ async function approveLine(
     : null;
   if (!account?.success)
     throw new HttpError(422, "Choose an existing bank or credit card account.");
+  const review = await statementMatches(client, lineId, revision, draft);
+  const target = resolveDuplicateDecision(review.duplicateToken, review.matches, decision);
+  if (target) {
+    await recordStatementLink(client, statementId, lineId, target, true);
+    return { id: lineId, status: "imported" as const, transactionId: target };
+  }
   const category = await client.query(
     "SELECT 1 FROM panam.categories WHERE id=$1 AND deleted_at_ms IS NULL",
     [draft.categoryId],
@@ -1150,9 +1223,19 @@ async function approveLine(
     changes,
     Buffer.byteLength(JSON.stringify(changes)),
   );
-  await client.query(
-    "UPDATE panam.statement_review_lines SET decision='imported',transaction_id=$3 WHERE statement_id=$1 AND id=$2",
-    [statementId, lineId, id],
-  );
+  await recordStatementLink(client, statementId, lineId, id, false);
   return { id: lineId, status: "imported" as const, transactionId: id };
+}
+
+async function recordStatementLink(
+  client: PoolClient,
+  statementId: string,
+  lineId: string,
+  transactionId: string,
+  linkedExisting: boolean,
+) {
+  await client.query(
+    "UPDATE panam.statement_review_lines SET decision='imported',transaction_id=$3,linked_existing=$4 WHERE statement_id=$1 AND id=$2",
+    [statementId, lineId, transactionId, linkedExisting],
+  );
 }

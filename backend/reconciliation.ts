@@ -13,7 +13,8 @@
  * specialized approval (existing card-payment / transfer / cashWithdrawal /
  * refund / lending / EMI workflows).
  */
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
+import { HttpError } from "./auth";
 
 import { withOwner } from "./db";
 
@@ -58,6 +59,110 @@ export const SPECIALIZED_PATTERN =
   /\b(?:card\s+payment|payment\s+received|payment\s+thank|autopay|auto\s*debit|emi|instal+ment|transfer\s+to|transfer\s+from|self[- ]transfer|own\s+account|cash\s+withdrawal|atm\s+withdrawal|withdrawn\s+(?:at|from)\s+(?:an?\s+)?ATM|loan\s+repayment|lending\s+repayment|card\s+(?:bill\s+)?payment|payment\s+(?:received\s+)?(?:towards|for|on|to)\s+(?:your\s+|the\s+)?(?:credit\s+)?card)\b/i;
 export function requiresSpecializedWorkflow(description: string): boolean {
   return SPECIALIZED_PATTERN.test(description);
+}
+
+type Posting = {
+  accountId: string;
+  amountMinor: number;
+  direction: "credit" | "debit";
+  localDate: string;
+};
+type LedgerPosting = {
+  account_id: string | null;
+  amount_minor: string;
+  type: string;
+  is_special: boolean;
+};
+
+export function ledgerMatchLinkable(posting: Posting, row: LedgerPosting) {
+  if (
+    row.is_special ||
+    row.account_id !== posting.accountId ||
+    Number(row.amount_minor) !== posting.amountMinor
+  )
+    return false;
+  const types =
+    posting.direction === "credit"
+      ? ["income", "refund", "interest", "dividend"]
+      : ["expense", "taxAndFee"];
+  return types.includes(row.type);
+}
+
+export async function findLedgerMatches(client: PoolClient, candidate: Posting) {
+  const { rows } = await client.query<
+    LedgerPosting & {
+      id: string;
+      local_date: string;
+      name: string;
+      to_account_id: string | null;
+      imported: boolean;
+      revision: string;
+      count: number;
+      latest: string;
+    }
+  >(
+    `SELECT t.id, t.amount_minor::text, t.local_date::text,
+        coalesce(nullif(t.merchant_name,''),nullif(t.note,''),t.type::text) AS name,
+        t.account_id,t.to_account_id,t.type::text,t.revision,count(*) OVER()::integer AS count,max(t.revision) OVER() AS latest,
+        (EXISTS (SELECT 1 FROM panam.transaction_email_reviews r WHERE r.owner_id=t.owner_id AND r.transaction_id=t.id)
+         OR EXISTS (SELECT 1 FROM panam.statement_review_lines r WHERE r.owner_id=t.owner_id AND r.transaction_id=t.id)) AS imported,
+        (t.is_lending_repayment OR t.is_card_payment_settlement) AS is_special
+     FROM panam.transactions t
+     WHERE t.deleted_at_ms IS NULL AND t.amount_minor>0
+       AND t.local_date BETWEEN $1::date-1 AND $1::date+1
+       AND (t.account_id=$2 OR t.to_account_id=$2) AND t.amount_minor=$3
+       AND ((t.type IN ('income','refund','interest','dividend') AND $4::boolean)
+            OR (t.type IN ('expense','taxAndFee') AND NOT $4::boolean)
+            OR t.type IN ('selfTransfer','cashWithdrawal'))
+     ORDER BY t.local_date,t.id LIMIT 10`,
+    [
+      candidate.localDate,
+      candidate.accountId,
+      candidate.amountMinor,
+      candidate.direction === "credit",
+    ],
+  );
+  return rows;
+}
+
+export function resolveDuplicateDecision(
+  token: string | null,
+  matches: readonly { id: string; linkable?: boolean | undefined }[],
+  decision?: { duplicateToken?: string | undefined; linkTransactionId?: string | undefined },
+  exactTransactionId?: string,
+) {
+  if (
+    (token || decision?.duplicateToken !== undefined) &&
+    (!token || token !== decision?.duplicateToken)
+  )
+    throw new HttpError(
+      409,
+      decision?.duplicateToken
+        ? "Review the current ledger matches before approving."
+        : "A possible matching ledger transaction exists. Review it before importing.",
+    );
+  const target = decision?.linkTransactionId;
+  if (target !== undefined) {
+    if (
+      !token ||
+      !matches.some((match) => match.id === target && match.linkable) ||
+      (exactTransactionId !== undefined && exactTransactionId !== target)
+    )
+      throw new HttpError(409, "The selected transaction is no longer eligible for this source.");
+    return target;
+  }
+  if (exactTransactionId !== undefined)
+    throw new HttpError(409, "This source reference already belongs to a ledger transaction.");
+  return null;
+}
+
+export function checkApprovalRetry(
+  transactionId: string,
+  linkedExisting: boolean,
+  requestedLink?: string,
+) {
+  if (requestedLink !== (linkedExisting ? transactionId : undefined))
+    throw new HttpError(409, "This source already has a different approval decision.");
 }
 
 export function reconciliationService(db: Pool) {
@@ -112,15 +217,15 @@ export function reconciliationService(db: Pool) {
             strength: "exact-source",
           });
       }
-      if (fp) {
+      if (fp && candidate.sourceId) {
         const exactStatement = await client.query<{
           transaction_id: string | null;
           statement_id: string;
           source_deleted_at: Date | null;
         }>(
           `SELECT l.transaction_id, l.statement_id, s.source_deleted_at FROM panam.statement_review_lines l
-           JOIN panam.statement_imports s ON s.owner_id=l.owner_id AND s.id=l.statement_id WHERE l.fingerprint=$1`,
-          [fp],
+           JOIN panam.statement_imports s ON s.owner_id=l.owner_id AND s.id=l.statement_id WHERE l.id::text=$1 AND l.fingerprint=$2`,
+          [candidate.sourceId, fp],
         );
         for (const row of exactStatement.rows)
           matches.push({
@@ -143,37 +248,7 @@ export function reconciliationService(db: Pool) {
       // --- probable financial duplicate against shared ledger (account + amount + direction + date ±1 + merchant) ---
       const nearby =
         candidate.accountId && candidate.amountMinor > 0
-          ? (
-              await client.query<{
-                id: string;
-                amount_minor: string;
-                local_date: string;
-                name: string;
-                account_id: string | null;
-                to_account_id: string | null;
-                type: string;
-                imported: boolean;
-                is_special: boolean;
-              }>(
-                `SELECT t.id, t.amount_minor::text, t.local_date::text, coalesce(nullif(t.merchant_name,''),nullif(t.note,''),t.type::text) name,
-                 t.account_id, t.to_account_id, t.type::text,
-                 EXISTS (SELECT 1 FROM panam.transaction_email_reviews r WHERE r.owner_id=t.owner_id AND r.transaction_id=t.id) AS imported,
-                 (t.is_lending_repayment OR t.is_card_payment_settlement) AS is_special
-               FROM panam.transactions t
-               WHERE t.deleted_at_ms IS NULL AND t.amount_minor>0
-                 AND (t.local_date BETWEEN $1::date-1 AND $1::date+1)
-                 AND (t.account_id=$2 OR t.to_account_id=$2) AND t.amount_minor=$3
-                 AND ((t.type IN ('income','refund','interest','dividend') AND $4::boolean) OR (t.type IN ('expense','taxAndFee') AND NOT $4::boolean)
-                      OR t.type IN ('selfTransfer','cashWithdrawal'))
-               ORDER BY t.local_date, t.id LIMIT 10`,
-                [
-                  candidate.localDate,
-                  candidate.accountId,
-                  candidate.amountMinor,
-                  candidate.direction === "credit",
-                ],
-              )
-            ).rows
+          ? await findLedgerMatches(client, { ...candidate, accountId: candidate.accountId })
           : [];
       for (const row of nearby) {
         const merchantMatch = name.length >= 2 && normalize(row.name) === name;
@@ -209,8 +284,7 @@ export function reconciliationService(db: Pool) {
       else if (hasExactSource) classification = "exact-source-duplicate";
       // multiple independent existing records -> AMBIGUOUS, not silently merged;
       // two legitimate identical amount+date transactions remain distinct + require explicit confirmation.
-      else if (distinctExisting > 1 || (hasProbable && distinctExisting > 1))
-        classification = "ambiguous-match";
+      else if (distinctExisting > 1) classification = "ambiguous-match";
       else if (hasProbable) classification = "probable-financial-duplicate";
       else if (distinctExisting === 1 && !hasAmountDateOnly) classification = "already-recorded";
       // amount+date match alone is AMBIGUOUS not a silent merge.

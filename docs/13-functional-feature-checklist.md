@@ -845,3 +845,7 @@ On the cloud-enabled build, the unified Financial Imports screen covers same-acc
 ### B4.1 staged transaction evidence
 
 FP-EX-004 and FP-EX-006 now have authenticated extraction and review in Financial Imports. Staged bank and card alerts can be corrected, mapped to an existing account and category, approved individually or in bulk, or ignored. Synthetic verification covers repeat-safe posting, duplicate review, owner isolation and ledger sync. Live acceptance remains open. [B4.1 verification](backend-b1-setup.md#b41-transaction-email-review-verification)
+
+FIR7 lets cloud import reviewers link Gmail alerts and statement rows to an existing ledger entry or explicitly post
+a separate transaction after reviewing possible matches. Distinct statement and alert evidence can share a ledger link.
+[Reconciliation verification](11-web-product-acceptance-checklist.md#financial-imports-b41)

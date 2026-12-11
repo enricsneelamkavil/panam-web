@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { duplicateTokenSchema } from "./import-duplicate-review";
 import { isLocalDate } from "@/domain/dates";
 import { emailTransactionTypes } from "@/domain/import/emailTransaction";
 
@@ -72,10 +73,8 @@ export const reviewInput = z.discriminatedUnion("operation", [
       .array(
         z.strictObject({
           ...candidateVersion,
-          duplicateToken: z
-            .string()
-            .regex(/^[a-f0-9]{64}$/)
-            .optional(),
+          duplicateToken: duplicateTokenSchema.optional(),
+          linkTransactionId: entityId.optional(),
         }),
       )
       .min(1)
@@ -112,6 +111,7 @@ export const emailReview = z.object({
       localDate: date,
       name: z.string(),
       imported: z.boolean(),
+      linkable: z.boolean().optional(),
     }),
   ),
   duplicateToken: z.string().nullable(),

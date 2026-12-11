@@ -133,13 +133,17 @@ it("exact source duplicate incl previously deleted source retained dedup; previo
     `INSERT INTO panam.statement_review_lines(owner_id,id,statement_id,ordinal,fingerprint,extracted,decision,transaction_id) VALUES($1,$2,$3,0,'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff','{}','imported',$4)`,
     [owner, sline, stmt, stx],
   );
-  const r2 = await svc.reconcile(owner, {
+  const duplicateLine = {
     accountId: account,
     amountMinor: 7000,
-    direction: "debit",
+    direction: "debit" as const,
     localDate: "2026-11-10",
     fingerprint: "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-  });
+  };
+  expect((await svc.reconcile(owner, duplicateLine)).classification).not.toBe(
+    "exact-source-duplicate",
+  );
+  const r2 = await svc.reconcile(owner, { ...duplicateLine, sourceId: sline });
   expect(r2.classification).toBe("exact-source-duplicate");
   expect(
     r2.matches.some(

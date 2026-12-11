@@ -21,20 +21,24 @@ defects + outstanding risks); this file records currently observed incomplete wo
 **Evidence level:** read-only source audit. No finding below was newly reproduced at runtime; no hosted/live service was
 accessed; no code was repaired by FI2.0. These are source-confirmed defects/contract gaps, not completed acceptance.
 
-1. A fresh cloud statement can return incomplete metadata that fails the frontend's required statement schema.
+1. **FIR5 / FIR7.** The frontend accepts partial statement metadata, including signed balances. The frontend parser
+   and subsequent backend review writes retain unknown metadata extensions.
 2. **FIR2.** Local approval rechecks persisted candidates inside the write transaction and records the resulting
    transaction ID in the existing JSON payload. Older accepted drafts remain closed without a backfilled receipt.
 3. **FIR2.** Local statement preparation retains possible matches and source evidence. Approval checks the selected
    account's current ledger and requires an explicit individual decision to post a possible match separately.
 4. **FIR6.** Staged statement uploads send multipart form data through the owner-scoped client.
 5. **FIR6.** Import history dispatches staged demat attachments to the existing investment review and refreshes its list.
-6. Cross-source reconciliation is an unused read-only preview; it does not persist explicit source-to-ledger links.
-7. Many independent sources cannot be linked to one existing ledger transaction.
-8. Statement duplicate handling can permanently block a legitimate same-account/same-amount/near-day transaction; there
-   is no acknowledgement path, and retained statement fingerprints are not consulted by approval.
+6. **FIR7.** The B4.4a preview was read-only. Statement and Gmail review now use ledger matches as prompts for explicit
+   linking, separate posting, or ignoring, with duplicate decisions checked under the workspace lock.
+7. **FIR7.** Existing statement and Gmail review rows are the source links. Migration 014 permits many-to-one links
+   while preserving existing rows and reliable source-identity constraints. A flag records whether approval linked
+   to an existing transaction so conflicting retries can be rejected. The older `import_provenance` table serves
+   generic document/candidate records and is outside these two review flows.
+8. **FIR7.** Statements can record a legitimate separate transaction after explicit confirmation of the current matches.
 9. **FIR1 parser fix.** Local and cloud parsing retain each extracted transaction row for review, including identical
    rows on the same or adjacent days. Plain extracted text carries no reliable identity for suppressing extraction
-   artifacts. Cloud review retains each row's own source position. Finding 8 still applies to statement approval.
+   artifacts. Cloud review retains each row's own source position.
 
 **FIR3 statement review concurrency.** Extraction, review decisions, and approval share the owner workspace lock.
 Review requests carry a revision stored in existing statement metadata. Re-extraction and corrections are blocked
@@ -351,6 +355,10 @@ Documented FP-1.2 remains: **4 failing E2E** (`e2e/offline-pwa.spec.ts`, Chromiu
 Also **B5.1a.0** separate commit updated 2 stale placeholder tests (current UI).
 
 ## B4.4a transaction + statement reconciliation
+
+The original B4.4a implementation provided a read-only preview. FIR7 closes the statement approval dead end and
+writes explicit source links in the existing review flows. Statement uploads still identify byte-identical PDFs by
+owner and SHA-256. The review shows up to ten ledger candidates per source row.
 
 **Investment + FP-1.2 + vault key rotation paused.** No parallel reconciliation engine.
 

@@ -16,6 +16,7 @@ import { transactionsRepository } from "@/data/repositories/transactions";
 import { isDownloadedWorkspace } from "@/data/repositories/cloud-workspace";
 import { hasQueuedWorkspaceChanges } from "@/data/repositories/workspace-sync";
 import { emailReviews } from "@/lib/transaction-email-review";
+import { statementMatchesSchema, type DuplicateDecision } from "@/lib/import-duplicate-review";
 import {
   approveResultSchema,
   defaultTypeForLine,
@@ -55,6 +56,10 @@ const RAW_STATEMENT_ENDPOINT = "/api/financial-imports/statements";
 const MAX_PDF_BYTES = 4 * 1024 * 1024;
 const PAGE_SIZE = 20;
 const inputClass = `${controlClass} w-full`;
+type StatementMatchReview = z.infer<typeof statementMatchesSchema> & {
+  lineId: string;
+  revision: string;
+};
 
 /** Dispatched by Financial Imports history to add a staged Gmail PDF. */
 export const STAGED_STATEMENT_EVENT = "panam:add-staged-statement";
@@ -366,6 +371,7 @@ function StatementCard({
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [saving, setSaving] = useState(false);
   const [approving, setApproving] = useState(false);
+  const [matchReview, setMatchReview] = useState<StatementMatchReview>();
 
   const sourceAvailable = !statement.sourceDeletedAt;
   const importedCount = statement.lines.filter((line) => line.decision === "imported").length;
@@ -684,16 +690,21 @@ function StatementCard({
     }
   }
 
-  async function runApproval(ids: string[]) {
+  async function runApproval(
+    ids: string[],
+    duplicateDecisions?: Record<string, DuplicateDecision>,
+  ) {
     if (!ids.length) return;
     if (!(await guardApproval())) return;
     setApproving(true);
+    setMatchReview(undefined);
     try {
       const result = await client.json(approveResultSchema, `${STATEMENT_ENDPOINT}/decide`, {
         operation: "approve",
         id: statement.id,
         revision: statement.revision,
         selected: ids,
+        duplicateDecisions,
       });
       onOutcomes(result.outcomes);
       if (result.outcomes.some((outcome) => outcome.status === "imported"))
@@ -701,6 +712,25 @@ function StatementCard({
       onChanged();
     } catch (error) {
       onError(error instanceof Error ? error.message : "Could not approve.");
+    } finally {
+      setApproving(false);
+    }
+  }
+
+  async function reviewLineMatches(lineId: string, approveIfNoMatches: boolean) {
+    setApproving(true);
+    setMatchReview(undefined);
+    try {
+      const result = await client.json(statementMatchesSchema, `${STATEMENT_ENDPOINT}/decide`, {
+        operation: "matches",
+        id: statement.id,
+        revision: statement.revision,
+        lineId,
+      });
+      if (!result.duplicateToken && approveIfNoMatches) await runApproval([lineId]);
+      else setMatchReview({ ...result, lineId, revision: statement.revision });
+    } catch (error) {
+      onError(error instanceof Error ? error.message : "Could not load ledger matches.");
     } finally {
       setApproving(false);
     }
@@ -1104,7 +1134,11 @@ function StatementCard({
         completeCheck={lineCompleteForSave}
         patchLine={patchLine}
         onToggle={(id) => setSelected((prev) => ({ ...prev, [id]: !prev[id] }))}
-        onApprove={(id) => void runApproval([id])}
+        matchReview={matchReview?.revision === statement.revision ? matchReview : undefined}
+        onReviewMatches={(id, approveIfNoMatches) => void reviewLineMatches(id, approveIfNoMatches)}
+        onApprove={(id, decision) =>
+          void runApproval([id], decision ? { [id]: decision } : undefined)
+        }
         onIgnore={(id) => void ignoreLine(id)}
       />
 
@@ -1211,6 +1245,8 @@ function LineEditor({
   completeCheck,
   patchLine,
   onToggle,
+  matchReview,
+  onReviewMatches,
   onApprove,
   onIgnore,
 }: {
@@ -1228,7 +1264,9 @@ function LineEditor({
   completeCheck: (line: EditableLine) => boolean;
   patchLine: (key: string, patch: Partial<EditableLine>) => void;
   onToggle: (id: string) => void;
-  onApprove: (id: string) => void;
+  matchReview: StatementMatchReview | undefined;
+  onReviewMatches: (id: string, approveIfNoMatches: boolean) => void;
+  onApprove: (id: string, decision?: DuplicateDecision) => void;
   onIgnore: (id: string) => void;
 }) {
   if (lines.length === 0) {
@@ -1256,6 +1294,8 @@ function LineEditor({
         const selectable =
           !!line.sourceLineId && !line.decision && selectableIds.includes(line.sourceLineId);
         const serverDuplicate = serverLine ? persistedDuplicate(serverLine) : false;
+        const resolution =
+          matchReview?.lineId === line.sourceLineId && selectable ? matchReview : undefined;
         return (
           <div key={line.key} className="space-y-2 rounded-md border p-2 text-sm">
             <div className="flex flex-wrap items-center gap-2">
@@ -1431,10 +1471,10 @@ function LineEditor({
                   type="button"
                   size="sm"
                   variant="outline"
-                  disabled={busy || !selectable || serverDuplicate}
-                  onClick={() => onApprove(line.sourceLineId!)}
+                  disabled={busy || !selectable}
+                  onClick={() => onReviewMatches(line.sourceLineId!, !serverDuplicate)}
                 >
-                  Approve
+                  {serverDuplicate ? "Review ledger matches" : "Approve"}
                 </Button>
                 <Button
                   type="button"
@@ -1444,6 +1484,61 @@ function LineEditor({
                   onClick={() => onIgnore(line.sourceLineId!)}
                 >
                   Ignore
+                </Button>
+              </div>
+            )}
+            {resolution?.duplicateToken && (
+              <div className="space-y-2">
+                <p>Review possible ledger matches for this source.</p>
+                <ul className="space-y-1">
+                  {resolution.matches.map((match) => (
+                    <li key={match.id} className="flex flex-wrap items-center gap-2">
+                      <Link
+                        className="underline"
+                        href={`/flow/detail/?id=${encodeURIComponent(match.id)}`}
+                      >
+                        {fmtDate(match.localDate)} · {formatPaise(match.amountMinor)} · {match.name}
+                      </Link>
+                      {match.linkable && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={busy}
+                          onClick={() =>
+                            onApprove(resolution.lineId, {
+                              duplicateToken: resolution.duplicateToken!,
+                              linkTransactionId: match.id,
+                            })
+                          }
+                        >
+                          Link to this transaction
+                        </Button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() =>
+                    onApprove(resolution.lineId, { duplicateToken: resolution.duplicateToken! })
+                  }
+                >
+                  Record as separate transaction
+                </Button>
+              </div>
+            )}
+            {resolution && !resolution.duplicateToken && (
+              <div className="flex flex-wrap items-center gap-2">
+                <p>No matching ledger entries were found.</p>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => onApprove(resolution.lineId)}
+                >
+                  Approve transaction
                 </Button>
               </div>
             )}

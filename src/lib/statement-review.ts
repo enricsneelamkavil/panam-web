@@ -82,13 +82,10 @@ const storedLine = z.object({
 });
 export type StoredStatementLine = z.infer<typeof storedLine>;
 
-/** Mirrors backend `statementFacts` with optional `fieldProvenance`.
- *  .partial() makes every field optional, allowing empty {} or partial metadata
- *  for unprocessed/password-protected/extracted/legacy statements, while still
- *  accepting complete validated metadata for approved statements. */
+/** Accept partial legacy metadata while retaining extension fields. */
 const statementMetadata = statementFactsSchema
   .extend({ fieldProvenance: fieldProvenanceSchema.optional() })
-  .partial();
+  .passthrough();
 
 export const statementSchema = z.object({
   id: z.uuid(),
