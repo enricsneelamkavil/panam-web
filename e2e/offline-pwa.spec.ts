@@ -17,9 +17,21 @@ async function waitForServiceWorker(page: import("@playwright/test").Page) {
       timeout: 15_000,
     },
   );
+  // Controller changes trigger an app reload. Navigating to the current URL here makes sure
+  // subsequent assertions inspect a stable controlled document in both engines.
+  try {
+    await page.goto(page.url());
+  } catch (error) {
+    if (!(error instanceof Error) || !error.message.includes("interrupted by another navigation"))
+      throw error;
+    // This is the app's expected controllerchange reload; wait for its document to finish.
+    await page.waitForLoadState("load");
+  }
   const activeWorker = await page.evaluate(async () => {
-    const registration = await navigator.serviceWorker.ready;
-    return Boolean(registration.active && navigator.serviceWorker.controller);
+    const registration = await navigator.serviceWorker.getRegistration();
+    return Boolean(
+      registration?.active?.state === "activated" && navigator.serviceWorker.controller,
+    );
   });
   expect(activeWorker).toBe(true);
 }

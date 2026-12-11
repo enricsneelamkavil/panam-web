@@ -93,6 +93,39 @@ test("placeholder route is directly addressable", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1, name: "Categories" })).toBeVisible();
 });
 
+test("direct navigation and refresh preserve startup without React hydration errors", async ({
+  page,
+}) => {
+  const pageErrors: string[] = [];
+  const hydrationConsoleErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  page.on("console", (message) => {
+    if (
+      message.type() === "error" &&
+      /#418|hydration|hydrated server|text content does not match|minified react error/i.test(
+        message.text(),
+      )
+    ) {
+      hydrationConsoleErrors.push(message.text());
+    }
+  });
+
+  await completeOnboarding(page);
+  await page.goto("/accounts/");
+  await expect(page.getByRole("heading", { level: 1, name: "Accounts" })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1, name: "Accounts" })).toBeVisible();
+
+  expect(
+    pageErrors.filter((message) =>
+      /#418|hydration|hydrated server|text content does not match|minified react error/i.test(
+        message,
+      ),
+    ),
+  ).toEqual([]);
+  expect(hydrationConsoleErrors).toEqual([]);
+});
+
 test("browser back and forward navigation work", async ({ page }) => {
   await completeOnboarding(page);
   await page.goto("/flow/");
@@ -132,9 +165,8 @@ test("static detail route handles an invalid reference", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1, name: "Invalid reference" })).toBeVisible();
 });
 
-test("static detail route accepts a well-formed reference", async ({ page }) => {
+test("static detail route reports a well-formed missing reference", async ({ page }) => {
   await completeOnboarding(page);
   await page.goto("/flow/detail/?id=3f2504e0-4f89-41d3-9a0c-0305e82c3301");
-  await expect(page.getByRole("heading", { level: 1, name: "Transaction detail" })).toBeVisible();
-  await expect(page.getByText(/Reference: id=3f2504e0/)).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Record not found" })).toBeVisible();
 });

@@ -345,7 +345,7 @@ verified by this baseline alone.
 
 ### CR2 — Startup, session and hydration
 
-**Classification: Test maintenance complete; local flow already verified; delayed/session verification required.**
+**Classification: Test maintenance complete; local flow already verified; local delayed/session checks passed; multi-worker browser verification remains open.**
 CR2.1 repaired the browser contracts in `e2e/helpers.ts`, `e2e/smoke.spec.ts` and `e2e/offline-pwa.spec.ts`. Fresh
 local onboarding, Overview refresh, desktop/mobile navigation and theme reload passed in Chromium and mobile WebKit
 in the final 18-case serial selection. The local initializer exists in
@@ -354,7 +354,7 @@ onboarding gates are in `src/components/layout/app-shell.tsx` and `src/app/login
 `src/app/layout.tsx`. CR1's selector failures are corrected. No current React #418 reproduction was confirmed: an
 isolated Chromium path persisted dark theme, completed local setup, rendered Overview and refreshed directly with no
 React #418 or uncaught page error. One concurrent probe logged a chunk-load/socket error and needs an isolated repeat.
-`src/state/app-init.test.tsx` passed in CR1; no test injected a slow database or cloud session.
+CR2.2 adds deterministic delayed IndexedDB and cloud-session checks; its detailed local results follow this section.
 
 **Risk:** no financial defect confirmed; an initialization-order regression could expose an empty dashboard before
 the real workspace is ready, or make an offline cloud workspace accessible after session expiry/sign-out. **Depends
@@ -364,16 +364,41 @@ WebKit cold launch, delayed
 IndexedDB open, dark-theme reload, direct `/today/` and `/accounts/` refresh, no empty-state flash, no #418/page errors,
 signed-out offline workspace denied, valid downloaded workspace retained only within the existing session policy.
 
+#### CR2.2 — startup and session reliability verification
+
+At `a2814203f09536e358af61b633f22dccbb805e90` (S1.2 `6160bf1` ancestor), the existing Node 24.15.0 static export
+was reused because application and build configuration were unchanged. No production or backend source changed.
+Added deterministic tests in `src/state/app-init.test.tsx`, `src/components/layout/app-shell.test.tsx`, and
+`src/state/cloud-workspace.test.tsx` for delayed IndexedDB open, suppression of financial content before readiness,
+delayed cloud-session/workspace resolution, and offline access denial after sign-out/remount. These passed 9/9.
+Added direct `/accounts/` navigation/refresh and React hydration/#418 checks in `e2e/smoke.spec.ts`; existing theme
+reload coverage remains. Corrected the valid-but-absent transaction ID expectation to the implemented “Record not
+found” contract and made the worker helper tolerate only the intentional controller-change navigation. Affected
+serial browser checks passed in Chromium and mobile WebKit after that correction (10/10 unique cases); service-worker
+activation rerun passed 2/2.
+
+The originally selected 28-case six-worker suite passed 17/28. With the two new browser cases (30 total), six workers
+passed 21/30. Failures were startup assertions while the actual “Opening Panam…” state remained visible, a detached
+Add-panel link, service-worker control timeouts, and canceled Next route fetches during direct navigation; no React
+hydration mismatch or #418 appeared. The isolated previously failing subset passed 19/22 before test-contract
+corrections; the corrected affected serial set passed. Treat remaining six-worker flakes as a browser/test-load
+verification gap, not a reproduced production defect. Re-run a bounded multi-worker matrix before closing CR2/CR3;
+do not increase timeouts to conceal it. Browser-process restart and production cloud logout enforcement remain
+CR3/hosted acceptance boundaries. Functional checklist count remains 424.
+
 ### CR3 — Service-worker activation and offline app shell
 
-**Classification: Test maintenance complete; local browser flow already verified; restart/session verification
+**Classification: Test maintenance complete; serial local browser flow already verified; multi-worker and restart/session verification
 required.** Registration is currently enabled (`SERVICE_WORKER_REGISTRATION_ENABLED=true`) in
 `src/state/service-worker.tsx`. Worker install, activation cleanup and shell fallback are in `public/sw.js`;
 `scripts/generate-sw-precache.mjs` produces the cache manifest; browser cases are in `e2e/offline-pwa.spec.ts`.
 CR2.1 derives shell and asset cache names from `sw-precache.json` and waits for the expected `controllerchange` reload.
 The focused serial run passed activation, page control, cache population/removal, offline navigation, and
-representative offline CRUD/backup in both browsers. The wider six-worker run before the final test corrections was
-unstable (14/28 passed); browser-process restart and logout restriction were not covered.
+representative offline CRUD/backup in both browsers. CR2.2's 28-case six-worker run passed 17/28; its expanded
+30-case run passed 21/30. Serial diagnosis passed previously failing startup, Add-panel and route checks after
+correcting the missing-record contract and controller-change navigation race. Six-worker onboarding/service-worker
+readiness still flakes under local browser load. Browser-process restart remains unverified; synthetic logout/offline
+access denial is covered by component tests, while hosted cloud logout remains unverified.
 
 **Risk:** offline launch/navigation may fail; IndexedDB writes are separate from shell caching, so no financial data
 loss was demonstrated. Never cache API responses or financial records. **Depends on:** CR2 startup/session behavior;

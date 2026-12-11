@@ -133,6 +133,25 @@ time. Explicit deletion can release a source immediately while protecting any sh
 - No application failure remains in the focused serial subset. Delayed IndexedDB/cloud-session startup and React #418
   under those conditions remain verification gaps. CR7.1 remains resolved by FIR9.
 
+## CR2.2 — startup and session verification (2026-12-11)
+
+- Clean base `a2814203f09536e358af61b633f22dccbb805e90`, Node 24.15.0, existing production export; S1.2 (`6160bf1`)
+  is an ancestor. No product/backend changes or credentials/hosted services. Checklist remains 424.
+- Added deferred IndexedDB initialization, AppShell loading/no-zero/no-empty gating, delayed synthetic cloud session,
+  and sign-out offline cached-workspace denial across remount: 9/9 focused unit tests pass. Direct `/accounts/` navigation
+  and refresh, theme reload and React hydration/#418 checks passed in serial Chromium + mobile WebKit. No React #418 or
+  hydration mismatch was reproduced.
+- Six-worker Chromium + mobile-WebKit result: original selected 28 cases **17 passed / 11 failed**; expanded suite after
+  two new browser cases **21 passed / 9 failed**. Failures clustered in the real “Opening Panam…” state exceeding the
+  existing assertion window, detached mobile Add-panel UI, service-worker control timeouts, and aborted static Next
+  route requests during concurrent navigation. Affected serial checks passed after correcting the valid missing-record
+  expectation and controller-change reload synchronization. The remaining six-worker result is a test/browser-load
+  verification gap; no production defect was confirmed. Do not increase timeouts to suppress it.
+- `e2e/offline-pwa.spec.ts` still verifies activation, control, cache state, offline routes and local CRUD/backup. A
+  focused service-worker activation rerun passed 2/2. Browser-process restart, cross-process pending-write durability,
+  and production cloud logout denial remain open for CR3/hosted acceptance; local synthetic sign-out/offline denial is
+  covered. No data-loss or financial defect reproduced.
+
 ## FP-1.2 PWA / offline — NOT complete (stopped per priority change)
 
 PWA implementation is preserved as recoverable WIP (`public/sw.js`, `public/offline.html`,

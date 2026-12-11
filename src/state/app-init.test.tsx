@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { deleteDatabase } from "@/data/db/open";
+import { deleteDatabase, openDatabase } from "@/data/db/open";
 import { err, type AppError } from "@/lib/result";
 
 import { AppInitProvider, useAppInit } from "./app-init";
@@ -42,6 +42,32 @@ afterEach(async () => {
 });
 
 describe("AppInitProvider", () => {
+  it("holds startup loading until a delayed IndexedDB open and settings read finish", async () => {
+    const name = uniqueDbName();
+    createdDbs.push(name);
+    let releaseOpen!: () => void;
+    const opened = new Promise<void>((resolve) => {
+      releaseOpen = resolve;
+    });
+    const openDatabaseFn = async (options?: Parameters<typeof openDatabase>[0]) => {
+      await opened;
+      return openDatabase(options);
+    };
+
+    render(
+      <AppInitProvider databaseName={name} openDatabaseFn={openDatabaseFn}>
+        <Consumer />
+      </AppInitProvider>,
+    );
+
+    expect(screen.getByTestId("status").textContent).toBe("loading");
+    expect(screen.getByTestId("onboarding").textContent).toBe("false");
+    releaseOpen();
+    await waitFor(() => expect(screen.getByTestId("status").textContent).toBe("ready"));
+    expect(screen.getByTestId("first-launch").textContent).toBe("true");
+    expect(screen.getByTestId("error").textContent).toBe("");
+  });
+
   it("initializes first-launch state from a real empty database", async () => {
     const name = uniqueDbName();
     createdDbs.push(name);
