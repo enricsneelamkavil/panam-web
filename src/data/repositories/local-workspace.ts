@@ -8,9 +8,13 @@ function openDeviceBindings() {
 }
 
 /** A device-local binding. It never opens or changes either financial database. */
-export async function legacyWorkspaceOwner(claim?: string): Promise<string | undefined> {
+export async function legacyWorkspaceOwner(
+  claim?: string,
+  check?: () => void,
+): Promise<string | undefined> {
   const db = await openDeviceBindings();
   try {
+    check?.();
     return await new Promise<string | undefined>((resolve, reject) => {
       const tx = db.transaction("workspace", claim ? "readwrite" : "readonly");
       const store = tx.objectStore("workspace");
@@ -19,8 +23,14 @@ export async function legacyWorkspaceOwner(claim?: string): Promise<string | und
       read.onsuccess = () => {
         if (typeof read.result === "string") owner = read.result;
         else if (claim) {
-          owner = claim;
-          store.add(claim, "legacy-owner");
+          try {
+            check?.();
+            owner = claim;
+            store.add(claim, "legacy-owner");
+          } catch (error) {
+            tx.abort();
+            reject(error);
+          }
         }
       };
       tx.oncomplete = () => resolve(owner);
@@ -44,6 +54,76 @@ export async function downloadedWorkspaceSelected(ownerId: string, selected?: bo
       const read = store.get(key);
       tx.oncomplete = () => resolve(read.result === true);
       tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+/** A missing selection is eligible for automatic resolution. An explicit false is not. */
+export async function downloadedWorkspaceSelection(ownerId: string) {
+  const db = await openDeviceBindings();
+  try {
+    return await new Promise<boolean | undefined>((resolve, reject) => {
+      const tx = db.transaction("workspace", "readonly");
+      const read = tx.objectStore("workspace").get(`downloaded:${ownerId}`);
+      tx.oncomplete = () => resolve(typeof read.result === "boolean" ? read.result : undefined);
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+export async function selectDownloadedWorkspaceAutomatically(
+  ownerId: string,
+  previous: true | undefined,
+  legacyOwner: string | undefined,
+  signal: AbortSignal,
+  check: () => void,
+) {
+  const db = await openDeviceBindings();
+  try {
+    check();
+    return await new Promise<boolean>((resolve, reject) => {
+      const tx = db.transaction("workspace", "readwrite");
+      const store = tx.objectStore("workspace");
+      const owner = store.get("legacy-owner");
+      const key = `downloaded:${ownerId}`;
+      const selection = store.get(key);
+      let selected = false;
+      let failure: unknown;
+      const abort = () => {
+        try {
+          tx.abort();
+        } catch (error) {
+          if (!(error instanceof DOMException) || error.name !== "InvalidStateError") throw error;
+        }
+      };
+      signal.addEventListener("abort", abort);
+      selection.onsuccess = () => {
+        try {
+          check();
+          if (owner.result !== legacyOwner) return;
+          if (selection.result === true) {
+            selected = true;
+          } else if (selection.result === previous) {
+            store.put(true, key);
+            selected = true;
+          }
+        } catch (error) {
+          failure = error;
+          abort();
+        }
+      };
+      tx.oncomplete = () => {
+        signal.removeEventListener("abort", abort);
+        resolve(selected);
+      };
+      tx.onabort = () => {
+        signal.removeEventListener("abort", abort);
+        reject(failure ?? signal.reason ?? tx.error);
+      };
     });
   } finally {
     db.close();

@@ -523,3 +523,22 @@ requiring owner approval, and the CL1–CL12 sequence reconciled with the implem
 CR1–CR6 reliability work (reused, not rebuilt). No production code, schema, hosted service, or deployment changed;
 the 424-entry checklist is unchanged; hosted verification remains blocked per CR6 and S1.2. CL2 ratifies the decisions;
 CL3–CL11 implement the flows; CL12 owns hosted acceptance and cutover gates under separate execution authorization.
+
+### CL3.1 — automatic workspace hydration
+
+Implemented in `cloud-cl3-auto-hydration` from `bcf552c`, following the
+[CL3.0 implementation plan](16-cl3-hydration-implementation.md). Online authentication opens a selected, installed
+owner cache directly. With an empty local candidate, the app selects an installed cache or downloads and validates
+the authoritative cloud workspace. A confirmed missing workspace permits publication of defaults and the standard
+21 presets after a fresh local-data check. A concurrent initializer is resolved by downloading its committed
+workspace. Explicit local selection and local financial records retain the existing claim and migration paths.
+
+**Local verification:** 43 focused frontend tests and 566 full frontend/domain tests passed across 80 files.
+Existing coverage gates passed at 94.53% statements, 86.46% branches, 97.65% functions and 97.44% lines.
+Two workspace/sync backend tests passed and two hosted scenarios were skipped. The cloud Webpack export generated
+64 static routes. The focused Chromium and mobile WebKit scenarios both passed using independent browser
+processes, a dedicated loopback export server and a fresh PostgreSQL 17 cluster per engine. Both preserved exact
+transaction IDs, linked account IDs, paise balances, cached pending work and the original local ledger.
+Typecheck, targeted ESLint, documentation references, tracked/staged/export secret scans and diff whitespace
+checks passed. All 424 functional checklist entries remain unchanged.
+[Verification boundaries](14-known-issues.md#cl31--automatic-workspace-hydration)

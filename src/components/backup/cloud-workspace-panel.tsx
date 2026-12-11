@@ -1,26 +1,26 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { z } from "zod";
 
 import { Button } from "@/components/ui/button";
 import {
   captureWorkspace,
   isDownloadedWorkspace,
-  hydrateWorkspace,
+  downloadAndHydrateWorkspace,
+  verifyWorkspaceSession,
 } from "@/data/repositories/cloud-workspace";
 import { downloadedWorkspaceSelected } from "@/data/repositories/local-workspace";
-import { validateWorkspace, workspaceReport, workspaceText } from "@/data/cloud/workspace";
+import { workspaceReport, workspaceText } from "@/data/cloud/workspace";
 import {
   MIGRATION_CHUNK_BYTES,
   MIGRATION_MAX_BYTES,
   migrationProgress,
   sha256,
 } from "@/data/cloud/migration";
-import { checkpointSchema } from "@/data/cloud/sync";
-import { readCloudSession } from "@/lib/cloud-session";
+import { cloudSignOutEvent } from "@/lib/cloud-session";
 import { useAppInit } from "@/state/app-init";
-import { useCloudSession } from "@/state/cloud-workspace";
+import { cloudSessionInvalidEvent, useCloudSession } from "@/state/cloud-workspace";
 
 const receipt = z.object({ id: z.uuid(), digest: z.string().regex(/^[0-9a-f]{64}$/) });
 const statusSchema = z.object({ ownerId: z.uuid(), committed: receipt.nullable() });
@@ -50,6 +50,23 @@ export function CloudWorkspacePanel() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const downloaded = ctx && isDownloadedWorkspace(ctx, ownerId);
+  const copyController = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    function cancelCopy() {
+      copyController.current?.abort();
+    }
+    function onSignOut(event: StorageEvent) {
+      if (event.key === cloudSignOutEvent) cancelCopy();
+    }
+    window.addEventListener("storage", onSignOut);
+    window.addEventListener(cloudSessionInvalidEvent, cancelCopy);
+    return () => {
+      cancelCopy();
+      window.removeEventListener("storage", onSignOut);
+      window.removeEventListener(cloudSessionInvalidEvent, cancelCopy);
+    };
+  }, [ownerId]);
 
   useEffect(() => {
     if (!ownerId) return;
@@ -83,10 +100,25 @@ export function CloudWorkspacePanel() {
   }
 
   async function openCopy(useCloud: boolean) {
-    if ((await readCloudSession())?.ownerId !== ownerId)
-      throw new Error("The signed-in workspace changed.");
-    await downloadedWorkspaceSelected(ownerId, useCloud);
-    window.location.reload();
+    const controller = new AbortController();
+    copyController.current = controller;
+    const { signal } = controller;
+    const check = () => {
+      signal.throwIfAborted();
+      if (!session || (session.expiresAt !== undefined && session.expiresAt <= Date.now()))
+        throw new Error("The signed-in workspace changed.");
+    };
+    const access = { signal, check };
+    try {
+      if (useCloud && (await downloadAndHydrateWorkspace(ownerId, access)) === "missing")
+        throw new Error("No cloud workspace has been migrated.");
+      await verifyWorkspaceSession(ownerId, access);
+      await downloadedWorkspaceSelected(ownerId, useCloud);
+      check();
+      window.location.reload();
+    } finally {
+      if (copyController.current === controller) copyController.current = null;
+    }
   }
 
   if (!ctx || !session) return null;
@@ -121,36 +153,7 @@ export function CloudWorkspacePanel() {
           <Button
             variant="outline"
             disabled={busy}
-            onClick={() =>
-              void run("Downloading and verifying workspace…", async () => {
-                const value = z
-                  .object({
-                    ownerId: z.uuid(),
-                    id: z.uuid(),
-                    digest: receipt.shape.digest,
-                    workspace: z.unknown(),
-                    checkpoint: checkpointSchema,
-                  })
-                  .parse(await api("/api/workspace"));
-                if (value.ownerId !== ownerId) throw new Error("The signed-in workspace changed.");
-                const workspace = validateWorkspace(value.workspace);
-                const hash = await crypto.subtle.digest(
-                  "SHA-256",
-                  new TextEncoder().encode(workspaceText(workspace)),
-                );
-                if (
-                  Array.from(new Uint8Array(hash), (byte) =>
-                    byte.toString(16).padStart(2, "0"),
-                  ).join("") !== value.digest
-                ) {
-                  throw new Error("The downloaded workspace checksum did not match.");
-                }
-                if ((await readCloudSession())?.ownerId !== ownerId)
-                  throw new Error("The signed-in workspace changed.");
-                await hydrateWorkspace(ownerId, workspace, value.digest, value.checkpoint);
-                await openCopy(true);
-              })
-            }
+            onClick={() => void run("Downloading and verifying workspace…", () => openCopy(true))}
           >
             Open cloud copy
           </Button>

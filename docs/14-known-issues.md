@@ -858,3 +858,16 @@ Webpack production export succeeded on Node 24.15.0 and generated the expected *
 - **Blockers carried forward unchanged:** hosted verification blocked (CR6); S1.2 hosted containment unproven and key
   retirement open (`80c1e80` not an ancestor of `main`); Gmail locked; D-11 Google verification open; FP-1.2 incomplete;
   no authoritative Neon cutover claimed.
+
+## CL3.1 — automatic workspace hydration
+
+- **Verified locally:** returning-device download, installed-cache reuse, confirmed-empty bootstrap, retry after
+  interruption and legacy-workspace preservation passed the focused Chromium and mobile WebKit verification on
+  disposable loopback PostgreSQL. The focused frontend suite also covers 409 recovery, owner/schema/digest
+  validation, local writes during bootstrap, cancellation/expiry and offline authorization. The full frontend
+  suite passed 566 tests across 80 files. [CL3.1 verification record](10-implementation-roadmap.md#cl31--automatic-workspace-hydration)
+- **Remaining verification:** the focused run blocked service workers. FR6.2 parallel browser instability and the
+  broader cloud/offline browser matrix remain open. Older opt-in cloud browser fixtures that expect a fresh
+  owner to enter manual claim still need local-workspace fixtures or updated startup expectations.
+- **Remaining product scope:** CL4 routing, CL5 migration offer, CL6 coexistence selection and CL7 offline
+  policy remain open. Hosted acceptance and authoritative cutover remain CL12 work.

@@ -1,3 +1,10 @@
+import Dexie from "dexie";
+import { z } from "zod";
+
+import { defaultSettings } from "@/domain/models/supporting";
+import { presetCategoryDrafts } from "@/domain/services/category-seeding";
+import { readCloudSession } from "@/lib/cloud-session";
+
 import { importV2Backup } from "../backup/restore";
 import {
   validateWorkspace,
@@ -5,11 +12,109 @@ import {
   workspaceText,
   type Workspace,
 } from "../cloud/workspace";
-import { ALL_STORES, PanamDatabase } from "../db/schema";
+import { migrationDigest, sha256 } from "../cloud/migration";
+import { checkpointSchema, type Checkpoint } from "../cloud/sync";
+import { openDatabase } from "../db/open";
+import { ALL_STORES, ENTITY_STORES, PanamDatabase } from "../db/schema";
+import { seedPresetCategories } from "./category-seeding";
+import {
+  downloadedWorkspaceSelection,
+  legacyWorkspaceOwner,
+  selectDownloadedWorkspaceAutomatically,
+} from "./local-workspace";
 import { createRepoContext, write, type RepoContext } from "./run";
 
-import type { Checkpoint } from "../cloud/sync";
-import { checkpointKey, cloudDatabaseName, initialDigestKey } from "./sync-outbox";
+import {
+  checkpointKey,
+  cloudDatabaseName,
+  conflictKey,
+  initialDigestKey,
+  parkedPrefix,
+  queuePrefix,
+} from "./sync-outbox";
+
+export class WorkspaceSessionChanged extends Error {
+  constructor(readonly signedOut: boolean) {
+    super("The signed-in workspace changed.");
+  }
+}
+
+export type WorkspaceAccess = { signal: AbortSignal; check: () => void };
+
+export async function verifyWorkspaceSession(ownerId: string, { check }: WorkspaceAccess) {
+  check();
+  const session = await readCloudSession();
+  check();
+  if (!session || (session.expiresAt !== undefined && session.expiresAt <= Date.now()))
+    throw new WorkspaceSessionChanged(true);
+  if (session.ownerId !== ownerId) throw new WorkspaceSessionChanged(false);
+}
+
+const downloadSchema = z.object({
+  ownerId: z.uuid(),
+  id: z.uuid(),
+  digest: migrationDigest,
+  workspace: z.unknown(),
+  checkpoint: checkpointSchema,
+});
+const missingWorkspace = z.object({ error: z.literal("No cloud workspace has been migrated.") });
+
+function workspaceRequest(signal: AbortSignal, init?: RequestInit) {
+  return fetch("/api/workspace", {
+    cache: "no-store",
+    credentials: "same-origin",
+    redirect: "error",
+    signal,
+    ...init,
+  });
+}
+
+export async function downloadAndHydrateWorkspace(
+  ownerId: string,
+  access: WorkspaceAccess,
+  candidate?: LocalCandidate,
+) {
+  access.check();
+  const response = await workspaceRequest(access.signal);
+  access.check();
+  if (response.status === 401) throw new WorkspaceSessionChanged(true);
+  if (response.status === 404 && missingWorkspace.safeParse(await response.json()).success) {
+    access.check();
+    return "missing";
+  }
+  if (!response.ok) throw new Error("The cloud workspace could not be downloaded. Try again.");
+
+  const value = downloadSchema.parse(await response.json());
+  access.check();
+  if (value.ownerId !== ownerId)
+    throw new Error("The downloaded workspace belongs to another owner.");
+  if (value.checkpoint.epoch !== value.id) throw new Error("Invalid cloud workspace checkpoint.");
+  const workspace = validateWorkspace(value.workspace);
+  const digest = await sha256(new TextEncoder().encode(workspaceText(workspace)));
+  access.check();
+  if (digest !== value.digest) throw new Error("The downloaded workspace checksum did not match.");
+  await verifyWorkspaceSession(ownerId, access);
+  const install = () => hydrateWorkspace(ownerId, workspace, digest, value.checkpoint, access);
+  if (candidate?.selection === true) {
+    const db = new PanamDatabase(candidate.name);
+    try {
+      // The old selection will become usable as soon as the installed digest commits.
+      const installed = await db.transaction("r", [...ALL_STORES], async () => {
+        if (await hasLocalRecords(db)) return false;
+        access.check();
+        await Dexie.waitFor(install);
+        return true;
+      });
+      access.check();
+      return installed ? "installed" : "local";
+    } finally {
+      db.close();
+    }
+  }
+  await install();
+  access.check();
+  return "installed";
+}
 
 async function snapshot(db: PanamDatabase) {
   const stores = Object.keys(workspaceTables) as (keyof typeof workspaceTables)[];
@@ -37,17 +142,30 @@ export async function hydrateWorkspace(
   workspace: Workspace,
   digest: string,
   checkpoint?: Checkpoint,
+  access?: WorkspaceAccess,
 ) {
   const db = new PanamDatabase(cloudWorkspaceName(ownerId));
   const ctx = createRepoContext(db);
+  let abort: (() => void) | undefined;
   try {
     await write(ctx, async () => {
-      const installed = await db.meta.get(initialDigestKey);
-      if (installed && (checkpoint || installed.value === digest)) return;
-      for (const store of ALL_STORES) {
-        if (await db.table(store).count())
-          throw new Error("This device already has a cloud copy. Its data was kept.");
+      access?.check();
+      if (access) {
+        const tx = Dexie.currentTransaction!;
+        abort = () => {
+          if (tx.active) tx.abort();
+        };
+        access.signal.addEventListener("abort", abort);
       }
+      const installed = await db.meta.get(initialDigestKey);
+      if (
+        installed &&
+        ((checkpoint && (!access || migrationDigest.safeParse(installed.value).success)) ||
+          installed.value === digest)
+      )
+        return;
+      await assertEmptyCloudTarget(db);
+      access?.check();
       const restored = await importV2Backup(db, {
         ...workspace.backup,
         schemaVersion: 2,
@@ -62,19 +180,29 @@ export async function hydrateWorkspace(
       if (workspaceText(await snapshot(db)) !== workspaceText(workspace)) {
         throw new Error("The downloaded workspace failed the local integrity check.");
       }
+      access?.check();
       await db.meta.add({ key: initialDigestKey, value: digest });
       if (checkpoint) await db.meta.add({ key: checkpointKey, value: checkpoint });
+      access?.check();
     });
   } finally {
+    if (abort) access?.signal.removeEventListener("abort", abort);
     db.close();
   }
 }
 
-/** Offline access requires a successfully installed owner cache. */
+async function assertEmptyCloudTarget(db: PanamDatabase) {
+  for (const store of ALL_STORES) {
+    if (await db.table(store).count())
+      throw new Error("This device already has a cloud copy. Its data was kept.");
+  }
+}
+
+/** Access requires a successfully installed owner cache. */
 export async function hasDownloadedWorkspace(ownerId: string) {
   const db = new PanamDatabase(cloudWorkspaceName(ownerId));
   try {
-    return Boolean(await db.meta.get(initialDigestKey));
+    return migrationDigest.safeParse((await db.meta.get(initialDigestKey))?.value).success;
   } finally {
     db.close();
   }
@@ -82,4 +210,175 @@ export async function hasDownloadedWorkspace(ownerId: string) {
 
 export function isDownloadedWorkspace(ctx: RepoContext, ownerId: string) {
   return ctx.db.name === cloudWorkspaceName(ownerId);
+}
+
+const presets = new Map(presetCategoryDrafts(0).map((preset) => [preset.name, preset]));
+
+async function hasLocalRecords(db: PanamDatabase) {
+  const counts = await Promise.all(
+    [
+      ...ENTITY_STORES.filter((store) => store !== "categories"),
+      "importBatches",
+      "importCandidates",
+    ].map((store) => db.table(store).count()),
+  );
+  if (counts.some((count) => count > 0)) return true;
+  const categories = await db.categories.toArray();
+  const names = new Set(categories.map(({ name }) => name));
+  if (
+    (categories.length > 0 && categories.length !== presets.size) ||
+    names.size !== categories.length ||
+    categories.some((row) => {
+      const preset = presets.get(row.name);
+      return (
+        !preset ||
+        !row.isPreset ||
+        row.deletedAt !== undefined ||
+        row.groupName !== undefined ||
+        row.icon !== preset.icon ||
+        row.colorIndex !== preset.colorIndex
+      );
+    })
+  )
+    return true;
+  const categoryIds = new Set(categories.map(({ id }) => id));
+  return Boolean(
+    (await db.meta.get(conflictKey)) ||
+    (await db.meta.where(":id").startsWithAnyOf(queuePrefix, parkedPrefix).first()) ||
+    (await db.syncLog
+      .filter(
+        (row) =>
+          row.entity !== "categories" || row.op !== "upsert" || !categoryIds.has(row.entityId),
+      )
+      .first()),
+  );
+}
+
+export async function localWorkspaceIsEmpty(name: string) {
+  const db = new PanamDatabase(name);
+  try {
+    return await db.transaction("r", [...ALL_STORES], async () => !(await hasLocalRecords(db)));
+  } finally {
+    db.close();
+  }
+}
+
+type LocalCandidate = {
+  name: string;
+  legacyOwner: string | undefined;
+  selection: true | undefined;
+};
+
+export async function selectHydratedWorkspace(
+  ownerId: string,
+  { name, legacyOwner, selection }: LocalCandidate,
+  access: WorkspaceAccess,
+) {
+  const db = new PanamDatabase(name);
+  try {
+    return await db.transaction("r", [...ALL_STORES], async () => {
+      if (await hasLocalRecords(db)) return false;
+      access.check();
+      // Keep other tabs from changing the candidate while committing its selection.
+      const selected = await Dexie.waitFor(() =>
+        selectDownloadedWorkspaceAutomatically(
+          ownerId,
+          selection,
+          legacyOwner,
+          access.signal,
+          access.check,
+        ),
+      );
+      if (!selected) throw new Error("The workspace selection changed.");
+      return true;
+    });
+  } finally {
+    db.close();
+  }
+}
+
+/** Called only after the authenticated workspace endpoint confirms absence. */
+export async function bootstrapEmptyWorkspace(
+  ownerId: string,
+  candidate: LocalCandidate,
+  access: WorkspaceAccess,
+) {
+  const { name, legacyOwner, selection } = candidate;
+  access.check();
+  const opened = await openDatabase({ name });
+  if (!opened.ok) throw new Error(opened.error.message);
+  const { db } = opened.value;
+  try {
+    const ctx = createRepoContext(db);
+    const body = await write(ctx, async () => {
+      access.check();
+      if (await hasLocalRecords(db)) return null;
+      access.check();
+      await seedPresetCategories(ctx);
+      const workspace = await captureWorkspace(ctx);
+      access.check();
+      return workspaceText({
+        ...workspace,
+        backup: { ...workspace.backup, settings: defaultSettings(ctx.now()) },
+        jobRuns: [],
+        syncLog: [],
+      });
+    });
+    access.check();
+    if (body === null) return "local";
+
+    await verifyWorkspaceSession(ownerId, access);
+    const [binding, currentSelection] = await Promise.all([
+      legacyWorkspaceOwner(),
+      downloadedWorkspaceSelection(ownerId),
+    ]);
+    access.check();
+    if (binding !== legacyOwner || currentSelection !== selection)
+      throw new Error("The workspace selection changed.");
+
+    const target = new PanamDatabase(cloudWorkspaceName(ownerId));
+    try {
+      const installed = await target.transaction("r", [...ALL_STORES], async () => {
+        if (migrationDigest.safeParse((await target.meta.get(initialDigestKey))?.value).success)
+          return true;
+        await assertEmptyCloudTarget(target);
+        return false;
+      });
+      access.check();
+      if (installed) return "installed";
+    } finally {
+      target.close();
+    }
+    access.check();
+    const publication = await db.transaction("r", [...ALL_STORES], async () => {
+      if (await hasLocalRecords(db)) return null;
+      access.check();
+      // Dispatch while local writes are excluded. Do not keep the transaction open for HTTP.
+      const result = workspaceRequest(access.signal, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-panam-workspace-owner": ownerId },
+        body,
+      }).then(
+        (response) => ({ response }),
+        (error: unknown) => ({ error }),
+      );
+      return { result };
+    });
+    access.check();
+    if (!publication) return "local";
+    const result = await publication.result;
+    access.check();
+    if ("error" in result) throw result.error;
+    const { response } = result;
+    if (response.status === 401) throw new WorkspaceSessionChanged(true);
+    if (!response.ok && response.status !== 409)
+      throw new Error("An empty cloud workspace could not be created. Try again.");
+  } finally {
+    db.close();
+  }
+
+  // A concurrent initializer can win the server lock. GET is authoritative in both cases.
+  const result = await downloadAndHydrateWorkspace(ownerId, access, candidate);
+  if (result === "missing") throw new Error("The cloud workspace is not available yet. Try again.");
+  return result;
 }

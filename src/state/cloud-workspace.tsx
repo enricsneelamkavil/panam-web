@@ -1,13 +1,22 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
-import { cloudWorkspaceName, hasDownloadedWorkspace } from "@/data/repositories/cloud-workspace";
+import {
+  bootstrapEmptyWorkspace,
+  cloudWorkspaceName,
+  downloadAndHydrateWorkspace,
+  hasDownloadedWorkspace,
+  localWorkspaceIsEmpty,
+  selectHydratedWorkspace,
+  verifyWorkspaceSession,
+  WorkspaceSessionChanged,
+} from "@/data/repositories/cloud-workspace";
 import {
   legacyWorkspaceOwner,
-  downloadedWorkspaceSelected,
+  downloadedWorkspaceSelection,
 } from "@/data/repositories/local-workspace";
 import {
   cloudAuthEnabled,
@@ -37,15 +46,35 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
   const [attempt, setAttempt] = useState(0);
   const [claiming, setClaiming] = useState(false);
 
+  const [preparing, setPreparing] = useState(false);
+  const authorization = useRef<AbortController | null>(null);
+
   useEffect(() => {
     let cancelled = false;
-    let validation = 0;
+    let active = false;
+    let revalidate = false;
     let expiry: number | undefined;
+    let openedOwner: string | undefined;
+
     async function validate() {
-      const request = ++validation;
+      if (cancelled || active) return;
+      active = true;
+      authorization.current?.abort();
+      const controller = new AbortController();
+      authorization.current = controller;
+      const { signal } = controller;
+      let session: CloudSession | null = null;
+      const check = () => {
+        signal.throwIfAborted();
+        if (session?.expiresAt !== undefined && session.expiresAt <= Date.now())
+          throw new WorkspaceSessionChanged(true);
+      };
+      const access = { signal, check };
+
       try {
+        setError("");
         let checked = false;
-        const session = navigator.onLine
+        session = navigator.onLine
           ? await readCloudSession()
               .then((value) => {
                 checked = true;
@@ -56,7 +85,7 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
                 throw error;
               })
           : offlineCloudSession();
-        if (cancelled || request !== validation) return;
+        check();
         if (!session) {
           setWorkspace(null);
           if (checked) {
@@ -67,62 +96,104 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
           }
           return;
         }
-        const [owner, useCloud] = await Promise.all([
+
+        const { ownerId, expiresAt } = session;
+        if (openedOwner !== ownerId) setWorkspace(null);
+        window.clearTimeout(expiry);
+        if (expiresAt !== undefined) {
+          expiry = window.setTimeout(
+            invalidate,
+            Math.min(2_147_483_647, Math.max(0, expiresAt - Date.now())),
+          );
+        }
+
+        const [owner, selection] = await Promise.all([
           legacyWorkspaceOwner(),
-          downloadedWorkspaceSelected(session.ownerId),
+          downloadedWorkspaceSelection(ownerId),
         ]);
-        if (cancelled || request !== validation) return;
-        const canOpenOffline =
-          checked || (useCloud && (await hasDownloadedWorkspace(session.ownerId)));
-        if (cancelled || request !== validation) return;
-        if (!canOpenOffline) {
+        check();
+        const installed = selection !== false && (await hasDownloadedWorkspace(ownerId));
+        check();
+        let useCloud = selection === true && installed;
+        const localName = owner === ownerId ? "panam" : owner ? `panam-owner-${ownerId}` : null;
+
+        if (!checked && !useCloud) {
           rememberCloudSession(null);
           setWorkspace(null);
           setError("Connect to the internet to verify your session.");
           return;
         }
-        if (checked) rememberCloudSession(useCloud ? session : null);
-        window.clearTimeout(expiry);
-        if (session.expiresAt) {
-          expiry = window.setTimeout(
-            () => {
-              setWorkspace(null);
-              void validate();
-            },
-            Math.min(2_147_483_647, Math.max(0, session.expiresAt - Date.now())),
-          );
+
+        if (checked && !useCloud && selection !== false) {
+          const candidate = { name: localName ?? "panam", legacyOwner: owner, selection };
+          const empty = await localWorkspaceIsEmpty(candidate.name);
+          check();
+          if (empty) {
+            setPreparing(true);
+            let cloudReady = installed;
+            if (!installed) {
+              const result = await downloadAndHydrateWorkspace(ownerId, access, candidate);
+              check();
+              if (result === "missing") {
+                cloudReady =
+                  (await bootstrapEmptyWorkspace(ownerId, candidate, access)) === "installed";
+              } else {
+                cloudReady = result === "installed";
+              }
+            }
+            check();
+            if (cloudReady) {
+              await verifyWorkspaceSession(ownerId, access);
+              useCloud = await selectHydratedWorkspace(ownerId, candidate, access);
+              check();
+            }
+          }
         }
-        setError("");
-        setWorkspace({
-          session,
-          databaseName: useCloud
-            ? cloudWorkspaceName(session.ownerId)
-            : owner === session.ownerId
-              ? "panam"
-              : owner
-                ? `panam-owner-${session.ownerId}`
-                : null,
-        });
-      } catch {
-        if (!cancelled && request === validation)
+
+        if (checked) rememberCloudSession(useCloud ? session : null);
+        openedOwner = ownerId;
+        setWorkspace({ session, databaseName: useCloud ? cloudWorkspaceName(ownerId) : localName });
+      } catch (error) {
+        if (!signal.aborted) {
+          setWorkspace(null);
+          if (error instanceof WorkspaceSessionChanged) {
+            rememberCloudSession(null);
+            if (error.signedOut) {
+              router.replace("/login/");
+              return;
+            }
+          }
           setError("Could not verify your session or open the workspace. Try again.");
+        }
+      } finally {
+        active = false;
+        if (!cancelled) {
+          setPreparing(false);
+          if (revalidate) {
+            revalidate = false;
+            void validate();
+          }
+        }
       }
     }
-    void validate();
     function invalidate() {
+      authorization.current?.abort();
       rememberCloudSession(null);
       setWorkspace(null);
-      void validate();
+      if (active) revalidate = true;
+      else void validate();
     }
     function onSignOut(event: StorageEvent) {
       if (event.key === cloudSignOutEvent) invalidate();
     }
+    void validate();
     window.addEventListener("focus", validate);
     window.addEventListener("online", validate);
     window.addEventListener("storage", onSignOut);
     window.addEventListener(cloudSessionInvalidEvent, invalidate);
     return () => {
       cancelled = true;
+      authorization.current?.abort();
       window.clearTimeout(expiry);
       window.removeEventListener("focus", validate);
       window.removeEventListener("online", validate);
@@ -132,16 +203,25 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
   }, [attempt, router]);
 
   async function claim(workspace: Workspace) {
+    const signal = authorization.current?.signal;
+    if (!signal || signal.aborted) return;
     setClaiming(true);
     try {
       const { session } = workspace;
-      const owner = await legacyWorkspaceOwner(session.ownerId);
+      const check = () => {
+        signal.throwIfAborted();
+        if (session.expiresAt !== undefined && session.expiresAt <= Date.now())
+          throw new WorkspaceSessionChanged(true);
+      };
+      await verifyWorkspaceSession(session.ownerId, { signal, check });
+      const owner = await legacyWorkspaceOwner(session.ownerId, check);
+      check();
       setWorkspace({
         session,
         databaseName: owner === session.ownerId ? "panam" : `panam-owner-${session.ownerId}`,
       });
     } catch {
-      setError("The workspace could not be opened.");
+      if (!signal.aborted) setError("The workspace could not be opened.");
     } finally {
       setClaiming(false);
     }
@@ -182,7 +262,7 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
           </Button>
         </>
       ) : (
-        <p role="status">Checking your session…</p>
+        <p role="status">{preparing ? "Preparing your workspace…" : "Checking your session…"}</p>
       )}
     </main>
   );
