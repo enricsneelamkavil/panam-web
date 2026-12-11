@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { completeOnboarding, finishLocalOnboarding } from "./helpers";
+import { COLD_BOOT_TIMEOUT, completeOnboarding, finishLocalOnboarding } from "./helpers";
 
 async function openWorkspaceDestination(page: import("@playwright/test").Page, name: string) {
   const workspace = page.getByRole("navigation", { name: "Workspace" }).first();
@@ -27,7 +27,12 @@ test("first launch opens local onboarding and persists completion after reload",
   page,
 }) => {
   await page.goto("/");
-  await expect(page).toHaveURL(/\/login\/?$/);
+  // The root route redirects once app initialization resolves; under a
+  // parallel worker burst that redirect legitimately outlasts the default
+  // expect window while the "Opening Panam…" state is still on screen. The
+  // window stays strictly inside the 30s test budget so a boot that never
+  // completes still reports this assertion, not an opaque test timeout.
+  await expect(page).toHaveURL(/\/login\/?$/, { timeout: COLD_BOOT_TIMEOUT });
   await finishLocalOnboarding(page);
 
   await page.reload();
@@ -69,7 +74,12 @@ test("mobile bottom navigation and Add are reachable", async ({ page }) => {
     .getByRole("navigation", { name: "Primary" })
     .getByRole("button", { name: "Add transaction" })
     .click();
-  await page.getByRole("link", { name: "Full entry & import tools" }).click();
+  // The quick-entry panel mounts through a React state update; require the
+  // open dialog before using the link inside it so a re-render cannot detach
+  // the element between resolution and click.
+  const addPanel = page.getByRole("dialog", { name: "Add transaction" });
+  await expect(addPanel).toBeVisible();
+  await addPanel.getByRole("link", { name: "Full entry & import tools" }).click();
   await expect(page).toHaveURL(/\/flow\/new\/?$/);
 });
 

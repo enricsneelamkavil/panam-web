@@ -201,6 +201,39 @@ limit. The full application suite, build and browser tests were not rerun. All 4
 The CR2.2 six-worker runs passed 17/28 and 21/30. Startup assertions, Add-panel detachment, worker control and
 aborted route fetches were the failure clusters. CR3 uses serial acceptance and leaves the parallel matrix open.
 
+**Diagnostic repeat (2026-12-11, same day).** Repeated in the isolated `panam-web-fr62` worktree on
+`refactor-fr6-2-browser-stability` from `main` `663d123` (S1.2 `6160bf1` and FR6.1 `918266e` ancestors), Node
+24.15.0, Playwright 1.65.1, Chromium and mobile WebKit, CI unset, zero retries, on a host at load 4–5 of 12
+cores with an isolated static-server port. A 12-case representative subset (first launch, workspace navigation,
+mobile Add, direct navigation/refresh, initial service-worker/offline loading, service-worker update; both
+engines) reproduced the earlier instability with the unchanged contracts: serial **12/12** (18.1s) versus six
+workers **8/12** (18.5s). All four failures were Chromium: three cold-boot gates still showing the real
+"Opening Panam…" state past the 5-second default expect window, plus one 15-second service-worker control
+timeout. No React #418, hydration mismatch, wrong financial content, or isolation failure appeared.
+
+Root causes identified and corrected in test-harness code only (`e2e/helpers.ts`, `e2e/smoke.spec.ts`,
+`playwright.config.ts`, new `e2e-pw/static-server.mjs`): (1) cold-boot readiness used the fixed 5-second expect
+window and a shared `python3 -m http.server` that was the contention point of parallel cold boots; (2)
+`waitForServiceWorker` pinned one execution context and raced the app's own `controllerchange` reload; (3) the
+mobile Add test clicked the quick-entry panel link without requiring the open dialog. Fixes: a deterministic
+Node static server with the same directory-redirect/404 semantics (verified by request matrix), explicit cache
+headers, and no per-connection threads; a service-worker helper that polls the controller state cheaply, then
+re-loads once and requires the activated controller on the settled document (15-second activation window
+unchanged); `completeOnboarding` settles that reload before returning; one 20-second cold-boot gate for the
+first onboarding/root-redirect assertions only — strictly inside the 30-second test budget so a boot that never
+completes still reports the assertion with a page snapshot, not an opaque test timeout; and an Add-dialog
+visibility gate. Timeouts were not raised blanket; no retries, no deleted tests, and no worker-count reduction.
+
+Final verification with the corrected contracts, one run per mode: targeted repeat of the previously failing
+mobile-WebKit service-worker update case 1/1 (3.0s); 12-case subset serial **12/12** (18.3s) and six workers
+**12/12** (8.8s); full `smoke` + `offline-pwa` matrix (30 cases) serial **30/30** (42.9s) and six workers
+**30/30** (18.9s). The detached-Add-link and aborted-route-fetch clusters did not reproduce after the contract
+corrections; superseded Next.js RSC requests remain expected browser behaviour and their server-side
+broken-pipe noise is gone. Residual environmental risk: heavy unrelated host load can stall any browser run
+(the earlier same-day attempt saw load 38 and 17-minute serial stalls; an intermediate debugging run was also
+distorted this way). No production behaviour changed and no application defect was confirmed. The functional
+checklist retains all 424 entries.
+
 **2026-12-11 focused repeat:** on the accepted FR6.1 + CL3.0 baseline, a fresh 64-route Webpack export and ten
 representative cases produced **3 passed / 7 failed with six workers** and **7 passed / 3 failed with one
 worker**. The serial run lasted 17.4 minutes; direct-navigation cases stalled for 8.2 and 7.1 minutes despite
