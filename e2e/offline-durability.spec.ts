@@ -9,7 +9,9 @@ import {
   type TestInfo,
 } from "@playwright/test";
 import { readFile } from "node:fs/promises";
+import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import { resolve } from "node:path";
+import { LoginTicket, OAuth2Client } from "google-auth-library";
 import {
   makeUpdatedExport,
   readManifest,
@@ -20,6 +22,8 @@ import {
 import {
   cloudDatabaseName,
   checkpointKey,
+  conflictKey,
+  parkedPrefix,
   queuePrefix,
   type QueuedCommand,
 } from "../src/data/repositories/sync-outbox";
@@ -73,10 +77,10 @@ async function expectColdOfflinePage(page: Page, path: string) {
   ).toEqual({ online: false, worker: "activated", networkReached: false });
 }
 
-async function addAccount(page: Page, name = bank) {
+async function addAccount(page: Page, name = bank, openingBalance = "1000.00") {
   await page.goto("/accounts/new/");
   await page.getByLabel("Account name").fill(name);
-  await page.getByLabel("Opening balance").fill("1000.00");
+  await page.getByLabel("Opening balance").fill(openingBalance);
   await page.getByRole("button", { name: "Add account", exact: true }).click();
   await expect(page).toHaveURL(/\/accounts\/$/);
   await expect(page.getByText(name, { exact: true })).toBeVisible();
@@ -680,4 +684,375 @@ test("offline logout locks both tabs and preserves pending work through A to B t
       await pg?.stop();
     }
   }
+});
+
+test.describe("CL9 guest identity", () => {
+  async function openProfile(page: Page) {
+    await page.goto("/profile/");
+    await expect(page.getByRole("button", { name: "Sign out", exact: true })).toBeVisible();
+  }
+
+  async function issueRecoveryCode(page: Page) {
+    await page
+      .getByRole("button", { name: "Create or replace recovery code", exact: true })
+      .click();
+    await expect(page.getByText(/immediately invalidates any previous code/)).toBeVisible();
+    await page.getByRole("button", { name: "Issue new code", exact: true }).click();
+  }
+
+  function displayedCode(page: Page) {
+    return page
+      .getByRole("heading", { name: "Your new recovery code" })
+      .locator("..")
+      .locator("code");
+  }
+
+  async function recoverFromLogin(page: Page, code: string) {
+    const field = page.getByLabel("Recovery code", { exact: true });
+    if (!(await field.isVisible()))
+      await page.getByRole("button", { name: "Recover a guest account", exact: true }).click();
+    await field.fill(code);
+    await page.getByRole("button", { name: "Recover account", exact: true }).click();
+  }
+
+  test("replaces one-time codes and resumes the same workspace after lost responses", async ({}, info) => {
+    const exportDir = process.env.PANAM_CR3_CLOUD_EXPORT;
+    const postgresBin = process.env.PANAM_CR3_PG_BIN;
+    test.skip(!exportDir || !postgresBin, "Requires a cloud export and local PostgreSQL.");
+    test.setTimeout(120_000);
+    const server = await serveCr3Export(exportDir!);
+    let pg: Awaited<ReturnType<typeof startCr3Database>> | undefined;
+    let run: Awaited<ReturnType<typeof launchProfile>> | undefined;
+    try {
+      pg = await startCr3Database(info.outputPath("db"), postgresBin!, server.origin);
+      server.installApi(pg.api);
+      run = await launchProfile(info, server);
+      const { page } = run;
+      const owner = await signInGuest(page);
+      await addAccount(page);
+      await addExpense(page, onlineNote, "50");
+      const cache = cloudDatabaseName(owner);
+      await expect.poll(async () => (await readLedger(page, cache)).pending).toEqual([]);
+      const before = await readLedger(page, cache);
+      expectLedger(before, false);
+
+      await openProfile(page);
+      await issueRecoveryCode(page);
+      const old = (await displayedCode(page).textContent())!;
+      await page.getByRole("button", { name: "Copy recovery code", exact: true }).click();
+      await expect(
+        page.getByRole("status").filter({ hasText: /Recovery code copied|Copy was unavailable/ }),
+      ).toBeVisible();
+      const downloadPromise = page.waitForEvent("download");
+      await page.getByRole("button", { name: "Save recovery code", exact: true }).click();
+      const download = await downloadPromise;
+      expect(download.suggestedFilename()).toBe("panam-recovery-code.txt");
+      const stream = await download.createReadStream();
+      const chunks: Buffer[] = [];
+      for await (const chunk of stream) chunks.push(Buffer.from(chunk));
+      expect(Buffer.concat(chunks).toString().trim() === old).toBe(true);
+      await download.delete();
+      expect(
+        await page.evaluate(
+          (code) =>
+            [location.href, JSON.stringify(localStorage), JSON.stringify(sessionStorage)].some(
+              (value) => value.includes(code),
+            ),
+          old,
+        ),
+      ).toBe(false);
+      const serverCopy = await page.request.get("/api/workspace");
+      expect(serverCopy.status()).toBe(200);
+      expect((await serverCopy.text()).includes(old)).toBe(false);
+      await page.getByRole("button", { name: "Hide recovery code", exact: true }).click();
+      await expect(displayedCode(page)).toHaveCount(0);
+      await page.reload();
+      await expect(displayedCode(page)).toHaveCount(0);
+
+      server.loseRecoveryResponse("recovery-code");
+      await issueRecoveryCode(page);
+      await expect(
+        page.getByRole("status").filter({ hasText: /previous code may have been replaced/ }),
+      ).toBeVisible();
+      await expect(displayedCode(page)).toHaveCount(0);
+      await issueRecoveryCode(page);
+      const current = (await displayedCode(page).textContent())!;
+      expect(current !== old).toBe(true);
+      await page.getByRole("button", { name: "Hide recovery code", exact: true }).click();
+      await page.getByRole("button", { name: "Sign out", exact: true }).click();
+      await expect(page).toHaveURL(/\/login\/$/);
+
+      await recoverFromLogin(page, old);
+      await expect(page.getByRole("alert").filter({ hasText: "was replaced" })).toBeVisible();
+      expect((await page.request.get("/api/session")).status()).toBe(401);
+      server.loseRecoveryResponse("recover");
+      await recoverFromLogin(page, current);
+      await expect(page.getByText(/new code was unavailable/)).toBeVisible();
+      await expect(displayedCode(page)).toHaveCount(0);
+      await page.reload();
+      await expect(page.getByText(/new code was unavailable/)).toBeVisible();
+      await page.getByRole("button", { name: "Continue to Panam", exact: true }).click();
+      await expect(page).toHaveURL(/\/today\/$/);
+      expect(await signedInOwner(page)).toBe(owner);
+      expect(await readLedger(page, cache)).toEqual(before);
+
+      await openProfile(page);
+      await issueRecoveryCode(page);
+      const replacement = (await displayedCode(page).textContent())!;
+      expect(replacement !== current).toBe(true);
+      await page.getByRole("button", { name: "Hide recovery code", exact: true }).click();
+      await page.getByRole("button", { name: "Sign out", exact: true }).click();
+      await expect(page).toHaveURL(/\/login\/$/);
+      await recoverFromLogin(page, current);
+      await expect(page.getByRole("alert").filter({ hasText: "already been used" })).toBeVisible();
+      await recoverFromLogin(page, replacement);
+      await expect(displayedCode(page)).toBeVisible();
+      await page.getByRole("button", { name: "Continue to Panam", exact: true }).click();
+      await expect(page).toHaveURL(/\/today\/$/);
+      expect(await signedInOwner(page)).toBe(owner);
+      expect(await readLedger(page, cache)).toEqual(before);
+    } finally {
+      await run?.context.close();
+      await server.close();
+      await pg?.stop();
+    }
+  });
+
+  function mockGoogle() {
+    const context = {
+      mode: "success" as "success" | "canceled" | "failed" | "interrupted",
+      subject: randomUUID(),
+      nonce: "",
+    };
+    const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const kid = randomUUID();
+    const claims = () => ({
+      iss: "https://accounts.google.com",
+      aud: "synthetic-cr3",
+      sub: context.subject,
+      nonce: context.nonce,
+      email: `${context.subject}@example.invalid`,
+      email_verified: true,
+      name: "CL9 synthetic Google user",
+      iat: Math.floor(Date.now() / 1000),
+      exp: Math.floor(Date.now() / 1000) + 300,
+    });
+    const oauth = OAuth2Client.prototype;
+    const { getToken, verifyIdToken } = oauth;
+    const originalFetch = globalThis.fetch;
+    Object.assign(oauth, {
+      async getToken() {
+        if (context.mode === "failed") throw new Error("Synthetic OAuth failure.");
+        return { tokens: { id_token: "synthetic-link" } };
+      },
+      async verifyIdToken() {
+        return new LoginTicket("synthetic-link", claims());
+      },
+    });
+    globalThis.fetch = async (input, init) => {
+      const url = input instanceof Request ? input.url : input.toString();
+      if (url === "https://oauth2.googleapis.com/token") {
+        const encoded = [{ alg: "RS256", kid }, claims()]
+          .map((part) => Buffer.from(JSON.stringify(part)).toString("base64url"))
+          .join(".");
+        const signature = sign("sha256", Buffer.from(encoded), privateKey).toString("base64url");
+        return Response.json({
+          id_token: `${encoded}.${signature}`,
+          access_token: "synthetic-login-access",
+          token_type: "Bearer",
+          expires_in: 3600,
+        });
+      }
+      if (url === "https://www.googleapis.com/oauth2/v3/certs")
+        return Response.json({
+          keys: [{ ...publicKey.export({ format: "jwk" }), kid, alg: "RS256" }],
+        });
+      if (new URL(url).hostname.endsWith("googleapis.com"))
+        throw new Error("Unexpected Google request in the synthetic fixture.");
+      return originalFetch(input, init);
+    };
+    return {
+      context,
+      async route(browser: BrowserContext, origin: string) {
+        await browser.route("https://accounts.google.com/**", async (route) => {
+          const url = new URL(route.request().url());
+          const redirect = new URL(url.searchParams.get("redirect_uri")!);
+          expect(redirect.origin).toBe(origin);
+          expect(url.searchParams.get("scope")).not.toContain("gmail");
+          context.nonce = url.searchParams.get("nonce") ?? "";
+          redirect.searchParams.set("state", url.searchParams.get("state")!);
+          if (context.mode === "canceled") redirect.searchParams.set("error", "access_denied");
+          else redirect.searchParams.set("code", "synthetic-code");
+          const destination =
+            context.mode === "interrupted" ? origin + "/login/" : redirect.toString();
+          await route.fulfill({
+            contentType: "text/html",
+            body: `<!doctype html><script>location.replace(${JSON.stringify(destination)})</script>`,
+          });
+        });
+      },
+      restore() {
+        Object.assign(oauth, { getToken, verifyIdToken });
+        globalThis.fetch = originalFetch;
+      },
+    };
+  }
+
+  test("links verified Google in place while guarding cancellation, failure and owner collisions", async ({
+    browser,
+  }, info) => {
+    const exportDir = process.env.PANAM_CR3_CLOUD_EXPORT;
+    const postgresBin = process.env.PANAM_CR3_PG_BIN;
+    test.skip(!exportDir || !postgresBin, "Requires a cloud export and local PostgreSQL.");
+    test.setTimeout(150_000);
+    const server = await serveCr3Export(exportDir!, { google: true });
+    const google = mockGoogle();
+    let pg: Awaited<ReturnType<typeof startCr3Database>> | undefined;
+    let run: Awaited<ReturnType<typeof launchProfile>> | undefined;
+    let other: BrowserContext | undefined;
+    try {
+      pg = await startCr3Database(info.outputPath("db"), postgresBin!, server.origin);
+      server.installApi(pg.api);
+      other = await browser.newContext({ baseURL: server.origin, serviceWorkers: "block" });
+      await google.route(other, server.origin);
+      const otherPage = await other.newPage();
+      await otherPage.goto("/login/");
+      await otherPage.getByRole("button", { name: "Sign in with Google", exact: true }).click();
+      await expect(otherPage).toHaveURL(/\/today\/$/);
+      const otherOwner = await signedInOwner(otherPage);
+      const existingSubject = google.context.subject;
+
+      run = await launchProfile(info, server);
+      const { page } = run;
+      await google.route(run.context, server.origin);
+      const owner = await signInGuest(page);
+      expect(owner).not.toBe(otherOwner);
+      await addAccount(page);
+      const overdrawn = "CL9 overdrawn bank";
+      await addAccount(page, overdrawn, "-123.45");
+      await addExpense(page, onlineNote, "50");
+      const cache = cloudDatabaseName(owner);
+      await expect.poll(async () => (await readLedger(page, cache)).pending).toEqual([]);
+      const cloudBefore = await (await page.request.get("/api/workspace")).json();
+      expect(cloudBefore.checkpoint.revision).toBeGreaterThan(0);
+      expect(
+        (
+          await otherPage.request.get("/api/sync/pull", {
+            headers: { "x-panam-workspace-owner": owner },
+          })
+        ).status(),
+      ).toBe(409);
+
+      const held = server.holdPushes();
+      await addExpense(page, offlineNote, "25");
+      await expect.poll(() => held.held.started).toBeGreaterThan(0);
+      const before = await readLedger(page, cache);
+      expectLedger(
+        { ...before, accounts: before.accounts.filter(({ name }) => name === bank) },
+        true,
+      );
+      expect(before.accounts.find(({ name }) => name === overdrawn)).toEqual({
+        id: expect.any(String),
+        name: overdrawn,
+        balanceMinor: -12_345,
+      });
+      expect(before.pending).toHaveLength(1);
+
+      async function conflicts(seed = false) {
+        await loadHarness(page);
+        return page.evaluate(
+          async ({ cache, seed, conflictKey, parkedKey, commandJson }) => {
+            const db = await window.PanamBench!.open(cache);
+            try {
+              if (seed)
+                await db.meta.bulkPut([
+                  { key: conflictKey, value: { reason: "CL9 synthetic conflict" } },
+                  {
+                    key: parkedKey,
+                    value: { ...JSON.parse(commandJson), id: "CL9-synthetic-parked" },
+                  },
+                ]);
+              return JSON.stringify(await db.meta.bulkGet([conflictKey, parkedKey]));
+            } finally {
+              db.close();
+            }
+          },
+          {
+            cache,
+            seed,
+            conflictKey,
+            parkedKey: parkedPrefix + "fixture",
+            commandJson: JSON.stringify(before.pending[0]),
+          },
+        );
+      }
+      const beforeConflicts = await conflicts(true);
+      await openProfile(page);
+      await issueRecoveryCode(page);
+      const code = (await displayedCode(page).textContent())!;
+      await page.getByRole("button", { name: "Hide recovery code", exact: true }).click();
+      async function link() {
+        await page.getByRole("button", { name: "Link Google", exact: true }).click();
+        await expect(page.getByText(/invalidates your guest recovery code/)).toBeVisible();
+        await page.getByRole("button", { name: "Continue to Google", exact: true }).click();
+        await expect(page).toHaveURL(/\/login\//);
+      }
+      for (const [mode, notice] of [
+        ["interrupted", null],
+        ["canceled", /Google linking was canceled/],
+        ["failed", /Google linking could not be completed/],
+        ["success", /conflicts with an existing Panam account/],
+      ] as const) {
+        google.context.mode = mode;
+        await link();
+        if (notice)
+          await expect(page.getByRole("status").filter({ hasText: notice })).toBeVisible();
+        expect(await signedInOwner(page)).toBe(owner);
+        await page.getByRole("button", { name: "Return to guest account", exact: true }).click();
+        await expect(page).toHaveURL(/\/profile\/$/);
+      }
+      expect(await signedInOwner(otherPage)).toBe(otherOwner);
+
+      const newSubject = randomUUID();
+      google.context.subject = newSubject;
+      await link();
+      await expect(page).toHaveURL(/auth=linked/);
+      const signIn = page.getByRole("button", { name: "Sign in with Google", exact: true });
+      await expect(signIn).toBeVisible();
+      expect((await page.request.get("/api/session")).status()).toBe(401);
+      await page.goto("/accounts/");
+      await expect(page).toHaveURL(/\/login\/$/);
+      await expect(page.getByText(bank, { exact: true })).toHaveCount(0);
+
+      google.context.subject = existingSubject;
+      await signIn.click();
+      await expect(
+        page.getByRole("alert").filter({ hasText: "could not confirm the link" }),
+      ).toBeVisible();
+      await expect(page.getByText(bank, { exact: true })).toHaveCount(0);
+      google.context.subject = newSubject;
+      await signIn.click();
+      await expect(page).toHaveURL(/\/today\/$/);
+      const linked = await (await page.request.get("/api/session")).json();
+      expect(linked).toMatchObject({ ownerId: owner, guest: false });
+      expect(await (await page.request.get("/api/workspace")).json()).toEqual(cloudBefore);
+      expect(await readLedger(page, cache)).toEqual(before);
+      expect(await conflicts()).toEqual(beforeConflicts);
+      expect(await signedInOwner(otherPage)).toBe(otherOwner);
+
+      const fresh = await other.newPage();
+      await fresh.request.post("/api/auth/sign-out", { headers: { origin: server.origin } });
+      await fresh.goto("/login/");
+      await recoverFromLogin(fresh, code);
+      await expect(fresh.getByRole("alert").filter({ hasText: "already been used" })).toBeVisible();
+      expect((await fresh.request.get("/api/session")).status()).toBe(401);
+      held.release();
+    } finally {
+      google.restore();
+      await other?.close();
+      await run?.context.close();
+      await server.close();
+      await pg?.stop();
+    }
+  });
 });

@@ -17,6 +17,7 @@ import {
 import { pool, withOwner } from "./db";
 import { backendEnvironment, type BackendEnvironment } from "./env";
 import {
+  cancelGoogleLink,
   checkGmail,
   finishGoogle,
   gmailConnection,
@@ -179,6 +180,7 @@ export function createApi(env: BackendEnvironment) {
       "POST /api/guest/recovery-code",
       "POST /api/guest/recover",
       "POST /api/google/link",
+      "POST /api/google/link/cancel",
       "POST /api/google/gmail",
       "GET /api/integrations/google/callback",
       "POST /api/google/gmail/check",
@@ -231,7 +233,11 @@ export function createApi(env: BackendEnvironment) {
       !protectedRoutes.has(`${method} ${path}`)
     )
       throw new HttpError(404, "Endpoint not found.");
-    if (!session) throw new HttpError(401, "Sign in to continue.");
+    if (!session) {
+      if (method === "GET" && path === "/api/integrations/google/callback")
+        return redirect(env, "/login/?auth=expired");
+      throw new HttpError(401, "Sign in to continue.");
+    }
 
     if (financialImport || statementRoute || statementPasswordsList || investmentRoute) {
       const { ownerId, guest } = await currentOwner(authDb, session);
@@ -504,11 +510,23 @@ export function createApi(env: BackendEnvironment) {
       }
       return json(await workspaces.publish(ownerId, await readWorkspaceInput(request)));
     }
-    if (method === "GET" && path === "/api/session")
+    if (method === "GET" && path === "/api/session") {
+      if (url.searchParams.get("existing") === "1") {
+        const owner = await currentOwner(authDb, session, false);
+        return owner ? json(owner) : new Response(null, { status: 204, headers: apiHeaders });
+      }
       return json(await currentOwner(authDb, session));
+    }
     if (method === "POST" && path === "/api/guest/recovery-code") {
       await rateLimit(authDb, `guest-issue:${session.user.id}`, 5);
-      return json({ code: await newRecoveryCode(authDb, env, session) });
+      return json({
+        code: await newRecoveryCode(
+          authDb,
+          env,
+          session,
+          request.headers.get("x-panam-workspace-owner"),
+        ),
+      });
     }
     if (method === "POST" && path === "/api/guest/recover") {
       const reader = request.body?.getReader();
@@ -536,8 +554,22 @@ export function createApi(env: BackendEnvironment) {
     if (method === "POST" && (path === "/api/google/link" || path === "/api/google/gmail")) {
       await rateLimit(authDb, `google-consent:${session.user.id}`, 12);
       return json({
-        url: await startGoogle(authDb, env, session, path.endsWith("/link") ? "link" : "gmail"),
+        url: await startGoogle(
+          authDb,
+          env,
+          session,
+          path.endsWith("/link") ? "link" : "gmail",
+          false,
+          request.headers.get("x-panam-workspace-owner"),
+        ),
       });
+    }
+    if (method === "POST" && path === "/api/google/link/cancel") {
+      const owner = await currentOwner(authDb, session, false);
+      if (owner?.ownerId !== request.headers.get("x-panam-workspace-owner"))
+        throw new HttpError(409, "The signed-in workspace changed.");
+      await cancelGoogleLink(authDb, session);
+      return new Response(null, { status: 204, headers: apiHeaders });
     }
     if (method === "GET" && path === "/api/integrations/google/callback") {
       let destination = "/profile/";
@@ -550,6 +582,7 @@ export function createApi(env: BackendEnvironment) {
           url.searchParams,
           (target) => {
             if (target === "imports") destination = "/email/";
+            if (target === "link") destination = "/login/";
           },
         );
         if (result === "linked") {
@@ -557,14 +590,17 @@ export function createApi(env: BackendEnvironment) {
             new Request(request.url, { method: "POST", headers }),
             "/api/auth/sign-out",
             {},
-          );
+          ).catch(() => null);
           const response = redirect(env, "/login/?auth=linked");
-          for (const value of signedOut.headers.getSetCookie())
+          for (const value of signedOut?.headers.getSetCookie() ?? [])
             response.headers.append("Set-Cookie", value);
           return response;
         }
+        if (result === "link-canceled") return redirect(env, "/login/?auth=canceled");
         return redirect(env, `${destination}?auth=gmail-connected`);
       } catch (error) {
+        if (error instanceof HttpError && error.status === 401)
+          return redirect(env, "/login/?auth=expired");
         const code =
           error instanceof HttpError && error.status === 409
             ? "conflict"

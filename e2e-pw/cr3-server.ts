@@ -34,13 +34,14 @@ async function closeServer(server: Server) {
   );
 }
 
-export async function serveCr3Export(exportDir: string) {
+export async function serveCr3Export(exportDir: string, options?: { google?: boolean }) {
   let root = resolve(exportDir);
   let offline = false;
   let api: ReturnType<typeof createApi> | undefined;
   const pushes: { body: string; status: number }[] = [];
   let pushMode: "normal" | "hold" | "lose-once" = "normal";
   let heldPushes: { started: number; disconnected: number } | undefined;
+  let lostRecoveryResponse: string | undefined;
 
   const server = createServer(async (req, res) => {
     if (offline) {
@@ -52,7 +53,12 @@ export async function serveCr3Export(exportDir: string) {
       if (url.pathname.startsWith("/api/")) {
         const allowed =
           /^\/api\/(?:session|auth\/(?:sign-in\/anonymous|sign-out)|guest\/(?:recovery-code|recover)|workspace(?:\/status|\/migration\/.*)?|sync\/(?:pull|push))$/;
-        if (!api || !allowed.test(url.pathname)) {
+        const google =
+          /^\/api\/(?:google\/link(?:\/cancel)?|integrations\/google\/callback|auth\/(?:sign-in\/social|callback\/google))$/;
+        if (
+          !api ||
+          (!allowed.test(url.pathname) && !(options?.google && google.test(url.pathname)))
+        ) {
           res.writeHead(404).end();
           return;
         }
@@ -82,6 +88,18 @@ export async function serveCr3Export(exportDir: string) {
             ...(body.length ? { body } : {}),
           }),
         );
+        if (response.ok && url.pathname === lostRecoveryResponse) {
+          lostRecoveryResponse = undefined;
+          await response.body?.cancel();
+          // Send an incomplete body so browsers cannot retry an apparently unused connection.
+          res
+            .writeHead(response.status, {
+              "cache-control": "private, no-store",
+              "content-type": "application/json",
+            })
+            .end("{");
+          return;
+        }
         if (isPush) {
           pushes.push({ body: new TextDecoder().decode(body), status: response.status });
           if (pushMode === "lose-once" && response.ok) {
@@ -136,6 +154,9 @@ export async function serveCr3Export(exportDir: string) {
     },
     setPushMode(value: typeof pushMode) {
       pushMode = value;
+    },
+    loseRecoveryResponse(action: "recovery-code" | "recover") {
+      lostRecoveryResponse = `/api/guest/${action}`;
     },
     holdPushes() {
       const held = { started: 0, disconnected: 0 };

@@ -994,6 +994,20 @@ Webpack production export succeeded on Node 24.15.0 and generated the expected *
   review data but cannot reconcile a persistent identity mismatch. The bound original may still be used or
   exported through CL6, and an independent device profile can access the verified cloud workspace. Neither
   action reconciles the preserved cache or its pending work. In-place recovery needs a product decision and
-  is deferred. CL9 guest recovery UX and CL11 broader synchronization verification remain separate.
+  is deferred. CL11 broader synchronization verification remains separate.
 - Physical iOS Safari, installed PWA and hosted acceptance remain open. Synthetic callback fixtures do not
   exercise live Google OAuth.
+
+## CL9 — guest recovery and Google account linking
+
+- Issuance can commit even if its response is lost. The server keeps only a keyed digest, so the browser cannot
+  retrieve that plaintext. An active guest can issue another code. After redemption, keep the same browser tab.
+  It can reload, verify the newly bound session and reopen the original workspace to issue a new code. If
+  redemption committed and the response and usable session were both lost, the used code cannot recover
+  the workspace. A previously saved portable financial backup is the remaining recovery path for the data.
+  The same limitation applies when a guest loses access and their active recovery code.
+- Google linking requires reauthentication with the chosen Google account after the guest upgrade commits.
+  The previous guest sessions and recovery code are invalidated at commit. A user who loses access to that
+  Google identity must use Google's account recovery or a previously saved financial backup.
+- Local Google verification uses synthetic OpenID Connect responses. Live Google, hosted containment, hosted
+  recovery-key and vault-key remediation, and physical iOS verification remain open. See [S1.2](#s12--reversible-backend-containment--unresolved-key-retirement).

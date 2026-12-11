@@ -38,6 +38,7 @@ const REQUESTS: ReadonlyArray<[string, string]> = [
   ["POST", "/api/guest/recovery-code"],
   ["POST", "/api/guest/recover"],
   ["POST", "/api/google/link"],
+  ["POST", "/api/google/link/cancel"],
   ["GET", "/api/integrations/google/callback"],
   ["POST", "/api/google/gmail"],
   ["POST", "/api/google/gmail/check"],

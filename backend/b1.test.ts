@@ -336,6 +336,106 @@ describe.skipIf(!database)("B1 with isolated PostgreSQL", () => {
     expect((await call(issuePath, cookie, {})).status).toBe(429);
   });
 
+  it("replaces a lost issuance and verifies a lost redemption without provisioning another owner", async () => {
+    const original = await guest();
+    const { ownerId } = await owner(original);
+    const issue = () => call("/api/guest/recovery-code", original, {});
+    const first = await issue();
+    expect(first.headers.get("cache-control")).toContain("no-store");
+    const { code: previous } = await first.json();
+    expect((await issue()).status).toBe(200); // The client never receives this code.
+    const { code } = await (await issue()).json();
+    const candidate = await guest();
+    const bound = "/api/session?existing=1";
+    expect((await call(bound, candidate)).status).toBe(204);
+    expect((await call("/api/guest/recover", candidate, { code: previous })).status).toBe(400);
+    expect((await call(bound, candidate)).status).toBe(204);
+    const lost = await call("/api/guest/recover", candidate, { code });
+    expect(lost.status).toBe(200);
+    expect(lost.headers.get("cache-control")).toContain("no-store");
+    expect(await (await call(bound, candidate)).json()).toMatchObject({ ownerId, guest: true });
+    expect((await call(bound, original)).status).toBe(401);
+    expect((await call("/api/guest/recover", await guest(), { code })).status).toBe(400);
+    const fresh = await call("/api/guest/recovery-code", candidate, {});
+    const { code: next } = await fresh.json();
+    const nextGuest = await guest();
+    expect((await call("/api/guest/recover", nextGuest, { code: next })).status).toBe(200);
+    expect(await owner(nextGuest)).toMatchObject({ ownerId, guest: true });
+  });
+
+  it("keeps a guest and their recovery code after cancellation, verification failure and expiry", async () => {
+    const cookie = await guest();
+    const original = await owner(cookie);
+    const { code } = await (await call("/api/guest/recovery-code", cookie, {})).json();
+    const subject = syntheticGoogleSubject();
+    const callback = await simulateConsent(cookie, "link", subject);
+    const canceled = callback.replace("code=mock-code", "error=access_denied");
+    expect((await call(canceled, cookie)).headers.get("location")).toBe(
+      `${origin}/login/?auth=canceled`,
+    );
+    expect((await call(callback, cookie)).headers.get("location")).toContain("auth=failed");
+    expect(await owner(cookie)).toEqual(original);
+
+    const failed = await simulateConsent(cookie, "link", subject);
+    vi.spyOn(OAuth2Client.prototype, "verifyIdToken").mockRejectedValueOnce(
+      new Error("Invalid ID token"),
+    );
+    expect((await call(failed, cookie)).headers.get("location")).toBe(
+      `${origin}/login/?auth=failed`,
+    );
+    expect(await owner(cookie)).toEqual(original);
+
+    const expired = await simulateConsent(cookie, "link", subject);
+    await identityDb.query(
+      `UPDATE public.session SET "expiresAt" = now() - interval '1 second'
+       WHERE "userId" = (SELECT auth_user_id FROM panam.owner_identities WHERE owner_id = $1)`,
+      [original.ownerId],
+    );
+    expect((await call(expired, cookie)).headers.get("location")).toBe(
+      `${origin}/login/?auth=expired`,
+    );
+    expect((await call("/api/auth/sign-in/anonymous", cookie, {})).status).toBe(409);
+    const candidate = await guest();
+    expect((await call("/api/guest/recover", candidate, { code })).status).toBe(200);
+    expect(await owner(candidate)).toMatchObject({ ownerId: original.ownerId, guest: true });
+  });
+
+  it("can cancel a claimed Google link before its verified callback commits", async () => {
+    const cookie = await guest();
+    const original = await owner(cookie);
+    const subject = syntheticGoogleSubject();
+    const callback = await simulateConsent(cookie, "link", subject);
+    let claimed!: () => void;
+    let finish!: () => void;
+    const claiming = new Promise<void>((resolve) => (claimed = resolve));
+    const waiting = new Promise<void>((resolve) => (finish = resolve));
+    vi.spyOn(OAuth2Client.prototype, "getToken").mockImplementationOnce(async () => {
+      claimed();
+      await waiting;
+      return { tokens: { id_token: "mock" }, res: null };
+    });
+    const callbackResponse = call(callback, cookie);
+    await claiming;
+    try {
+      expect((await call(callback, cookie)).headers.get("location")).toContain("auth=failed");
+      const cancel = await api.fetch(
+        new Request(`${origin}/api/google/link/cancel`, {
+          method: "POST",
+          headers: { origin, cookie, "x-panam-workspace-owner": original.ownerId },
+        }),
+      );
+      expect(cancel.status).toBe(204);
+    } finally {
+      finish();
+    }
+    expect((await callbackResponse).headers.get("location")).toBe(`${origin}/login/?auth=failed`);
+    expect(await owner(cookie)).toEqual(original);
+    expect(
+      (await identityDb.query('SELECT id FROM public.account WHERE "accountId" = $1', [subject]))
+        .rowCount,
+    ).toBe(0);
+  });
+
   it("links Google in place and preserves both ledgers on a provider collision", async () => {
     const cookie = await guest();
     const original = await owner(cookie);
@@ -439,7 +539,7 @@ describe.skipIf(!database)("B1 with isolated PostgreSQL", () => {
     expect((await call(collision, other)).headers.get("location")).toContain("auth=conflict");
     expect(await owner(other)).toEqual(otherOwner);
     await identityDb.query(
-      'UPDATE public.session SET "expiresAt" = now() - interval \'1 second\' WHERE id = $1',
+      "UPDATE public.session SET \"expiresAt\" = now() - interval '1 second' WHERE id = $1",
       [persisted!.id],
     );
     expect((await call("/api/session", linkedCookie)).status).toBe(401);

@@ -56,12 +56,20 @@ export function cloudSignOutPending() {
   return cloudAccessLock()?.startsWith("pending:") ?? false;
 }
 
-export function lockForCloudSignIn() {
+export function googleLinkOwner(lock: string | null) {
+  return lock?.match(/^locked:google-link:([a-f0-9-]{36}):[a-f0-9-]{36}$/)?.[1] ?? null;
+}
+
+export function lockForCloudSignIn({
+  linkOwner,
+  navigating = false,
+}: { linkOwner?: string | null; navigating?: boolean } = {}) {
   if (cloudSignOutPending()) return null;
-  const lock = `locked:${crypto.randomUUID()}`;
+  const lock = `locked:${linkOwner ? `google-link:${linkOwner}:` : ""}${crypto.randomUUID()}`;
   setAccessLock(lock);
   rememberCloudSession(null);
-  window.dispatchEvent(new Event(cloudSessionInvalidEvent));
+  // A document redirect owns this tab's navigation. The storage event still locks other tabs.
+  if (!navigating) window.dispatchEvent(new Event(cloudSessionInvalidEvent));
   return lock;
 }
 
@@ -138,16 +146,26 @@ export function rememberCloudSession(session: CloudSession | null) {
 
 export type CloudSession = z.infer<typeof sessionSchema>;
 
-export async function readCloudSession(signal?: AbortSignal): Promise<CloudSession | null> {
-  const response = await fetch("/api/session", {
+async function fetchCloudSession(path: string, signal?: AbortSignal) {
+  const response = await fetch(path, {
     cache: "no-store",
     credentials: "same-origin",
     ...(signal ? { signal } : {}),
   });
   if (response.status === 401) return null;
+  if (response.status === 204) return "unbound" as const;
   if (!response.ok) throw new Error("Panam could not check your session. Try again.");
   const session = sessionSchema.parse(await response.json());
   return session.expiresAt !== undefined && session.expiresAt <= Date.now() ? null : session;
+}
+
+export async function readCloudSession(signal?: AbortSignal) {
+  const session = await fetchCloudSession("/api/session", signal);
+  return session === "unbound" ? null : session;
+}
+
+export function readBoundCloudSession(signal?: AbortSignal) {
+  return fetchCloudSession("/api/session?existing=1", signal);
 }
 
 type CloudAuthorization =
@@ -172,25 +190,49 @@ export async function readCloudAuthorization(signal: AbortSignal): Promise<Cloud
   return session ? { status: "offline", session } : { status: "unavailable", session };
 }
 
-export async function cloudAction(path: string, body?: object) {
+export class CloudActionError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export async function cloudAction(
+  path: string,
+  body?: object,
+  options?: { ownerId?: string; signal?: AbortSignal },
+) {
   const response = await fetch(path, {
     method: "POST",
+    cache: "no-store",
     credentials: "same-origin",
-    ...(path === signOutPath ? { keepalive: true, signal: AbortSignal.timeout(10_000) } : {}),
-    ...(body
-      ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
-      : {}),
+    signal: path === signOutPath ? AbortSignal.timeout(10_000) : (options?.signal ?? null),
+    ...(path === signOutPath ? { keepalive: true } : {}),
+    headers: {
+      ...(body ? { "Content-Type": "application/json" } : {}),
+      ...(options?.ownerId ? { "x-panam-workspace-owner": options.ownerId } : {}),
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
   });
   if (response.status === 204) return {};
   if (path === signOutPath) throw new Error("Server sign-out could not be confirmed. Try again.");
   const data = z
     .object({
       url: z.url().optional(),
-      code: z.string().optional(),
+      code: z
+        .string()
+        .regex(/^[A-Za-z0-9_-]{43}$/)
+        .optional(),
       connected: z.boolean().optional(),
       error: z.string().optional(),
     })
     .parse(await response.json().catch(() => ({})));
-  if (!response.ok) throw new Error(data.error ?? "Panam could not complete this request.");
+  if (!response.ok)
+    throw new CloudActionError(
+      response.status,
+      data.error ?? "Panam could not complete this request.",
+    );
   return data;
 }

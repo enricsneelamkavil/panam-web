@@ -68,7 +68,15 @@ export class HttpError extends Error {
   }
 }
 
-export async function currentOwner(authDb: Pool, session: Session) {
+type OwnerSession = { ownerId: string; guest: boolean; expiresAt: number };
+
+export function currentOwner(authDb: Pool, session: Session): Promise<OwnerSession>;
+export function currentOwner(
+  authDb: Pool,
+  session: Session,
+  provision: false,
+): Promise<OwnerSession | null>;
+export async function currentOwner(authDb: Pool, session: Session, provision = true) {
   return transaction(authDb, async (client) => {
     const guest = await lockIdentity(client, session);
     const { rows } = await client.query<{ owner_id: string; disabled: boolean }>(
@@ -76,7 +84,9 @@ export async function currentOwner(authDb: Pool, session: Session) {
       [session.user.id],
     );
     if (rows[0]?.disabled) throw new HttpError(401, "Sign in again.");
-    if (rows[0]) return { ownerId: rows[0].owner_id, guest, expiresAt: new Date(session.session.expiresAt).getTime() };
+    const expiresAt = new Date(session.session.expiresAt).getTime();
+    if (rows[0]) return { ownerId: rows[0].owner_id, guest, expiresAt };
+    if (!provision) return null;
     const owner = await client.query<{ id: string }>(
       "INSERT INTO panam.owners DEFAULT VALUES RETURNING id",
     );
@@ -85,7 +95,7 @@ export async function currentOwner(authDb: Pool, session: Session) {
       "INSERT INTO panam.owner_identities (auth_user_id, owner_id) VALUES ($1, $2)",
       [session.user.id, ownerId],
     );
-    return { ownerId, guest, expiresAt: new Date(session.session.expiresAt).getTime() };
+    return { ownerId, guest, expiresAt };
   });
 }
 
@@ -117,12 +127,21 @@ export async function rateLimit(authDb: Pool, key: string, limit: number) {
   if (rows[0]!.attempts > limit) throw new HttpError(429, "Too many attempts. Try again later.");
 }
 
-export async function newRecoveryCode(authDb: Pool, env: BackendEnvironment, session: Session) {
-  const { ownerId } = await currentOwner(authDb, session);
+export async function newRecoveryCode(
+  authDb: Pool,
+  env: BackendEnvironment,
+  session: Session,
+  expectedOwner?: string | null,
+) {
+  const owner = expectedOwner
+    ? await currentOwner(authDb, session, false)
+    : await currentOwner(authDb, session);
+  if (!owner || (expectedOwner && owner.ownerId !== expectedOwner))
+    throw new HttpError(409, "The signed-in workspace changed.");
   return transaction(authDb, async (client) => {
     if (!(await lockIdentity(client, session)))
       throw new HttpError(409, "Google manages recovery for this account.");
-    return issueCode(client, env, ownerId);
+    return issueCode(client, env, owner.ownerId);
   });
 }
 

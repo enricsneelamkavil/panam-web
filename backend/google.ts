@@ -39,9 +39,14 @@ export async function startGoogle(
   session: Session,
   purpose: Purpose,
   returnToImports = false,
+  expectedOwner?: string | null,
 ) {
-  const { guest } = await currentOwner(authDb, session);
-  if (guest !== (purpose === "link"))
+  const owner = expectedOwner
+    ? await currentOwner(authDb, session, false)
+    : await currentOwner(authDb, session);
+  if (!owner || (expectedOwner && owner.ownerId !== expectedOwner))
+    throw new HttpError(409, "The signed-in workspace changed.");
+  if (owner.guest !== (purpose === "link"))
     throw new HttpError(409, "This Google action is unavailable for your session.");
   if (purpose === "gmail") await linkedSubject(authDb, session.user.id);
   const state = randomBytes(32).toString("base64url");
@@ -94,26 +99,40 @@ export async function finishGoogle(
   env: BackendEnvironment,
   session: Session,
   params: URLSearchParams,
-  onDestination: (destination: "imports" | "profile") => void,
+  onDestination: (destination: "imports" | "profile" | "link") => void,
 ) {
   const state = params.get("state");
   const code = params.get("code");
   if (!state || state.length > 100)
     throw new HttpError(400, "Google authorization was cancelled or expired.");
-  const { rows } = await authDb.query<{
-    purpose: Purpose;
-    verifier: string;
-    nonce: string;
-    return_to_imports: boolean;
-  }>(
-    `DELETE FROM panam.google_oauth_states
-      WHERE digest = $1 AND auth_user_id = $2 AND session_id = $3 AND expires_at > now()
-      RETURNING purpose, verifier, nonce, return_to_imports`,
-    [digest(state), session.user.id, session.session.id],
+  const stateDigest = digest(state);
+  const consent = await transaction(authDb, async (client) => {
+    const { rows } = await client.query<{
+      purpose: Purpose;
+      verifier: string;
+      nonce: string;
+      return_to_imports: boolean;
+    }>(
+      `SELECT purpose, verifier, nonce, return_to_imports FROM panam.google_oauth_states
+       WHERE digest = $1 AND auth_user_id = $2 AND session_id = $3 AND expires_at > now()
+         AND verifier <> '' FOR UPDATE`,
+      [stateDigest, session.user.id, session.session.id],
+    );
+    const pending = rows[0];
+    if (!pending) throw new HttpError(400, "Google authorization was cancelled or expired.");
+    // Claim exactly once, while leaving the guest able to cancel before the link commits.
+    await client.query(
+      pending.purpose === "link"
+        ? "UPDATE panam.google_oauth_states SET verifier = '' WHERE digest = $1"
+        : "DELETE FROM panam.google_oauth_states WHERE digest = $1",
+      [stateDigest],
+    );
+    return pending;
+  });
+  onDestination(
+    consent.purpose === "link" ? "link" : consent.return_to_imports ? "imports" : "profile",
   );
-  const consent = rows[0];
-  if (!consent) throw new HttpError(400, "Google authorization was cancelled or expired.");
-  onDestination(consent.return_to_imports ? "imports" : "profile");
+  if (consent.purpose === "link" && params.get("error") === "access_denied") return "link-canceled";
   if (!code || code.length > 4096)
     throw new HttpError(400, "Google authorization was cancelled or expired.");
   const google = googleClient(env);
@@ -137,6 +156,12 @@ export async function finishGoogle(
     await transaction(authDb, async (client) => {
       if (!(await lockIdentity(client, session)))
         throw new HttpError(409, "The guest is already linked.");
+      const accepted = await client.query(
+        "DELETE FROM panam.google_oauth_states WHERE digest = $1 AND verifier = '' AND expires_at > now()",
+        [stateDigest],
+      );
+      if (!accepted.rowCount)
+        throw new HttpError(400, "Google authorization was cancelled or expired.");
       // The provider account and guest upgrade commit together. No financial
       // rows or owner mappings move. A provider collision aborts the upgrade.
       const account = await client.query(
@@ -146,10 +171,21 @@ export async function finishGoogle(
       );
       if (!account.rowCount)
         throw new HttpError(409, "That Google account already has a Panam identity.");
-      await client.query(
-        'UPDATE public."user" SET email = $2, name = $3, "emailVerified" = true, "isAnonymous" = false, "updatedAt" = now() WHERE id = $1',
-        [session.user.id, identity.email, identity.name ?? "Panam user"],
-      );
+      try {
+        await client.query(
+          'UPDATE public."user" SET email = $2, name = $3, "emailVerified" = true, "isAnonymous" = false, "updatedAt" = now() WHERE id = $1',
+          [session.user.id, identity.email, identity.name ?? "Panam user"],
+        );
+      } catch (error) {
+        if (
+          error &&
+          typeof error === "object" &&
+          "constraint" in error &&
+          error.constraint === "user_email_key"
+        )
+          throw new HttpError(409, "That Google account conflicts with an existing Panam sign-in.");
+        throw error;
+      }
       await client.query("DELETE FROM panam.guest_recovery WHERE owner_id = $1", [ownerId]);
       await client.query(
         "INSERT INTO panam.identity_audit (owner_id, event) VALUES ($1, 'google_linked')",
@@ -198,6 +234,17 @@ export async function finishGoogle(
     }
   });
   return "gmail-connected";
+}
+
+export function cancelGoogleLink(authDb: Pool, session: Session) {
+  return transaction(authDb, async (client) => {
+    if (!(await lockIdentity(client, session)))
+      throw new HttpError(409, "The guest is already linked.");
+    await client.query(
+      "DELETE FROM panam.google_oauth_states WHERE purpose = 'link' AND auth_user_id = $1 AND session_id = $2",
+      [session.user.id, session.session.id],
+    );
+  });
 }
 
 type VaultRow = { id: string; key_id: string; nonce: Buffer; tag: Buffer; ciphertext: Buffer };

@@ -437,6 +437,32 @@ held B's synchronization requests open at logout, checked that they disconnected
 pending command replay at revision one after recovery. Both installed ledgers and the original ledger
 retained their balances, record IDs and links. The device bindings and B's pending command were also retained.
 
+### CL9 — guest recovery and Google account linking
+
+The cloud profile explains guest access and offers explicit recovery-code issuance and replacement. New codes
+appear once and support copy and a separate plain-text download. Login redeems codes through the existing
+single-use transaction and shows the replacement. If the redemption response is lost, the login screen checks
+the new session's existing owner binding without provisioning a workspace and lets the user open that same
+workspace to issue another code. See [CL9 known issues](14-known-issues.md#cl9--guest-recovery-and-google-account-linking).
+
+Google linking starts explicitly from the guest profile. The browser holds workspace access until it verifies
+the original guest or the same owner signed in with Google. Returning to the guest cancels pending link
+callbacks. The existing verified provider subject, collision checks and atomic guest upgrade preserve the
+financial owner and workspace. Successful linking invalidates the guest recovery code and revokes guest
+sessions. The provider request uses identity scopes. Gmail verification stays locked.
+
+Verification used Node 24.15.0 from clean `f83218e` with S1.2 (`6160bf1`) in its ancestry.
+`verify:fast` passed. All 624 frontend/domain tests passed at 94.53% statement, 86.46% branch,
+97.65% function and 97.44% line coverage. Turbopack failed to bind its worker port inside and outside
+the sandbox. The Webpack fallback exported all 64 routes in both local and cloud modes.
+`verify:backend` passed 122 tests on
+loopback PostgreSQL, with seven hosted cases skipped. Six focused serial Chromium and mobile WebKit cases
+passed. Recovery and linking preserved exact record IDs, signed paise balances, transaction account links,
+workspace identity and the authoritative revision. The linking cases checked owner-bound caches, pending
+commands and conflict records. The CL8 cross-tab logout and same-owner replay regression also passed. All
+424 functional checklist entries remain. Tracked, staged and both export secret scans and
+`git diff --check` passed.
+
 ## 14. CR reliability baseline and execution plan
 
 CR1 is documentation-only and establishes the baseline at `0df27372a0096c2bf7c0b487812da9c1a541eabc` on `reliability-cr1-baseline`; S1.2 (`6160bf1`) is an ancestor. The 424 functional checklist entries are unchanged. Targeted checks used Node 24.15.0, a Webpack static export and synthetic browser profiles. The standard Turbopack build still fails before compilation because its worker cannot bind a port, including an elevated rerun; this matches the existing environment limitation. The Webpack export completed all 64 routes. Relevant local tests passed: 11 frontend tests across `app-init`, storage and restore concurrency; 10 local backend tests across sync, workspace, quota and maintenance, with four hosted/database-gated cases skipped. The eight-case offline/theme E2E selection failed because of stale selectors and service-worker activation/cache issues; details and the hydration probe are in `docs/14-known-issues.md#fp-12-pwa--offline--not-complete-stopped-per-priority-change`. No product behavior is marked verified by this baseline alone.
