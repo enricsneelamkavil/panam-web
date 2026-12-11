@@ -329,3 +329,107 @@ Original phase infrastructure is **not** discarded; it is subsumed into modules 
   baselines; the current optional cloud implementation is annotated in §2.1 and `docs/08-decisions.md`. **D-26
   insurance/FinanceChat out**. **D-11 Google verification open** for public launch. **D-34 service worker in module 1**
   remains implemented as WIP but incomplete/unverified.
+
+## 11. CR reliability baseline and execution plan
+
+CR1 is documentation-only and establishes the baseline at `0df27372a0096c2bf7c0b487812da9c1a541eabc` on
+`reliability-cr1-baseline`; S1.2 (`6160bf1`) is an ancestor. The 424 functional checklist entries are unchanged.
+Targeted checks used Node 24.15.0, a Webpack static export and synthetic browser profiles. The standard Turbopack
+build still fails before compilation because its worker cannot bind a port, including an elevated rerun; this matches
+the existing environment limitation. The Webpack export completed all 64 routes. Relevant local tests passed: 11
+frontend tests across `app-init`, storage and restore concurrency; 10 local backend tests across sync, workspace,
+quota and maintenance, with four hosted/database-gated cases skipped. The eight-case offline/theme E2E selection
+failed because of stale selectors and service-worker activation/cache issues; details and the hydration probe are in
+`docs/14-known-issues.md#fp-12-pwa--offline--not-complete-stopped-per-priority-change`. No product behavior is marked
+verified by this baseline alone.
+
+### CR2 — Startup, session and hydration
+
+**Classification: Test maintenance required; Verification required.** The local initializer exists in
+`src/state/app-init.tsx`; cloud session/workspace gating exists in `src/state/cloud-workspace.tsx`; route loading and
+onboarding gates are in `src/components/layout/app-shell.tsx` and `src/app/login/page.tsx`; theme bootstrapping is in
+`src/app/layout.tsx`. The E2E contracts in `e2e/smoke.spec.ts` and `e2e/offline-pwa.spec.ts` still expect removed
+“Set up your local profile” / “Continue with local profile” / “Today” labels. No current React #418 reproduction was
+confirmed: an isolated Chromium path persisted dark theme, completed local setup, rendered Overview and refreshed
+directly with no React #418 or uncaught page error. A single concurrent probe logged a chunk-load/socket error and
+needs an isolated repeat. `src/state/app-init.test.tsx` passed as part of the 11 targeted tests; no test injected a
+slow database or cloud session.
+
+**Risk:** no financial defect confirmed; an initialization-order regression could expose an empty dashboard before
+the real workspace is ready, or make an offline cloud workspace accessible after session expiry/sign-out. **Depends
+on:** updating test contracts before interpreting browser failures; preserve session expiry and offline-owner checks.
+**Narrow scope:** repair only selectors, then add deterministic fresh/returning-user and delayed-open assertions for
+loading, onboarding, logout and cloud workspace gating. **Acceptance:** Chromium + mobile WebKit cold launch, delayed
+IndexedDB open, dark-theme reload, direct `/today/` and `/accounts/` refresh, no empty-state flash, no #418/page errors,
+signed-out offline workspace denied, valid downloaded workspace retained only within the existing session policy.
+
+### CR3 — Service-worker activation and offline app shell
+
+**Classification: Implementation required; Test maintenance required; Verification required.** Registration is
+currently enabled (`SERVICE_WORKER_REGISTRATION_ENABLED=true`) in `src/state/service-worker.tsx`. Worker install,
+activation cleanup and shell fallback are in `public/sw.js`; `scripts/generate-sw-precache.mjs` produces the cache
+manifest; browser cases are in `e2e/offline-pwa.spec.ts`. CR1's cold tests timed out waiting for a controlling worker
+in Chromium and mobile WebKit; WebKit's update test reached the worker but left `panam-old-test-cache`. The same
+test still expects obsolete `panam-shell-v1`; the current cache key is content-hashed. The temporary Chromium startup
+probe also logged one transient chunk-load/socket error, not yet reproduced in isolation.
+
+**Risk:** offline launch/navigation may fail; IndexedDB writes are separate from shell caching, so no financial data
+loss was demonstrated. Never cache API responses or financial records. **Depends on:** CR2 startup selectors/gates;
+keep FP-1.3 app lock deferred and do not change logout or financial semantics. **Narrow scope:** correct obsolete
+cache-name assertions, then fix only verified install/activation/update timing and lifecycle races. **Acceptance:**
+first online load registers and activates; all static routes/assets and offline fallback precache; obsolete Panam caches
+are removed while current cache remains; offline route refresh and local CRUD survive browser restart; pending edits
+remain in IndexedDB; logout blocks offline cloud workspace; Chromium + mobile WebKit; no API/token/data in caches.
+
+### CR4 — Outbox, conflict recovery and device convergence
+
+**Classification: Already verified (local safeguards); Verification required (current hosted acceptance).** The
+durable local queue and sync cursor/conflict metadata are in `src/data/repositories/sync-outbox.ts`; bounded push/pull,
+acknowledgement and checkpoint handling are in `src/data/repositories/workspace-sync.ts`; server journal/locking is
+in `backend/sync.ts`. `backend/sync.test.ts` covers committed-only outbox writes, interrupted pulls, lost acknowledgments,
+retry and conflict preservation; those local cases passed in CR1. `backend/workspace.test.ts` and
+`backend/browser-sync.test.ts` contain resumable publication and independent-browser checks. Prior synthetic hosted
+B2.3 records report migration resume/idempotent publication, offline pending-edit recovery, explicit conflict reapply,
+create/delete convergence and logout denial; this is prior acceptance evidence, not a rerun at CR1.
+
+**Risk:** duplicate, lost or conflicting ledger effects if durable command/cursor guarantees regress. Existing ordered
+revisions, owner checks and explicit conflict review are safeguards. **Depends on:** CR2 session behavior and CR3 shell
+for cold-offline browser scenarios. **Narrow scope:** no sync rewrite absent new failing evidence; maintain focused
+retry/conflict tests and verify current hosted behavior only in a separately authorized synthetic environment.
+**Acceptance:** interrupted request and lost reply retry once; outbox survives reload/restart; conflict remains reviewable
+without dropping independent changes; two devices converge balances, records and tombstones; resumable publication
+does not publish partial snapshots; offline sign-out denies private workspace access.
+
+### CR5 — Quota, maintenance and backup/restore durability
+
+**Classification: Already verified with limitations; Verification required for browser/hosted boundaries.** Local
+storage capability/quota reporting is in `src/data/storage.ts`; atomic restore is in
+`src/data/backup/restore.ts`; server quotas and bounded maintenance are in `backend/storage-quota.ts` and
+`backend/maintenance.ts`. CR1's `src/data/storage.test.ts` and `src/data/backup/restore-concurrency.test.ts` passed.
+Local quota and maintenance unit tests passed; PostgreSQL-gated maintenance and quota integration tests were skipped.
+Acceptance records in `docs/11-web-product-acceptance-checklist.md` and `docs/12-performance-report.md` retain the
+limitations: restore replaces data in one transaction with no rollback; active-page termination is inconclusive;
+browser eviction, private mode, quota exhaustion and power-loss safety are not promised; automatic orphan repair is
+not implemented. Maintenance defaults to dry-run and must remain bounded, owner-scoped and explicitly authorized.
+
+**Risk:** quota exhaustion can prevent writes; browser eviction can remove a local-only ledger; restore intentionally
+replaces the device database. **Depends on:** preserve restore atomicity and the financial-integrity safeguards; no
+destructive maintenance in CR implementation. **Narrow scope:** no restore or quota rewrite without a reproducible
+correctness failure; keep backup recovery instructions accurate and test only dry-run/synthetic cases. **Acceptance:**
+quota boundary and retry-safe source deletion; maintenance dry-run has no mutations and destructive mode stays gated;
+V1/V2 backup validation; failed restore leaves prior data intact; successful restore rebuilds events and passes
+integrity; Chromium + WebKit reopen checks; termination/eviction claims remain explicitly bounded.
+
+### CR6 — Hosted acceptance and recovery gates
+
+**Classification: Hosted verification blocked.** Existing B2.3 evidence in `docs/backend-b1-setup.md` is synthetic
+and covers specific preview scenarios; current CR1 does not verify a hosted origin, current deployment, Neon branch,
+production rollback or provider credentials. Remaining hosted recovery, authoritative cutover, retention and resource
+measurement gates remain in `docs/14-known-issues.md` and `docs/backend-implementation-plan.md`.
+
+**Risk:** production behavior and recovery objectives remain unknown; local tests cannot certify service configuration,
+credential retirement, provider durability or cross-device operation on the current host. **Depends on:** separate
+explicit execution authorization and S1.2's hosted containment/key-retirement gates; synthetic workspaces only.
+**Narrow scope:** do not access hosted services or credentials during CR1. Later acceptance should verify containment,
+session/ownership, sync/recovery, backup/rollback, storage and quotas on isolated synthetic resources, then record exact
+deployment and environment evidence. No deployment, production migration, real Gmail, or real-data upload is in scope.
