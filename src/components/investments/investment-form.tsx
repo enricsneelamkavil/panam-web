@@ -168,8 +168,11 @@ export function InvestmentForm({
           ...(current !== undefined ? { currentValueMinor: current } : {}),
           ...(lastValuationDate ? { lastValuationDate } : {}),
           ...(upstoxHoldingName.trim() ? { upstoxHoldingName: upstoxHoldingName.trim() } : {}),
-          ...(normalizedIsin ? { isin: normalizedIsin } : {}),
-          ...(normalizedSymbol ? { symbol: normalizedSymbol } : {}),
+          // Edit mode: keys are always present so an emptied field explicitly
+          // clears the stored identifier (undefined) rather than leaving the
+          // previous value in place through patch-merge semantics.
+          isin: normalizedIsin ?? undefined,
+          symbol: normalizedSymbol ?? undefined,
         },
         today,
       );

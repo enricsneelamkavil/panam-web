@@ -181,7 +181,13 @@ describe("verified workspace download", () => {
     await expect(downloadAndHydrateWorkspace(ownerId, access())).resolves.toBe("installed");
 
     // Identity update (symbol) and explicit clearing (isin) on the replica.
-    await cache.investments.update("inv-m1-2", { symbol: "TCS-EQ", isin: undefined });
+    // Dexie's UpdateSpec type omits explicit-undefined under
+    // exactOptionalPropertyTypes; the runtime merge treats a present-undefined
+    // key as a cleared property, which is exactly the contract under test.
+    const identityPatch = { symbol: "TCS-EQ", isin: undefined } as unknown as Parameters<
+      typeof cache.investments.update
+    >[1];
+    await cache.investments.update("inv-m1-2", identityPatch);
     const republished = await captureWorkspace(createRepoContext(cache));
     const row = republished.backup.investments.find((r) => r.id === "inv-m1-2");
     expect(row?.isin).toBeUndefined(); // cleared identity is dropped, never re-fabricated

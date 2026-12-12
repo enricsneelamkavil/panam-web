@@ -27,6 +27,17 @@ describe("matchDematInvestment — M1 security identity", () => {
     expect(match.explicitConfirmationRequired).toBe(true);
   });
 
+  it("treats a checksum-invalid ISIN as invalid evidence — ambiguous even against an identical name", () => {
+    // "INE009A01021" is well-formed but fails the Luhn mod-10 check digit;
+    // even though the name matches holding "a" exactly, invalid evidence must
+    // require explicit review rather than silently succeed via name fallback.
+    const investments = [holding({ id: "a", name: "Alpha Fund", isin: "INE009A01029" })];
+    const match = matchDematInvestment("Alpha Fund", investments, { isin: "INE009A01021" });
+    expect(match.investment).toBeNull();
+    expect(match.similarity).toBe(0);
+    expect(match.explicitConfirmationRequired).toBe(true);
+  });
+
   it("treats an ISIN matching multiple holdings as ambiguous (no owner-wide ISIN uniqueness)", () => {
     const investments = [
       holding({ id: "a", name: "Alpha Fund", accountId: "acc1", isin: "INE009A01029" }),
@@ -81,5 +92,31 @@ describe("matchDematInvestment — M1 security identity", () => {
     const match = matchDematInvestment("Alpha Fund", [], { explicitInvestmentId: "missing" });
     expect(match.investment).toBeNull();
     expect(match.similarity).toBe(0);
+  });
+
+  it("explicit selection cannot bypass known incompatible account context", () => {
+    const investments = [holding({ id: "a", name: "Old Name", accountId: "acc1" })];
+    const match = matchDematInvestment("Totally Different", investments, {
+      explicitInvestmentId: "a",
+      accountId: "acc2",
+    });
+    expect(match.investment).toBeNull();
+    expect(match.explicitConfirmationRequired).toBe(true);
+  });
+
+  it("explicit selection is honored when account context is compatible or unknown", () => {
+    const investments = [
+      holding({ id: "a", name: "Old Name", accountId: "acc1" }),
+      holding({ id: "b", name: "Old Name" }),
+    ];
+    const compatible = matchDematInvestment("Totally Different", investments, {
+      explicitInvestmentId: "a",
+      accountId: "acc1",
+    });
+    expect(compatible.investment?.id).toBe("a");
+    const noContext = matchDematInvestment("Totally Different", investments, {
+      explicitInvestmentId: "b",
+    });
+    expect(noContext.investment?.id).toBe("b");
   });
 });

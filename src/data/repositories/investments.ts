@@ -9,7 +9,13 @@
  * projected date is `contributedDate ?? dueDate` per the domain projector.
  */
 
-import type { Draft, Investment, InvestmentOccurrence, UUID } from "@/domain/models/entities";
+import type {
+  Draft,
+  EntityPatch,
+  Investment,
+  InvestmentOccurrence,
+  UUID,
+} from "@/domain/models/entities";
 import { projectInvestmentOccurrence } from "@/domain/events/projector";
 
 import type { RepoContext } from "./run";
@@ -38,7 +44,7 @@ export type InvestmentsRepository = {
   list(): Promise<Investment[]>;
   create(draft: Draft<Investment>): Promise<Investment>;
   put(entity: Investment): Promise<void>;
-  update(id: UUID, patch: Partial<Investment>): Promise<Investment | null>;
+  update(id: UUID, patch: EntityPatch<Investment>): Promise<Investment | null>;
   remove(id: UUID): Promise<{ deleted: boolean; occurrencesRemoved: number }>;
 };
 
@@ -68,7 +74,10 @@ export function investmentsRepository(ctx: RepoContext): InvestmentsRepository {
       return write(ctx, async () => {
         const existing = await db.investments.get(id);
         if (!existing) return null;
-        const next = touched(ctx, { ...existing, ...patch, id });
+        // `existing` is a complete entity; patch keys overwrite same-typed
+        // values (undefined only for keys being explicitly cleared, which are
+        // optional on Investment), so the merge is still a full Investment.
+        const next = touched(ctx, { ...existing, ...patch, id } as Investment);
         await db.investments.put(next);
         return next;
       });

@@ -55,6 +55,18 @@ export function matchDematInvestment(
 
   if (explicitInvestmentId) {
     const explicit = investments.find((i) => i.id === explicitInvestmentId) ?? null;
+    // A known holding-account context bounds even an explicit selection: a
+    // user-confirmed id for a different account is conflicting evidence and
+    // requires review, never an automatic cross-account match.
+    if (
+      explicit &&
+      accountId !== undefined &&
+      explicit.accountId !== undefined &&
+      explicit.accountId !== null &&
+      explicit.accountId !== accountId
+    ) {
+      return { investment: null, similarity: 0, explicitConfirmationRequired: true };
+    }
     return {
       investment: explicit,
       similarity: explicit ? 1 : 0,

@@ -195,6 +195,15 @@ export interface RecurringOccurrence extends BaseEntity {
   linkedTransactionId?: UUID;
 }
 
+/**
+ * Update patch that permits explicit clearing: a key present with `undefined`
+ * clears the stored property (merge-based updates overwrite with undefined;
+ * IndexedDB/JSON serialization then drop the key entirely). A key absent from
+ * the patch leaves the stored value unchanged. This distinguishes
+ * omitted/unchanged, explicit replacement, and explicit clearing.
+ */
+export type EntityPatch<T extends BaseEntity> = { [K in keyof T]?: T[K] | undefined };
+
 export interface Investment extends BaseEntity {
   instrumentType: InstrumentType;
   name: string;

@@ -466,4 +466,202 @@ describe.skipIf(!enabled)("CL11.3 backend sync on disposable loopback PostgreSQL
     expect(actualB).toBeUndefined(); // B's write was rejected, not silently applied
     expect(await currentCheckpoint()).toEqual({ epoch, revision: base.revision + 1 });
   });
+
+  it("persists, updates and explicitly clears investment security identity through real command handling (M1.3)", async () => {
+    const invId = randomUUID();
+    const investmentRow = (overrides: Record<string, unknown>): Record<string, unknown> => ({
+      id: invId,
+      createdAt: now,
+      updatedAt: now,
+      deviceId,
+      instrumentType: "stock",
+      name: "Reliance Industries",
+      amountMinor: 100_000,
+      date: "2026-01-15",
+      note: "",
+      isRecurring: false,
+      isActive: true,
+      isPaused: false,
+      autopayEnabled: false,
+      priorAmountMinor: 0,
+      ...overrides,
+    });
+
+    // 1. Create with valid ISIN + symbol via an actual backend command.
+    let base = await currentCheckpoint();
+    const created = await sync.push(
+      owner,
+      pushRequest(
+        command(
+          randomUUID(),
+          base,
+          [
+            {
+              store: "investments",
+              id: invId,
+              row: toRow(investmentRow({ isin: "INE009A01029", symbol: "RELIANCE" })),
+            },
+          ],
+        ),
+      ),
+    );
+    expect(created).toEqual({ acknowledged: { epoch, revision: base.revision + 1 } });
+    const stored = await withOwner(app, owner, async (client) => {
+      const { rows } = await client.query<{ isin: string | null; symbol: string | null }>(
+        "SELECT isin, symbol FROM panam.investments WHERE owner_id=$1 AND id=$2",
+        [owner, invId],
+      );
+      return rows[0]!;
+    });
+    expect(stored.isin).toBe("INE009A01029");
+    expect(stored.symbol).toBe("RELIANCE");
+
+    // 2. Pull returns the identifiers intact (paged from this command's base
+    //    revision — earlier tests have already consumed the first pages).
+    const pull = await sync.pull(
+      owner,
+      new URL(`http://localhost/api/sync/pull?epoch=${epoch}&after=${base.revision}`),
+    );
+    const pulledInvestment = (pull.commits ?? [])
+      .flatMap((c) => c.changes)
+      .find((c) => c.store === "investments" && c.id === invId);
+    expect(pulledInvestment).toBeDefined();
+    expect((pulledInvestment?.row as { isin?: string }).isin).toBe("INE009A01029");
+    expect((pulledInvestment?.row as { symbol?: string }).symbol).toBe("RELIANCE");
+
+    // 3. Update identifiers via a second command.
+    base = await currentCheckpoint();
+    await sync.push(
+      owner,
+      pushRequest(
+        command(
+          randomUUID(),
+          base,
+          [
+            {
+              store: "investments",
+              id: invId,
+              row: toRow(investmentRow({ isin: "INE467B01029", symbol: "TCS" })),
+            },
+          ],
+        ),
+      ),
+    );
+    const updated = await withOwner(app, owner, async (client) => {
+      const { rows } = await client.query<{ isin: string | null; symbol: string | null }>(
+        "SELECT isin, symbol FROM panam.investments WHERE owner_id=$1 AND id=$2",
+        [owner, invId],
+      );
+      return rows[0]!;
+    });
+    expect(updated.isin).toBe("INE467B01029");
+    expect(updated.symbol).toBe("TCS");
+
+    // 4. Explicit clearing: a synced row without the keys clears the columns
+    //    (full-row upsert semantics: absent keys populate NULL from
+    //    NULL::panam.investments; they never resurrect prior values).
+    base = await currentCheckpoint();
+    await sync.push(
+      owner,
+      pushRequest(
+        command(
+          randomUUID(),
+          base,
+          [{ store: "investments", id: invId, row: toRow(investmentRow({})) }],
+        ),
+      ),
+    );
+    const cleared = await withOwner(app, owner, async (client) => {
+      const { rows } = await client.query<{ isin: string | null; symbol: string | null }>(
+        "SELECT isin, symbol FROM panam.investments WHERE owner_id=$1 AND id=$2",
+        [owner, invId],
+      );
+      return rows[0]!;
+    });
+    expect(cleared.isin).toBeNull();
+    expect(cleared.symbol).toBeNull();
+
+    // 5. Pull after clearing must not resurrect the identifiers.
+    const pullCleared = await sync.pull(
+      owner,
+      new URL(`http://localhost/api/sync/pull?epoch=${epoch}&after=${base.revision}`),
+    );
+    const pulledCleared = (pullCleared.commits ?? [])
+      .flatMap((c) => c.changes)
+      .find((c) => c.store === "investments" && c.id === invId);
+    expect((pulledCleared?.row as { isin?: string }).isin).toBeUndefined();
+    expect((pulledCleared?.row as { symbol?: string }).symbol).toBeUndefined();
+
+    // 6. Reapplying the cleared row (conflict resolution re-push) preserves the
+    //    clearing — identifiers do not reappear.
+    base = await currentCheckpoint();
+    await sync.push(
+      owner,
+      pushRequest(
+        command(
+          randomUUID(),
+          base,
+          [{ store: "investments", id: invId, row: toRow(investmentRow({})) }],
+        ),
+      ),
+    );
+    const reapplied = await withOwner(app, owner, async (client) => {
+      const { rows } = await client.query<{ isin: string | null; symbol: string | null }>(
+        "SELECT isin, symbol FROM panam.investments WHERE owner_id=$1 AND id=$2",
+        [owner, invId],
+      );
+      return rows[0]!;
+    });
+    expect(reapplied.isin).toBeNull();
+    expect(reapplied.symbol).toBeNull();
+  });
+
+  it("keeps investment security identity owner-isolated in PostgreSQL (M1.3)", async () => {
+    const other = randomUUID();
+    await operator.query("INSERT INTO panam.owners(id) VALUES ($1)", [other]);
+    const invId = randomUUID();
+    const base = await currentCheckpoint();
+    await sync.push(
+      owner,
+      pushRequest(
+        command(
+          randomUUID(),
+          base,
+          [
+            {
+              store: "investments",
+              id: invId,
+              row: toRow({
+                id: invId,
+                createdAt: now,
+                updatedAt: now,
+                deviceId,
+                instrumentType: "stock",
+                name: "Private Holding",
+                amountMinor: 42_000,
+                date: "2026-01-15",
+                note: "",
+                isRecurring: false,
+                isActive: true,
+                isPaused: false,
+                autopayEnabled: false,
+                priorAmountMinor: 0,
+                isin: "INE009A01029",
+                symbol: "PRIVATE",
+              }),
+            },
+          ],
+        ),
+      ),
+    );
+    // Another owner sees no such investment row (forced RLS + owner scoping).
+    const otherRows = await withOwner(app, other, async (client) => {
+      const { rows } = await client.query<{ id: string }>(
+        "SELECT id FROM panam.investments WHERE id=$1",
+        [invId],
+      );
+      return rows;
+    });
+    expect(otherRows).toHaveLength(0);
+  });
 });

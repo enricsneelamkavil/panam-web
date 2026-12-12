@@ -1,6 +1,7 @@
 /** FP-8 investment lifecycle + schedule regeneration. */
 import type {
   Cadence,
+  EntityPatch,
   InstrumentType,
   Investment,
   LocalDate,
@@ -107,7 +108,7 @@ export async function setPaused(
 export async function updateInvestmentPreservingPaid(
   ctx: RepoContext,
   id: UUID,
-  patch: Partial<Investment>,
+  patch: EntityPatch<Investment>,
   today: LocalDate,
 ): Promise<Result<{ id: UUID }>> {
   try {
