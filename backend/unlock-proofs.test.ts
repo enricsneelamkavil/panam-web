@@ -3,7 +3,7 @@
  * Real isolated PostgreSQL. Synthetic encrypted PDFs. No production/live.
  */
 import "fake-indexeddb/auto";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, it as vitestIt } from "vitest";
 const it = vitestIt.skipIf(!process.env.PANAM_B431_TEST_URL);
 
@@ -657,4 +657,194 @@ it("existing statement password workflows remain functional", async () => {
     (await one.request(PASSWORDS, post({ operation: "delete", id: list.credentials[0]!.id })))
       .status,
   ).toBe(200);
+});
+
+/** Gmail-staged message + attachment (source of a Gmail-originated statement import). */
+async function stagedGmailAttachment(
+  operator: ReturnType<typeof pool>,
+  owner: string,
+  bytes: Uint8Array,
+) {
+  const sha = createHash("sha256").update(bytes).digest("hex");
+  const run = randomUUID();
+  const rule = randomUUID();
+  const messageId = randomUUID();
+  const attachmentId = randomUUID();
+  await operator.query(
+    "INSERT INTO panam.email_import_runs (id,owner_id,google_subject,status,finished_at) VALUES ($1,$2,$3,'complete',now())",
+    [run, owner, randomUUID()],
+  );
+  await operator.query(
+    `INSERT INTO panam.email_import_tasks (owner_id,run_id,rule_id,rule_version,sender,subject_contains,kind,target_id,range_start,range_end,done)
+     VALUES ($1,$2,$3,gen_random_uuid(),'alerts@hdfcbank.com','','statement',NULL,now()-interval '1 day',now(),true)`,
+    [owner, run, rule],
+  );
+  await operator.query(
+    "INSERT INTO panam.email_import_messages (owner_id,id,gmail_id,sender,subject,received_at) VALUES ($1,$2,$2::uuid::text,'alerts@hdfcbank.com','Statement',now())",
+    [owner, messageId],
+  );
+  await operator.query(
+    `INSERT INTO panam.email_import_attachments (owner_id,id,message_id,gmail_part_id,gmail_attachment_id,filename,sha256,bytes)
+     VALUES ($1,$2,$3,'1','1','statement.pdf',$4,$5)`,
+    [owner, attachmentId, messageId, sha, Buffer.from(bytes)],
+  );
+  await operator.query(
+    "INSERT INTO panam.email_import_matches (owner_id,run_id,rule_id,message_id,newly_staged) VALUES ($1,$2,$3,$4,true)",
+    [owner, run, rule, messageId],
+  );
+  return { messageId, attachmentId };
+}
+
+it("shared vault: ordered bounded saved-password attempts, independent accounts, Gmail/manual reuse, deletion preserves others", async () => {
+  const { one, operator } = ctx;
+  // Two bank accounts + one statement rule give four distinct applicable credential scopes.
+  const accA = randomUUID();
+  const accB = randomUUID();
+  const ruleS = randomUUID();
+  await operator.query(
+    `INSERT INTO panam.accounts (owner_id,id,created_at_ms,updated_at_ms,device_id,name,type,balance_minor)
+     VALUES ($1,$2,0,0,'synthetic','Fixture A','bank',100),($1,$3,0,0,'synthetic','Fixture B','bank',200)`,
+    [one.ownerId, accA, accB],
+  );
+  await operator.query(
+    "INSERT INTO panam.email_import_rules (owner_id,id,sender,subject_contains,kind,enabled) VALUES ($1,$2,'alerts@hdfcbank.com','','statement',true)",
+    [one.ownerId, ruleS],
+  );
+  const pw = (n: string) => `synthetic-${n}-secret`;
+  const saveCredential = async (
+    docId: string,
+    password: string,
+    scope: { accountId?: string | null; ruleId?: string | null },
+  ) => {
+    const unlocked = (await (
+      await one.request(
+        `${STATEMENTS}/unlock`,
+        post({
+          id: docId,
+          password,
+          accountId: scope.accountId ?? null,
+          ruleId: scope.ruleId ?? null,
+          institution: "HDFC Bank",
+        }),
+      )
+    ).json()) as { unlockToken?: string };
+    const res = await one.request(
+      PASSWORDS,
+      post({
+        operation: "save",
+        statementId: docId,
+        unlockToken: unlocked.unlockToken,
+        confirmedUnlocked: true,
+        accountId: scope.accountId ?? null,
+        ruleId: scope.ruleId ?? null,
+        institutionKey: "HDFC Bank",
+        password,
+      }),
+    );
+    expect(res.status).toBe(200);
+  };
+
+  // Four distinct-scope credentials all applicable to context (accA, ruleS, HDFC Bank):
+  // C1 (accA) oldest specificity-1, C2 (ruleS), C3 (institution), C4 (accA+ruleS, most specific).
+  const c1 = await upload(STATEMENTS, one.request, encryptedPdf(BANK_LINES, pw("c1")));
+  await saveCredential(c1, pw("c1"), { accountId: accA });
+  const c2 = await upload(STATEMENTS, one.request, encryptedPdf(BANK_LINES, pw("c2")));
+  await saveCredential(c2, pw("c2"), { ruleId: ruleS });
+  const c3 = await upload(STATEMENTS, one.request, encryptedPdf(BANK_LINES, pw("c3")));
+  await saveCredential(c3, pw("c3"), {});
+  const c4 = await upload(STATEMENTS, one.request, encryptedPdf(BANK_LINES, pw("c4")));
+  await saveCredential(c4, pw("c4"), { accountId: accA, ruleId: ruleS });
+
+  // Bounded attempt cap: explicit wrong password (attempt 1) + all four saved candidates
+  // (attempts 2-5, most specific first, then most recent). The fifth (C1) succeeds, so the
+  // effective cap accommodates one supplied password plus four saved candidates.
+  const bounded = await upload(STATEMENTS, one.request, encryptedPdf(BANK_LINES, pw("c1")));
+  const boundedResult = (await (
+    await one.request(
+      `${STATEMENTS}/unlock`,
+      post({
+        id: bounded,
+        password: "definitely-wrong",
+        accountId: accA,
+        ruleId: ruleS,
+        institution: "HDFC Bank",
+      }),
+    )
+  ).json()) as { status: string; rememberedPasswordId?: string | null };
+  expect(boundedResult.status).toBe("unlocked");
+  expect(boundedResult.rememberedPasswordId).toBeTruthy();
+
+  // First candidate fails, a later candidate succeeds without manual input:
+  // no explicit password -> C4 (most specific) fails, then C3/C2 fail, C1 succeeds.
+  const later = (await (
+    await one.request(
+      `${STATEMENTS}/unlock`,
+      post({ id: bounded, accountId: accA, ruleId: ruleS, institution: "HDFC Bank" }),
+    )
+  ).json()) as { status: string };
+  expect(later.status).toBe("unlocked");
+
+  // Every applicable candidate fails -> manual input requested, not a guess.
+  const allFail = await upload(STATEMENTS, one.request, encryptedPdf(BANK_LINES, pw("unknown")));
+  const failResult = (await (
+    await one.request(
+      `${STATEMENTS}/unlock`,
+      post({ id: allFail, accountId: accA, ruleId: ruleS, institution: "HDFC Bank" }),
+    )
+  ).json()) as { status: string };
+  expect(failResult.status).toBe("password-required");
+
+  // Independent account credentials: accB keeps its own credential; accA-scoped
+  // credentials are filtered out of accB's candidate list.
+  const docB = await upload(STATEMENTS, one.request, encryptedPdf(BANK_LINES, pw("b")));
+  await saveCredential(docB, pw("b"), { accountId: accB });
+  const bResult = (await (
+    await one.request(
+      `${STATEMENTS}/unlock`,
+      post({ id: docB, accountId: accB, ruleId: null, institution: "HDFC Bank" }),
+    )
+  ).json()) as { status: string; rememberedPasswordId?: string | null };
+  expect(bResult.status).toBe("unlocked");
+
+  // A Gmail-staged statement source reuses the shared saved credential (C3,
+  // institution-scoped) without repeated manual entry.
+  const staged = await stagedGmailAttachment(operator, one.ownerId, encryptedPdf(BANK_LINES, pw("c3")));
+  const form = new FormData();
+  form.set("messageId", staged.messageId);
+  form.set("attachmentId", staged.attachmentId);
+  const stagedSource = await one.request(`${STATEMENTS}/source`, { method: "POST", body: form });
+  expect(stagedSource.status).toBe(200);
+  const gmailDoc = ((await stagedSource.json()) as { id: string }).id;
+  const gmailResult = (await (
+    await one.request(
+      `${STATEMENTS}/unlock`,
+      post({ id: gmailDoc, accountId: null, ruleId: null, institution: "HDFC Bank" }),
+    )
+  ).json()) as { status: string };
+  expect(gmailResult.status).toBe("unlocked");
+
+  // Deleting one credential preserves the other credentials and the financial source record.
+  const before = (await (await one.request(PASSWORDS)).json()) as {
+    credentials: Array<{ id: string }>;
+  };
+  const accBCredentialId = bResult.rememberedPasswordId!;
+  expect(before.credentials.some((c) => c.id === accBCredentialId)).toBe(true);
+  expect((await one.request(PASSWORDS, post({ operation: "delete", id: accBCredentialId }))).status).toBe(200);
+  const after = (await (await one.request(PASSWORDS)).json()) as {
+    credentials: Array<{ id: string }>;
+  };
+  expect(after.credentials.length).toBe(before.credentials.length - 1);
+  expect(after.credentials.some((c) => c.id === accBCredentialId)).toBe(false);
+  const docBSource = await operator.query(
+    "SELECT source_deleted_at IS NULL alive FROM panam.statement_imports WHERE id=$1",
+    [docB],
+  );
+  expect(docBSource.rows[0]!.alive).toBe(true);
+  const stillReusable = (await (
+    await one.request(
+      `${STATEMENTS}/unlock`,
+      post({ id: bounded, accountId: accA, ruleId: ruleS, institution: "HDFC Bank" }),
+    )
+  ).json()) as { status: string };
+  expect(stillReusable.status).toBe("unlocked");
 });

@@ -87,43 +87,51 @@ async function stageMatch(
   );
   let messageId = stored.rows[0]?.id;
   const fresh = !messageId;
-  if (!messageId) {
-    const content = await gmail.content(id, metadata.sizeEstimate);
-    const inserted = await client.query<{ id: string }>(
-      `INSERT INTO panam.email_import_messages
-        (owner_id, gmail_id, sender, subject, received_at, body, body_format, omitted_attachments, content_omitted)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+  if (!fresh) {
+    // A sibling rule for the same sender already staged this message in this run.
+    // Record the association without re-retrieving the body or attachments from Gmail.
+    await client.query(
+      `INSERT INTO panam.email_import_matches (owner_id, run_id, rule_id, message_id, newly_staged)
+       VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,
+      [owner, runId, task.rule_id, messageId, false],
+    );
+    return;
+  }
+  const content = await gmail.content(id, metadata.sizeEstimate);
+  const inserted = await client.query<{ id: string }>(
+    `INSERT INTO panam.email_import_messages
+      (owner_id, gmail_id, sender, subject, received_at, body, body_format, omitted_attachments, content_omitted)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+    [
+      owner,
+      id,
+      metadata.sender,
+      metadata.subject.slice(0, 2048).replaceAll("\u0000", ""),
+      metadata.receivedAt,
+      content.body,
+      content.format,
+      content.omitted,
+      content.contentOmitted,
+    ],
+  );
+  messageId = inserted.rows[0]!.id;
+  for (const file of content.attachments) {
+    await client.query(
+      // B5.4b.1 per-owner temp/source quota for persisted synthetic staged attachment (existing `email_import_attachments`; no schema; Gmail locked; no investment change)
+      // quota note: ingestion path; `ON CONFLICT DO NOTHING` no double-count; `assertStorageQuota` recheck; see docs
+      `INSERT INTO panam.email_import_attachments
+        (owner_id, message_id, gmail_part_id, gmail_attachment_id, filename, sha256, bytes)
+       VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
       [
         owner,
-        id,
-        metadata.sender,
-        metadata.subject.slice(0, 2048).replaceAll("\u0000", ""),
-        metadata.receivedAt,
-        content.body,
-        content.format,
-        content.omitted,
-        content.contentOmitted,
+        messageId,
+        file.partId,
+        file.attachmentId,
+        file.filename.replaceAll("\u0000", ""),
+        digest(file.bytes),
+        file.bytes,
       ],
     );
-    messageId = inserted.rows[0]!.id;
-    for (const file of content.attachments) {
-      await client.query(
-        // B5.4b.1 per-owner temp/source quota for persisted synthetic staged attachment (existing `email_import_attachments`; no schema; Gmail locked; no investment change)
-        // quota note: ingestion path; `ON CONFLICT DO NOTHING` no double-count; `assertStorageQuota` recheck; see docs
-        `INSERT INTO panam.email_import_attachments
-          (owner_id, message_id, gmail_part_id, gmail_attachment_id, filename, sha256, bytes)
-         VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
-        [
-          owner,
-          messageId,
-          file.partId,
-          file.attachmentId,
-          file.filename.replaceAll("\u0000", ""),
-          digest(file.bytes),
-          file.bytes,
-        ],
-      );
-    }
   }
   await client.query(
     `INSERT INTO panam.email_import_matches (owner_id, run_id, rule_id, message_id, newly_staged)

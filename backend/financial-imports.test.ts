@@ -77,6 +77,124 @@ it.skipIf(!process.env.PANAM_B1_TEST_DATABASE)(
   },
 );
 
+it.skipIf(!process.env.PANAM_B1_TEST_DATABASE)(
+  "retrieves a message shared by two same-sender rules once and retains both rule associations",
+  async () => {
+    const url = new URL(process.env.PANAM_B1_TEST_DATABASE!);
+    if (url.hostname !== "127.0.0.1" || !url.pathname.startsWith("/panam_b1_"))
+      throw new Error("Requires disposable loopback PostgreSQL.");
+    const operator = pool(url.toString());
+    url.username = "panam_b1_app";
+    const app = pool(url.toString());
+    const owner = randomUUID();
+    const contentReads: string[] = [];
+    const syntheticText = Buffer.from("Synthetic statement entry");
+    const syntheticPdf = Buffer.from("%PDF-1.7\nSynthetic fixture\n%%EOF");
+    const matchedTime = Date.parse("2026-05-02T08:00:00Z");
+    try {
+      await operator.query("INSERT INTO panam.owners(id) VALUES ($1)", [owner]);
+      await operator.query(
+        "INSERT INTO panam.email_import_rules(owner_id,sender,subject_contains,kind,target_id,enabled) VALUES($1,'alerts@example.invalid','','statement',NULL,true)",
+        [owner],
+      );
+      await operator.query(
+        "INSERT INTO panam.email_import_rules(owner_id,sender,subject_contains,kind,target_id,enabled) VALUES($1,'alerts@example.invalid','','transaction',NULL,true)",
+        [owner],
+      );
+      const imports = financialImports(app);
+      const { id: runId } = await imports.start(
+        owner,
+        "dedup-subject",
+        new Request("http://localhost/api/financial-imports/start", {
+          method: "POST",
+          body: JSON.stringify({ range: { from: "2026-05-01", to: "2026-05-02" } }),
+        }),
+      );
+      expect(runId).toBeDefined();
+      const step = () =>
+        imports.step(
+          owner,
+          "dedup-subject",
+          async () => "synthetic-token",
+          new Request("http://localhost/api/financial-imports/step", {
+            method: "POST",
+            body: JSON.stringify({ id: runId }),
+          }),
+        );
+
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (request) => {
+        const url = new URL(request instanceof Request ? request.url : request);
+        if (url.origin === "https://oauth2.googleapis.com" && url.pathname === "/token") {
+          return Response.json({ access_token: "synthetic-read-access" });
+        }
+        if (url.origin !== "https://gmail.googleapis.com") {
+          return Response.json({}, { status: 404 });
+        }
+        const parts = url.pathname.split("/messages")[1]!.split("/");
+        const id = parts[1];
+        const partId = parts[3];
+        if (!id) {
+          return Response.json({ messages: [{ id: "matched-1" }] });
+        }
+        if (partId) {
+          return Response.json({ size: syntheticPdf.length, data: syntheticPdf.toString("base64url") });
+        }
+        if (url.searchParams.get("format") === "metadata") {
+          return Response.json({
+            id,
+            internalDate: String(matchedTime),
+            sizeEstimate: 1000,
+            payload: { headers: [
+              { name: "From", value: "Bank <alerts@example.invalid>" },
+              { name: "Subject", value: "May STATEMENT" },
+            ] },
+          });
+        }
+        contentReads.push(id);
+        return Response.json({
+          payload: {
+            mimeType: "multipart/mixed",
+            parts: [
+              { partId: "0", mimeType: "text/plain", body: { size: syntheticText.length, data: syntheticText.toString("base64url") } },
+              { partId: "1", mimeType: "application/pdf", filename: "fixture.pdf", body: { size: syntheticPdf.length, attachmentId: "pdf-attachment" } },
+            ],
+          },
+        });
+      });
+      try {
+        // Rule A lists the page (no content read yet).
+        expect(await step()).toEqual({ status: "pending" });
+        // Rule A processes the shared message: reads content once.
+        expect(await step()).toEqual({ status: "pending" });
+        // Rule B lists the page again (no content read).
+        expect(await step()).toEqual({ status: "pending" });
+        // Rule B processes the same message: content must NOT be re-read,
+        // but its own rule association is still recorded and the run completes.
+        expect(await step()).toEqual({ status: "complete" });
+        expect(contentReads).toEqual(["matched-1"]);
+        expect(contentReads).toEqual(["matched-1"]);
+
+        await withOwner(app, owner, async (client) => {
+          const messages = await client.query<{ n: number }>(
+            "SELECT count(*)::integer AS n FROM panam.email_import_messages WHERE gmail_id = $1",
+            ["matched-1"],
+          );
+          expect(messages.rows[0]!.n).toBe(1);
+          const distinctRules = await client.query<{ n: number }>(
+            "SELECT count(DISTINCT rule_id)::integer AS n FROM panam.email_import_matches WHERE message_id IN (SELECT id FROM panam.email_import_messages WHERE gmail_id = $1)",
+            ["matched-1"],
+          );
+          expect(distinctRules.rows[0]!.n).toBe(2);
+        });
+      } finally {
+        vi.restoreAllMocks();
+      }
+    } finally {
+      await Promise.all([operator.end(), app.end()]);
+    }
+  },
+);
+
 it.skipIf(process.env.PANAM_B3_TEST !== "true")(
   "runs Financial Imports over authenticated requests and real isolated Neon with synthetic Gmail",
   async () => {
