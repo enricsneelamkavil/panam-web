@@ -142,6 +142,60 @@ gate in the candidate. [AL1 implementation and release status](#al1--local-app-l
 - Milestone numbering M1–M9 in `docs/investment-model-integration-plan.md` §9 is preserved.
 - No behaviour change; documentation-only checkpoint; all 424 functional checklist entries unchanged; coverage thresholds, security decisions and the AL1 deployment hold are preserved.
 
+## 7b. INT1 — M1 investment identity + FI2 Gmail intake integration (accepted locally)
+
+Integrated the two locally accepted feature branches onto the approved baseline `26b4e4b` on a
+temporary integration branch, then fast-forwarded `main`. Accepted commits preserved in order:
+M1 `d6922d7`, `8c8db3a`, `a47ea73` (fast-forward, no divergence) and FI2 `1ae0520`, `3023762`,
+`7f742fb` (merge commit; the branches touch disjoint files, so the merge was conflict-free).
+Milestone numbering M1–M9 (`docs/investment-model-integration-plan.md` §9) and all 424 functional
+checklist entries are unchanged.
+
+**Integrated status (local acceptance only; nothing is hosted-verified):**
+
+- **M1 investment security identity — locally complete.** Optional `isin`/`symbol` with
+  deterministic validation (`src/domain/import/securityIdentity.ts`), explicit clearing through the
+  `EntityPatch` repository contract (investment repositories only — no unrelated entity update
+  semantics broadened), conservative account-scoped demat matching with ambiguous-match review, no
+  owner-wide ISIN uniqueness, no automatic merging/reassignment, Dexie schema v2 (additive),
+  V1/V2 backup compatibility, Migration `017_investment_security_identity.sql`, and real
+  loopback-PostgreSQL identity synchronization tests (`backend/sync-pg.test.ts`,
+  `backend/workspace-encode.test.ts`).
+- **FI2.1/FI2.2 — existing foundations locally accepted.** Persistent same-account Gmail
+  authorization (server-side refresh tokens, same-subject binding) and sender-only rules with
+  optional subject/target were verified unchanged; the accepted FI2 commits touched only
+  `backend/financial-imports.ts` and its tests.
+- **FI2.3.1 retrieval deduplication — locally complete.** `stageMatch` records a sibling rule's
+  association without re-retrieving message content; loopback regression test asserts one content
+  read with both rule associations retained.
+- **FI2.5 shared statement password reuse — locally complete.** Bounded reuse verified
+  behaviorally: `LIMIT 4` saved-password candidates + `slice(0, 5)` total attempts, scope ordering,
+  Gmail/manual credential compatibility, and credential deletion preserving other credentials and
+  financial records (`backend/unlock-proofs.test.ts`).
+- **Pending:** FI2.3.2 independent classification, FI2.4 unified workflow, M2–M9. FI2.16 remains
+  dependent on investment accounting completion (M2–M9). Hosted security and deployment acceptance
+  remain blocked (S1.2/CR6 + AL1 deployment hold).
+
+**B3 hosted-gate assertion finding (inspected, intentionally unchanged):** the hosted-gated
+`backend/financial-imports.test.ts` B3 case expects `contentReads = ["matched","matched"]`. Fixture
+analysis shows both reads are the same rule's rolled-back failed-attachment attempt followed by a
+successful retry — not sibling-rule re-retrieval, which contributes zero reads under both the
+baseline and accepted `stageMatch` (the by-`gmail_id` staged lookup predates the FI2 branch). The
+assertion therefore remains correct under the accepted deduplication behavior; changing it to a
+single-read expectation would be a false expectation, so it was preserved.
+
+**Combined verification (Node 24.15.0, disposable loopback PostgreSQL):** `verify:fast` (typecheck,
+lint, docs:check 36 documents 0 unresolved, secrets:tracked), `verify:frontend` (742 tests passed,
+93 files; coverage 94.53% statements / 86.82% branches / 97.69% functions / 97.44% lines vs
+85/80/85/85 thresholds; Webpack-free static export completed and `sw-precache.json` generated with
+144 shell entries), `verify:backend` (143 passed, 0 failed, 7 established environment-gated
+skips), `secrets:staged`, and `git diff --check` all pass. Integration-only correction: the
+embedded `cl11-m02-integration-worktree/` checkout (like `.vercel/**` before it) was added to
+eslint `globalIgnores` because its copied prebuilt vendor bundles (`public/ocr/*`,
+`pdf.worker.min.mjs`) are not project source and previously broke `eslint .` from the repository
+root. The worktree itself was not modified. The AL1 deployment hold remains active
+(`next.config.ts` hosted-build guard + `vercel.json` `PANAM_HOSTED_BUILD=1`).
+
 ----
 
 ## 8. FR6 — regression coverage

@@ -11,6 +11,9 @@ export default defineConfig([
   globalIgnores([
     ".next/**",
     ".vercel/**",
+    // Embedded git-worktree checkouts (like .vercel/** above) contain their own
+    // generated vendor bundles; lint the project source, not embedded copies.
+    "cl11-m02-integration-worktree/**",
     "out/**",
     "public/ocr/**",
     "public/pdf.worker.min.mjs",
