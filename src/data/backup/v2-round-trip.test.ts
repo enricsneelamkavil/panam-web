@@ -123,6 +123,74 @@ describe("v2 export → import full-fidelity round-trip", () => {
       expect(first).toBe(second);
     });
   });
+
+  it("preserves optional security identifiers through a v2 round trip", async () => {
+    await withTestDatabase(async (db) => {
+      await db.investments.add({
+        id: "inv-1",
+        instrumentType: "stock",
+        name: "Reliance",
+        amountMinor: 100_000,
+        date: "2026-01-01",
+        note: "",
+        isRecurring: false,
+        isActive: true,
+        isPaused: false,
+        autopayEnabled: false,
+        priorAmountMinor: 0,
+        isin: "INE002A01018",
+        symbol: "RELIANCE",
+        createdAt: NOW,
+        updatedAt: NOW,
+        deviceId: "dev",
+      });
+      await db.investments.add({
+        id: "inv-2",
+        instrumentType: "mutualFund",
+        name: "Index Fund",
+        amountMinor: 50_000,
+        date: "2026-02-01",
+        note: "",
+        isRecurring: false,
+        isActive: true,
+        isPaused: false,
+        autopayEnabled: false,
+        priorAmountMinor: 0,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deviceId: "dev",
+      });
+      const json = await exportV2Backup(db, { now: EXPORTED_AT, deviceId: "roundtrip" });
+      const payload = JSON.parse(json) as Record<string, unknown>;
+      const inv1 = (payload.investments as Array<Record<string, unknown>>).find(
+        (row) => row.id === "inv-1",
+      );
+      const inv2 = (payload.investments as Array<Record<string, unknown>>).find(
+        (row) => row.id === "inv-2",
+      );
+      expect(inv1?.isin).toBe("INE002A01018");
+      expect(inv1?.symbol).toBe("RELIANCE");
+      expect(inv2?.isin).toBeUndefined();
+      expect(inv2?.symbol).toBeUndefined();
+
+      const b = await createTestDatabase();
+      try {
+        const result = await importV2Backup(b.db, payload, { now: () => NOW });
+        expect(result.ok).toBe(true);
+        if (!result.ok) return;
+        const restored1 = await b.db.investments.get("inv-1");
+        const restored2 = await b.db.investments.get("inv-2");
+        expect(restored1?.isin).toBe("INE002A01018");
+        expect(restored1?.symbol).toBe("RELIANCE");
+        expect(restored1?.amountMinor).toBe(100_000);
+        expect(restored2?.isin).toBeUndefined();
+        expect(restored2?.symbol).toBeUndefined();
+        expect(restored2?.amountMinor).toBe(50_000);
+      } finally {
+        await b.destroy();
+      }
+    });
+  });
 });
 
 describe("v2 strictness — corrupted backups rejected before any write", () => {

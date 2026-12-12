@@ -19,7 +19,7 @@ import {
   runMigrations,
 } from "./migrations";
 import { deleteDatabase, openDatabase } from "./open";
-import { applySchema, V1_STORES, type SchemaDefinition } from "./schema";
+import { applySchema, SCHEMA_VERSIONS, V1_STORES, type SchemaDefinition } from "./schema";
 
 const NOW = 1_772_000_000_000;
 
@@ -95,8 +95,8 @@ describe("migration harness", () => {
     expect(again.ok).toBe(true);
     if (!again.ok) return;
     expect(again.value).toEqual({
-      previousVersion: 1,
-      currentVersion: 1,
+      previousVersion: 2,
+      currentVersion: 2,
       changed: false,
     });
     expect(await readMigrationLog(test.db)).toHaveLength(1);
@@ -113,5 +113,68 @@ describe("migration harness", () => {
     const db = new Dexie(`panam-empty-${Math.random().toString(36).slice(2, 10)}`);
     expect(() => applySchema(db, [])).toThrow(/at least one version/);
     db.close();
+  });
+});
+
+describe("Dexie v1→v2 investment security identity migration", () => {
+  it("adds isin/symbol columns and leaves legacy rows without identifiers", async () => {
+    const older = await createTestDatabase({ versions: OLD_VERSIONS, now: () => NOW });
+    // Seed through the full current schema so the `investments` store exists.
+    const current = await openDatabase({
+      name: older.name,
+      versions: SCHEMA_VERSIONS,
+      now: () => NOW,
+    });
+    if (!current.ok) throw new Error(current.error.message);
+    const { db } = current.value;
+
+    // Legacy row has no isin/symbol (missing identifiers remain unknown).
+    await db.investments.add({
+      id: "inv-legacy",
+      instrumentType: "mutualFund",
+      name: "Legacy Fund",
+      amountMinor: 50_000,
+      date: "2026-01-01",
+      note: "",
+      isRecurring: false,
+      isActive: true,
+      isPaused: false,
+      autopayEnabled: false,
+      priorAmountMinor: 0,
+      createdAt: NOW,
+      updatedAt: NOW,
+      deviceId: "dev",
+    });
+    db.close();
+
+    const reopened = await openDatabase({ name: older.name, versions: SCHEMA_VERSIONS, now: () => NOW });
+    if (!reopened.ok) throw new Error(reopened.error.message);
+    const { db: db2, migration } = reopened.value;
+    expect(migration.currentVersion).toBe(2);
+
+    const legacy = await db2.investments.get("inv-legacy");
+    expect(legacy?.isin).toBeUndefined();
+    expect(legacy?.symbol).toBeUndefined();
+    expect(legacy?.name).toBe("Legacy Fund");
+    expect(legacy?.amountMinor).toBe(50_000);
+
+    // A newly written row may carry identifiers; old rows are untouched.
+    await db2.investments.put({
+      ...(legacy!),
+      id: "inv-new",
+      name: "New Fund",
+      isin: "INE009A01021",
+      symbol: "RELIANCE",
+    });
+    const fresh = await db2.investments.get("inv-new");
+    expect(fresh?.isin).toBe("INE009A01021");
+    expect(fresh?.symbol).toBe("RELIANCE");
+    // Legacy row still has no identifiers.
+    const stillLegacy = await db2.investments.get("inv-legacy");
+    expect(stillLegacy?.isin).toBeUndefined();
+    expect(stillLegacy?.symbol).toBeUndefined();
+
+    db2.close();
+    await deleteDatabase(older.name);
   });
 });

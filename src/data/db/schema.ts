@@ -126,7 +126,22 @@ export type SchemaDefinition = {
 };
 
 /** v1 is the first shipped schema; later versions append here (`09` §6.3). */
-export const SCHEMA_VERSIONS: readonly SchemaDefinition[] = [{ version: 1, stores: V1_STORES }];
+export const SCHEMA_VERSIONS: readonly SchemaDefinition[] = [
+  { version: 1, stores: V1_STORES },
+  {
+    version: 2,
+    stores: {
+      ...V1_STORES,
+      investments: "id, instrumentType, name, isRecurring, isActive, isPaused, isin, symbol",
+    },
+    // Additive only: existing `investments` rows keep every field; `isin` and
+    // `symbol` are new optional columns, undefined for legacy rows. No data
+    // transformation, no fabrication, no financial effect.
+    upgrade: async () => {
+      // Intentionally no-op: Dexie adds the newly declared columns automatically.
+    },
+  },
+];
 
 /** Applies schema definitions to a Dexie instance in ascending version order. */
 export function applySchema(

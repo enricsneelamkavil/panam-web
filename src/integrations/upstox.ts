@@ -2,7 +2,7 @@
 import { secretsService } from "@/data/secrets/aes";
 import { runUnitOfWork } from "@/data/repositories/unit-of-work";
 import type { RepoContext } from "@/data/repositories/run";
-import { matchDematInvestment, type DematMatch } from "@/domain/import/dematMatcher";
+import { matchDematInvestment, type DematMatch, type MatchDematOptions } from "@/domain/import/dematMatcher";
 import type { Investment } from "@/domain/models/entities";
 
 export const UPSTOX_HOLDINGS_PATH = "/portfolio/long-term-holdings";
@@ -82,7 +82,7 @@ export async function getUpstoxHoldings(
         quantity: quantity ?? 0,
         currentValueMinor,
         source: row,
-        match: matchDematInvestment(name, investments),
+        match: matchDematInvestment(name, investments, { isin: h.isin ?? "" } as const satisfies MatchDematOptions),
         confirmed: false as const,
       },
     ];

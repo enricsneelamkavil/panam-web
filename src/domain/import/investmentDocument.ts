@@ -11,7 +11,7 @@
 import { isLocalDate, type LocalDate } from "../dates";
 import { parseRupees, type Paise } from "../money";
 import type { InstrumentType, Investment } from "../models/entities";
-import { matchDematInvestment, type DematMatch } from "./dematMatcher";
+import { matchDematInvestment, type DematMatch, type MatchDematOptions } from "./dematMatcher";
 
 export type InvestmentEvidence = {
   origin: "extracted" | "inferred" | "unavailable";
@@ -224,7 +224,10 @@ export function extractInvestmentDocument(
 
     const securityNameValue = secName;
     const nameKnown = !!securityNameValue && securityNameValue.toLowerCase().length >= 2;
-    const match = matchDematInvestment(securityNameValue ?? "", investments, explicitInvestmentId);
+    const match = matchDematInvestment(securityNameValue ?? "", investments, {
+      explicitInvestmentId: explicitInvestmentId ?? "",
+      isin: isin ?? "",
+    } as const satisfies MatchDematOptions);
     // matching by reliable identifier: ISIN or confirmed account mapping reduces ambiguity;
     // name-only partial match (similarity 0.5) or unmatched name is ambiguous.
     const reliable =

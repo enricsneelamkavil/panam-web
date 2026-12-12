@@ -123,6 +123,40 @@ describe("verified workspace download", () => {
     expect((await cache.meta.get(checkpointKey))?.value).toEqual(checkpoint);
   });
 
+  it("preserves optional investment security identifiers through capture + hydrate", async () => {
+    await financialWorkspace(); // baseline import into source.db
+    await source.db.investments.add({
+      id: "inv-m1-1",
+      instrumentType: "stock",
+      name: "Reliance",
+      amountMinor: 100_000,
+      date: "2026-01-01",
+      note: "",
+      isRecurring: false,
+      isActive: true,
+      isPaused: false,
+      autopayEnabled: false,
+      priorAmountMinor: 0,
+      isin: "INE002A01018",
+      symbol: "RELIANCE",
+      createdAt: 1_772_000_000_000,
+      updatedAt: 1_772_000_000_000,
+      deviceId: "dev",
+    });
+    const workspace = await captureWorkspace(createRepoContext(source.db));
+    const invested = workspace.backup.investments.find((row) => row.id === "inv-m1-1");
+    expect(invested).toBeDefined();
+    expect(invested?.isin).toBe("INE002A01018");
+    expect(invested?.symbol).toBe("RELIANCE");
+
+    downloadsWith(await envelope(workspace));
+    await expect(downloadAndHydrateWorkspace(ownerId, access())).resolves.toBe("installed");
+    const cached = await cache.investments.get("inv-m1-1");
+    expect(cached?.isin).toBe("INE002A01018");
+    expect(cached?.symbol).toBe("RELIANCE");
+    expect(cached?.amountMinor).toBe(100_000);
+  });
+
   it.each(["owner", "schema", "digest", "checkpoint"] as const)(
     "rejects an invalid %s without installing",
     async (invalid) => {

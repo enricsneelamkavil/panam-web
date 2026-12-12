@@ -167,6 +167,8 @@ function Inner() {
         {inv.isActive ? "Active" : "Inactive"}
         {inv.isPaused ? " · Paused" : ""} · Autopay {inv.autopayEnabled ? "on" : "off"}
         {inv.upstoxHoldingName ? ` · ${inv.upstoxHoldingName}` : ""}
+        {inv.isin ? ` · ISIN ${inv.isin}` : ""}
+        {inv.symbol ? ` · ${inv.symbol}` : ""}
         {inv.cadence ? ` · ${inv.cadence}` : ""}
       </p>
       {message ? (

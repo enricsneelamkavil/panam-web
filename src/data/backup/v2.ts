@@ -217,6 +217,8 @@ const investmentSchema = z.strictObject({
   currentValueMinor: paiseNonNeg.optional(),
   lastValuationDate: localDate.optional(),
   upstoxHoldingName: z.string().optional(),
+  isin: z.string().optional(),
+  symbol: z.string().optional(),
 });
 
 const investmentOccurrenceSchema = z.strictObject({

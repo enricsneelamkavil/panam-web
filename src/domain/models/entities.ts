@@ -214,6 +214,10 @@ export interface Investment extends BaseEntity {
   currentValueMinor?: Paise;
   lastValuationDate?: LocalDate;
   upstoxHoldingName?: string;
+  /** Optional reliable security identifier (ISIN). Not owner-unique. */
+  isin?: string;
+  /** Optional ticker/exchange symbol. Not globally unique. */
+  symbol?: string;
 }
 
 export interface InvestmentOccurrence extends BaseEntity {

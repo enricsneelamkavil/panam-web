@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { instrumentLabel } from "./instrument-label";
 import { Button } from "@/components/ui/button";
 import type { Account, Cadence, InstrumentType, Investment } from "@/domain/models/entities";
+import { normalizeIsin, normalizeSymbol } from "@/domain/import/securityIdentity";
 import { parseRupees } from "@/domain/money";
 import { toLocalDate } from "@/domain/dates";
 import { accountsRepository } from "@/data/repositories/accounts";
@@ -64,6 +65,8 @@ export function InvestmentForm({
   );
   const [lastValuationDate, setLastValuationDate] = useState(investment?.lastValuationDate ?? "");
   const [upstoxHoldingName, setUpstoxHoldingName] = useState(investment?.upstoxHoldingName ?? "");
+  const [isin, setIsin] = useState(investment?.isin ?? "");
+  const [symbol, setSymbol] = useState(investment?.symbol ?? "");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   useEffect(() => {
@@ -98,6 +101,16 @@ export function InvestmentForm({
       setError("Name required.");
       return;
     }
+    const normalizedIsin = normalizeIsin(isin);
+    if (isin.trim() !== "" && normalizedIsin === null) {
+      setError("Invalid ISIN.");
+      return;
+    }
+    const normalizedSymbol = normalizeSymbol(symbol);
+    if (symbol.trim() !== "" && normalizedSymbol === null) {
+      setError("Invalid symbol.");
+      return;
+    }
     if (!date) {
       setError("Start date required.");
       return;
@@ -123,6 +136,8 @@ export function InvestmentForm({
           ...(current !== undefined ? { currentValueMinor: current } : {}),
           ...(lastValuationDate ? { lastValuationDate } : {}),
           ...(upstoxHoldingName.trim() ? { upstoxHoldingName: upstoxHoldingName.trim() } : {}),
+          ...(normalizedIsin ? { isin: normalizedIsin } : {}),
+          ...(normalizedSymbol ? { symbol: normalizedSymbol } : {}),
         },
         today,
       );
@@ -153,6 +168,8 @@ export function InvestmentForm({
           ...(current !== undefined ? { currentValueMinor: current } : {}),
           ...(lastValuationDate ? { lastValuationDate } : {}),
           ...(upstoxHoldingName.trim() ? { upstoxHoldingName: upstoxHoldingName.trim() } : {}),
+          ...(normalizedIsin ? { isin: normalizedIsin } : {}),
+          ...(normalizedSymbol ? { symbol: normalizedSymbol } : {}),
         },
         today,
       );
@@ -293,6 +310,20 @@ export function InvestmentForm({
             className={inputClass}
             value={upstoxHoldingName}
             onChange={(e) => setUpstoxHoldingName(e.target.value)}
+          />
+        </Field>
+        <Field label="ISIN (optional security identifier)">
+          <input
+            className={inputClass}
+            value={isin}
+            onChange={(e) => setIsin(e.target.value)}
+          />
+        </Field>
+        <Field label="Symbol / ticker (optional)">
+          <input
+            className={inputClass}
+            value={symbol}
+            onChange={(e) => setSymbol(e.target.value)}
           />
         </Field>
         <p className="text-xs text-muted-foreground">

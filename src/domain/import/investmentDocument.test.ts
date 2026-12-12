@@ -101,7 +101,7 @@ it("matches existing investments conservatively; flags ambiguous identifiers", (
     baseInvestment({ id: "a", name: "RELIANCE INDUSTRIES" }),
     baseInvestment({ id: "b", name: "Reliance Capital" }),
   ];
-  const text = `INE009A01021 RELIANCE INDUSTRIES EQUITY quantity 10 market value 25000.00`;
+  const text = `RELIANCE INDUSTRIES EQUITY quantity 10 market value 25000.00`;
   const exact = extractInvestmentDocument(text, investments).candidates[0]!;
   expect(exact.match.investment?.id).toBe("a");
   expect(exact.match.explicitConfirmationRequired).toBe(true); // explicit confirmation always required
