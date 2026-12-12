@@ -44,6 +44,7 @@ import {
   type CloudSession,
 } from "@/lib/cloud-session";
 import { appLockReadinessEnabled } from "@/lib/app-lock-mode";
+import { clearAppLockRecovery, readAppLockRecovery } from "@/lib/app-lock-recovery";
 import { AppInitProvider, useAppInit } from "@/state/app-init";
 
 export { cloudSessionInvalidEvent } from "@/lib/cloud-session";
@@ -161,6 +162,9 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
         const result = await readCloudAuthorization(signal);
         session = result.session;
         check();
+        const recovery = appLockReadinessEnabled ? readAppLockRecovery() : null;
+        if (recovery && (session?.ownerId !== recovery.ownerId || session.guest))
+          clearAppLockRecovery();
         if (result.status === "signed-out") throw new WorkspaceSessionChanged(true);
         if (revalidate) return;
         if (!session) {
@@ -328,6 +332,7 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
     }
     function invalidate() {
       authorization.current?.abort();
+      if (appLockReadinessEnabled) clearAppLockRecovery();
       rememberCloudSession(null);
       openedWorkspace = undefined;
       if (cloudAccessLock()) flushSync(() => setGate({ status: "checking" }));
@@ -502,12 +507,14 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
     return (
       <AppLockReadinessGate
         scope={originalReviewLockScope(review)}
+        recoveryOwner={session.guest ? undefined : session.ownerId}
         checkAccess={checkAccess}
         blockedActions={cancel}
       >
         {(grant) => (
           <AppLockReadinessGate
             scope={{ databaseName: cloudWorkspaceName(session.ownerId), ownerId: session.ownerId }}
+            recoveryOwner={session.guest ? undefined : session.ownerId}
             checkAccess={checkAccess}
             blockedActions={cancel}
           >

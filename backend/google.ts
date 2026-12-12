@@ -9,7 +9,7 @@ import { googleRefreshAad, openVaultCredential, sealVaultCredential } from "./va
 import type { BackendEnvironment } from "./env";
 
 const GMAIL = "https://www.googleapis.com/auth/gmail.readonly";
-type Purpose = "link" | "gmail";
+type Purpose = "link" | "gmail" | "recovery";
 
 function googleClient(env: BackendEnvironment) {
   return new OAuth2Client({
@@ -33,31 +33,99 @@ export async function linkedSubject(db: Pool | PoolClient, userId: string) {
   return result.rows[0]!.accountId;
 }
 
+// The supported Google sign-in writer is Better Auth, with account linking disabled.
+// The separate guest link writer has always inserted its audit event atomically.
+async function recoverySubject(client: PoolClient, session: Session, ownerId: string) {
+  if ((await lockIdentity(client, session)) !== false)
+    throw new HttpError(403, "App lock recovery is unavailable for this identity.");
+  const { rows } = await client.query<{ subject: string; scope: string | null }>(
+    `SELECT a."accountId" AS subject, a.scope
+       FROM panam.owner_identities i
+       JOIN public."user" u ON u.id = i.auth_user_id
+       JOIN public.account a ON a."userId" = u.id AND a."providerId" = 'google'
+       WHERE i.auth_user_id = $1 AND i.owner_id = $2 AND i.disabled_at IS NULL
+         AND u."emailVerified"
+         AND NOT EXISTS (SELECT 1 FROM panam.identity_audit h WHERE h.owner_id = i.owner_id)
+       LIMIT 2 FOR SHARE OF i, a`,
+    [session.user.id, ownerId],
+  );
+  if (rows.length !== 1 || !rows[0]?.scope?.split(/[,\s]+/).includes("openid"))
+    throw new HttpError(403, "App lock recovery is unavailable for this identity.");
+  return rows[0].subject;
+}
+
+function invalidRecovery() {
+  return new HttpError(
+    409,
+    "Google verification expired or is no longer valid. Start recovery again.",
+  );
+}
+
+export function consumeGoogleRecovery(
+  authDb: Pool,
+  session: Session,
+  ownerId: string,
+  browserBinding: string,
+) {
+  return transaction(authDb, async (client) => {
+    const subject = await recoverySubject(client, session, ownerId);
+    const { rowCount } = await client.query(
+      `DELETE FROM panam.google_oauth_states
+       WHERE purpose = 'recovery' AND recovery_verified AND expires_at > clock_timestamp()
+         AND recovery_owner_id = $1 AND recovery_subject = $2 AND recovery_browser_digest = $3
+         AND auth_user_id = $4 AND session_id = $5`,
+      [ownerId, subject, digest(browserBinding), session.user.id, session.session.id],
+    );
+    if (!rowCount) throw invalidRecovery();
+  });
+}
+
+type GoogleBinding =
+  | { purpose: "recovery"; ownerId: string; browserBinding: string }
+  | { purpose: "link" | "gmail"; expectedOwner?: string | null; returnToImports?: boolean };
+
 export async function startGoogle(
   authDb: Pool,
   env: BackendEnvironment,
   session: Session,
-  purpose: Purpose,
-  returnToImports = false,
-  expectedOwner?: string | null,
+  binding: GoogleBinding,
 ) {
-  const owner = expectedOwner
-    ? await currentOwner(authDb, session, false)
-    : await currentOwner(authDb, session);
-  if (!owner || (expectedOwner && owner.ownerId !== expectedOwner))
-    throw new HttpError(409, "The signed-in workspace changed.");
-  if (owner.guest !== (purpose === "link"))
-    throw new HttpError(409, "This Google action is unavailable for your session.");
-  if (purpose === "gmail") await linkedSubject(authDb, session.user.id);
+  const { purpose } = binding;
+  if (binding.purpose !== "recovery") {
+    const { expectedOwner } = binding;
+    const owner = expectedOwner
+      ? await currentOwner(authDb, session, false)
+      : await currentOwner(authDb, session);
+    if (!owner || (expectedOwner && owner.ownerId !== expectedOwner))
+      throw new HttpError(409, "The signed-in workspace changed.");
+    if (owner.guest !== (purpose === "link"))
+      throw new HttpError(409, "This Google action is unavailable for your session.");
+    if (purpose === "gmail") await linkedSubject(authDb, session.user.id);
+  }
   const state = randomBytes(32).toString("base64url");
   const verifier = randomBytes(48).toString("base64url");
   const nonce = randomBytes(32).toString("base64url");
   await transaction(authDb, async (client) => {
+    const recovery =
+      binding.purpose === "recovery"
+        ? {
+            owner: binding.ownerId,
+            subject: await recoverySubject(client, session, binding.ownerId),
+            browser: digest(binding.browserBinding),
+          }
+        : null;
     await client.query("DELETE FROM panam.google_oauth_states WHERE expires_at <= now()");
+    if (recovery) {
+      await client.query(
+        "DELETE FROM panam.google_oauth_states WHERE purpose = 'recovery' AND recovery_owner_id = $1",
+        [recovery.owner],
+      );
+    }
     await client.query(
       `INSERT INTO panam.google_oauth_states
-        (digest, auth_user_id, session_id, purpose, verifier, nonce, expires_at, return_to_imports)
-       VALUES ($1, $2, $3, $4, $5, $6, now() + interval '10 minutes', $7)`,
+        (digest, auth_user_id, session_id, purpose, verifier, nonce, expires_at, return_to_imports,
+         recovery_owner_id, recovery_subject, recovery_browser_digest)
+       VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp() + interval '10 minutes', $7, $8, $9, $10)`,
       [
         digest(state),
         session.user.id,
@@ -65,7 +133,10 @@ export async function startGoogle(
         purpose,
         verifier,
         nonce,
-        returnToImports,
+        binding.purpose !== "recovery" && Boolean(binding.returnToImports),
+        recovery?.owner ?? null,
+        recovery?.subject ?? null,
+        recovery?.browser ?? null,
       ],
     );
   });
@@ -99,7 +170,7 @@ export async function finishGoogle(
   env: BackendEnvironment,
   session: Session,
   params: URLSearchParams,
-  onDestination: (destination: "imports" | "profile" | "link") => void,
+  onDestination: (destination: "imports" | "profile" | "link" | "recovery") => void,
 ) {
   const state = params.get("state");
   const code = params.get("code");
@@ -112,9 +183,12 @@ export async function finishGoogle(
       verifier: string;
       nonce: string;
       return_to_imports: boolean;
+      recovery_owner_id: string | null;
+      recovery_subject: string | null;
     }>(
-      `SELECT purpose, verifier, nonce, return_to_imports FROM panam.google_oauth_states
-       WHERE digest = $1 AND auth_user_id = $2 AND session_id = $3 AND expires_at > now()
+      `SELECT purpose, verifier, nonce, return_to_imports, recovery_owner_id, recovery_subject
+       FROM panam.google_oauth_states
+       WHERE digest = $1 AND auth_user_id = $2 AND session_id = $3 AND expires_at > clock_timestamp()
          AND verifier <> '' FOR UPDATE`,
       [stateDigest, session.user.id, session.session.id],
     );
@@ -122,7 +196,7 @@ export async function finishGoogle(
     if (!pending) throw new HttpError(400, "Google authorization was cancelled or expired.");
     // Claim exactly once, while leaving the guest able to cancel before the link commits.
     await client.query(
-      pending.purpose === "link"
+      pending.purpose !== "gmail"
         ? "UPDATE panam.google_oauth_states SET verifier = '' WHERE digest = $1"
         : "DELETE FROM panam.google_oauth_states WHERE digest = $1",
       [stateDigest],
@@ -130,7 +204,11 @@ export async function finishGoogle(
     return pending;
   });
   onDestination(
-    consent.purpose === "link" ? "link" : consent.return_to_imports ? "imports" : "profile",
+    consent.purpose === "gmail"
+      ? consent.return_to_imports
+        ? "imports"
+        : "profile"
+      : consent.purpose,
   );
   if (consent.purpose === "link" && params.get("error") === "access_denied") return "link-canceled";
   if (!code || code.length > 4096)
@@ -149,6 +227,25 @@ export async function finishGoogle(
     !identity.email_verified
   ) {
     throw new HttpError(400, "Google identity could not be verified.");
+  }
+
+  if (consent.purpose === "recovery") {
+    const ownerId = consent.recovery_owner_id;
+    if (!ownerId || identity.sub !== consent.recovery_subject)
+      throw new HttpError(403, "Use the same Google account you use to sign in.");
+    await transaction(authDb, async (client) => {
+      if ((await recoverySubject(client, session, ownerId)) !== identity.sub)
+        throw invalidRecovery();
+      const { rowCount } = await client.query(
+        `UPDATE panam.google_oauth_states
+         SET recovery_verified = true, nonce = '', expires_at = clock_timestamp() + interval '5 minutes'
+         WHERE digest = $1 AND purpose = 'recovery' AND NOT recovery_verified
+           AND verifier = '' AND expires_at > clock_timestamp()`,
+        [stateDigest],
+      );
+      if (!rowCount) throw invalidRecovery();
+    });
+    return "recovery-verified";
   }
 
   if (consent.purpose === "link") {

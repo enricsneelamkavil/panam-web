@@ -46,7 +46,7 @@ async function seed(page: Page, databaseName: string, label: string, protect = f
   );
 }
 
-async function mockSessionAndWorkspace(context: BrowserContext, a: Workspace, b = a) {
+async function mockSessionAndWorkspace(context: BrowserContext, a: Workspace, b = a, guest = true) {
   const workspaces = new Map([
     [ownerA, { workspace: a, epoch: epochA }],
     [ownerB, { workspace: b, epoch: epochB }],
@@ -60,7 +60,7 @@ async function mockSessionAndWorkspace(context: BrowserContext, a: Workspace, b 
     const path = new URL(route.request().url()).pathname;
     const digest = createHash("sha256").update(workspaceText(workspace)).digest("hex");
     if (path === "/api/session")
-      return route.fulfill({ json: { ownerId: owner, guest: true, expiresAt } });
+      return route.fulfill({ json: { ownerId: owner, guest, expiresAt } });
     if (path === "/api/workspace/status")
       return route.fulfill({ json: { ownerId: owner, committed: { id: epoch, digest } } });
     if (path === "/api/workspace")
@@ -240,4 +240,171 @@ test("blocks an ambiguous legacy workspace even with a platform authenticator av
   expect(
     await page.evaluate(() => sessionStorage.getItem("al1-synthetic-assertion-requested")),
   ).toBeNull();
+});
+
+const recoveredPassphrase = "synthetic-recovered-browser-passphrase";
+const recoveryStart = "**/api/app-lock/recovery/start";
+const recoveryConsume = "**/api/app-lock/recovery/consume";
+
+async function mockRecovery(context: BrowserContext) {
+  let binding: string | undefined;
+  let appOrigin: string;
+  let verified = false;
+  await context.route(recoveryStart, async (route) => {
+    expect(route.request().headers()["x-panam-workspace-owner"]).toBe(ownerA);
+    appOrigin = new URL(route.request().url()).origin;
+    binding = route.request().headers()["x-panam-recovery-binding"];
+    expect(binding).toMatch(/^[a-f0-9]{64}$/);
+    verified = false;
+    await route.fulfill({
+      json: { url: "https://accounts.google.com/synthetic-app-lock-recovery" },
+    });
+  });
+  await context.route("https://accounts.google.com/synthetic-app-lock-recovery", async (route) => {
+    const callback = `${appOrigin}/api/integrations/google/callback?state=synthetic-recovery`;
+    await route.fulfill({
+      contentType: "text/html",
+      body: `<script>location.replace(${JSON.stringify(callback)})</script>`,
+    });
+  });
+  await context.route(
+    "**/api/integrations/google/callback?state=synthetic-recovery",
+    async (route) => {
+      verified = true;
+      await route.fulfill({
+        contentType: "text/html",
+        body: '<script>location.replace("/today/?app-lock-recovery=verified")</script>',
+      });
+    },
+  );
+  await context.route(recoveryConsume, async (route) => {
+    const headers = route.request().headers();
+    expect(headers["x-panam-workspace-owner"]).toBe(ownerA);
+    expect(headers["x-panam-recovery-binding"]).toBe(binding);
+    expect(verified).toBe(true);
+    verified = false;
+    await route.fulfill({ status: 204 });
+  });
+}
+
+async function configurePassphrase(page: Page) {
+  await page.goto("/settings/#security");
+  await page.getByLabel("New local passphrase").fill(passphrase);
+  await page.getByRole("button", { name: "Set passphrase and enable lock" }).click();
+  await expect(page.getByRole("heading", { name: "Panam is locked" })).toBeVisible();
+}
+
+async function beginRecovery(page: Page) {
+  await page.getByRole("button", { name: "Recover app lock with Google" }).click();
+  await expect(page.getByRole("heading", { name: "Replace app lock passphrase" })).toBeVisible();
+}
+
+for (const damaged of [false, true]) {
+  test(`Google recovery stays locked with a ${damaged ? "damaged" : "forgotten"} passphrase`, async ({
+    context,
+    page,
+  }) => {
+    await loadHarness(page);
+    const workspace = await seed(
+      page,
+      damaged ? "fixture-al1-recover" : "panam",
+      "Recovery fixture bank",
+      !damaged,
+    );
+    if (!damaged) {
+      await page.evaluate(async (ownerId) => {
+        const repo = window.PanamBench!;
+        await repo.legacyWorkspaceOwner(ownerId);
+        await repo.downloadedWorkspaceSelected(ownerId, false);
+      }, ownerA);
+    }
+    await mockSessionAndWorkspace(context, workspace, workspace, false);
+    await mockRecovery(context);
+    if (damaged) {
+      await configurePassphrase(page);
+      await loadHarness(page);
+      await page.evaluate(async (ownerId) => {
+        const db = await window.PanamBench!.open(`panam-cloud-${ownerId}`);
+        try {
+          const record = await db.secrets.where("kind").equals("appLock").first();
+          if (!record) throw new Error("Missing synthetic lock record.");
+          const ciphertext = record.ciphertext.slice(0);
+          new Uint8Array(ciphertext).fill(0);
+          await db.secrets.put({ ...record, ciphertext });
+        } finally {
+          db.close();
+        }
+      }, ownerA);
+    } else {
+      // A successful local unlock binds the legacy credential before the owner forgets it.
+      await page.goto("/accounts/");
+      await unlock(page);
+      await expect(accounts(page)).toBeVisible();
+    }
+    await page.goto("/accounts/");
+    const ledger = page.getByText("Recovery fixture bank", { exact: true });
+    await expect(ledger).toHaveCount(0);
+    await beginRecovery(page);
+    await expect(page.getByRole("heading", { level: 1, name: "Today" })).toHaveCount(0);
+    await expect(ledger).toHaveCount(0);
+    await page.getByLabel("New recovery passphrase").fill(recoveredPassphrase);
+    await page.getByRole("button", { name: "Save new passphrase" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Passphrase replaced" })).toBeVisible();
+    await expect(ledger).toHaveCount(0);
+    await page.goto("/accounts/");
+    await expect(accounts(page)).toHaveCount(0);
+    await unlock(page, passphrase);
+    await expect(page.getByText("Incorrect passphrase.", { exact: true })).toBeVisible();
+    await expect(ledger).toHaveCount(0);
+    await unlock(page, recoveredPassphrase);
+    await expect(ledger).toBeVisible();
+    await expect(page.getByText("₹1,234.56").first()).toBeVisible();
+  });
+}
+
+test("cross-tab sign-out during Google recovery discards the flow and keeps the old credential", async ({
+  context,
+  page,
+}) => {
+  await loadHarness(page);
+  const workspace = await seed(page, "fixture-al1-recover-signout", "Recovery sign-out fixture");
+  await mockSessionAndWorkspace(context, workspace, workspace, false);
+  await mockRecovery(context);
+  await configurePassphrase(page);
+  const otherTab = await context.newPage();
+  await otherTab.goto("/offline.html");
+  await page.bringToFront();
+  await beginRecovery(page);
+  let release!: () => void;
+  const responseCanFinish = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await context.route(recoveryConsume, async (route) => {
+    await responseCanFinish;
+    await route.fulfill({ status: 204 }).catch(() => {});
+  });
+  await page.getByLabel("New recovery passphrase").fill(recoveredPassphrase);
+  const submitted = page.waitForRequest(recoveryConsume);
+  await page.getByRole("button", { name: "Save new passphrase" }).click();
+  await submitted;
+  try {
+    await otherTab.evaluate(
+      (key) => localStorage.setItem(key, "locked:synthetic-signout"),
+      lockEvent,
+    );
+    await expect(page).toHaveURL(/\/login\/$/);
+    await expect(page.getByText("Recovery sign-out fixture", { exact: true })).toHaveCount(0);
+    expect(
+      await page.evaluate(() => sessionStorage.getItem("panam.cloud.app-lock-recovery")),
+    ).toBeNull();
+  } finally {
+    release();
+  }
+  await otherTab.evaluate((key) => localStorage.removeItem(key), lockEvent);
+  await page.goto("/accounts/");
+  await expect(accounts(page)).toHaveCount(0);
+  await unlock(page, recoveredPassphrase);
+  await expect(page.getByText("Incorrect passphrase.", { exact: true })).toBeVisible();
+  await unlock(page);
+  await expect(page.getByText("Recovery sign-out fixture", { exact: true })).toBeVisible();
 });

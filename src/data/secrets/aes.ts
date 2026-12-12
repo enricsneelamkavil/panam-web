@@ -49,7 +49,8 @@ function storageUnavailable(): AppError {
   return { kind: "storage", code: "secret.write-failed", message: "Could not save the secret." };
 }
 
-async function readMasterKey(db: PanamDatabase): Promise<Result<CryptoKey | null>> {
+/** Reads the stored key without initializing or changing it. */
+export async function readMasterKey(db: PanamDatabase): Promise<Result<CryptoKey | null>> {
   const row = await db.meta.get(MASTER_KEY_META);
   if (!row) return ok(null);
   const key = row.value;
@@ -67,6 +68,16 @@ async function readMasterKey(db: PanamDatabase): Promise<Result<CryptoKey | null
     return err(unreadable());
   }
   return ok(key);
+}
+
+export async function encryptSecret(key: CryptoKey, plaintext: string) {
+  const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
+  const ciphertext = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv },
+    key,
+    encoder.encode(plaintext),
+  );
+  return { iv, ciphertext };
 }
 
 async function readOrAllowInitialization(db: PanamDatabase): Promise<Result<CryptoKey | null>> {
@@ -133,15 +144,9 @@ export function secretsService(ctx: RepoContext): SecretsService {
       const connection = db.backendDB();
       if (!connection) return err(storageUnavailable());
 
-      let ciphertext: ArrayBuffer;
-      let iv: Uint8Array<ArrayBuffer>;
+      let encrypted: Awaited<ReturnType<typeof encryptSecret>>;
       try {
-        iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
-        ciphertext = await crypto.subtle.encrypt(
-          { name: "AES-GCM", iv },
-          master.value,
-          encoder.encode(plaintext),
-        );
+        encrypted = await encryptSecret(master.value, plaintext);
       } catch {
         return err(cryptoUnavailable());
       }
@@ -150,8 +155,7 @@ export function secretsService(ctx: RepoContext): SecretsService {
         id: newId(),
         kind,
         ...(refId === undefined ? {} : { refId }),
-        ciphertext,
-        iv,
+        ...encrypted,
         createdAt: createdAt ?? ctx.now(),
       };
       return db

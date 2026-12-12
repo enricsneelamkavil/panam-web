@@ -1,11 +1,21 @@
+import Dexie from "dexie";
+import { z } from "zod";
+
+import {
+  appLockRecoveryRequest,
+  checkAppLockRecoveryOnline,
+  type AppLockRecoveryAttempt,
+} from "@/lib/app-lock-recovery";
 import { newId } from "@/lib/ids";
 
+import { migrationDigest, sha256 } from "../cloud/migration";
 import { appLockEnrollmentKey, appLockEnrollmentSchema } from "../db/app-lock-enrollment";
 import { DB_NAME, PanamDatabase } from "../db/schema";
-import { secretsService } from "../secrets/aes";
+import { encryptSecret, readMasterKey, secretsService } from "../secrets/aes";
+import { localWorkspaceName } from "./cloud-workspace";
 import { legacyWorkspaceOwner } from "./local-workspace";
-import { createRepoContext, type RepoContext } from "./run";
-import { cloudDatabaseName } from "./sync-outbox";
+import { createRepoContext, write, type RepoContext } from "./run";
+import { cloudDatabaseName, initialDigestKey } from "./sync-outbox";
 
 const refId = "app-lock";
 
@@ -240,4 +250,134 @@ export async function setLocalAppLockEnabled(
       readiness;
   if (!credential) throw changed();
   await writeEnrollment(ctx, scope, credential, enabled ? "enabled" : "disabled", check);
+}
+
+export function supportsAppLockRecovery(
+  scope: AppLockScope,
+): scope is AppLockScope & { ownerId: string } {
+  return (
+    scope.ownerId !== null &&
+    [DB_NAME, cloudDatabaseName(scope.ownerId), `panam-owner-${scope.ownerId}`].includes(
+      scope.databaseName,
+    )
+  );
+}
+
+async function checkRecoveryWorkspace(ctx: RepoContext, scope: AppLockScope) {
+  if (ctx.db.name === scope.databaseName && supportsAppLockRecovery(scope)) {
+    if (scope.databaseName === cloudDatabaseName(scope.ownerId)) return;
+    const owner = z.uuid().safeParse(await legacyWorkspaceOwner());
+    if (owner.success && scope.databaseName === localWorkspaceName(scope.ownerId, owner.data))
+      return;
+  }
+  throw new Error("This workspace has no verified owner binding for recovery.");
+}
+
+async function readRecoveryCredential(ctx: RepoContext, scope: AppLockScope) {
+  const cloud = scope.ownerId !== null && scope.databaseName === cloudDatabaseName(scope.ownerId);
+  const installed = cloud ? (await ctx.db.meta.get(initialDigestKey))?.value : null;
+  const { marker, records } = await readEvidence(ctx);
+  const [record] = records;
+  if (
+    (cloud && !migrationDigest.safeParse(installed).success) ||
+    marker?.status !== "enabled" ||
+    marker.ownerId !== scope.ownerId ||
+    records.length !== 1 ||
+    record?.id !== marker.credentialId ||
+    record.refId !== refId ||
+    Object.prototype.toString.call(record.ciphertext) !== "[object ArrayBuffer]" ||
+    Object.prototype.toString.call(record.iv) !== "[object Uint8Array]"
+  )
+    throw new Error("This app-lock enrollment cannot be verified for recovery.");
+  const key = await readMasterKey(ctx.db);
+  if (!key.ok || !key.value)
+    throw new Error("The existing encryption key is unavailable. The passphrase was not changed.");
+  return { marker, record, key: key.value, installed };
+}
+
+async function recoverySnapshot({
+  marker,
+  record,
+  installed,
+}: Awaited<ReturnType<typeof readRecoveryCredential>>) {
+  const ciphertext = await sha256(new Uint8Array(record.ciphertext));
+  return sha256(
+    new TextEncoder().encode(
+      JSON.stringify([
+        marker.ownerId,
+        marker.credentialId,
+        marker.revision,
+        installed,
+        record.createdAt,
+        Array.from(record.iv),
+        ciphertext,
+      ]),
+    ),
+  );
+}
+
+export async function readAppLockRecoverySnapshot(ctx: RepoContext, scope: AppLockScope) {
+  await checkRecoveryWorkspace(ctx, scope);
+  const evidence = await ctx.db.transaction("r", [ctx.db.meta, ctx.db.secrets], () =>
+    readRecoveryCredential(ctx, scope),
+  );
+  return recoverySnapshot(evidence);
+}
+
+export async function recoverLocalAppLock(
+  ctx: RepoContext,
+  scope: AppLockScope,
+  attempt: AppLockRecoveryAttempt,
+  passphrase: string,
+  access: { signal: AbortSignal; check: () => void },
+) {
+  if (passphrase.length < 6) throw new Error("Passphrase must be at least six characters.");
+  const { signal } = access;
+  const check = () => {
+    signal.throwIfAborted();
+    access.check();
+    checkAppLockRecoveryOnline();
+  };
+  check();
+  if (
+    attempt.ownerId !== scope.ownerId ||
+    attempt.databaseName !== scope.databaseName ||
+    attempt.snapshot !== (await readAppLockRecoverySnapshot(ctx, scope))
+  )
+    throw changed();
+  const connection = ctx.db.backendDB();
+  check();
+  await appLockRecoveryRequest("consume", attempt, signal);
+  await checkRecoveryWorkspace(ctx, scope);
+
+  // Keep just the local crypto work alive inside the write transaction so the
+  // credential snapshot, installed-cache marker and encryption key cannot change under it.
+  let abort: (() => void) | undefined;
+  try {
+    await write(ctx, async () => {
+      check();
+      if (ctx.db.backendDB() !== connection) throw changed();
+      const tx = Dexie.currentTransaction!;
+      abort = () => {
+        try {
+          tx.abort();
+        } catch (error) {
+          if (!(error instanceof DOMException) || error.name !== "InvalidStateError") throw error;
+        }
+      };
+      signal.addEventListener("abort", abort, { once: true });
+      const evidence = await readRecoveryCredential(ctx, scope);
+      if ((await Dexie.waitFor(recoverySnapshot(evidence))) !== attempt.snapshot) throw changed();
+      const encrypted = await Dexie.waitFor(encryptSecret(evidence.key, passphrase));
+      check();
+      await ctx.db.secrets.put({ ...evidence.record, ...encrypted });
+      await ctx.db.meta.put({
+        key: appLockEnrollmentKey,
+        value: { ...evidence.marker, revision: newId() },
+      });
+      check();
+    });
+  } finally {
+    if (abort) signal.removeEventListener("abort", abort);
+  }
 }

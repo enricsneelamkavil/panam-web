@@ -19,6 +19,7 @@ import { backendEnvironment, type BackendEnvironment } from "./env";
 import {
   cancelGoogleLink,
   checkGmail,
+  consumeGoogleRecovery,
   finishGoogle,
   gmailConnection,
   linkedSubject,
@@ -182,6 +183,8 @@ export function createApi(env: BackendEnvironment) {
       "POST /api/google/link",
       "POST /api/google/link/cancel",
       "POST /api/google/gmail",
+      "POST /api/app-lock/recovery/start",
+      "POST /api/app-lock/recovery/consume",
       "GET /api/integrations/google/callback",
       "POST /api/google/gmail/check",
       "POST /api/financial-imports/reconcile",
@@ -302,7 +305,9 @@ export function createApi(env: BackendEnvironment) {
         );
       if (action === "connect") {
         await rateLimit(authDb, `google-consent:${session.user.id}`, 12);
-        return json({ url: await startGoogle(authDb, env, session, "gmail", true) });
+        return json({
+          url: await startGoogle(authDb, env, session, { purpose: "gmail", returnToImports: true }),
+        });
       }
       if (action === "rule") {
         await imports.save(ownerId, request);
@@ -551,17 +556,42 @@ export function createApi(env: BackendEnvironment) {
         await reader.cancel();
       }
     }
+    if (method === "POST" && path.startsWith("/api/app-lock/recovery/")) {
+      const start = path.endsWith("/start");
+      await rateLimit(
+        authDb,
+        `app-lock-recovery:${start ? "start" : "consume"}:${session.user.id}`,
+        8,
+      );
+      const input = z
+        .object({
+          ownerId: z.uuid(),
+          browserBinding: z.string().regex(/^[a-f0-9]{64}$/),
+        })
+        .safeParse({
+          ownerId: request.headers.get("x-panam-workspace-owner"),
+          browserBinding: request.headers.get("x-panam-recovery-binding"),
+        });
+      if (!input.success) throw new HttpError(400, "This recovery request is invalid.");
+      const { ownerId, browserBinding } = input.data;
+      if (start)
+        return json({
+          url: await startGoogle(authDb, env, session, {
+            purpose: "recovery",
+            ownerId,
+            browserBinding,
+          }),
+        });
+      await consumeGoogleRecovery(authDb, session, ownerId, browserBinding);
+      return new Response(null, { status: 204, headers: apiHeaders });
+    }
     if (method === "POST" && (path === "/api/google/link" || path === "/api/google/gmail")) {
       await rateLimit(authDb, `google-consent:${session.user.id}`, 12);
       return json({
-        url: await startGoogle(
-          authDb,
-          env,
-          session,
-          path.endsWith("/link") ? "link" : "gmail",
-          false,
-          request.headers.get("x-panam-workspace-owner"),
-        ),
+        url: await startGoogle(authDb, env, session, {
+          purpose: path.endsWith("/link") ? "link" : "gmail",
+          expectedOwner: request.headers.get("x-panam-workspace-owner"),
+        }),
       });
     }
     if (method === "POST" && path === "/api/google/link/cancel") {
@@ -573,6 +603,7 @@ export function createApi(env: BackendEnvironment) {
     }
     if (method === "GET" && path === "/api/integrations/google/callback") {
       let destination = "/profile/";
+      let recovery = false;
       try {
         const result = await finishGoogle(
           authDb,
@@ -583,8 +614,11 @@ export function createApi(env: BackendEnvironment) {
           (target) => {
             if (target === "imports") destination = "/email/";
             if (target === "link") destination = "/login/";
+            if (target === "recovery") recovery = true;
           },
         );
+        if (result === "recovery-verified")
+          return redirect(env, "/today/?app-lock-recovery=verified");
         if (result === "linked") {
           const signedOut = await authRequest(
             new Request(request.url, { method: "POST", headers }),
@@ -601,6 +635,7 @@ export function createApi(env: BackendEnvironment) {
       } catch (error) {
         if (error instanceof HttpError && error.status === 401)
           return redirect(env, "/login/?auth=expired");
+        if (recovery) return redirect(env, "/today/?app-lock-recovery=failed");
         const code =
           error instanceof HttpError && error.status === 409
             ? "conflict"

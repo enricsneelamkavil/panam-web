@@ -14,6 +14,7 @@ import {
   appLockGrantMatches,
   enrollLocalAppLock,
   setLocalAppLockEnabled,
+  supportsAppLockRecovery,
   verifyLocalAppLock,
   withAppLockDatabase,
   type AppLockGrant,
@@ -22,12 +23,14 @@ import {
 } from "@/data/repositories/app-lock";
 import type { RepoContext } from "@/data/repositories/run";
 import { useAppLockReadiness } from "@/state/use-app-lock-readiness";
+import { AppLockRecovery } from "./app-lock-recovery";
 
 type GateProps = {
   scope: AppLockScope;
   ctx?: RepoContext;
   minutes?: number;
   checkAccess?: () => void;
+  recoveryOwner?: string | undefined;
   blockedActions?: ReactNode;
   children: (grant: AppLockGrant | null) => ReactNode;
 };
@@ -57,6 +60,7 @@ function ProtectionCheck({
   ctx,
   minutes = 5,
   checkAccess,
+  recoveryOwner,
   blockedActions,
   children,
   retry,
@@ -105,7 +109,9 @@ function ProtectionCheck({
     };
   }, [configured, minutes]);
 
-  async function run<T>(action: (repo: RepoContext, check: () => void) => Promise<T>) {
+  async function run<T>(
+    action: (repo: RepoContext, check: () => void, signal: AbortSignal) => Promise<T>,
+  ) {
     const current = lifetime.current;
     const startEpoch = epoch.current;
     const check = () => {
@@ -113,10 +119,13 @@ function ProtectionCheck({
         throw new Error("The workspace is locked. Try again.");
       checkAccess?.();
     };
+    if (!current) throw new Error("The workspace is locked. Try again.");
     check();
     const result = ctx
-      ? await action(ctx, check)
-      : await withAppLockDatabase(scope.databaseName, (repo) => action(repo, check));
+      ? await action(ctx, check, current.signal)
+      : await withAppLockDatabase(scope.databaseName, (repo) =>
+          action(repo, check, current.signal),
+        );
     check();
     return result;
   }
@@ -138,35 +147,53 @@ function ProtectionCheck({
     );
   }
 
+  const prompt =
+    readiness.status === "checking" ? (
+      <p role="status">Checking local protection…</p>
+    ) : readiness.status === "configured" ? (
+      <PassphrasePrompt
+        unlock={async (passphrase) => {
+          const next = await run((repo, check) =>
+            verifyLocalAppLock(repo, scope, passphrase, check),
+          );
+          setGrant(next);
+        }}
+      />
+    ) : (
+      <>
+        <h1 className="text-xl font-semibold">Workspace is locked</h1>
+        <p role="alert">
+          {readiness.status === "damaged"
+            ? "This workspace’s local protection is damaged."
+            : readiness.status === "ambiguous"
+              ? "This workspace’s previous local enrollment could not be verified."
+              : readiness.cause === "storage"
+                ? "Local protection could not be checked because storage is unavailable."
+                : "Local protection could not be checked because encryption is unavailable."}
+        </p>
+        <div>
+          <Button onClick={retry}>Try again</Button>
+        </div>
+      </>
+    );
+
   return (
     <main className="mx-auto grid min-h-dvh w-full max-w-lg content-center gap-4 px-6 py-8">
-      {readiness.status === "checking" ? (
-        <p role="status">Checking local protection…</p>
-      ) : readiness.status === "configured" ? (
-        <PassphrasePrompt
-          unlock={async (passphrase) => {
-            const next = await run((repo, check) =>
-              verifyLocalAppLock(repo, scope, passphrase, check),
-            );
-            setGrant(next);
+      {recoveryOwner === scope.ownerId &&
+      supportsAppLockRecovery(scope) &&
+      (readiness.status === "configured" || readiness.status === "damaged") ? (
+        <AppLockRecovery
+          scope={scope}
+          run={run}
+          lock={() => {
+            epoch.current += 1;
+            setGrant(null);
           }}
-        />
+        >
+          {prompt}
+        </AppLockRecovery>
       ) : (
-        <>
-          <h1 className="text-xl font-semibold">Workspace is locked</h1>
-          <p role="alert">
-            {readiness.status === "damaged"
-              ? "This workspace’s local protection is damaged."
-              : readiness.status === "ambiguous"
-                ? "This workspace’s previous local enrollment could not be verified."
-                : readiness.cause === "storage"
-                  ? "Local protection could not be checked because storage is unavailable."
-                  : "Local protection could not be checked because encryption is unavailable."}
-          </p>
-          <div>
-            <Button onClick={retry}>Try again</Button>
-          </div>
-        </>
+        prompt
       )}
       {blockedActions}
     </main>

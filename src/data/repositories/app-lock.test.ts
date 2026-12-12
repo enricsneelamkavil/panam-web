@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setAppLockPassphrase } from "@/integrations/app-lock";
+import type { AppLockRecoveryAttempt } from "@/lib/app-lock-recovery";
 import { appLockEnrollmentKey } from "../db/app-lock-enrollment";
 import { deleteDatabase, openDatabase } from "../db/open";
 import { PanamDatabase } from "../db/schema";
@@ -9,6 +10,8 @@ import {
   assertAppLockAccess,
   enrollLocalAppLock,
   readAppLockReadiness,
+  readAppLockRecoverySnapshot,
+  recoverLocalAppLock,
   setLocalAppLockEnabled,
   verifyLocalAppLock,
 } from "./app-lock";
@@ -16,7 +19,13 @@ import { backupRepository } from "./backup";
 import { captureWorkspace } from "./cloud-workspace";
 import { legacyWorkspaceOwner } from "./local-workspace";
 import { createRepoContext, type RepoContext } from "./run";
-import { initialDigestKey, queuePrefix } from "./sync-outbox";
+import {
+  checkpointKey,
+  conflictKey,
+  initialDigestKey,
+  parkedPrefix,
+  queuePrefix,
+} from "./sync-outbox";
 import { unitOfWorkFor } from "./unit-of-work";
 
 vi.mock("@/lib/app-lock-mode", () => ({ appLockReadinessEnabled: true }));
@@ -192,5 +201,236 @@ describe("device-local app lock readiness", () => {
       db.close();
       await deleteDatabase(cloud.databaseName);
     }
+  });
+});
+
+describe("same-owner app lock recovery", () => {
+  const bound = { ...scope, ownerId };
+  const nextPassphrase = "synthetic-replacement-passphrase";
+  const nonce = "a".repeat(64);
+
+  async function recoveryAttempt(repo = ctx, target = bound): Promise<AppLockRecoveryAttempt> {
+    return { ...target, snapshot: await readAppLockRecoverySnapshot(repo, target), nonce };
+  }
+
+  async function enrollOriginal() {
+    await legacyWorkspaceOwner(ownerId);
+    await enrollLocalAppLock(ctx, bound, passphrase, check);
+    return recoveryAttempt();
+  }
+
+  it.each([false, true])(
+    "replaces only the selected credential (unreadable: %s)",
+    async (damaged) => {
+      const original = await enrollOriginal();
+      const opened = await openDatabase({ name: cloud.databaseName });
+      if (!opened.ok) throw new Error(opened.error.message);
+      const other = opened.value.db;
+      try {
+        const repo = createRepoContext(other);
+        await other.meta.put({ key: initialDigestKey, value: "b".repeat(64) });
+        await enrollLocalAppLock(repo, cloud, passphrase, check);
+        const lock = (await secretsService(repo).listByKind("appLock"))[0]!;
+        if (damaged) {
+          const ciphertext = lock.ciphertext.slice(0);
+          new Uint8Array(ciphertext).fill(0);
+          await other.secrets.put({ ...lock, ciphertext });
+        }
+        expect((await readAppLockReadiness(repo, cloud)).status).toBe(
+          damaged ? "damaged" : "configured",
+        );
+
+        const uow = unitOfWorkFor(other);
+        const bank = await uow.accounts.create({
+          name: "Recovery fixture bank",
+          type: "bank",
+          balanceMinor: 29_999,
+        });
+        const entry = await uow.transactions.create({
+          amountMinor: 8_713,
+          occurredAt: Date.UTC(2026, 11, 1),
+          localDate: "2026-12-01",
+          note: "Recovery fixture entry",
+          type: "expense",
+          accountId: bank.id,
+          isSplit: false,
+          isLendingRepayment: false,
+          isCardPaymentSettlement: false,
+        });
+        const [command] = await other.meta.where(":id").startsWith(queuePrefix).toArray();
+        expect(command).toBeDefined();
+        await other.meta.bulkPut([
+          { key: parkedPrefix + "fixture", value: command!.value },
+          { key: checkpointKey, value: { epoch: ownerId, revision: 73 } },
+          { key: conflictKey, value: { reason: "synthetic", revision: 74 } },
+        ]);
+        const saved = await secretsService(repo).set({
+          kind: "pdfStatement",
+          refId: bank.id,
+          plaintext: "synthetic-pdf-passphrase",
+        });
+        if (!saved.ok) throw new Error(saved.error.message);
+        const unrelated = await other.secrets.get(saved.value.id);
+        const ledger = await captureWorkspace(repo);
+        const events = await other.events.toArray();
+        const unchangedMeta = () =>
+          other.meta.filter((row) => row.key !== appLockEnrollmentKey).toArray();
+        const before = await unchangedMeta();
+        const snapshot = await recoveryAttempt(repo, cloud);
+        const fetch = vi
+          .spyOn(globalThis, "fetch")
+          .mockResolvedValue(new Response(null, { status: 204 }));
+        await recoverLocalAppLock(repo, cloud, snapshot, nextPassphrase, {
+          check,
+          signal: new AbortController().signal,
+        });
+        expect(fetch).toHaveBeenCalledOnce();
+        await expect(assertAppLockAccess(repo, cloud, null)).rejects.toThrow("must be resolved");
+        other.close();
+        await other.open();
+        await expect(verifyLocalAppLock(repo, cloud, passphrase, check)).rejects.toThrow(
+          "Incorrect passphrase",
+        );
+        await expect(verifyLocalAppLock(repo, cloud, nextPassphrase, check)).resolves.toMatchObject(
+          { credentialId: lock.id },
+        );
+        expect(await unchangedMeta()).toEqual(before);
+        expect(await other.secrets.get(saved.value.id)).toEqual(unrelated);
+        expect(await secretsService(repo).get(saved.value.id)).toEqual({
+          ok: true,
+          value: "synthetic-pdf-passphrase",
+        });
+        expect(await captureWorkspace(repo)).toEqual(ledger);
+        expect(await other.events.toArray()).toEqual(events);
+        expect(await other.transactions.get(entry.id)).toMatchObject({
+          accountId: bank.id,
+          amountMinor: 8_713,
+        });
+        expect(await readAppLockRecoverySnapshot(ctx, bound)).toBe(original.snapshot);
+        expect(await legacyWorkspaceOwner()).toBe(ownerId);
+      } finally {
+        other.close();
+        await deleteDatabase(cloud.databaseName);
+      }
+    },
+  );
+
+  it("can recover the bound original but rejects another scope and an unbound original", async () => {
+    await enrollLocalAppLock(ctx, scope, passphrase, check);
+    await expect(readAppLockRecoverySnapshot(ctx, scope)).rejects.toThrow("no verified owner");
+    await expect(readAppLockRecoverySnapshot(ctx, bound)).rejects.toThrow("no verified owner");
+    await legacyWorkspaceOwner(ownerId);
+    await expect(readAppLockRecoverySnapshot(ctx, bound)).rejects.toThrow(
+      "enrollment cannot be verified",
+    );
+    await verifyLocalAppLock(ctx, bound, passphrase, check);
+    const attempt = await recoveryAttempt();
+    const access = { check, signal: new AbortController().signal };
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(null, { status: 204 }));
+    await expect(recoverLocalAppLock(ctx, cloud, attempt, nextPassphrase, access)).rejects.toThrow(
+      "changed",
+    );
+    expect(fetch).not.toHaveBeenCalled();
+    await recoverLocalAppLock(ctx, bound, attempt, nextPassphrase, access);
+    await expect(verifyLocalAppLock(ctx, bound, nextPassphrase, check)).resolves.toMatchObject(
+      bound,
+    );
+  });
+
+  it("uses the existing device binding to distinguish an owner-namespaced original", async () => {
+    const target = { databaseName: `panam-owner-${ownerId}`, ownerId };
+    const db = new PanamDatabase(target.databaseName);
+    try {
+      await db.open();
+      const repo = createRepoContext(db);
+      await enrollLocalAppLock(repo, target, passphrase, check);
+      await expect(readAppLockRecoverySnapshot(repo, target)).rejects.toThrow("no verified owner");
+      const originalOwner = "dbd381f2-a96e-441a-84e3-e045476a5252";
+      await legacyWorkspaceOwner(originalOwner);
+      const attempt = await recoveryAttempt(repo, target);
+      vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 204 }));
+      await recoverLocalAppLock(repo, target, attempt, nextPassphrase, {
+        check,
+        signal: new AbortController().signal,
+      });
+      await expect(verifyLocalAppLock(repo, target, nextPassphrase, check)).resolves.toMatchObject(
+        target,
+      );
+      expect(await legacyWorkspaceOwner()).toBe(originalOwner);
+    } finally {
+      db.close();
+      await deleteDatabase(target.databaseName);
+    }
+  });
+
+  it.each([undefined, "synthetic-invalid-key"])(
+    "preserves ciphertext when the master key is %s",
+    async (key) => {
+      const attempt = await enrollOriginal();
+      if (key === undefined) await ctx.db.meta.delete("masterKey");
+      else await ctx.db.meta.put({ key: "masterKey", value: key });
+      const before = await Promise.all([ctx.db.meta.toArray(), ctx.db.secrets.toArray()]);
+      const fetch = vi.spyOn(globalThis, "fetch");
+      const access = { check, signal: new AbortController().signal };
+      await expect(
+        recoverLocalAppLock(ctx, bound, attempt, nextPassphrase, access),
+      ).rejects.toThrow("encryption key is unavailable");
+      expect(fetch).not.toHaveBeenCalled();
+      expect(await Promise.all([ctx.db.meta.toArray(), ctx.db.secrets.toArray()])).toEqual(before);
+    },
+  );
+
+  it.each([
+    "transaction failure",
+    "interrupted local write",
+    "expired proof",
+    "lost server response",
+  ])("preserves the original credential on %s", async (failure) => {
+    const attempt = await enrollOriginal();
+    const before = await Promise.all([ctx.db.meta.toArray(), ctx.db.secrets.toArray()]);
+    const controller = new AbortController();
+    const access = { check, signal: controller.signal };
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(null, { status: 204 }));
+    if (failure === "expired proof")
+      fetch.mockResolvedValue(Response.json({ error: "Verification expired" }, { status: 409 }));
+    if (failure === "lost server response")
+      fetch.mockRejectedValue(new TypeError("Synthetic transport failure"));
+    if (failure === "transaction failure")
+      vi.spyOn(ctx.db.meta, "put").mockRejectedValueOnce(new Error("Synthetic write failure"));
+    if (failure === "interrupted local write") {
+      const put = ctx.db.meta.put.bind(ctx.db.meta);
+      vi.spyOn(ctx.db.meta, "put").mockImplementationOnce((row) => {
+        controller.abort(new Error("Synthetic page interruption"));
+        return put(row);
+      });
+    }
+    await expect(
+      recoverLocalAppLock(ctx, bound, attempt, nextPassphrase, access),
+    ).rejects.toThrow();
+    expect(await Promise.all([ctx.db.meta.toArray(), ctx.db.secrets.toArray()])).toEqual(before);
+    await expect(assertAppLockAccess(ctx, bound, null)).rejects.toThrow("must be resolved");
+    await expect(verifyLocalAppLock(ctx, bound, passphrase, check)).resolves.toMatchObject(bound);
+  });
+
+  it("rechecks the credential snapshot after the server accepts the flow", async () => {
+    const attempt = await enrollOriginal();
+    const access = { check, signal: new AbortController().signal };
+    const grant = await verifyLocalAppLock(ctx, bound, passphrase, check);
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      await setLocalAppLockEnabled(ctx, bound, false, grant, check);
+      return new Response(null, { status: 204 });
+    });
+    const before = await ctx.db.secrets.toArray();
+    await expect(recoverLocalAppLock(ctx, bound, attempt, nextPassphrase, access)).rejects.toThrow(
+      "enrollment cannot be verified",
+    );
+    expect(await ctx.db.secrets.toArray()).toEqual(before);
+    expect((await ctx.db.meta.get(appLockEnrollmentKey))?.value).toMatchObject({
+      status: "disabled",
+    });
   });
 });

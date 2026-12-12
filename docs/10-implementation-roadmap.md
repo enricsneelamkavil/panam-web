@@ -488,8 +488,10 @@ recovery prerequisites.
   enrollment or owner recovery. Separate local readiness from verified recovery.
 - **AL1.2b — Readiness and enrollment.** Gate financial rendering and CL6 review/export on
   workspace-specific readiness and passphrase authentication in local verification builds.
-- **AL1.2c — Pending.** Establish verified same-owner recovery for eligible cloud-bound workspaces
-  with missing, forgotten or unreadable passphrases before enabling the migration.
+- **AL1.2c — Bounded recovery implemented in opt-in builds.** An established direct Google
+  owner can replace a forgotten or unreadable passphrase on an installed cache or bound original
+  with a verified enrollment and usable master key. Guest-linked and provenance-ambiguous
+  identities remain ineligible. See [the recovery contract](19-al12c-app-lock-recovery.md).
 - **AL1.3 — Pending.** Design and verify owner-bound WebAuthn enrollment and credential identity,
   ownership, replacement and recovery. Cover challenge, origin, relying-party and signature
   verification, legacy credential migration, and cross-owner isolation.

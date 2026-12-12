@@ -530,19 +530,23 @@ In the Milestone 3 Chromium smoke check on an isolated profile, saving a new pas
   passphrases are preserved and block access as ambiguous. Without the
   fresh-database marker or readable passphrase, an existing database's missing credential could
   reflect no enrollment, legacy WebAuthn-only use, or lost local data. The new gate reports that
-  ambiguity and offers no legacy assertion as recovery proof. A forgotten passphrase, duplicate
-  credentials, loss of a master key with existing ciphertext, or an ambiguous original can block
-  financial access and CL6 review. Existing standalone and unbound originals do not have a verified
-  cloud-owner recovery path.
+  ambiguity and offers no legacy assertion as recovery proof. Duplicate or missing credential rows,
+  loss of the key with existing ciphertext, and ambiguous originals can block financial access and
+  CL6 review. Standalone and unbound originals still lack a verified cloud-owner recovery path.
 - **Temporary non-release boundary.** `NEXT_PUBLIC_PANAM_AL1_READINESS=true` compiles the new gate
   for local synthetic verification only. Vercel builds reject that opt-in. With the switch absent
   the legacy path remains available to existing installations. Hold the combined AL1 branch from
-  integration and deployment pending a safe migration and verified recovery.
+  integration and deployment pending broader migration and recovery decisions and AL1.3 verification.
 - **Verification scope.** The browser offline cold-launch case serves the static shell locally
   while session and sync requests fail. It exercises cached-owner authorization and IndexedDB
   unlocking independently of the open FP-1.2 service-worker issues.
-- **AL1.2c — Pending.** Implement verified same-owner recovery for eligible cloud-bound
-  workspaces with forgotten or unreadable credentials.
+- **AL1.2c — Bounded recovery implemented.** An eligible direct Google owner can recover a forgotten
+  or unreadable passphrase in an installed cache or an already bound original when the enabled
+  enrollment identifies exactly one credential and the existing master key is usable. The lock
+  requires the new passphrase before showing financial content. Guest, guest-linked Google, legacy
+  identities without independent provider provenance, unbound originals, ambiguous enrollment
+  and missing or invalid key recovery remain unresolved. Provider account loss and hosted
+  verification remain outside this checkpoint. See [the recovery contract](19-al12c-app-lock-recovery.md).
 - **AL1.3 — Pending.** Verify owner-bound WebAuthn enrollment, credential identity and ownership,
   challenge, origin, relying-party and signature verification, replacement and recovery, legacy
   credential migration, and cross-owner isolation.

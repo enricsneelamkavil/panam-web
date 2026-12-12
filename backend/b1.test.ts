@@ -1,4 +1,11 @@
-import { createHmac, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
+import {
+  createHash,
+  createHmac,
+  generateKeyPairSync,
+  randomBytes,
+  randomUUID,
+  sign,
+} from "node:crypto";
 import {
   LoginTicket,
   OAuth2Client,
@@ -125,7 +132,15 @@ describe.skipIf(!database)("B1 with isolated PostgreSQL", () => {
     expect(authorization.searchParams.get("access_type")).toBe(
       purpose === "gmail" ? "offline" : null,
     );
-    const nonce = authorization.searchParams.get("nonce")!;
+    return mockGoogleExchange(authorization, subject, scope);
+  }
+
+  function mockGoogleExchange(
+    authorization: URL,
+    subject: string,
+    scope?: string,
+    nonce = authorization.searchParams.get("nonce")!,
+  ) {
     const oauth: {
       getToken(options: GetTokenOptions): Promise<{ tokens: Credentials }>;
       verifyIdToken(options: VerifyIdTokenOptions): Promise<LoginTicket>;
@@ -151,6 +166,93 @@ describe.skipIf(!database)("B1 with isolated PostgreSQL", () => {
       }),
     );
     return `/api/integrations/google/callback?state=${authorization.searchParams.get("state")}&code=mock-code`;
+  }
+
+  async function recovery(
+    action: "start" | "consume",
+    cookie: string,
+    ownerId: string,
+    binding: string,
+  ) {
+    return api.fetch(
+      new Request(`https://function.invalid/api/app-lock/recovery/${action}`, {
+        method: "POST",
+        headers: {
+          origin,
+          cookie,
+          "x-panam-workspace-owner": ownerId,
+          "x-panam-recovery-binding": binding,
+        },
+      }),
+    );
+  }
+
+  async function recoveryStart(cookie: string, ownerId: string) {
+    const binding = randomBytes(32).toString("hex");
+    const response = await recovery("start", cookie, ownerId, binding);
+    expect(response.status).toBe(200);
+    const authorization = new URL((await response.json()).url);
+    expect(authorization.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(authorization.searchParams.get("access_type")).toBeNull();
+    return { authorization, binding };
+  }
+
+  // Signed synthetic response through the real Better Auth Google callback.
+  async function loginGoogle(subject: string) {
+    const signIn = await call("/api/auth/sign-in/social", undefined, {});
+    const authorization = new URL((await signIn.json()).url);
+    const stateCookie = signIn.headers
+      .getSetCookie()
+      .map((value) => value.split(";")[0])
+      .join("; ");
+    const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const kid = randomUUID();
+    const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+    const now = Math.floor(Date.now() / 1000);
+    const unsigned = [
+      encode({ alg: "RS256", kid }),
+      encode({
+        iss: "https://accounts.google.com",
+        aud: "b1-synthetic",
+        sub: subject,
+        iat: now,
+        exp: now + 300,
+        nonce: authorization.searchParams.get("nonce"),
+        email: `${subject}@example.invalid`,
+        email_verified: true,
+        name: "Synthetic B1",
+      }),
+    ].join(".");
+    const token = `${unsigned}.${sign("sha256", Buffer.from(unsigned), keys.privateKey).toString("base64url")}`;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = input instanceof Request ? input.url : input.toString();
+      if (url === "https://oauth2.googleapis.com/token") {
+        return Response.json({
+          id_token: token,
+          access_token: "synthetic-login-access",
+          refresh_token: "synthetic-login-refresh",
+          expires_in: 3600,
+          token_type: "Bearer",
+          scope: "openid email profile",
+        });
+      }
+      if (url === "https://www.googleapis.com/oauth2/v3/certs") {
+        return Response.json({
+          keys: [{ ...keys.publicKey.export({ format: "jwk" }), kid, alg: "RS256" }],
+        });
+      }
+      throw new Error("Unexpected test network request.");
+    });
+    const login = await call(
+      `/api/auth/callback/google?state=${authorization.searchParams.get("state")}&code=mock`,
+      stateCookie,
+    );
+    vi.mocked(globalThis.fetch).mockRestore();
+    expect(login.headers.get("location")).toBe(`${origin}/login/`);
+    return login.headers
+      .getSetCookie()
+      .find((value) => value.includes("session_token="))!
+      .split(";")[0]!;
   }
 
   it("keeps the server session fixed at seven days without renewing after the update age", async () => {
@@ -456,60 +558,7 @@ describe.skipIf(!database)("B1 with isolated PostgreSQL", () => {
       [subject],
     );
     expect(binding.rows).toEqual([{ owner_id: original.ownerId, isAnonymous: false }]);
-    // Verify Better Auth can sign back in as the upgraded identity using a
-    // signed synthetic OIDC response and the original state cookie.
-    const signIn = await call("/api/auth/sign-in/social", undefined, {});
-    const authorization = new URL((await signIn.json()).url);
-    const stateCookie = signIn.headers
-      .getSetCookie()
-      .map((value) => value.split(";")[0])
-      .join("; ");
-    const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
-    const kid = randomUUID();
-    const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
-    const now = Math.floor(Date.now() / 1000);
-    const unsigned = [
-      encode({ alg: "RS256", kid }),
-      encode({
-        iss: "https://accounts.google.com",
-        aud: "b1-synthetic",
-        sub: subject,
-        iat: now,
-        exp: now + 300,
-        nonce: authorization.searchParams.get("nonce"),
-        email: `${subject}@example.invalid`,
-        email_verified: true,
-        name: "Synthetic B1",
-      }),
-    ].join(".");
-    const token = `${unsigned}.${sign("sha256", Buffer.from(unsigned), keys.privateKey).toString("base64url")}`;
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-      const url = input instanceof Request ? input.url : input.toString();
-      if (url === "https://oauth2.googleapis.com/token") {
-        return Response.json({
-          id_token: token,
-          access_token: "synthetic-login-access",
-          refresh_token: "synthetic-login-refresh",
-          expires_in: 3600,
-          token_type: "Bearer",
-        });
-      }
-      if (url === "https://www.googleapis.com/oauth2/v3/certs") {
-        return Response.json({
-          keys: [{ ...keys.publicKey.export({ format: "jwk" }), kid, alg: "RS256" }],
-        });
-      }
-      throw new Error("Unexpected test network request.");
-    });
-    const login = await call(
-      `/api/auth/callback/google?state=${authorization.searchParams.get("state")}&code=mock`,
-      stateCookie,
-    );
-    expect(login.headers.get("location")).toBe(`${origin}/login/`);
-    const linkedCookie = login.headers
-      .getSetCookie()
-      .find((value) => value.includes("session_token="))!
-      .split(";")[0]!;
+    const linkedCookie = await loginGoogle(subject);
     const linked = await owner(linkedCookie);
     const { rows: sessions } = await identityDb.query<{ id: string; expiresAt: Date }>(
       `SELECT s.id, s."expiresAt"
@@ -532,7 +581,6 @@ describe.skipIf(!database)("B1 with isolated PostgreSQL", () => {
       [subject],
     );
     expect(stored.rows).toEqual([{ accessToken: null, refreshToken: null, idToken: null }]);
-    vi.mocked(globalThis.fetch).mockRestore();
     const other = await guest();
     const otherOwner = await owner(other);
     const collision = await simulateConsent(other, "link", subject);
@@ -544,6 +592,149 @@ describe.skipIf(!database)("B1 with isolated PostgreSQL", () => {
     );
     expect((await call("/api/session", linkedCookie)).status).toBe(401);
     expect(await owner(other)).toEqual(otherOwner);
+  });
+
+  it("requires an eligible owner, recovery-specific Google exchange, session and browser binding", async () => {
+    const subject = syntheticGoogleSubject();
+    const cookie = await loginGoogle(subject);
+    const { ownerId } = await owner(cookie);
+    const otherCookie = await loginGoogle(syntheticGoogleSubject());
+    const other = await owner(otherCookie);
+    const binding = randomBytes(32).toString("hex");
+    expect((await recovery("start", cookie, other.ownerId, binding)).status).toBe(403);
+    expect((await recovery("consume", cookie, ownerId, binding)).status).toBe(409);
+
+    const wrong = await recoveryStart(cookie, ownerId);
+    const wrongSubject = mockGoogleExchange(wrong.authorization, syntheticGoogleSubject());
+    expect((await call(wrongSubject, cookie)).headers.get("location")).toContain(
+      "app-lock-recovery=failed",
+    );
+    expect((await recovery("consume", cookie, ownerId, wrong.binding)).status).toBe(409);
+
+    const badNonce = await recoveryStart(cookie, ownerId);
+    const nonceCallback = mockGoogleExchange(
+      badNonce.authorization,
+      subject,
+      undefined,
+      "wrong-nonce",
+    );
+    expect((await call(nonceCallback, cookie)).headers.get("location")).toContain(
+      "app-lock-recovery=failed",
+    );
+
+    const attempt = await recoveryStart(cookie, ownerId);
+    const callback = mockGoogleExchange(attempt.authorization, subject);
+    expect((await recovery("consume", cookie, ownerId, attempt.binding)).status).toBe(409);
+    expect((await call(callback, otherCookie)).headers.get("location")).toContain("auth=failed");
+    expect((await call(callback, cookie)).headers.get("location")).toContain(
+      "app-lock-recovery=verified",
+    );
+    const exchange = vi
+      .mocked(OAuth2Client.prototype.getToken)
+      .mock.calls.at(-1)?.[0] as GetTokenOptions;
+    expect(createHash("sha256").update(exchange.codeVerifier!).digest("base64url")).toBe(
+      attempt.authorization.searchParams.get("code_challenge"),
+    );
+    expect(vi.mocked(OAuth2Client.prototype.verifyIdToken)).toHaveBeenLastCalledWith({
+      idToken: "mock",
+      audience: "b1-synthetic",
+    });
+    expect((await call(callback, cookie)).headers.get("location")).toContain("auth=failed");
+    const sameOwnerDifferentSession = await loginGoogle(subject);
+    expect(
+      (await recovery("consume", sameOwnerDifferentSession, ownerId, attempt.binding)).status,
+    ).toBe(409);
+    expect((await recovery("consume", cookie, ownerId, binding)).status).toBe(409);
+    const concurrent = await Promise.all([
+      recovery("consume", cookie, ownerId, attempt.binding),
+      recovery("consume", cookie, ownerId, attempt.binding),
+    ]);
+    expect(concurrent.map((response) => response.status).sort()).toEqual([204, 409]);
+  });
+
+  it("excludes guests, linked guests after Google sign-in, and identities without independent provenance", async () => {
+    const cookie = await guest();
+    const { ownerId } = await owner(cookie);
+    const binding = randomBytes(32).toString("hex");
+    expect((await recovery("start", cookie, ownerId, binding)).status).toBe(403);
+    const subject = syntheticGoogleSubject();
+    const callback = await simulateConsent(cookie, "link", subject);
+    expect((await call(callback, cookie)).headers.get("location")).toContain("auth=linked");
+    const linked = await loginGoogle(subject);
+    // Even a Google account with an OIDC scope cannot override guest-link provenance.
+    await identityDb.query("UPDATE public.account SET scope = 'openid' WHERE \"accountId\" = $1", [
+      subject,
+    ]);
+    expect(await owner(linked)).toMatchObject({ ownerId, guest: false });
+    expect((await recovery("start", linked, ownerId, binding)).status).toBe(403);
+    expect((await recovery("consume", linked, ownerId, binding)).status).toBe(403);
+
+    const legacySubject = syntheticGoogleSubject();
+    const legacy = await loginGoogle(legacySubject);
+    const legacyOwner = await owner(legacy);
+    await identityDb.query('UPDATE public.account SET scope = NULL WHERE "accountId" = $1', [
+      legacySubject,
+    ]);
+    expect((await recovery("start", legacy, legacyOwner.ownerId, binding)).status).toBe(403);
+  });
+
+  it("invalidates abandoned, replaced, expired and signed-out recovery authorization", async () => {
+    const subject = syntheticGoogleSubject();
+    const cookie = await loginGoogle(subject);
+    const { ownerId } = await owner(cookie);
+    const [first, second] = await Promise.all([
+      recoveryStart(cookie, ownerId),
+      recoveryStart(cookie, ownerId),
+    ]);
+    const results = [];
+    for (const attempt of [first, second]) {
+      const callback = mockGoogleExchange(attempt.authorization, subject);
+      results.push((await call(callback, cookie)).headers.get("location"));
+    }
+    expect(
+      results.filter((location) => location?.includes("app-lock-recovery=verified")),
+    ).toHaveLength(1);
+
+    async function expire(verified: boolean) {
+      await identityDb.query(
+        `UPDATE panam.google_oauth_states SET expires_at = clock_timestamp() - interval '1 second'
+         WHERE purpose = 'recovery' AND recovery_owner_id = $1 AND recovery_verified = $2`,
+        [ownerId, verified],
+      );
+    }
+    const pending = await recoveryStart(cookie, ownerId);
+    await expire(false);
+    expect(
+      (await call(mockGoogleExchange(pending.authorization, subject), cookie)).headers.get(
+        "location",
+      ),
+    ).toContain("auth=failed");
+    const verified = await recoveryStart(cookie, ownerId);
+    const callback = mockGoogleExchange(verified.authorization, subject);
+    expect((await call(callback, cookie)).headers.get("location")).toContain(
+      "app-lock-recovery=verified",
+    );
+    await expire(true);
+    expect((await recovery("consume", cookie, ownerId, verified.binding)).status).toBe(409);
+
+    const logout = await recoveryStart(cookie, ownerId);
+    expect(
+      (await call(mockGoogleExchange(logout.authorization, subject), cookie)).headers.get(
+        "location",
+      ),
+    ).toContain("app-lock-recovery=verified");
+    expect((await call("/api/auth/sign-out", cookie, {})).status).toBe(204);
+    expect((await recovery("consume", cookie, ownerId, logout.binding)).status).toBe(401);
+    const newCookie = await loginGoogle(subject);
+    expect((await recovery("consume", newCookie, ownerId, logout.binding)).status).toBe(409);
+    expect(
+      (
+        await identityDb.query(
+          "SELECT digest FROM panam.google_oauth_states WHERE recovery_owner_id = $1",
+          [ownerId],
+        )
+      ).rows,
+    ).toHaveLength(0);
   });
 
   it("accepts only same-account Gmail and keeps refresh tokens server-side", async () => {
