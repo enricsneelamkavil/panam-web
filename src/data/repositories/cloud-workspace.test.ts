@@ -157,6 +157,48 @@ describe("verified workspace download", () => {
     expect(cached?.amountMinor).toBe(100_000);
   });
 
+  it("propagates identity updates and explicit clearing through capture + hydrate", async () => {
+    await financialWorkspace(); // baseline import into source.db
+    await source.db.investments.add({
+      id: "inv-m1-2",
+      instrumentType: "stock",
+      name: "TCS",
+      amountMinor: 75_000,
+      date: "2026-01-02",
+      note: "",
+      isRecurring: false,
+      isActive: true,
+      isPaused: false,
+      autopayEnabled: false,
+      priorAmountMinor: 0,
+      isin: "INE467B01029",
+      symbol: "TCS",
+      createdAt: 1_772_000_000_000,
+      updatedAt: 1_772_000_000_000,
+      deviceId: "dev",
+    });
+    downloadsWith(await envelope(await captureWorkspace(createRepoContext(source.db))));
+    await expect(downloadAndHydrateWorkspace(ownerId, access())).resolves.toBe("installed");
+
+    // Identity update (symbol) and explicit clearing (isin) on the replica.
+    await cache.investments.update("inv-m1-2", { symbol: "TCS-EQ", isin: undefined });
+    const republished = await captureWorkspace(createRepoContext(cache));
+    const row = republished.backup.investments.find((r) => r.id === "inv-m1-2");
+    expect(row?.isin).toBeUndefined(); // cleared identity is dropped, never re-fabricated
+    expect("isin" in (row ?? {})).toBe(false);
+    expect(row?.symbol).toBe("TCS-EQ");
+    expect(row?.amountMinor).toBe(75_000);
+
+    // Round-trip the updated workspace back through publish → hydrate.
+    downloadsWith(await envelope(republished));
+    await expect(downloadAndHydrateWorkspace(ownerId, access())).resolves.toBe("installed");
+    const rehydrated = await cache.investments.get("inv-m1-2");
+    expect(rehydrated?.isin).toBeUndefined();
+    expect("isin" in (rehydrated ?? {})).toBe(false);
+    expect(rehydrated?.symbol).toBe("TCS-EQ");
+    expect(rehydrated?.amountMinor).toBe(75_000);
+  });
+
   it.each(["owner", "schema", "digest", "checkpoint"] as const)(
     "rejects an invalid %s without installing",
     async (invalid) => {
