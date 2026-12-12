@@ -41,14 +41,24 @@ describe.skipIf(!enabled)("CL11.3 backend sync on disposable loopback PostgreSQL
   let sync: ReturnType<typeof syncService>;
   let epoch = "";
 
-  // `workspaceCheckpoint`/`receipt` do not filter by owner_id, so all push/pull
-  // assertions share one owner and advance chained revisions. Cross-owner
-  // isolation is asserted at the RLS/data layer instead of separate owners.
+  // Connect the sync client as `panam_b1_app` (a login member of `panam_app`,
+  // which is subject to FORCED RLS). With `withOwner` setting `panam.owner_id`,
+  // `receipt()` / `workspaceCheckpoint` then see only this test's owner, so the
+  // initial workspace publication never collides with another suite's committed
+  // workspace in the shared disposable database. Independent synthetic owner;
+  // no dependence on suite execution order; no deletion of another suite's data.
+  function role(name: string) {
+    const u = new URL(url.toString());
+    u.username = name;
+    u.password = "";
+    return u.toString();
+  }
+
   async function setupShared() {
     const source = await createTestDatabase();
     operator = pool(url.toString());
     await operator.query("INSERT INTO panam.owners(id) VALUES ($1)", [owner]);
-    app = pool(url.toString());
+    app = pool(role("panam_b1_app"));
     const canonical = await captureWorkspace(createRepoContext(source.db));
     const workspaces = workspaceService(app, storage);
     const receipt = await workspaces.publish(owner, canonical);

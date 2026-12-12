@@ -48,13 +48,12 @@ New test files integrated:
   mutate the other's financial state.
 - Runtime role `panam_app` is NOBYPASSRLS; RLS protections apply.
 
-**Harness limitation documented:** `npm run verify:backend` runs all backend suites serially against ONE disposable
-`panam_b1_b41` database, so suites share state. `sync-pg.test.ts` expects to be the first publisher; when another
-suite has already seeded a cloud workspace, its `beforeAll` publish hits
-`"This account already has a different cloud workspace"` (409) and the 10 sync-pg tests do not execute in the shared
-run. This is a shared-database harness artifact, not a production defect. Running `sync-pg.test.ts` in isolation on a
-fresh disposable database: **10 passed, 10 passed**. Database teardown verified (cluster stopped, temp directory
-removed in both runs).
+`npm run verify:backend` runs all backend suites serially against ONE disposable
+`panam_b1_b41` database, so suites share state. `sync-pg.test.ts` now connects its sync client as `panam_b1_app` (a
+login member of `panam_app`, subject to FORCED RLS), so `receipt()` / `workspaceCheckpoint` see only that test's
+synthetic owner; its initial workspace publication no longer collides with another suite's committed workspace, and
+the suite is independent of suite execution order. No other suite's data is deleted or modified. The shared database
+itself remains a single disposable cluster that is stopped and its temporary directory removed after the run.
 
 ## 3. Financial correctness assertions
 
@@ -74,8 +73,18 @@ CL11.1 (`sync-review.test.ts`, mocked transport, synthetic data) and CL11.2 (`sy
   the PostgreSQL checkpoint (`sync-pg.test.ts`, verified in isolation).
 - Transactions are **not** classified as duplicates solely on amount/merchant/date; identity is by record ID.
 
+**Scope of the established guarantees.** Distinct transaction IDs (CL11.2) establish separate record identity and
+idempotency; they are not, by themselves, duplicate-obligation-payment prevention. Client conflict review
+(CL11.1 / CL11.2, mocked transport) requires the owner to choose before a stale intent is reapplied; it is distinct
+from server-side financial atomicity, which is established separately by `sync-pg.test.ts` against PostgreSQL
+(atomic commit, FK rollback, conflict on stale base revision or epoch). Sequential payment-and-reversal
+(CL11.2 transfer consistency, balance restored) is a sequential flow, distinct from concurrent conflict handling,
+where a second command sharing a base revision is rejected as a conflict. Sequential same-base requests (idempotent
+replay returns the established receipt) are distinct from simultaneous competing requests, which the PostgreSQL
+transaction + ordered checkpoint architecture serializes so only one succeeds. No new financial policies invented.
+
 Two requests sharing a base revision are sequential (second is rejected as a conflict); simultaneous competing requests
-are serialized by the PostgreSQL transaction + ordered checkpoint architecture. No new financial policies invented.
+are serialized by the PostgreSQL transaction + ordered checkpoint architecture.
 
 ## 4. Documentation discrepancy resolution
 
@@ -98,11 +107,12 @@ No genuinely stale documentation references were found; no checker weakening; no
   97.65% (≥85), Lines 97.44% (≥85).
 
 ### B. Backend (`npm run verify:backend`, disposable loopback PostgreSQL)
-- Backend suite: **127 passed, 0 failed (test assertions), 17 skipped** across 24 test files (19 passed, 1 file
-  errored in beforeAll, 4 skipped).
-- `backend/sync-pg.test.ts` (CL11.3): **10 passed, 0 failed** when run in isolation on a fresh disposable database.
-  In the shared-database `verify:backend` run its `beforeAll` errors (409) because an earlier suite seeded the shared
-  `panam_b1_b41` cloud workspace — a harness shared-state artifact, not a production defect (see §2).
+- Backend suite: **137 passed, 0 failed (test assertions), 7 skipped** across 24 test files (20 passed, 4 skipped).
+- `backend/sync-pg.test.ts` (CL11.3): **10 passed, 0 failed** both in isolation and in the shared `verify:backend`
+  run; its sync client is RLS-scoped to a synthetic owner, so it no longer depends on suite execution order (see §2).
+- Environment-gated (skipped) suites: `browser-sync`, `financial-imports`, `rollback`, `staged-migration`, `sync`,
+  `sync.test.ts`, `vault-rotation`, `workspace` — these require isolated Neon / object storage / Gmail liveness and
+  stay skipped per `docs/14-known-issues.md`.
 - Environment-gated (skipped) suites: `browser-sync`, `financial-imports`, `rollback`, `staged-migration`, `sync`,
   `sync-pg`, `sync.test.ts`, `vault-rotation`, `workspace` — these require isolated Neon / object storage / Gmail
   liveness and stay skipped per `docs/14-known-issues.md`.

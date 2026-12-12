@@ -97,14 +97,14 @@ time. Explicit deletion can release a source immediately while protecting any sh
   (`b6b4193`); original backend branch/worktree preserved; `main` untouched.
 - Frontend: 716 passed / 0 failed (90 files); coverage thresholds preserved 85/80/85/85
   (94.53/86.46/97.65/97.44).
-- Backend (`verify:backend`, disposable loopback PostgreSQL): 127 passed / 0 failed test assertions / 17 skipped;
+- Backend (`verify:backend`, disposable loopback PostgreSQL): **137 passed / 0 failed test assertions / 7 skipped**;
   environment-gated suites stay skipped (isolated Neon / object storage / Gmail). `sync-pg.test.ts` (CL11.3) passes
-  **10/10** when run in isolation on a fresh disposable database; in the shared-database combined run its `beforeAll`
-  errors (409) because another suite pre-seeded the shared `panam_b1_b41` cloud workspace — a harness shared-state
-  artifact, not a production defect. Disposable cluster teardown verified.
-- Static exports: local-mode build passed (Turbopack, 64 routes, 144 precache entries); cloud-auth build is blocked by
-  the active deployment hold (`next.config.ts` / `vercel.json` `PANAM_HOSTED_BUILD`); `sw.js`,
-  `sw-precache.json`, `manifest.webmanifest`, `offline.html` present and valid; secret scans pass.
+  **10/10** both in isolation and in the shared combined run; its sync client is RLS-scoped to a synthetic owner, so it
+  no longer depends on suite execution order. Disposable cluster teardown verified.
+- Static exports: local-mode build passed (Turbopack, 64 routes, 144 precache entries); the local cloud-auth build
+  (`NEXT_PUBLIC_PANAM_CLOUD_AUTH=true next build --webpack`) also runs without hosted deployment flags and produces
+  routes, `sw.js`, `sw-precache.json`, `manifest.webmanifest`, `offline.html`; the deployment hold blocks only
+  hosted/Vercel builds (`PANAM_HOSTED_BUILD`). Secret scans pass.
 - Browser verification blocked: no Chromium/WebKit binaries installed; none installed or downloaded per constraints.
 - Documentation: `docs:check` passes (35 active documents, 0 unresolved). The `drive-backup-panel.tsx` references are
   intentional historical records of the CL10.3 retirement; no correction, no retired functionality restored.
