@@ -13,6 +13,7 @@ import { useAppInit } from "@/state/app-init";
 import { useRepoContext } from "@/state/use-repo-context";
 
 import { downloadBackupFile } from "./backup-download";
+import { LegacyIosMigrationPanel } from "./legacy-ios-migration-panel";
 
 type PendingRestore = { raw: string; parsed: ParsedBackup; fileName: string };
 
@@ -255,6 +256,7 @@ export function BackupScreen() {
           <Diagnostics restored={restored} />
         </div>
       ) : null}
+      <LegacyIosMigrationPanel />
       <p className="text-xs">
         <Link className="underline" href="/health">
           Open data health →

@@ -599,6 +599,44 @@ scan passed; `git diff --check` clean. Backend code unchanged, so backend suite 
 rerun. The AL1 deployment hold remains active. All 424 functional checklist entries
 are unchanged.
 
+### CL10.3.1 — preserve accessible legacy iOS backup migration
+
+Implemented on `cloud-cl10-preferences-backup` from accepted CL10.3 (`bc5226e`, AL1 +
+S1.2 in ancestry). Retained helpers `discoverMobileDriveBackups` (read-only
+`panam_backup.json` finder) and `downloadDriveBackup` in
+`src/integrations/google-api.ts` were given a minimal, user-accessible entry point
+without restoring ordinary Google Drive backup functionality.
+
+**Added:**
+- `src/components/backup/legacy-ios-migration-panel.tsx` — "Import from legacy iOS app"
+  section on `/backup` (`src/components/backup/backup-screen.tsx`). Reuses the
+  Drive-scoped `GoogleConnectionPanel` for authorization, read-only legacy discovery,
+  download + `parseBackupJson` validation, and explicit-confirmation restore via
+  `backupRepository.restore`.
+- `src/components/backup/legacy-ios-migration-panel.test.tsx` — 5 targeted tests.
+
+**Behavior:**
+- Requires an authorized Google connection (Drive scope) before any Drive call;
+  discovery is gated on a valid token.
+- Inherits strict AL1 readiness + authentication (rendered inside `/backup` under
+  `AppLockReadinessGate`) and the cloud-copy restore guard
+  (`backupRepository.restore` refuses cloud databases).
+- Validates the backup before any writes; restore requires an explicit confirmation
+  checkbox; restores are atomic with no rollback.
+- Preserves destination device preferences, enrollment, credentials, keys, exact
+  financial amounts, record IDs, relationships and linked payments.
+- Read-only only: never uploads to, modifies or deletes files on Drive. No scheduled
+  backups, no Drive backup upload, no Drive backup history UI, no Drive backup
+  configuration, no automatic restore.
+
+**Verification (Node 24.15.0):** new panel tests (5/5) plus affected backup,
+google-api and gmail suites pass; `typecheck`, `lint`, `docs:check`, `secrets:tracked`
+(`verify:fast`) pass; `git diff --check` clean. Playwright browser binaries remain
+unavailable in this environment (no network to the Playwright CDN), so E2E browser
+cases could not run; that limitation is documented in `docs/14-known-issues.md`.
+Coverage thresholds preserved. All 424 functional checklist entries unchanged.
+The AL1 deployment hold remains active.
+
 ## 14. CR reliability baseline and execution plan
 
 CR1 is documentation-only and establishes the baseline at `0df27372a0096c2bf7c0b487812da9c1a541eabc` on `reliability-cr1-baseline`; S1.2 (`6160bf1`) is an ancestor. The 424 functional checklist entries are unchanged. Targeted checks used Node 24.15.0, a Webpack static export and synthetic browser profiles. The standard Turbopack build still fails before compilation because its worker cannot bind a port, including an elevated rerun; this matches the existing environment limitation. The Webpack export completed all 64 routes. Relevant local tests passed: 11 frontend tests across `app-init`, storage and restore concurrency; 10 local backend tests across sync, workspace, quota and maintenance, with four hosted/database-gated cases skipped. The eight-case offline/theme E2E selection failed because of stale selectors and service-worker activation/cache issues; details and the hydration probe are in `docs/14-known-issues.md#fp-12-pwa--offline--not-complete-stopped-per-priority-change`. No product behavior is marked verified by this baseline alone.
