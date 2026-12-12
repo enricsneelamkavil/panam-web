@@ -3,7 +3,6 @@ import type { RepoContext } from "@/data/repositories/run";
 import { getValidGoogleToken } from "./google";
 
 const DRIVE = "https://www.googleapis.com/drive/v3";
-const DRIVE_UPLOAD = "https://www.googleapis.com/upload/drive/v3";
 const GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me";
 export type DriveBackupFile = {
   id: string;
@@ -71,31 +70,6 @@ export async function discoverMobileDriveBackups(ctx: RepoContext): Promise<Driv
 export async function downloadDriveBackup(ctx: RepoContext, id: string): Promise<string> {
   const response = await googleFetch(ctx, `${DRIVE}/files/${encodeURIComponent(id)}?alt=media`);
   return response.text();
-}
-export async function uploadDriveBackup(
-  ctx: RepoContext,
-  json: string,
-  format: "v1" | "v2",
-): Promise<DriveBackupFile> {
-  const name = format === "v2" ? "panam-web-v2.json" : "panam-web-v1.json";
-  const boundary = `panam-${Date.now()}`;
-  const metadata = JSON.stringify({
-    name,
-    mimeType: "application/json",
-    parents: ["appDataFolder"],
-    appProperties: { panamFormat: format, panamProduct: "panam-web" },
-  });
-  const body = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadata}\r\n--${boundary}\r\nContent-Type: application/json\r\n\r\n${json}\r\n--${boundary}--`;
-  const response = await googleFetch(
-    ctx,
-    `${DRIVE_UPLOAD}/files?uploadType=multipart&spaces=appDataFolder&fields=id,name,mimeType,modifiedTime,size,appProperties`,
-    {
-      method: "POST",
-      headers: { "Content-Type": `multipart/related; boundary=${boundary}` },
-      body,
-    },
-  );
-  return (await response.json()) as DriveBackupFile;
 }
 export async function listGmailMessages(
   ctx: RepoContext,

@@ -14,7 +14,7 @@ import {
 } from "@/integrations/google";
 import { useRepoContext } from "@/state/use-repo-context";
 export { GOOGLE_GMAIL_SCOPE, GOOGLE_DRIVE_SCOPE };
-export function GoogleConnectionPanel({ scope = GOOGLE_DRIVE_SCOPE }: { scope?: string }) {
+export function GoogleConnectionPanel({ scope = GOOGLE_GMAIL_SCOPE }: { scope?: string }) {
   const ctx = useRepoContext();
   const [state, setState] = useState("Checking saved permission…");
   const [revision, refresh] = useState(0);

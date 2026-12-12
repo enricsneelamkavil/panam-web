@@ -190,27 +190,6 @@ export function SettingsScreen() {
             <p className="text-xs text-muted-foreground">
               Browser reminders require permission and an open app.
             </p>
-            <Check
-              label="Enable automatic backup checks"
-              checked={settings.autoBackupEnabled}
-              onChange={(v) => void save({ autoBackupEnabled: v })}
-            />
-            <label className="block text-sm">
-              Auto backup hour
-              <input
-                className={inputClass}
-                type="number"
-                min={0}
-                max={23}
-                value={settings.autoBackupHour}
-                onChange={(e) =>
-                  void save({ autoBackupHour: clamp(Number(e.target.value), 0, 23) })
-                }
-              />
-            </label>
-            <p className="text-xs text-muted-foreground">
-              Automatic checks need an open app and Drive authorization.
-            </p>
           </Card>
         )}
         {group === "Security" && (

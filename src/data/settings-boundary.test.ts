@@ -318,7 +318,6 @@ describe("settings boundaries", () => {
       expect(await db.meta.toArray()).toEqual(metadata);
       expect(await readAppLockReadiness(ctx, scope)).toMatchObject({ status: "configured" });
       expect(await processOnOpenIntegrations(ctx)).toEqual({
-        autoBackup: "skipped",
         autoEmail: "skipped",
       });
       expect(await db.jobRuns.count()).toBe(0);

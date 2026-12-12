@@ -537,6 +537,68 @@ All 14 targeted Chromium and mobile WebKit cases passed, including two-replica s
 service-worker-controlled cold offline launches using the real loopback cloud API. Four
 additional Chromium AL1 recovery and virtual-authenticator cases passed with synthetic identity.
 
+### CL10.3 — simplify portable backup and retire scheduled backup functionality
+
+Implemented D-CL-09 (manual backup download + restore only; no cloud backup system, no
+Google Drive integration, no scheduled backups) on `cloud-cl10-preferences-backup` from
+accepted CL10.2 (`0fd58f5`, AL1 + S1.2 in ancestry). Original iOS source was unavailable
+for direct verification; the archived mobile audit (`docs/archive/`) was used as
+historical evidence, and the existing narrow legacy iOS Google Drive discovery/import
+path was conservatively retained. No external-repository access, no push, no new
+migration architecture, no new backup format, no schema migration.
+
+**Removed (CL10.3):**
+- Automatic scheduled backup execution: `autoBackup` branch removed from
+  `processOnOpenIntegrations` (`src/data/repositories/on-open-integrations.ts`).
+  `autoBackupEnabled`/`autoBackupHour` remain as dormant compatibility fields and
+  never trigger Drive upload; no closed-tab/background/service-worker scheduling
+  exists (FP-ST-034 preserved).
+- Scheduled backup settings UI: "Enable automatic backup checks" / "Auto backup hour"
+  removed from the Settings Automation card (`src/components/settings/settings-screen.tsx`);
+  autopay, daily reminder, and auto email fetch controls unchanged.
+- Backup-specific on-open jobs: none beyond the retained on-open integrations; `jobRuns`
+  storage and the `autoBackup` job-id mechanism unchanged.
+- Ordinary web Google Drive backup upload: `uploadDriveBackup` removed from
+  `src/integrations/google-api.ts`.
+- Ordinary web Drive backup history and associated UI: `DriveBackupPanel`
+  (`src/components/google/drive-backup-panel.tsx`) deleted and its `/backup` mount
+  removed (`src/app/(app)/backup/page.tsx`).
+- Obsolete backup status indicators/claims tied to the Drive panel.
+
+**Retained (CL10.3):**
+- Manual V2 portable backup export and manual V1/V2 file restore
+  (`src/components/backup/backup-screen.tsx`, `src/data/repositories/backup.ts`).
+- V1 and V2 import compatibility (V1 lossy by design, D-07; V2 strict), atomic
+  single-transaction restore, structural verification, no rollback, cloud-copy guard.
+- Authorized offline backup download; strict AL1 readiness + authentication gate on
+  manual export/restore; CL6 original-workspace export safeguards.
+- Existing narrow legacy iOS Google Drive discovery/import path:
+  `discoverMobileDriveBackups` (read-only `panam_backup.json` finder) and
+  `downloadDriveBackup` preserved in `src/integrations/google-api.ts`; no external
+  Drive files deleted, no Google credentials revoked.
+- Google authentication and account linking; Gmail integration (`gmail.readonly`,
+  auto email fetch on-open job untouched).
+- AL1 recovery and local authentication; cloud workspace publication and
+  synchronization (`CloudWorkspacePanel` on `/backup` in cloud mode).
+- Unrelated reminders, autopay and integration scheduling.
+- `GOOGLE_DRIVE_SCOPE` constant retained (no scope-set churn); `GoogleConnectionPanel`
+  no longer defaults to Drive (Gmail screens pass the Gmail scope explicitly).
+
+**Backup screen:** `/backup` shows manual export + manual restore (`BackupScreen`)
+plus, in cloud mode, automatic cloud synchronization (`CloudWorkspacePanel`). Cloud-mode
+restore restrictions are preserved; unsupported cloud restore operations are explained
+accurately. No cloud workspace replacement or new restore protocol.
+
+**Verification (Node 24.15.0):** `typecheck`, `lint`, `docs:check`, `secrets:tracked`
+(`verify:fast`) pass; targeted V1/V2 backup, manual export/restore, atomic-restore,
+device-preference/credential-preservation, obsolete-scheduled-value, Google auth/Gmail,
+locked-backup, cloud-restore-restriction, offline-export, and legacy-migration suites
+pass (684 frontend tests, coverage 94.53/86.46/97.65/97.44 vs 85/80/85/85 thresholds);
+Webpack static export passed for both local and cloud configurations; export secret
+scan passed; `git diff --check` clean. Backend code unchanged, so backend suite not
+rerun. The AL1 deployment hold remains active. All 424 functional checklist entries
+are unchanged.
+
 ## 14. CR reliability baseline and execution plan
 
 CR1 is documentation-only and establishes the baseline at `0df27372a0096c2bf7c0b487812da9c1a541eabc` on `reliability-cr1-baseline`; S1.2 (`6160bf1`) is an ancestor. The 424 functional checklist entries are unchanged. Targeted checks used Node 24.15.0, a Webpack static export and synthetic browser profiles. The standard Turbopack build still fails before compilation because its worker cannot bind a port, including an elevated rerun; this matches the existing environment limitation. The Webpack export completed all 64 routes. Relevant local tests passed: 11 frontend tests across `app-init`, storage and restore concurrency; 10 local backend tests across sync, workspace, quota and maintenance, with four hosted/database-gated cases skipped. The eight-case offline/theme E2E selection failed because of stale selectors and service-worker activation/cache issues; details and the hydration probe are in `docs/14-known-issues.md#fp-12-pwa--offline--not-complete-stopped-per-priority-change`. No product behavior is marked verified by this baseline alone.

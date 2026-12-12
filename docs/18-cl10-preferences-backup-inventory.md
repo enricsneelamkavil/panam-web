@@ -89,17 +89,22 @@ There is no profile name/email/picture field anywhere (`docs/14-known-issues.md`
 
 ### 4.2 Google Drive backup — **backup-specific; CL10.3 removal candidate**
 
-- UI: `DriveBackupPanel` (`src/components/google/drive-backup-panel.tsx`), mounted in `/backup/page.tsx` **only when `!cloudAuthEnabled`**. Functions: Discover (`listDriveBackups`), legacy mobile discovery (`discoverMobileDriveBackups`, read-only `panam_backup.json` finder), Manual V2/V1 upload (`uploadDriveBackup` — separate web filenames, never overwrites a mobile file), download + restore preview/confirm.
-- Integration: `src/integrations/google-api.ts` (Drive `appdata` REST over the GIS token); scope `GOOGLE_DRIVE_SCOPE` (`google.ts`); connection UI `GoogleConnectionPanel` (default scope Drive; also used with the Gmail scope by the email screens).
+- UI: `DriveBackupPanel` (`src/components/google/drive-backup-panel.tsx`) **removed in CL10.3**; `/backup` keeps `BackupScreen` and, in cloud mode, `CloudWorkspacePanel`. Ordinary web Drive backup creation/upload/download-history UI removed. The narrow legacy iOS Google Drive discovery capability (`discoverMobileDriveBackups`, read-only `panam_backup.json` finder) is retained in `src/integrations/google-api.ts` as legacy-migration access (no UI entry point, no new migration architecture). No external Drive files deleted. ✓
+- Integration: `src/integrations/google-api.ts` (Drive `appdata` REST over the GIS token); scope `GOOGLE_DRIVE_SCOPE` (`google.ts`); `uploadDriveBackup` removed in CL10.3; `GoogleConnectionPanel` no longer defaults to `GOOGLE_DRIVE_SCOPE` (Gmail screens pass `GOOGLE_GMAIL_SCOPE` explicitly; scope set unchanged, no token churn).
 - No file deletion anywhere — code and UI never delete Drive files. ✓ ("Never automatically delete existing external backup files" is already true.)
 
-### 4.3 Scheduled backup — **exists today; CL10.3 removal candidate**
+### 4.3 Scheduled backup — **retired in CL10.3**
 
-- Settings: `autoBackupEnabled` (default false), `autoBackupHour` (default 3) — edited in the Automation card (`settings-screen.tsx`).
-- Job: `processOnOpenIntegrations` (`src/data/repositories/on-open-integrations.ts`) — on-open only (D-12), per-local-date `jobRuns` claim, requires a valid Drive token, uploads a V2 export, records success/failure. Last run surfaced in `DriveBackupPanel`.
-- **No other scheduling exists** (no service-worker cron, no closed-tab work — per FP-12/FP-ST-034).
+- Settings: `autoBackupEnabled` (default false), `autoBackupHour` (default 3) remain as **dormant
+  compatibility fields** (no UI, per UD-2); they never trigger Drive upload or any scheduled
+  execution.
+- Job: `processOnOpenIntegrations` (`src/data/repositories/on-open-integrations.ts`) no longer
+  runs an `autoBackup` branch; only the on-open `autoEmailFetch` job runs (unchanged by CL10).
+  Last run is no longer surfaced by a Drive panel.
+- **No scheduling exists** (no service-worker cron, no closed-tab work — per FP-12/FP-ST-034).
 
-### 4.4 Backup history — **does not exist** (verified). Only the `jobRuns.autoBackup` last-run row (§4.3) and Drive-side file listing.
+### 4.4 Backup history — **does not exist** (verified). Only the `jobRuns.autoBackup` last-run row
+(§4.3) and Drive-side file listing; no app-managed backup history UI.
 
 ### 4.5 Google authentication — **RETAIN**
 
@@ -120,7 +125,15 @@ There is no profile name/email/picture field anywhere (`docs/14-known-issues.md`
 ### 4.8 Shared vs backup-specific split (D-CL-09)
 
 - **Shared / retain:** §4.1 manual backup download + upload (file), V1/V2 validation + compatibility, authorized offline export (local-file restore works offline; cloud-copy guard), owner-bound restore safeguards, §4.5 Google authentication, §4.6 Gmail integration, §4.7 publication/sync, Google connection plumbing (`connectGoogle`/`getValidGoogleToken`/`GoogleConnectionPanel` with Gmail scope), `secrets` service.
-- **Backup-specific / obsolete under D-CL-09:** `DriveBackupPanel` (+ its `/backup` mount), Drive helpers in `google-api.ts` (`listDriveBackups`, `discoverMobileDriveBackups`, `downloadDriveBackup`, `uploadDriveBackup`), the Drive-scope default of `GoogleConnectionPanel`, the auto-backup settings controls + `processOnOpenIntegrations` autoBackup branch + `jobRuns.autoBackup` usage. The legacy mobile discovery finder is flagged UD-3 (see §7) because repository priorities also name "existing mobile backup discovery + restoration".
+- **Backup-specific / obsolete under D-CL-09 (removed in CL10.3):** `DriveBackupPanel` (+ its
+  `/backup` mount), `uploadDriveBackup` and the web-backup `listDriveBackups` history listing
+  in `google-api.ts`, the Drive-scope default of `GoogleConnectionPanel`, the auto-backup
+  settings controls + `processOnOpenIntegrations` autoBackup branch. `jobRuns.autoBackup`
+  usage removed from on-open; `jobRuns` storage and the `autoBackup` job-id mechanism unchanged.
+  **Retained legacy-migration access:** `discoverMobileDriveBackups` (read-only
+  `panam_backup.json` finder) and `downloadDriveBackup` (flagged UD-3 — see §7); repository
+  priorities name "existing mobile backup discovery + restoration", so this access is
+  conservatively preserved with no new migration architecture.
 
 ## 5. CL10.2 publication, sync, app lock and backup behavior
 
@@ -157,26 +170,28 @@ There is no profile name/email/picture field anywhere (`docs/14-known-issues.md`
 - **Portable backups.** V2 preserves the 20 owner preferences with the compatibility placeholders
   above. V1 retains its existing four lists and optional UPI artwork. V1/V2 restore keeps the
   destination device preferences, keys, enrollments, and credentials, and retains the existing
-  atomic financial restore and cloud-copy guard. Old backup schedule fields have no restore effect.
-  The existing scheduled backup runs only from the local workspace and remains in scope for CL10.3.
+  atomic financial restore and cloud-copy guard. Old backup schedule fields have no restore
+  effect. Scheduled Drive backup was retired in CL10.3 (`autoBackupEnabled`/`autoBackupHour`
+  dormant, never executed); it no longer runs from the local workspace.
 - **Email checks.** The local on-open Gmail search has a device-level daily claim and uses local
   authorization. Multiple authorized devices may repeat that read-only search. The separate
   financial-import API keeps its per-owner advisory lock, one-active-run constraint, and owner/Gmail
   message uniqueness. It does not use the device job history.
 
-## 6. Minimal CL10.3 removal plan (D-CL-09)
+## 6. CL10.3 removal plan (D-CL-09) — completed
 
-Removal is code-only; **no external file deletion of any kind** (no Drive delete calls exist or may be added):
+Removal is code-only; **no external file deletion of any kind** (no Drive delete calls exist or
+may be added). All items complete on `cloud-cl10-preferences-backup`:
 
-1. `/backup/page.tsx`: remove the `DriveBackupPanel` mount (both modes; the page keeps `BackupScreen` and, in cloud mode, `CloudWorkspacePanel`).
-2. Delete `src/components/google/drive-backup-panel.tsx` (and its tests).
-3. Delete Drive helpers from `src/integrations/google-api.ts` (`listDriveBackups`, `discoverMobileDriveBackups`, `downloadDriveBackup`, `uploadDriveBackup`) — verified no other consumer. UD-3 decides whether `discoverMobileDriveBackups` is retained for read-only mobile-backup discovery; if retained it moves behind a non-backup-labelled entry point.
-4. `GoogleConnectionPanel`: stop defaulting to `GOOGLE_DRIVE_SCOPE` (Gmail screens pass the Gmail scope explicitly). Do not churn the stored-token scope set beyond what the owner approves; existing tokens keep working for Gmail.
-5. `settings-screen.tsx` Automation card: remove the "Enable automatic backup checks" / "Auto backup hour" controls (keep autopay + daily reminder + autoEmailFetch).
-6. `on-open-integrations.ts`: remove the autoBackup branch (keep `autoEmailFetch` untouched); `job-runs.ts` and `jobRuns` storage unchanged.
-7. `domain/models/supporting.ts` + `v2.ts` settings fields `autoBackupEnabled`/`autoBackupHour`: disposition per UD-2. Default proposal: keep the fields in the types/schemas (V2 compatibility, no migration) and mark them dormant; do not write new UI.
-8. Docs: update `docs/14-known-issues.md` (FP-12/FP-14 backup notes) and the roadmap; checklist count untouched.
-9. Retained and untouched: §4.1, §4.5, §4.6, §4.7; cloud-copy restore guard; "export current V2 first" flow.
+1. `/backup/page.tsx`: `DriveBackupPanel` mount removed; the page keeps `BackupScreen` and, in cloud mode, `CloudWorkspacePanel`. ✓
+2. `src/components/google/drive-backup-panel.tsx` deleted (no tests existed for it). ✓
+3. `uploadDriveBackup` deleted from `src/integrations/google-api.ts`; `listDriveBackups` web-history listing removed from use (retained only as the legacy finder's underlying Drive lister); `discoverMobileDriveBackups` (read-only `panam_backup.json` finder) and `downloadDriveBackup` retained per UD-3 as the narrow legacy iOS discovery/import path, behind no new entry point and no new migration architecture. ✓
+4. `GoogleConnectionPanel`: no longer defaults to `GOOGLE_DRIVE_SCOPE` (defaults to `GOOGLE_GMAIL_SCOPE`; Gmail screens pass the Gmail scope explicitly). Scope set unchanged; no token churn. ✓
+5. `settings-screen.tsx` Automation card: "Enable automatic backup checks" / "Auto backup hour" removed (autopay + daily reminder + autoEmailFetch kept). ✓
+6. `on-open-integrations.ts`: autoBackup branch removed (`autoEmailFetch` untouched); `job-runs.ts` and `jobRuns` storage unchanged. ✓
+7. `domain/models/supporting.ts` + `v2.ts`: `autoBackupEnabled`/`autoBackupHour` kept for V2 compatibility (UD-2), dormant, no migration, no new UI. ✓
+8. Docs: `docs/14-known-issues.md` (FP-12/FP-14 backup notes) and `docs/10-implementation-roadmap.md` updated; checklist count untouched. ✓
+9. Retained and untouched: §4.1, §4.5, §4.6, §4.7; cloud-copy restore guard; "export current V2 first" flow. ✓
 
 ## 7. Required focused regression tests
 
