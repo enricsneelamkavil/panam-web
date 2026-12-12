@@ -536,7 +536,7 @@ In the Milestone 3 Chromium smoke check on an isolated profile, saving a new pas
 - **Temporary non-release boundary.** `NEXT_PUBLIC_PANAM_AL1_READINESS=true` compiles the new gate
   for local synthetic verification only. Vercel builds reject that opt-in. With the switch absent
   the legacy path remains available to existing installations. Hold the combined AL1 branch from
-  integration and deployment pending broader migration and recovery decisions and AL1.3 verification.
+  integration and deployment pending the combined migration and recovery policy and physical device verification.
 - **Verification scope.** The browser offline cold-launch case serves the static shell locally
   while session and sync requests fail. It exercises cached-owner authorization and IndexedDB
   unlocking independently of the open FP-1.2 service-worker issues.
@@ -547,9 +547,13 @@ In the Milestone 3 Chromium smoke check on an isolated profile, saving a new pas
   identities without independent provider provenance, unbound originals, ambiguous enrollment
   and missing or invalid key recovery remain unresolved. Provider account loss and hosted
   verification remain outside this checkpoint. See [the recovery contract](19-al12c-app-lock-recovery.md).
-- **AL1.3 — Pending.** Verify owner-bound WebAuthn enrollment, credential identity and ownership,
-  challenge, origin, relying-party and signature verification, replacement and recovery, legacy
-  credential migration, and cross-owner isolation.
+- **AL1.3 — Verified device authentication in opt-in builds.** Owners with a usable passphrase
+  can enroll again using the exact owner-bound workspace. Existing unbound authenticator
+  registrations cannot unlock the opt-in gate. Legacy-only users whose passphrase is missing
+  or unusable remain a release blocker unless eligible for AL1.2c. The default compatibility path
+  still has the legacy assertion defect, so strict readiness requires an approved rollout before
+  replacing it. No physical Touch ID, Face ID or security-key verification is recorded. See
+  [device authentication](20-al13-device-authentication.md).
 - **CL10.2 remains blocked** by the app-lock migration and security prerequisites. Complete AL1 before
   CL12 hosted acceptance.
 

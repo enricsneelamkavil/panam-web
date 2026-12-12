@@ -13,15 +13,25 @@ import { Button } from "@/components/ui/button";
 import {
   appLockGrantMatches,
   enrollLocalAppLock,
+  manageAppLockDevice,
   setLocalAppLockEnabled,
   supportsAppLockRecovery,
+  verifyAppLockDevice,
   verifyLocalAppLock,
   withAppLockDatabase,
   type AppLockGrant,
+  type AppLockDeviceAccess,
   type AppLockReadiness,
   type AppLockScope,
 } from "@/data/repositories/app-lock";
 import type { RepoContext } from "@/data/repositories/run";
+import { deviceAuthenticationSupported } from "@/integrations/device-authentication";
+import {
+  cloudSessionInvalidEvent,
+  cloudSignOutEvent,
+  verifyCloudDeviceSession,
+  type CloudSession,
+} from "@/lib/cloud-session";
 import { useAppLockReadiness } from "@/state/use-app-lock-readiness";
 import { AppLockRecovery } from "./app-lock-recovery";
 
@@ -31,6 +41,8 @@ type GateProps = {
   minutes?: number;
   checkAccess?: () => void;
   recoveryOwner?: string | undefined;
+  deviceSession?: CloudSession | undefined;
+  allowOfflineDevice?: boolean;
   blockedActions?: ReactNode;
   children: (grant: AppLockGrant | null) => ReactNode;
 };
@@ -39,6 +51,7 @@ type SettingsContext = {
   readiness: AppLockReadiness;
   enroll: (passphrase: string) => Promise<void>;
   setEnabled: (enabled: boolean) => Promise<void>;
+  manageDevice?: (passphrase: string, action: "register" | "remove") => Promise<void>;
 };
 
 const LocalProtectionContext = createContext<SettingsContext | null>(null);
@@ -48,7 +61,13 @@ export function AppLockReadinessGate(props: GateProps) {
   const [attempt, setAttempt] = useState(0);
   return (
     <ProtectionCheck
-      key={JSON.stringify([props.scope.databaseName, props.scope.ownerId, attempt])}
+      key={JSON.stringify([
+        props.scope.databaseName,
+        props.scope.ownerId,
+        props.deviceSession?.expiresAt,
+        props.deviceSession?.guest,
+        attempt,
+      ])}
       {...props}
       retry={() => setAttempt((value) => value + 1)}
     />
@@ -61,6 +80,8 @@ function ProtectionCheck({
   minutes = 5,
   checkAccess,
   recoveryOwner,
+  deviceSession,
+  allowOfflineDevice = false,
   blockedActions,
   children,
   retry,
@@ -68,6 +89,7 @@ function ProtectionCheck({
   const readiness = useAppLockReadiness(scope, ctx);
   const [grant, setGrant] = useState<AppLockGrant | null>(null);
   const lifetime = useRef<AbortController>(null);
+  const deviceOperation = useRef<AbortController>(null);
   const epoch = useRef(0);
   useLayoutEffect(() => {
     const controller = new AbortController();
@@ -81,6 +103,7 @@ function ProtectionCheck({
     let lastActivity = Date.now();
     const lock = () => {
       epoch.current += 1;
+      deviceOperation.current?.abort();
       setGrant(null);
     };
     const hidden = () => {
@@ -89,9 +112,13 @@ function ProtectionCheck({
     const activity = () => {
       lastActivity = Date.now();
     };
+    const blur = () => {
+      // Native device prompts may take focus while this document stays visible.
+      if (!deviceOperation.current) lock();
+    };
     document.addEventListener("visibilitychange", hidden);
     if (minutes !== 0) {
-      window.addEventListener("blur", lock);
+      window.addEventListener("blur", blur);
       for (const event of activityEvents)
         window.addEventListener(event, activity, { passive: true });
     }
@@ -103,7 +130,7 @@ function ProtectionCheck({
           }, 1000);
     return () => {
       document.removeEventListener("visibilitychange", hidden);
-      window.removeEventListener("blur", lock);
+      window.removeEventListener("blur", blur);
       for (const event of activityEvents) window.removeEventListener(event, activity);
       window.clearInterval(timer);
     };
@@ -130,7 +157,52 @@ function ProtectionCheck({
     return result;
   }
 
+  async function runDevice<T>(
+    action: (repo: RepoContext, access: AppLockDeviceAccess) => Promise<T>,
+  ) {
+    if (!deviceSession || deviceSession.ownerId !== scope.ownerId || deviceOperation.current)
+      throw new Error("Verify your workspace before using device authentication.");
+    const operation = new AbortController();
+    deviceOperation.current = operation;
+    const abort = () => operation.abort(new Error("Device authentication was interrupted."));
+    const timeout = window.setTimeout(abort, 70_000);
+    const storage = (event: StorageEvent) => {
+      if (event.key === cloudSignOutEvent) abort();
+    };
+    window.addEventListener("pagehide", abort);
+    window.addEventListener(cloudSessionInvalidEvent, abort);
+    window.addEventListener("storage", storage);
+    try {
+      const result = await run(async (repo, check, gateSignal) => {
+        gateSignal.addEventListener("abort", abort);
+        try {
+          return await action(repo, {
+            signal: operation.signal,
+            check() {
+              operation.signal.throwIfAborted();
+              check();
+            },
+            verifySession: () =>
+              verifyCloudDeviceSession(deviceSession, allowOfflineDevice, operation.signal),
+          });
+        } finally {
+          gateSignal.removeEventListener("abort", abort);
+        }
+      });
+      operation.signal.throwIfAborted();
+      return result;
+    } finally {
+      window.clearTimeout(timeout);
+      window.removeEventListener("pagehide", abort);
+      window.removeEventListener(cloudSessionInvalidEvent, abort);
+      window.removeEventListener("storage", storage);
+      deviceOperation.current = null;
+    }
+  }
+
   const match = appLockGrantMatches(grant, readiness);
+  const canManageDevice =
+    deviceSession?.ownerId === scope.ownerId && supportsAppLockRecovery(scope);
   if (readiness.status === "unconfigured" || match) {
     return (
       <LocalProtectionContext.Provider
@@ -140,6 +212,14 @@ function ProtectionCheck({
             run((repo, check) => enrollLocalAppLock(repo, scope, passphrase, check)),
           setEnabled: (enabled) =>
             run((repo, check) => setLocalAppLockEnabled(repo, scope, enabled, grant, check)),
+          ...(canManageDevice
+            ? {
+                manageDevice: (passphrase, action) =>
+                  runDevice((repo, access) =>
+                    manageAppLockDevice(repo, scope, passphrase, action, access),
+                  ),
+              }
+            : {}),
         }}
       >
         {children(match ? grant : null)}
@@ -158,6 +238,16 @@ function ProtectionCheck({
           );
           setGrant(next);
         }}
+        unlockDevice={
+          canManageDevice && readiness.deviceRevision && deviceAuthenticationSupported()
+            ? async () => {
+                const next = await runDevice((repo, access) =>
+                  verifyAppLockDevice(repo, scope, access),
+                );
+                setGrant(next);
+              }
+            : undefined
+        }
       />
     ) : (
       <>
@@ -187,6 +277,7 @@ function ProtectionCheck({
           run={run}
           lock={() => {
             epoch.current += 1;
+            deviceOperation.current?.abort();
             setGrant(null);
           }}
         >
@@ -200,29 +291,50 @@ function ProtectionCheck({
   );
 }
 
-function PassphrasePrompt({ unlock }: { unlock: (passphrase: string) => Promise<void> }) {
+function PassphrasePrompt({
+  unlock,
+  unlockDevice,
+}: {
+  unlock: (passphrase: string) => Promise<void>;
+  unlockDevice: (() => Promise<void>) | undefined;
+}) {
   const [passphrase, setPassphrase] = useState("");
-  const [pending, setPending] = useState(false);
+  const [pending, setPending] = useState<"passphrase" | "device" | null>(null);
   const [message, setMessage] = useState("");
+
+  async function attempt(method: "passphrase" | "device", action: () => Promise<void>) {
+    if (pending) return;
+    setPending(method);
+    setMessage("");
+    try {
+      await action();
+      setPassphrase("");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not unlock.");
+    } finally {
+      setPending(null);
+    }
+  }
+
   return (
     <form
       className="space-y-3 rounded-lg border bg-card p-7"
-      onSubmit={async (event) => {
+      onSubmit={(event) => {
         event.preventDefault();
-        if (pending || !passphrase) return;
-        setPending(true);
-        setMessage("");
-        try {
-          await unlock(passphrase);
-          setPassphrase("");
-        } catch (error) {
-          setMessage(error instanceof Error ? error.message : "Could not unlock.");
-        } finally {
-          setPending(false);
-        }
+        if (passphrase) void attempt("passphrase", () => unlock(passphrase));
       }}
     >
       <h1 className="text-xl font-semibold">Panam is locked</h1>
+      {unlockDevice && (
+        <Button
+          type="button"
+          variant="outline"
+          disabled={!!pending}
+          onClick={() => void attempt("device", unlockDevice)}
+        >
+          {pending === "device" ? "Waiting for device…" : "Unlock with device authentication"}
+        </Button>
+      )}
       <input
         className="w-full rounded border px-2 py-1 text-sm"
         type="password"
@@ -232,8 +344,8 @@ function PassphrasePrompt({ unlock }: { unlock: (passphrase: string) => Promise<
         aria-label="App lock passphrase"
         placeholder="Local passphrase"
       />
-      <Button disabled={pending || !passphrase}>
-        {pending ? "Unlocking…" : "Unlock with passphrase"}
+      <Button disabled={!!pending || !passphrase}>
+        {pending === "passphrase" ? "Unlocking…" : "Unlock with passphrase"}
       </Button>
       {message && <p role="alert">{message}</p>}
     </form>
@@ -246,7 +358,7 @@ export function LocalAppLockSettings() {
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
   if (!protection) return null;
-  const { readiness } = protection;
+  const { readiness, manageDevice } = protection;
   const enabled = readiness.status === "configured";
   const canEnroll = readiness.status === "unconfigured" && !readiness.disabled;
 
@@ -295,6 +407,39 @@ export function LocalAppLockSettings() {
         >
           {enabled ? "Disable local application lock" : "Enable local application lock"}
         </Button>
+      )}
+      {manageDevice && readiness.status === "configured" && (
+        <div className="flex w-full flex-wrap items-center gap-3">
+          <input
+            className="w-full rounded border px-2 py-1"
+            type="password"
+            autoComplete="current-password"
+            value={passphrase}
+            onChange={(event) => setPassphrase(event.target.value)}
+            aria-label="Current passphrase for device authentication"
+            placeholder="Current local passphrase"
+          />
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={pending || !passphrase || !deviceAuthenticationSupported()}
+            onClick={() => void change(() => manageDevice(passphrase, "register"))}
+          >
+            {readiness.hasDeviceEnrollment
+              ? "Replace device authentication"
+              : "Set up device authentication"}
+          </Button>
+          {readiness.hasDeviceEnrollment && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={pending || !passphrase}
+              onClick={() => void change(() => manageDevice(passphrase, "remove"))}
+            >
+              Remove device authentication
+            </Button>
+          )}
+        </div>
       )}
       {message && <p role="alert">{message}</p>}
     </section>

@@ -508,6 +508,7 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
       <AppLockReadinessGate
         scope={originalReviewLockScope(review)}
         recoveryOwner={session.guest ? undefined : session.ownerId}
+        deviceSession={session}
         checkAccess={checkAccess}
         blockedActions={cancel}
       >
@@ -515,6 +516,7 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
           <AppLockReadinessGate
             scope={{ databaseName: cloudWorkspaceName(session.ownerId), ownerId: session.ownerId }}
             recoveryOwner={session.guest ? undefined : session.ownerId}
+            deviceSession={session}
             checkAccess={checkAccess}
             blockedActions={cancel}
           >

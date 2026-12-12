@@ -190,6 +190,26 @@ export async function readCloudAuthorization(signal: AbortSignal): Promise<Cloud
   return session ? { status: "offline", session } : { status: "unavailable", session };
 }
 
+export async function verifyCloudDeviceSession(
+  expected: CloudSession,
+  allowOffline: boolean,
+  signal: AbortSignal,
+) {
+  const { status, session } = await readCloudAuthorization(signal);
+  signal.throwIfAborted();
+  if (
+    cloudAccessLock() ||
+    !session ||
+    session.ownerId !== expected.ownerId ||
+    session.guest !== expected.guest ||
+    session.expiresAt === undefined ||
+    session.expiresAt !== expected.expiresAt ||
+    session.expiresAt <= Date.now() ||
+    (status === "offline" && !allowOffline)
+  )
+    throw new Error("Verify your cloud session before using device authentication.");
+}
+
 export class CloudActionError extends Error {
   constructor(
     readonly status: number,

@@ -46,5 +46,6 @@ passphrase nor provider tokens to the recovery endpoints. Tab storage holds only
 `NEXT_PUBLIC_PANAM_AL1_READINESS` stays opt-in for local verification. Recovery requires an online
 session and usable key, and does not cover guests, guest-linked or provenance-ambiguous identities,
 unbound originals, ambiguous legacy enrollment, missing credentials or missing/invalid keys.
-Secure owner-bound WebAuthn belongs to AL1.3. App lock protects local UI access as defined in D-06.
+See [AL1.3 device authentication](20-al13-device-authentication.md) for verified local WebAuthn.
+App lock protects local UI access as defined in D-06.
 IndexedDB ledger contents remain readable to someone with direct access to the browser profile.

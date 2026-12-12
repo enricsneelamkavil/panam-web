@@ -408,3 +408,101 @@ test("cross-tab sign-out during Google recovery discards the flow and keeps the 
   await unlock(page);
   await expect(page.getByText("Recovery sign-out fixture", { exact: true })).toBeVisible();
 });
+
+test.describe("verified device authentication", () => {
+  test.use({ baseURL: `http://localhost:${process.env.PANAM_E2E_PORT ?? 3100}` });
+
+  test("virtual authenticator enrollment is passphrase-gated and unlocks an authorized offline cache", async ({
+    browserName,
+    context,
+    page,
+  }) => {
+    test.skip(
+      browserName !== "chromium",
+      "Playwright exposes a virtual WebAuthn authenticator through Chromium CDP.",
+    );
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("WebAuthn.enable");
+    const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
+      options: {
+        protocol: "ctap2",
+        transport: "internal",
+        hasUserVerification: true,
+        isUserVerified: true,
+        automaticPresenceSimulation: true,
+      },
+    });
+    await loadHarness(page);
+    const a = await seed(page, "device-fixture-a", "Device-authenticated owner A");
+    const b = await seed(page, "device-fixture-b", "Device-authenticated owner B");
+    const api = await mockSessionAndWorkspace(context, a, b, false);
+    await configurePassphrase(page);
+    await unlock(page);
+    const pass = page.getByLabel("Current passphrase for device authentication");
+    const enroll = page.getByRole("button", { name: "Set up device authentication" });
+    await pass.fill("incorrect-app-lock-fixture");
+    await enroll.click();
+    await expect(page.getByText("Incorrect passphrase.")).toBeVisible();
+    expect(
+      (await cdp.send("WebAuthn.getCredentials", { authenticatorId })).credentials,
+    ).toHaveLength(0);
+    await pass.fill(passphrase);
+    await enroll.click();
+    await expect(page.getByRole("button", { name: "Replace device authentication" })).toBeVisible();
+    expect(
+      (await cdp.send("WebAuthn.getCredentials", { authenticatorId })).credentials,
+    ).toHaveLength(1);
+
+    api.setOffline(true);
+    await page.goto("/accounts/");
+    await expect(accounts(page)).toHaveCount(0);
+    const deviceUnlock = page.getByRole("button", { name: "Unlock with device authentication" });
+    await deviceUnlock.click();
+    await expect(page.getByText("Device-authenticated owner A", { exact: true })).toBeVisible();
+
+    api.setOffline(false);
+    const otherTab = await context.newPage();
+    await otherTab.goto("/offline.html");
+    const lockOtherTabs = (locked: boolean) =>
+      otherTab.evaluate(
+        ({ key, locked }) => {
+          if (locked) localStorage.setItem(key, "locked:synthetic-device-switch");
+          else localStorage.removeItem(key);
+        },
+        { key: lockEvent, locked },
+      );
+
+    await page.goto("/accounts/");
+    await cdp.send("WebAuthn.setAutomaticPresenceSimulation", { authenticatorId, enabled: false });
+    await deviceUnlock.click();
+    await expect(page.getByRole("button", { name: "Waiting for device…" })).toBeVisible();
+    api.switchTo(ownerB);
+    await lockOtherTabs(true);
+    await expect(page).toHaveURL(/\/login\/$/);
+    await cdp.send("WebAuthn.setAutomaticPresenceSimulation", { authenticatorId, enabled: true });
+    await lockOtherTabs(false);
+    await page.goto("/accounts/");
+    await expect(page.getByText("Device-authenticated owner B", { exact: true })).toBeVisible();
+    await expect(page.getByText("Device-authenticated owner A", { exact: true })).toHaveCount(0);
+
+    api.switchTo(ownerA);
+    await lockOtherTabs(true);
+    await expect(page).toHaveURL(/\/login\/$/);
+    await lockOtherTabs(false);
+    await page.goto("/accounts/");
+    await expect(accounts(page)).toHaveCount(0);
+    await deviceUnlock.click();
+    await expect(page.getByText("Device-authenticated owner A", { exact: true })).toBeVisible();
+
+    api.setOffline(true);
+    await page.evaluate(() => {
+      const key = "panam.cloud.offline-owner";
+      const value = JSON.parse(localStorage.getItem(key)!);
+      localStorage.setItem(key, JSON.stringify({ ...value, expiresAt: Date.now() - 1 }));
+    });
+    await page.reload();
+    await expect(page.getByText("Connect to the internet to verify your session.")).toBeVisible();
+    await expect(deviceUnlock).toHaveCount(0);
+    await expect(accounts(page)).toHaveCount(0);
+  });
+});

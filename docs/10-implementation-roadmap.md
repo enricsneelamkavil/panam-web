@@ -492,9 +492,10 @@ recovery prerequisites.
   owner can replace a forgotten or unreadable passphrase on an installed cache or bound original
   with a verified enrollment and usable master key. Guest-linked and provenance-ambiguous
   identities remain ineligible. See [the recovery contract](19-al12c-app-lock-recovery.md).
-- **AL1.3 — Pending.** Design and verify owner-bound WebAuthn enrollment and credential identity,
-  ownership, replacement and recovery. Cover challenge, origin, relying-party and signature
-  verification, legacy credential migration, and cross-owner isolation.
+- **AL1.3 — Implemented in opt-in builds.** Local passphrase verification authorizes device
+  enrollment, replacement and removal. The app verifies owner-bound WebAuthn assertions
+  locally, including for an authorized offline cache. Unbound legacy credentials require a
+  supported migration decision before rollout. See [device authentication](20-al13-device-authentication.md).
 
 Hold the combined AL1 branch from integration and deployment until the migration and recovery
 prerequisites are resolved. See the AL1 section of [known issues](14-known-issues.md).

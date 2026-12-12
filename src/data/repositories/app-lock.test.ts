@@ -1,18 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setAppLockPassphrase } from "@/integrations/app-lock";
+import * as deviceAuthentication from "@/integrations/device-authentication";
 import type { AppLockRecoveryAttempt } from "@/lib/app-lock-recovery";
-import { appLockEnrollmentKey } from "../db/app-lock-enrollment";
+import { appLockDeviceKey, appLockEnrollmentKey } from "../db/app-lock-enrollment";
 import { deleteDatabase, openDatabase } from "../db/open";
 import { PanamDatabase } from "../db/schema";
 import { secretsService } from "../secrets/aes";
 import {
   assertAppLockAccess,
   enrollLocalAppLock,
+  manageAppLockDevice,
   readAppLockReadiness,
   readAppLockRecoverySnapshot,
   recoverLocalAppLock,
   setLocalAppLockEnabled,
+  verifyAppLockDevice,
   verifyLocalAppLock,
 } from "./app-lock";
 import { backupRepository } from "./backup";
@@ -432,5 +435,138 @@ describe("same-owner app lock recovery", () => {
     expect((await ctx.db.meta.get(appLockEnrollmentKey))?.value).toMatchObject({
       status: "disabled",
     });
+  });
+});
+
+describe("owner-bound device enrollment", () => {
+  const bound = { ...scope, ownerId };
+  const registered = {
+    credentialId: "device-fixture-id",
+    publicKey: "synthetic-public-key",
+    userHandle: "synthetic-user-handle",
+    origin: "https://panam.example",
+    rpId: "panam.example",
+    counter: 0,
+    backupEligible: false,
+    backedUp: false,
+  };
+  const accessFor = (signal = new AbortController().signal) => ({
+    signal,
+    check: () => signal.throwIfAborted(),
+    verifySession: async () => signal.throwIfAborted(),
+  });
+
+  beforeEach(async () => {
+    await legacyWorkspaceOwner(ownerId);
+    await enrollLocalAppLock(ctx, bound, passphrase, check);
+    vi.spyOn(deviceAuthentication, "registerDevice").mockResolvedValue(registered);
+    vi.spyOn(deviceAuthentication, "authenticateDevice").mockResolvedValue({
+      counter: 1,
+      backedUp: false,
+    });
+  });
+
+  it("requires the local passphrase for every enrollment change", async () => {
+    const access = accessFor();
+    await expect(
+      manageAppLockDevice(ctx, bound, "incorrect-fixture", "register", access),
+    ).rejects.toThrow("Incorrect passphrase");
+    expect(deviceAuthentication.registerDevice).not.toHaveBeenCalled();
+    await manageAppLockDevice(ctx, bound, passphrase, "register", access);
+    const first = await ctx.db.meta.get(appLockDeviceKey);
+    expect(first?.value).toMatchObject({ ...registered, ...bound });
+    await expect(
+      manageAppLockDevice(ctx, bound, "incorrect-fixture", "remove", access),
+    ).rejects.toThrow("Incorrect passphrase");
+    expect(await ctx.db.meta.get(appLockDeviceKey)).toEqual(first);
+
+    const grant = await verifyAppLockDevice(ctx, bound, access);
+    await expect(assertAppLockAccess(ctx, bound, grant)).resolves.toBeUndefined();
+    vi.mocked(deviceAuthentication.registerDevice).mockResolvedValue({
+      ...registered,
+      credentialId: "replacement-device-id",
+    });
+    await manageAppLockDevice(ctx, bound, passphrase, "register", access);
+    await expect(assertAppLockAccess(ctx, bound, grant)).rejects.toThrow("must be resolved");
+    await manageAppLockDevice(ctx, bound, passphrase, "remove", access);
+    expect(await ctx.db.meta.get(appLockDeviceKey)).toBeUndefined();
+    await expect(verifyLocalAppLock(ctx, bound, passphrase, check)).resolves.toMatchObject(bound);
+  });
+
+  it("rejects old credentials and stale authorization before granting access", async () => {
+    const access = accessFor();
+    await expect(verifyAppLockDevice(ctx, bound, access)).rejects.toThrow("Use your passphrase");
+    await manageAppLockDevice(ctx, bound, passphrase, "register", access);
+    const existing = await ctx.db.meta.get(appLockDeviceKey);
+    await expect(
+      verifyAppLockDevice(
+        ctx,
+        { ...bound, ownerId: "dbd381f2-a96e-441a-84e3-e045476a5252" },
+        access,
+      ),
+    ).rejects.toThrow("owner binding");
+    expect(deviceAuthentication.authenticateDevice).not.toHaveBeenCalled();
+
+    const controller = new AbortController();
+    const interrupted = accessFor(controller.signal);
+    vi.mocked(deviceAuthentication.authenticateDevice).mockImplementationOnce(async () => {
+      controller.abort(new Error("Synthetic session changed."));
+      return { counter: 1, backedUp: false };
+    });
+    await expect(verifyAppLockDevice(ctx, bound, interrupted)).rejects.toThrow("session changed");
+    expect(await ctx.db.meta.get(appLockDeviceKey)).toEqual(existing);
+
+    vi.mocked(deviceAuthentication.authenticateDevice).mockImplementationOnce(async () => {
+      await manageAppLockDevice(ctx, bound, passphrase, "remove", access);
+      return { counter: 1, backedUp: false };
+    });
+    await expect(verifyAppLockDevice(ctx, bound, access)).rejects.toThrow("changed");
+    expect(await ctx.db.meta.get(appLockDeviceKey)).toBeUndefined();
+  });
+
+  it("preserves but invalidates the device registration on AL1.2c passphrase recovery", async () => {
+    const access = accessFor();
+    await manageAppLockDevice(ctx, bound, passphrase, "register", access);
+    const saved = await ctx.db.meta.get(appLockDeviceKey);
+    const snapshot = await readAppLockRecoverySnapshot(ctx, bound);
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 204 }));
+    await recoverLocalAppLock(
+      ctx,
+      bound,
+      { ...bound, nonce: "a".repeat(64), snapshot },
+      "recovered-fixture",
+      access,
+    );
+    expect(await ctx.db.meta.get(appLockDeviceKey)).toEqual(saved);
+    await expect(verifyAppLockDevice(ctx, bound, access)).rejects.toThrow("Use your passphrase");
+    await expect(verifyLocalAppLock(ctx, bound, "recovered-fixture", check)).resolves.toMatchObject(
+      bound,
+    );
+  });
+
+  it("keeps device identity and usage metadata local to an installed cache", async () => {
+    const opened = await openDatabase({ name: cloud.databaseName });
+    if (!opened.ok) throw new Error(opened.error.message);
+    const db = opened.value.db;
+    try {
+      const repo = createRepoContext(db);
+      await db.meta.put({ key: initialDigestKey, value: "b".repeat(64) });
+      await enrollLocalAppLock(repo, cloud, passphrase, check);
+      const data = await captureWorkspace(repo);
+      await manageAppLockDevice(repo, cloud, passphrase, "register", accessFor());
+      await verifyAppLockDevice(repo, cloud, accessFor());
+      expect((await db.meta.get(appLockDeviceKey))?.value).toMatchObject({ counter: 1 });
+      expect(await captureWorkspace(repo)).toEqual(data);
+      expect(await db.meta.where(":id").startsWith(queuePrefix).count()).toBe(0);
+      for (const format of ["v1", "v2"] as const) {
+        const backup = await backupRepository(repo).exportJson(format);
+        expect(backup).not.toContain(appLockDeviceKey);
+        expect(backup).not.toContain(registered.credentialId);
+        expect(backup).not.toContain(registered.publicKey);
+      }
+    } finally {
+      db.close();
+      await deleteDatabase(cloud.databaseName);
+    }
   });
 });

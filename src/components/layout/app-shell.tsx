@@ -107,6 +107,8 @@ export function AppShell({ children }: { children: ReactNode }) {
       ctx={app.repoContext}
       scope={{ databaseName: app.repoContext.db.name, ownerId: session?.ownerId ?? null }}
       recoveryOwner={session && !session.guest ? session.ownerId : undefined}
+      deviceSession={session ?? undefined}
+      allowOfflineDevice={!!session && isDownloadedWorkspace(app.repoContext, session.ownerId)}
       minutes={app.settings?.autoLockMinutes ?? 5}
       checkAccess={() => {
         if (session && (cloudAccessLock() || (session.expiresAt ?? Infinity) <= Date.now()))

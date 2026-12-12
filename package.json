@@ -50,6 +50,7 @@
     "@hugeicons/core-free-icons": "^4.4.0",
     "@hugeicons/react": "^1.1.10",
     "@radix-ui/react-slot": "^1.5.0",
+    "@simplewebauthn/server": "14.2.0",
     "better-auth": "1.7.29",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
@@ -67,6 +68,11 @@
     "tesseract.js": "^7.0.0",
     "zod": "^4.6.7",
     "zustand": "^5.1.0"
+  },
+  "overrides": {
+    "@simplewebauthn/server": {
+      "@levischuck/tiny-cbor": "0.2.11"
+    }
   },
   "devDependencies": {
     "@neon/config": "1.14.17",
