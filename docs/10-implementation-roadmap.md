@@ -134,6 +134,16 @@ gate in the candidate. [AL1 implementation and release status](#al1--local-app-l
 
 ----
 
+## 7a. M0.1 — Investment accounting policies (ratified)
+
+- Investment accounting policies MD01–MD13 are ratified in `docs/investment-model-integration-plan.md` §5 (M0.1 commit).
+- MD01–MD12 are owner-approved application accounting conventions; MD13 is the owner's explicit simplicity constraint with a proposed engineering interpretation (distinguished from the requirement).
+- These are application accounting conventions, not a statutory tax-compliance guarantee.
+- Milestone numbering M1–M9 in `docs/investment-model-integration-plan.md` §9 is preserved.
+- No behaviour change; documentation-only checkpoint; all 424 functional checklist entries unchanged; coverage thresholds, security decisions and the AL1 deployment hold are preserved.
+
+----
+
 ## 8. FR6 — regression coverage
 
 ### 8.1 FR6.1 — meaningful domain regression coverage

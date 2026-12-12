@@ -2,7 +2,7 @@
 
 **Status:** planning document. **No application code, no schema migration, no DB change.** No live Gmail, real statements, production, push. Continue from `a9ff2de`. Focused inspection only; not a repository-wide audit.
 
-This proposes the _minimum necessary_ model changes to safely support fractional holdings, security identity, cost basis, purchase/sale, realized/unrealized returns, dividends/distributions, charges/taxes, valuation history, multiple acquisitions, and incomplete histories — reusing existing models where possible, **not** a parallel investment subsystem. Nothing here is applied. Every financial policy marked _owner approval_ must be confirmed before implementation.
+This proposes the _minimum necessary_ model changes to safely support fractional holdings, security identity, cost basis, purchase/sale, realized/unrealized returns, dividends/distributions, charges/taxes, valuation history, multiple acquisitions, and incomplete histories — reusing existing models where possible, **not** a parallel investment subsystem. Nothing here is applied. Investment accounting policies MD01–MD13 (§5) are **ratified by the product owner** and bind any later implementation. Nothing in this document is a statutory tax-compliance guarantee.
 
 ---
 
@@ -137,7 +137,47 @@ Rather than force contributions into `InvestmentOccurrence`, add **`InvestmentTr
 
 ---
 
-## 5. Financial integrity rules (proposed; not silently chosen)
+## 5. Ratified investment accounting policies (MD01–MD13)
+
+The product owner has explicitly approved investment accounting policies MD01–MD12. These are **application accounting conventions, not a statutory tax-compliance guarantee**. They bind any later implementation of the investment model; nothing in this section is applied to code or schema by this document.
+
+| ID | Policy |
+|----|--------|
+| **MD01** | **Cost basis:** FIFO within each holding account. Do not combine acquisition lots across unrelated accounts. |
+| **MD02** | **Holding structure:** One security holding per investment account, with multiple acquisition lots. Preserve existing investment IDs. Do not enforce owner-wide ISIN uniqueness. |
+| **MD03** | **Decimal precision:** Exact decimal strings and deterministic arithmetic for units and NAV. Monetary totals remain integer paise. |
+| **MD04** | **Charges:** Direct acquisition charges increase acquisition cost. Direct disposal charges reduce net sale proceeds. Preserve gross amounts and individual charges. |
+| **MD05** | **Taxes:** Track actual tax amounts separately with explicit classifications. No automatic tax-liability calculation. |
+| **MD06** | **Dividends:** Cash dividends are linked income. Reinvestment requires an explicit acquisition operation without duplicate cash flow. |
+| **MD07** | **Transfers:** Same-owner investment transfers preserve units, acquisition dates and cost basis. No artificial sale, income or profit. |
+| **MD08** | **Valuation history:** Retain confirmed historical valuations. Current value derives from the latest eligible valuation date, not simply the latest import. |
+| **MD09** | **Returns:** Separate realized gains, unrealized gains and distributions. Defer XIRR and TWR. |
+| **MD10** | **Legacy investments:** Preserve existing contributions, IDs, relationships and valuations. Missing units, ISIN and acquisition cost remain unknown until explicitly confirmed. |
+| **MD11** | **Net worth:** Retain existing account-based net worth. Separately display investment-inclusive net worth where valuations are reliable and not double-counted. |
+| **MD12** | **Scope:** INR only. Defer corporate actions, foreign currency, live market prices and automated tax reporting. |
+
+### MD13 — Simplicity constraint (owner requirement vs proposed engineering interpretation)
+
+**Owner requirement (explicit):**
+
+> "Keep policies as simple as possible as to avoid unnecessary complexity."
+
+**Engineering interpretation (proposed, MD13):** Distinct from the owner's quoted requirement above, the following engineering reading is proposed for implementation discipline. It is **not** owner-approved wording and must not be attributed to the owner:
+
+- Fixed accounting conventions rather than configurable accounting engines.
+- Extend existing models and workflows; no unnecessary abstraction or parallel investment subsystem.
+- Minimal user-facing configuration.
+- Progressive disclosure of advanced details.
+- No speculative features.
+- No weakening of financial integrity, security, precision, migration, backup or synchronization safeguards.
+
+MD13 is a cross-cutting constraint applied to MD01–MD12 and to the §6 integrity rules; it is not itself an accounting policy and does not relax any safeguard.
+
+---
+
+## 6. Financial integrity rules (implements MD01–MD13)
+
+These rules operationalize the ratified policies MD01–MD13. None relaxes a financial-integrity, security, precision, migration, backup or synchronization safeguard.
 
 - **Integer money** `Paise`; **fractional units separate** exact `UnitDecimal`; no floats; `Math.round(x*100)` only at import boundary.
 - **Source entities authoritative; `events` derived**, rebuilt transactionally; **one aggregation engine**; valuation not event.
@@ -149,24 +189,22 @@ Rather than force contributions into `InvestmentOccurrence`, add **`InvestmentTr
 - **No incorrect realized returns:** realized only on confirmed sale with matched acquisition under owner-approved cost-basis policy; charges/taxes applied per policy; missing cost → not shown.
 - **Not silently overwrite holdings:** `applyConfirmedDematValuation`-style explicit confirmation; `revision` + conflicts.
 
-### Unresolved accounting decisions — **REQUIRE OWNER APPROVAL** (do not silently choose)
+### Remaining technical specifications (unresolved — do not silently decide)
 
-1. **Cost-basis methodology:** FIFO vs LIFO vs average-cost vs specific-ID; per-account vs per-security; Indian CAMS/CDSL/NSDL conventions.
-2. **Partial sales:** lot reduction order; realized-gain computation; leftover lot cost.
-3. **Fees/taxes:** whether charges/taxes reduce cost basis vs realized gain; STT/TDS/GST/stamp/`taxAndFee` treatment; tax-lot linking.
-4. **Dividends/distributions:** reinvestment (DRIP) vs cash; impact on quantity + cost basis; income vs return.
-5. **Transfers between investment accounts:** same owner vs external; cost-basis carryover; no net-worth change; demat shift; security-account transfer matching.
-6. **Realized + unrealized definition; XIRR/TWR;** income vs return.
-7. **Multiple acquisitions same security:** one `Investment` + lots vs separate `Investment`s; matching precedence.
-8. **Net-worth inclusion of investments** (currently separate).
-9. **Currency** (INR-only vs foreign).
-10. **Valuation precedence + source + staleness;** history retention.
-11. **Corporate actions** (splits/bonuses/rights) — deferred; not in B4.3c.
-12. **Repair/migration policy** for incomplete existing investments (no fabrication; explicit backfill only).
+MD01–MD12 resolve the owner-level accounting policies above. The following detailed technical specifications remain **unresolved**; they must not be silently decided during implementation and each requires a separate documented decision before the affected milestone:
+
+1. **Decimal precision bounds:** maximum significant digits / scale for `UnitDecimal` units and NAV; paise bounds for monetary totals.
+2. **Rounding boundaries and residual allocation:** how acquisition/disposal remainders are allocated across lots under FIFO; rounding mode at each arithmetic step.
+3. **Deterministic FIFO ordering:** tie-break rule for lots acquired on the same date (e.g., lot creation order, transaction ID, timestamp).
+4. **Partial disposal cost allocation:** which lots are consumed and how residual lot cost is carried when only part of a lot is sold.
+5. **Same-date valuation precedence:** which confirmed valuation wins when multiple valuations share the latest eligible valuation date.
+6. **Incomplete legacy acquisition history:** treatment of legacy `Investment`s with unknown units/ISIN/cost; explicit backfill only, no fabrication.
+7. **Backup and synchronization schema compatibility:** V1 loose / V2 strict / Dexie / PostgreSQL column ordering and nullable handling for new investment fields; restore behavior when fields are absent.
+8. **Prevention of contribution/purchase double counting:** guarantee that an `InvestmentOccurrence` contribution → one `Transaction` + one `investment` event is not also recorded as an `InvestmentTransaction purchase` unless explicitly mapped.
 
 ---
 
-## 6. Backward-compatible migration strategy (proposed; no migration written)
+## 7. Backward-compatible migration strategy (proposed; no migration written)
 
 **Ordered, additive, reversible.**
 
@@ -183,7 +221,7 @@ Rather than force contributions into `InvestmentOccurrence`, add **`InvestmentTr
 
 ---
 
-## 7. Risks + alternatives
+## 8. Risks + alternatives
 
 - **Scope creep** vs minimum: prefer optional fields + 2 small child tables over rewrite.
 - **Cost-basis correctness** hardest + **owner policy**; defer until decisions approved.
@@ -197,17 +235,17 @@ Rather than force contributions into `InvestmentOccurrence`, add **`InvestmentTr
 
 ---
 
-## 8. Implementation sequence (small, independently verifiable milestones; preserve B3/B4.2/B5)
+## 9. Implementation sequence (small, independently verifiable milestones; preserve B3/B4.2/B5)
 
-**Requires owner approval for §5 decisions first.** No app code in B4.3c.
+**Investment accounting policies MD01–MD13 are owner-ratified (§5).** Milestones M1–M9 below preserve their numbering and may proceed in order; no app code is applied by this document.
 
 - **M1 Security identity (no financial change).** Add optional `Investment.isin/symbol`, `matchDematInvestment` ISIN match, V1/V2 + Dexie + PG additive + sync + round-trip. Tests: old data valid; ambiguous; no behavior change.
 - **M2 Unit precision + cost-basis fields (optional; no auto use).** `UnitDecimal`, `quantity?`, `costBasisMinor?`. Tests fractional; missing; migration; no fabrication.
 - **M3 Valuation history.** `InvestmentValuation`, append-only, latest-confirmed derive, keep `applyConfirmedDematValuation`. Tests no income/expense; no silent overwrite; concurrency.
 - **M4 InvestmentTransaction purchase.** minimal `kind=purchase`, reuse existing expense `Transaction` once; `linkedTransactionId`; idempotent + convergence. Tests no double count.
-- **M5 Sale + realized returns** (after §5 policy approved). partial sales; cost-basis method; charges/taxes.
-- **M6 Dividends/distributions/charges/taxes** (policy).
-- **M7 Transfers between investment accounts** (policy).
+- **M5 Sale + realized returns** (after MD01–MD12 ratified; §5). partial sales; cost-basis method; charges/taxes (MD01, MD04, MD09).
+- **M6 Dividends/distributions/charges/taxes** (MD04–MD06).
+- **M7 Transfers between investment accounts** (MD07).
 - **M8 B4.3 approval expansion** to purchase/sale using M4–M7 + reuse unlock/single-use.
 - **M9 Net-worth decision** (investments inclusion).
 
@@ -222,7 +260,7 @@ Rather than force contributions into `InvestmentOccurrence`, add **`InvestmentTr
 
 ---
 
-## 9. Acceptance criteria (for any later implementation; not claimed)
+## 10. Acceptance criteria (for any later implementation; not claimed)
 
 - Optional new fields; **existing investments remain valid without ISIN/quantity/cost/history**; nothing fabricated.
 - Fractional units exact + integer paise; no floats.
@@ -236,6 +274,6 @@ Rather than force contributions into `InvestmentOccurrence`, add **`InvestmentTr
 
 ---
 
-## 10. Explicitly NOT done here
+## 11. Explicitly NOT done here
 
 No application code change, no schema migration, no model change, no live Gmail, no real statements, no production/deploy/push, no new parser/OCR, no new investment subsystem, no financial-policy decision. Outstanding **B3 hosted/live**, **B4.2/B4.2c**, **B4.3**, **B5** verification preserved.
