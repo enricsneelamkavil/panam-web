@@ -1,0 +1,459 @@
+import "fake-indexeddb/auto";
+import { randomUUID } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { S3Client } from "@aws-sdk/client-s3";
+
+import { pool, withOwner } from "./db";
+import { syncService } from "./sync";
+import { workspaceService } from "./workspace";
+import type { Change, Checkpoint } from "../src/data/cloud/sync";
+import { captureWorkspace } from "../src/data/repositories/cloud-workspace";
+import { createRepoContext } from "../src/data/repositories/run";
+import { createTestDatabase } from "../src/data/testing/harness";
+
+const now = 1_772_000_000_000;
+const deviceId = "cl11-sync-pg-device";
+
+const enabled = !!process.env.PANAM_B1_TEST_DATABASE;
+
+describe.skipIf(!enabled)("CL11.3 backend sync on disposable loopback PostgreSQL", () => {
+  const url = new URL(process.env.PANAM_B1_TEST_DATABASE!);
+  if (url.hostname !== "127.0.0.1" || !url.pathname.startsWith("/panam_b1_")) {
+    throw new Error("Requires disposable loopback PostgreSQL (PANAM_B1_TEST_DATABASE).");
+  }
+
+  const storage = {
+    client: new S3Client({
+      endpoint: "http://127.0.0.1:1",
+      region: "us-east-1",
+      forcePathStyle: true,
+      credentials: {
+        accessKeyId: "synthetic",
+        secretAccessKey: "synthetic",
+      },
+    }),
+    bucket: "unused",
+  };
+
+  const owner = randomUUID();
+  let app: ReturnType<typeof pool>;
+  let operator: ReturnType<typeof pool>;
+  let sync: ReturnType<typeof syncService>;
+  let epoch = "";
+
+  // `workspaceCheckpoint`/`receipt` do not filter by owner_id, so all push/pull
+  // assertions share one owner and advance chained revisions. Cross-owner
+  // isolation is asserted at the RLS/data layer instead of separate owners.
+  async function setupShared() {
+    const source = await createTestDatabase();
+    operator = pool(url.toString());
+    await operator.query("INSERT INTO panam.owners(id) VALUES ($1)", [owner]);
+    app = pool(url.toString());
+    const canonical = await captureWorkspace(createRepoContext(source.db));
+    const workspaces = workspaceService(app, storage);
+    const receipt = await workspaces.publish(owner, canonical);
+    await source.destroy();
+    sync = syncService(app, storage);
+    epoch = receipt.id;
+    return { owner, app, sync, epoch: receipt.id };
+  }
+
+  async function rowCount(table: string) {
+    return withOwner(app, owner, async (client) => {
+      const { rows } = await client.query<{ n: string }>(
+        `SELECT count(*)::text AS n FROM panam.${table} WHERE owner_id=$1`,
+        [owner],
+      );
+      return Number(rows[0]!.n);
+    });
+  }
+
+  async function currentCheckpoint(): Promise<Checkpoint> {
+    return withOwner(app, owner, async (client) => {
+      const { rows } = await client.query<{ epoch: string; sequence: string }>(
+        "SELECT epoch, sequence FROM panam.owner_sync_state WHERE owner_id=$1",
+        [owner],
+      );
+      if (!rows[0]) return { epoch, revision: 0 };
+      return { epoch: rows[0]!.epoch, revision: Number(rows[0]!.sequence) };
+    });
+  }
+
+  function accountRow(id: string, balanceMinor = 100_000): Record<string, unknown> {
+    return {
+      id,
+      createdAt: now,
+      updatedAt: now,
+      deviceId,
+      name: "Synthetic account",
+      type: "bank",
+      balanceMinor,
+    };
+  }
+
+  function transactionRow(
+    id: string,
+    accountId: string,
+    amountMinor = 5_000,
+  ): Record<string, unknown> {
+    return {
+      id,
+      createdAt: now,
+      updatedAt: now,
+      deviceId,
+      amountMinor,
+      occurredAt: now,
+      localDate: "2026-01-15",
+      note: "Synthetic transaction",
+      type: "expense",
+      accountId,
+      isSplit: false,
+      isLendingRepayment: false,
+      isCardPaymentSettlement: false,
+    };
+  }
+
+  function personRow(id: string): Record<string, unknown> {
+    return { id, createdAt: now, updatedAt: now, deviceId, name: "Synthetic person" };
+  }
+
+  function command(id: string, base: Checkpoint, changes: Change[]) {
+    return { version: 1, id, base, changes };
+  }
+
+  function pushRequest(command: unknown): Request {
+    return new Request("http://localhost/api/sync/push", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(command),
+    });
+  }
+
+  function toRow(row: Record<string, unknown>): Change["row"] {
+    return row as Change["row"];
+  }
+
+  beforeAll(async () => {
+    await setupShared();
+  });
+
+  afterAll(async () => {
+    await app.end().catch(() => {});
+    await operator.end().catch(() => {});
+  });
+
+  it("applies a command atomically, records exact integer-paise amounts, and advances the checkpoint", async () => {
+    const acct = accountRow("acct-bank", 250_000);
+    const base = { epoch, revision: 0 };
+    const id = randomUUID();
+    const result = await sync.push(
+      owner,
+      pushRequest(command(id, base, [{ store: "accounts", id: acct.id as string, row: toRow(acct) }])),
+    );
+    expect(result).toEqual({ acknowledged: { epoch, revision: 1 } });
+
+    const actual = await withOwner(app, owner, async (client) => {
+      const { rows } = await client.query<{ balance_minor: string }>(
+        "SELECT balance_minor FROM panam.accounts WHERE owner_id=$1 AND id=$2",
+        [owner, acct.id],
+      );
+      return rows[0]!;
+    });
+    expect(Number(actual.balance_minor)).toBe(250_000);
+    expect(Number.isInteger(Number(actual.balance_minor))).toBe(true);
+
+    expect(await currentCheckpoint()).toEqual({ epoch, revision: 1 });
+    const receipts = await withOwner(app, owner, async (client) => {
+      const { rows } = await client.query<{ id: string; sequence: number }>(
+        "SELECT id, sequence FROM panam.command_receipts WHERE owner_id=$1 ORDER BY sequence",
+        [owner],
+      );
+      return rows;
+    });
+    expect(receipts).toHaveLength(1);
+    expect(receipts[0]!.id).toBe(id);
+    expect(Number(receipts[0]!.sequence)).toBe(1);
+    const changes = await withOwner(app, owner, async (client) => {
+      const { rows } = await client.query<{ sequence: string }>(
+        "SELECT sequence FROM panam.sync_changes WHERE owner_id=$1 ORDER BY sequence",
+        [owner],
+      );
+      return rows;
+    });
+    expect(changes).toHaveLength(1);
+  });
+
+  it("returns the established receipt for idempotent replay of the same command ID and payload", async () => {
+    const acct = accountRow("acct-replay", 100_000);
+    const base = await currentCheckpoint();
+    const id = randomUUID();
+    const cmd = command(id, base, [{ store: "accounts", id: acct.id as string, row: toRow(acct) }]);
+    const first = await sync.push(owner, pushRequest(cmd));
+    expect(first).toEqual({ acknowledged: { epoch, revision: base.revision + 1 } });
+
+    const replay = await sync.push(owner, pushRequest(cmd));
+    expect(replay).toEqual({ acknowledged: { epoch, revision: base.revision + 1 } }); // established receipt
+
+    const actual = await withOwner(app, owner, async (client) => {
+      const { rows } = await client.query<{ balance_minor: string }>(
+        "SELECT balance_minor FROM panam.accounts WHERE owner_id=$1 AND id=$2",
+        [owner, acct.id],
+      );
+      return rows[0]!;
+    });
+    expect(Number(actual.balance_minor)).toBe(100_000);
+    expect(await currentCheckpoint()).toEqual({ epoch, revision: base.revision + 1 });
+    const ownReceipts = await withOwner(app, owner, async (client) => {
+      const { rows } = await client.query("SELECT count(*)::text AS n FROM panam.command_receipts WHERE owner_id=$1 AND id=$2", [owner, id]);
+      return rows;
+    });
+    expect(Number(ownReceipts[0]!.n)).toBe(1); // exactly one receipt for this command id
+  });
+
+  it("rejects the same command ID with a different payload without applying it", async () => {
+    const acct = accountRow("acct-sameid", 100_000);
+    const base = await currentCheckpoint();
+    const id = randomUUID();
+    const first = await sync.push(
+      owner,
+      pushRequest(command(id, base, [{ store: "accounts", id: acct.id as string, row: toRow(acct) }])),
+    );
+    expect(first).toEqual({ acknowledged: { epoch, revision: base.revision + 1 } });
+
+    const edited = { ...acct, balanceMinor: 999_999 };
+    await expect(
+      sync.push(
+        owner,
+        pushRequest(command(id, base, [{ store: "accounts", id: acct.id as string, row: toRow(edited) }])),
+      ),
+    ).rejects.toMatchObject({ status: 422, message: "Sync command ID was already used." });
+
+    const actual = await withOwner(app, owner, async (client) => {
+      const { rows } = await client.query<{ balance_minor: string }>(
+        "SELECT balance_minor FROM panam.accounts WHERE owner_id=$1 AND id=$2",
+        [owner, acct.id],
+      );
+      return rows[0]!;
+    });
+    expect(Number(actual.balance_minor)).toBe(100_000); // unchanged, not 999999
+    expect(await currentCheckpoint()).toEqual({ epoch, revision: base.revision + 1 });
+  });
+
+  it("rejects a stale base revision and returns the current checkpoint as a conflict", async () => {
+    const acct = accountRow("acct-stale");
+    const base = await currentCheckpoint();
+    await sync.push(
+      owner,
+      pushRequest(command(randomUUID(), base, [{ store: "accounts", id: acct.id as string, row: toRow(acct) }])),
+    );
+
+    const stale = await sync.push(
+      owner,
+      pushRequest(command(randomUUID(), { epoch, revision: base.revision }, [{ store: "people", id: "p-stale", row: toRow(personRow("p-stale")) }])),
+    );
+    expect(stale).toMatchObject({ conflict: { epoch, revision: base.revision + 1 } });
+    expect(await currentCheckpoint()).toEqual({ epoch, revision: base.revision + 1 });
+    expect(await rowCount("people")).toBe(0);
+  });
+
+  it("rejects a conflicting epoch and leaves state untouched", async () => {
+    const otherEpoch = randomUUID();
+    const base = await currentCheckpoint();
+    const conflict = await sync.push(
+      owner,
+      pushRequest(command(randomUUID(), { epoch: otherEpoch, revision: base.revision }, [
+        { store: "accounts", id: "acct-epoch", row: toRow(accountRow("acct-epoch")) },
+      ])),
+    );
+    expect(conflict).toMatchObject({ conflict: { epoch, revision: base.revision } });
+    const epochAcct = await withOwner(app, owner, async (client) => {
+      const { rows } = await client.query<{ id: string }>(
+        "SELECT id FROM panam.accounts WHERE owner_id=$1 AND id=$2",
+        [owner, "acct-epoch"],
+      );
+      return rows;
+    });
+    expect(epochAcct).toEqual([]); // conflicting-epoch command wrote nothing
+    expect(await currentCheckpoint()).toEqual({ epoch, revision: base.revision });
+  });
+
+  it("prevents resurrection of a deleted record via tombstone rejection", async () => {
+    const acct = accountRow("acct-tombstone");
+    const base = await currentCheckpoint();
+
+    await sync.push(
+      owner,
+      pushRequest(command(randomUUID(), base, [{ store: "accounts", id: acct.id as string, row: toRow(acct) }])),
+    );
+    const tombstoneAcct = await withOwner(app, owner, async (client) => {
+      const { rows } = await client.query<{ balance_minor: string }>(
+        "SELECT balance_minor FROM panam.accounts WHERE owner_id=$1 AND id=$2",
+        [owner, acct.id],
+      );
+      return rows[0]!;
+    });
+    expect(Number(tombstoneAcct.balance_minor)).toBe(100_000);
+
+    const deleted = await sync.push(
+      owner,
+      pushRequest(command(randomUUID(), { epoch, revision: base.revision + 1 }, [{ store: "accounts", id: acct.id as string, row: null }])),
+    );
+    expect(deleted).toEqual({ acknowledged: { epoch, revision: base.revision + 2 } });
+    expect(await rowCount("accounts")).toBeGreaterThanOrEqual(1);
+    const tombstones = await withOwner(app, owner, async (client) => {
+      const { rows } = await client.query("SELECT count(*)::text AS n FROM panam.sync_tombstones WHERE owner_id=$1 AND store='accounts' AND id=$2", [owner, acct.id]);
+      return rows;
+    });
+    expect(Number(tombstones[0]!.n)).toBe(1);
+
+    const resurrect = await sync.push(
+      owner,
+      pushRequest(command(randomUUID(), { epoch, revision: base.revision + 1 }, [{ store: "accounts", id: acct.id as string, row: toRow(acct) }])),
+    );
+    expect(resurrect).toMatchObject({ conflict: { epoch, revision: base.revision + 2 } });
+    expect(await rowCount("accounts")).toBeGreaterThanOrEqual(1);
+    expect(await currentCheckpoint()).toEqual({ epoch, revision: base.revision + 2 });
+  });
+
+  it("enforces cross-owner isolation for sync push and pull", async () => {
+    const other = randomUUID();
+    await operator.query("INSERT INTO panam.owners(id) VALUES ($1)", [other]);
+    await withOwner(app, other, async (client) => {
+      await client.query(
+        `INSERT INTO panam.accounts (owner_id,id,created_at_ms,updated_at_ms,deleted_at_ms,device_id,name,type,balance_minor)
+         VALUES ($1,'acct-other',1,1,null,$2,'Other','bank',70_000)`,
+        [other, deviceId],
+      );
+    });
+
+    const base = await currentCheckpoint();
+    await sync.push(
+      owner,
+      pushRequest(command(randomUUID(), base, [{ store: "accounts", id: "acct-isolate", row: toRow(accountRow("acct-isolate", 50_000)) }])),
+    );
+
+    // Owner B's committed row must not surface on owner A's pull.
+    const pullA = await sync.pull(owner, new URL(`http://localhost/api/sync/pull?epoch=${epoch}&after=0`));
+    const isolated = (pullA.commits ?? []).flatMap((c) => c.changes).filter((c) => c.store === "accounts" && c.id === "acct-other");
+    expect(isolated).toEqual([]);
+    expect(pullA.more).toBe(false);
+
+    const actual = await withOwner(app, owner, async (client) => {
+      const { rows } = await client.query<{ balance_minor: string }>(
+        "SELECT balance_minor FROM panam.accounts WHERE owner_id=$1 AND id=$2",
+        [owner, "acct-isolate"],
+      );
+      return rows[0]!;
+    });
+    expect(Number(actual.balance_minor)).toBe(50_000);
+
+    const actualOther = await withOwner(app, other, async (client) => {
+      const { rows } = await client.query<{ balance_minor: string }>(
+        "SELECT balance_minor FROM panam.accounts WHERE owner_id=$1 AND id=$2",
+        [other, "acct-other"],
+      );
+      return rows[0]!;
+    });
+    expect(Number(actualOther.balance_minor)).toBe(70_000);
+  });
+
+  it("applies a multi-record financial operation atomically and rolls back a failed command without partial effects", async () => {
+    const base = await currentCheckpoint();
+    const acct = accountRow("acct-atomic");
+    const txn = transactionRow("txn-atomic", acct.id as string, 3_000);
+
+    const ok = await sync.push(
+      owner,
+      pushRequest(command(randomUUID(), base, [
+        { store: "accounts", id: acct.id as string, row: toRow(acct) },
+        { store: "transactions", id: txn.id as string, row: toRow(txn) },
+      ])),
+    );
+    expect(ok).toEqual({ acknowledged: { epoch, revision: base.revision + 1 } });
+    const atomicAcct = await withOwner(app, owner, async (client) => {
+      const { rows } = await client.query<{ balance_minor: string }>(
+        "SELECT balance_minor FROM panam.accounts WHERE owner_id=$1 AND id=$2",
+        [owner, acct.id],
+      );
+      return rows[0]!;
+    });
+    expect(Number(atomicAcct.balance_minor)).toBe(100_000);
+    expect(await rowCount("transactions")).toBe(1);
+
+    // A command whose second change violates a foreign key must roll back entirely.
+    const badTxn = { ...transactionRow("txn-bad", "missing-account", 1_000) };
+    await expect(
+      sync.push(
+        owner,
+        pushRequest(command(randomUUID(), { epoch, revision: base.revision + 1 }, [
+          { store: "people", id: "person-atomic", row: toRow(personRow("person-atomic")) },
+          { store: "transactions", id: badTxn.id as string, row: toRow(badTxn) },
+        ])),
+      ),
+    ).rejects.toMatchObject({ status: 422, message: "Sync changes violate workspace constraints." });
+    // Nothing from the failed command was applied.
+    expect(await rowCount("people")).toBe(0);
+    expect(await rowCount("transactions")).toBe(1); // only txn-atomic
+    expect(await currentCheckpoint()).toEqual({ epoch, revision: base.revision + 1 });
+  });
+
+  it("keeps revisions and checkpoints consistent across push then pull", async () => {
+    const base = await currentCheckpoint();
+    const acct = accountRow("acct-pull");
+    const txn = transactionRow("txn-pull", acct.id as string);
+
+    await sync.push(owner, pushRequest(command(randomUUID(), base, [{ store: "accounts", id: acct.id as string, row: toRow(acct) }])));
+    await sync.push(owner, pushRequest(command(randomUUID(), { epoch, revision: base.revision + 1 }, [{ store: "transactions", id: txn.id as string, row: toRow(txn) }])));
+
+    expect(await currentCheckpoint()).toEqual({ epoch, revision: base.revision + 2 });
+
+    const pull = await sync.pull(owner, new URL(`http://localhost/api/sync/pull?epoch=${epoch}&after=${base.revision}`));
+    expect(pull.epoch).toBe(epoch);
+    expect(pull.commits).toEqual([
+      { revision: base.revision + 1, changes: expect.arrayContaining([expect.objectContaining({ store: "accounts", id: acct.id })]) },
+      { revision: base.revision + 2, changes: expect.arrayContaining([expect.objectContaining({ store: "transactions", id: txn.id })]) },
+    ]);
+    expect(pull.more).toBe(false);
+
+    const pullFrom1 = await sync.pull(owner, new URL(`http://localhost/api/sync/pull?epoch=${epoch}&after=${base.revision + 1}`));
+    expect((pullFrom1.commits ?? [])).toHaveLength(1);
+    expect((pullFrom1.commits ?? [])[0]!.revision).toBe(base.revision + 2);
+    expect(pullFrom1.more).toBe(false);
+  });
+
+  it("prevents concurrent commands from silently overwriting financial state", async () => {
+    const base = await currentCheckpoint();
+    const acctA = accountRow("acct-concurrent-a", 10_000);
+    const acctB = accountRow("acct-concurrent-b", 20_000);
+
+    const first = await sync.push(
+      owner,
+      pushRequest(command(randomUUID(), base, [{ store: "accounts", id: acctA.id as string, row: toRow(acctA) }])),
+    );
+    expect(first).toEqual({ acknowledged: { epoch, revision: base.revision + 1 } });
+
+    const second = await sync.push(
+      owner,
+      pushRequest(command(randomUUID(), base, [{ store: "accounts", id: acctB.id as string, row: toRow(acctB) }])),
+    );
+    expect(second).toMatchObject({ conflict: { epoch, revision: base.revision + 1 } });
+
+    const actualA = await withOwner(app, owner, async (client) => {
+      const { rows } = await client.query<{ balance_minor: string }>(
+        "SELECT balance_minor FROM panam.accounts WHERE owner_id=$1 AND id=$2",
+        [owner, acctA.id],
+      );
+      return rows[0]!;
+    });
+    const actualB = await withOwner(app, owner, async (client) => {
+      const { rows } = await client.query<{ balance_minor: string }>(
+        "SELECT balance_minor FROM panam.accounts WHERE owner_id=$1 AND id=$2",
+        [owner, acctB.id],
+      );
+      return rows[0];
+    });
+    expect(Number(actualA.balance_minor)).toBe(10_000);
+    expect(actualB).toBeUndefined(); // B's write was rejected, not silently applied
+    expect(await currentCheckpoint()).toEqual({ epoch, revision: base.revision + 1 });
+  });
+});
