@@ -1,5 +1,9 @@
 import type { NextConfig } from "next";
 
+if (process.env.VERCEL && process.env.NEXT_PUBLIC_PANAM_AL1_READINESS === "true") {
+  throw new Error("AL1 readiness is restricted to local verification pending legacy recovery.");
+}
+
 /**
  * Static-export configuration (D-27 / roadmap Phase 0).
  *

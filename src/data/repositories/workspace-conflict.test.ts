@@ -7,6 +7,8 @@ import { workspaceText, type Workspace } from "../cloud/workspace";
 import { deleteDatabase, openDatabase } from "../db/open";
 import { PanamDatabase } from "../db/schema";
 import { loadFixture } from "../testing/harness";
+import { setAppLockPassphrase } from "@/integrations/app-lock";
+import { verifyLocalAppLock } from "./app-lock";
 import {
   captureWorkspace,
   cloudWorkspaceName,
@@ -35,6 +37,12 @@ const epoch = "00000000-0000-4000-8000-000000000003";
 const cloudName = cloudWorkspaceName(owner);
 const candidate = { name: "panam", legacyOwner: undefined, selection: undefined };
 const transport = vi.fn<typeof fetch>();
+const mode = vi.hoisted(() => ({ readiness: false }));
+vi.mock("@/lib/app-lock-mode", () => ({
+  get appLockReadinessEnabled() {
+    return mode.readiness;
+  },
+}));
 const digestOf = (workspace: Workspace) =>
   sha256(new TextEncoder().encode(workspaceText(workspace)));
 
@@ -73,6 +81,7 @@ async function review() {
 }
 
 beforeEach(async () => {
+  mode.readiness = false;
   const { signal } = new AbortController();
   access = { signal, check: () => signal.throwIfAborted() };
   vi.stubGlobal("crypto", webcrypto);
@@ -146,6 +155,36 @@ describe("workspace conflict selection", () => {
     expect(await downloadedWorkspaceSelection(owner)).toBe(false);
     expect(await legacyWorkspaceOwner()).toBe(owner);
     expect(await PanamDatabase.exists(cloudName)).toBe(false);
+  });
+
+  it("requires current original-workspace proof to export a protected CL6 snapshot", async () => {
+    mode.readiness = true;
+    const passphrase = "synthetic-cl6-passphrase";
+    await setAppLockPassphrase(local, passphrase);
+    const reviewed = await review();
+    await expect(exportReviewedOriginal(reviewed, access)).rejects.toThrow("must be resolved");
+    let locked = false;
+    const checkProtection = () => {
+      if (locked) throw new Error("Workspace locked.");
+    };
+    const grant = await verifyLocalAppLock(
+      local,
+      { databaseName: "panam", ownerId: null },
+      passphrase,
+      checkProtection,
+    );
+    const backup = await exportReviewedOriginal(reviewed, access, grant);
+    expect(JSON.parse(backup).accounts).toEqual(original.backup.accounts);
+    expect(backup).not.toContain(grant.credentialId);
+    locked = true;
+    await expect(exportReviewedOriginal(reviewed, access, grant)).rejects.toThrow(
+      "Workspace locked",
+    );
+    locked = false;
+    await local.db.secrets.delete(grant.credentialId);
+    await expect(exportReviewedOriginal(reviewed, access, grant)).rejects.toThrow(
+      "must be resolved",
+    );
   });
 
   it("keeps pending commands, conflicts and the current revision in an installed owner replica", async () => {

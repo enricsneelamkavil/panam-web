@@ -104,13 +104,16 @@ async function committedMasterKey(db: PanamDatabase): Promise<Result<CryptoKey>>
 }
 
 export type SecretsService = {
-  /** Encrypts `plaintext` and stores it outside any caller transaction. Returns only the ID. */
-  set(input: {
-    kind: SecretKind;
-    refId?: string;
-    plaintext: string;
-    createdAt?: Instant;
-  }): Promise<Result<{ id: UUID }>>;
+  /** Encrypts outside the transaction. An optional local metadata write commits with the record. */
+  set(
+    input: {
+      kind: SecretKind;
+      refId?: string;
+      plaintext: string;
+      createdAt?: Instant;
+    },
+    beforeCommit?: (id: UUID) => Promise<void>,
+  ): Promise<Result<{ id: UUID }>>;
   /** Decrypts one secret. The plaintext never leaves this function's caller. */
   get(id: UUID): Promise<Result<string>>;
   listByKind(kind: SecretKind): Promise<SecretRecord[]>;
@@ -121,7 +124,7 @@ export function secretsService(ctx: RepoContext): SecretsService {
   const { db } = ctx;
 
   return {
-    async set({ kind, refId, plaintext, createdAt }) {
+    async set({ kind, refId, plaintext, createdAt }, beforeCommit) {
       if (typeof crypto === "undefined" || !crypto.subtle) return err(cryptoUnavailable());
       if (Dexie.currentTransaction) return err(storageUnavailable());
 
@@ -152,9 +155,10 @@ export function secretsService(ctx: RepoContext): SecretsService {
         createdAt: createdAt ?? ctx.now(),
       };
       return db
-        .transaction("rw", db.secrets, async () => {
+        .transaction("rw", beforeCommit ? [db.secrets, db.meta] : [db.secrets], async () => {
           // A reset or connection reopen during encryption can change the database underneath us.
           if (db.backendDB() !== connection) return err(storageUnavailable());
+          if (beforeCommit) await beforeCommit(record.id);
           await db.secrets.add(record);
           return ok({ id: record.id });
         })
@@ -170,7 +174,8 @@ export function secretsService(ctx: RepoContext): SecretsService {
           message: "That secret is no longer stored.",
         });
       }
-      if (typeof crypto === "undefined" || !crypto.subtle) return err(cryptoUnavailable());
+      if (typeof crypto === "undefined" || !crypto.subtle || typeof CryptoKey === "undefined")
+        return err(cryptoUnavailable());
       const key = await readMasterKey(db);
       if (!key.ok) return key;
       if (!key.value) return err(unreadable());
@@ -181,8 +186,13 @@ export function secretsService(ctx: RepoContext): SecretsService {
           record.ciphertext,
         );
         return ok(decoder.decode(plain));
-      } catch {
-        return err(unreadable());
+      } catch (error) {
+        const name = error && typeof error === "object" && "name" in error ? error.name : null;
+        return err(
+          name === "OperationError" || name === "DataError" || name === "TypeError"
+            ? unreadable()
+            : cryptoUnavailable(),
+        );
       }
     },
 

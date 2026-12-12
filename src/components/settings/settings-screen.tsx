@@ -7,6 +7,8 @@ import { ContentTabs } from "@/components/ui/content-tabs";
 import { cloudAuthEnabled } from "@/lib/cloud-session";
 import { GoogleIdentityPanel } from "@/components/google/google-identity-panel";
 import { AppLockSettings } from "@/components/layout/app-lock";
+import { LocalAppLockSettings } from "@/components/layout/app-lock-readiness";
+import { appLockReadinessEnabled } from "@/lib/app-lock-mode";
 import { ThemeToggle } from "@/components/layout/theme-toggle";
 import type { Settings, SettingsPatch } from "@/domain/models/supporting";
 import { runUnitOfWork } from "@/data/repositories/unit-of-work";
@@ -216,11 +218,13 @@ export function SettingsScreen() {
         {group === "Security" && (
           <div id="security" className="scroll-mt-16">
             <Card title="Privacy & application security">
-              <Check
-                label="Enable application lock"
-                checked={settings.biometricLockEnabled}
-                onChange={(v) => void save({ biometricLockEnabled: v })}
-              />
+              {!appLockReadinessEnabled && (
+                <Check
+                  label="Enable application lock"
+                  checked={settings.biometricLockEnabled}
+                  onChange={(v) => void save({ biometricLockEnabled: v })}
+                />
+              )}
               <label className="block text-sm">
                 Idle time before locking (minutes)
                 <select
@@ -235,7 +239,7 @@ export function SettingsScreen() {
                   <option value="30">30</option>
                 </select>
               </label>
-              <AppLockSettings />
+              {appLockReadinessEnabled ? <LocalAppLockSettings /> : <AppLockSettings />}
               <p className="text-xs text-muted-foreground">
                 The lock protects access to the interface. It does not encrypt your financial
                 database.

@@ -484,12 +484,18 @@ recovery prerequisites.
 - **AL1.1 — Local key initialization, complete.** Select and commit the authoritative key in an
   IndexedDB transaction before encrypting secrets. Preserve existing keys and ciphertext. An
   unavailable original key requires a separate recovery decision.
-- **AL1.2 — Pending.** Establish an approved migration and recovery path for workspaces with missing,
-  forgotten or unreadable passphrases. Verify owner-bound passphrase authentication, effective local
-  protection and enrollment readiness before changing legacy unlock behavior.
+- **AL1.2a — Feasibility complete.** The existing settings and unbound WebAuthn cannot establish local
+  enrollment or owner recovery. Separate local readiness from verified recovery.
+- **AL1.2b — Readiness and enrollment.** Gate financial rendering and CL6 review/export on
+  workspace-specific readiness and passphrase authentication in local verification builds.
+- **AL1.2c — Pending.** Establish verified same-owner recovery for eligible cloud-bound workspaces
+  with missing, forgotten or unreadable passphrases before enabling the migration.
 - **AL1.3 — Pending.** Design and verify owner-bound WebAuthn enrollment and credential identity,
   ownership, replacement and recovery. Cover challenge, origin, relying-party and signature
   verification, legacy credential migration, and cross-owner isolation.
+
+Hold the combined AL1 branch from integration and deployment until the migration and recovery
+prerequisites are resolved. See the AL1 section of [known issues](14-known-issues.md).
 
 ## 14. CR reliability baseline and execution plan
 

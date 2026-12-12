@@ -1,9 +1,11 @@
 import Dexie from "dexie";
 
+import { appLockReadinessEnabled } from "@/lib/app-lock-mode";
 import { migrationDigest } from "../cloud/migration";
 import { checkpointSchema } from "../cloud/sync";
 import { workspaceReport, workspaceText } from "../cloud/workspace";
-import { ALL_STORES, PanamDatabase } from "../db/schema";
+import { ALL_STORES, DB_NAME, PanamDatabase } from "../db/schema";
+import { assertAppLockAccess, type AppLockGrant, type AppLockScope } from "./app-lock";
 import { backupRepository } from "./backup";
 import {
   captureWorkspace,
@@ -39,6 +41,13 @@ export type WorkspaceConflictReview = {
     report: ReturnType<typeof workspaceReport>;
   };
 };
+
+export function originalReviewLockScope({ local, ownerId }: WorkspaceConflictReview): AppLockScope {
+  return {
+    databaseName: local.name,
+    ownerId: local.name === DB_NAME ? (local.legacyOwner ?? null) : ownerId,
+  };
+}
 
 async function verifyCandidate(
   ownerId: string,
@@ -112,11 +121,14 @@ async function checkLocalSnapshot(ctx: RepoContext, review: WorkspaceConflictRev
 export async function exportReviewedOriginal(
   review: WorkspaceConflictReview,
   access: WorkspaceAccess,
+  grant?: AppLockGrant | null,
 ) {
   const { ownerId, local } = review;
   await verifyWorkspaceSession(ownerId, access);
   await verifyCandidate(ownerId, local, access);
   const json = await withLocalSnapshot(local.name, async (ctx) => {
+    if (appLockReadinessEnabled)
+      await Dexie.waitFor(assertAppLockAccess(ctx, originalReviewLockScope(review), grant));
     await checkLocalSnapshot(ctx, review);
     access.check();
     return backupRepository(ctx).exportJson("v2");

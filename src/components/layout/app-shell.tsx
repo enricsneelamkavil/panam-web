@@ -12,13 +12,15 @@ import { ContextPanel } from "@/components/ui/context-panel";
 import { TransactionForm } from "@/components/transactions/transaction-form";
 import { TransactionWorkspace } from "@/components/transactions/transaction-workspace";
 import { cn } from "@/lib/utils";
-import { cloudAuthEnabled } from "@/lib/cloud-session";
+import { cloudAccessLock, cloudAuthEnabled } from "@/lib/cloud-session";
+import { appLockReadinessEnabled } from "@/lib/app-lock-mode";
 import { useAppInit } from "@/state/app-init";
 import { useCloudSession } from "@/state/cloud-workspace";
 import { isDownloadedWorkspace } from "@/data/repositories/cloud-workspace";
 import { usePWA } from "@/state/service-worker";
 import { Wordmark } from "./wordmark";
 import { AppLockController, AppLockOverlay } from "@/components/layout/app-lock";
+import { AppLockReadinessGate } from "./app-lock-readiness";
 import { AppBreadcrumbs } from "@/components/layout/breadcrumbs";
 import { ThemeToggle } from "./theme-toggle";
 import {
@@ -94,6 +96,41 @@ function InitState({
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
+  const app = useAppInit();
+  const session = useCloudSession();
+  if (!appLockReadinessEnabled) return <WorkspaceShell>{children}</WorkspaceShell>;
+  if (app.status !== "ready" || app.restoring || (!cloudAuthEnabled && !app.onboardingCompleted))
+    return <WorkspaceShell startupOnly>{children}</WorkspaceShell>;
+  if (!app.repoContext) return <p role="status">Opening Panam…</p>;
+  return (
+    <AppLockReadinessGate
+      ctx={app.repoContext}
+      scope={{ databaseName: app.repoContext.db.name, ownerId: session?.ownerId ?? null }}
+      minutes={app.settings?.autoLockMinutes ?? 5}
+      checkAccess={() => {
+        if (session && (cloudAccessLock() || (session.expiresAt ?? Infinity) <= Date.now()))
+          throw new Error("Verify your session before opening the workspace.");
+      }}
+      blockedActions={
+        session && (
+          <div className="justify-self-end">
+            <ProfileMenu />
+          </div>
+        )
+      }
+    >
+      {() => <WorkspaceShell>{children}</WorkspaceShell>}
+    </AppLockReadinessGate>
+  );
+}
+
+function WorkspaceShell({
+  children,
+  startupOnly = false,
+}: {
+  children: ReactNode;
+  startupOnly?: boolean;
+}) {
   const pathname = usePathname();
   const router = useRouter();
   const appInit = useAppInit();
@@ -185,6 +222,8 @@ export function AppShell({ children }: { children: ReactNode }) {
     content = children;
   }
 
+  if (startupOnly) return <main className="mx-auto max-w-lg px-6">{content}</main>;
+  const LegacyOverlay = appLockReadinessEnabled ? WorkspaceContent : AppLockOverlay;
   return (
     <div
       className={cn(
@@ -194,7 +233,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           : "md:grid-cols-[5rem_minmax(0,1fr)] lg:grid-cols-[14rem_minmax(0,1fr)]",
       )}
     >
-      <AppLockController />
+      {!appLockReadinessEnabled && <AppLockController />}
       <a
         href="#main"
         className="sr-only rounded-md bg-background px-3 py-2 text-sm focus-visible:not-sr-only focus-visible:absolute focus-visible:top-3 focus-visible:left-3 focus-visible:z-50 focus-visible:ring-2 focus-visible:ring-ring"
@@ -310,7 +349,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               </Button>
             </div>
           ) : null}
-          <AppLockOverlay>
+          <LegacyOverlay>
             <AppBreadcrumbs />
             {currentWorkspace && (
               <p className="mb-2 text-xs text-muted-foreground">
@@ -363,7 +402,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 </div>
               </ContextPanel>
             ) : null}
-          </AppLockOverlay>
+          </LegacyOverlay>
         </main>
       </div>
 
@@ -425,4 +464,8 @@ export function AppShell({ children }: { children: ReactNode }) {
       </nav>
     </div>
   );
+}
+
+function WorkspaceContent({ children }: { children: ReactNode }) {
+  return children;
 }

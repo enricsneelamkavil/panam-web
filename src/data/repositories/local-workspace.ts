@@ -22,7 +22,10 @@ export async function legacyWorkspaceOwner(
       let owner: string | undefined;
       read.onsuccess = () => {
         if (typeof read.result === "string") owner = read.result;
-        else if (claim) {
+        else if (read.result !== undefined) {
+          reject(new Error("The local workspace owner binding is unreadable."));
+          tx.abort();
+        } else if (claim) {
           try {
             check?.();
             owner = claim;

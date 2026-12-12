@@ -511,14 +511,43 @@ In the Milestone 3 Chromium smoke check on an isolated profile, saving a new pas
   with existing secret rows, an unusable key, or failed decryption is reported as unreadable. Existing
   ciphertext is preserved. Records encrypted with an overwritten key remain unreadable without
   the original key. The initialization guarantee applies to tabs running the corrected code.
-- **AL1.2 — Pending.** Approve migration and recovery for protected devices without a usable local
-  passphrase, including forgotten passphrases and unreadable encrypted records. Verify actual local
-  authentication and protection readiness. An existing record alone does not establish readiness.
+- **AL1.2a — Feasibility complete.** The previous lock flag can arrive by sync or restore and defaults
+  to true. Legacy WebAuthn stores no workspace- or owner-bound registration evidence. Neither
+  signal proves local enrollment, explicit disablement, or entitlement to recover.
+- **AL1.2b — Readiness and local enrollment.** The new gate starts in checking and mounts financial
+  children only for known unconfigured or explicitly disabled protection, or after verifying the
+  usable local passphrase for the current database and owner. CL6 requires both scopes before
+  showing summaries and rechecks the original's proof before creating the export. The device-local
+  enrollment marker is in that IndexedDB database's `meta` table. It is independent of the
+  encrypted passphrase, includes its record ID once enrolled, and stays out of publication, sync,
+  and V1/V2 backups. Explicit disablement keeps the existing passphrase and key. A missing or
+  unreadable enrolled passphrase blocks access as damaged. Storage and cryptographic failures
+  also block access.
+- **Legacy migration limits.** One readable legacy passphrase stays usable regardless of the legacy
+  flag. Successful verification records enrollment under the established owner binding and keeps
+  the original record and key. The original database's device binding controls access after an
+  owner claim. Its passphrase enrollment is rebound on the next successful unlock. Duplicate
+  passphrases are preserved and block access as ambiguous. Without the
+  fresh-database marker or readable passphrase, an existing database's missing credential could
+  reflect no enrollment, legacy WebAuthn-only use, or lost local data. The new gate reports that
+  ambiguity and offers no legacy assertion as recovery proof. A forgotten passphrase, duplicate
+  credentials, loss of a master key with existing ciphertext, or an ambiguous original can block
+  financial access and CL6 review. Existing standalone and unbound originals do not have a verified
+  cloud-owner recovery path.
+- **Temporary non-release boundary.** `NEXT_PUBLIC_PANAM_AL1_READINESS=true` compiles the new gate
+  for local synthetic verification only. Vercel builds reject that opt-in. With the switch absent
+  the legacy path remains available to existing installations. Hold the combined AL1 branch from
+  integration and deployment pending a safe migration and verified recovery.
+- **Verification scope.** The browser offline cold-launch case serves the static shell locally
+  while session and sync requests fail. It exercises cached-owner authorization and IndexedDB
+  unlocking independently of the open FP-1.2 service-worker issues.
+- **AL1.2c — Pending.** Implement verified same-owner recovery for eligible cloud-bound
+  workspaces with forgotten or unreadable credentials.
 - **AL1.3 — Pending.** Verify owner-bound WebAuthn enrollment, credential identity and ownership,
   challenge, origin, relying-party and signature verification, replacement and recovery, legacy
   credential migration, and cross-owner isolation.
 - **CL10.2 remains blocked** by the app-lock migration and security prerequisites. Complete AL1 before
-  CL12 hosted acceptance. AL1.1 leaves current unlock behavior in place.
+  CL12 hosted acceptance.
 
 ## B2.3 cloud sync
 

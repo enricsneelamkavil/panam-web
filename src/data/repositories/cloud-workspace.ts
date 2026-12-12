@@ -14,6 +14,7 @@ import {
 } from "../cloud/workspace";
 import { migrationDigest, sha256, type WorkspaceReceipt } from "../cloud/migration";
 import { checkpointSchema, type Checkpoint } from "../cloud/sync";
+import { appLockEnrollmentKey, appLockEnrollmentSchema } from "../db/app-lock-enrollment";
 import { openDatabase } from "../db/open";
 import { ALL_STORES, ENTITY_STORES, PanamDatabase } from "../db/schema";
 import { seedPresetCategories } from "./category-seeding";
@@ -226,6 +227,12 @@ export async function hydrateWorkspace(
 
 async function assertEmptyCloudTarget(db: PanamDatabase) {
   for (const store of ALL_STORES) {
+    if (store === "meta" && (await db.meta.count()) === 1) {
+      const marker = appLockEnrollmentSchema.safeParse(
+        (await db.meta.get(appLockEnrollmentKey))?.value,
+      );
+      if (marker.success && marker.data.status === "unenrolled") continue;
+    }
     if (await db.table(store).count())
       throw new Error("This device already has a cloud copy. Its data was kept.");
   }

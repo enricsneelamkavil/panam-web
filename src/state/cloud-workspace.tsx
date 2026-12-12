@@ -8,6 +8,8 @@ import { flushSync } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { downloadBackupFile } from "@/components/backup/backup-download";
 import { WorkspaceConflict } from "@/components/backup/workspace-conflict";
+import { AppLockReadinessGate } from "@/components/layout/app-lock-readiness";
+import type { AppLockGrant } from "@/data/repositories/app-lock";
 import {
   bootstrapEmptyWorkspace,
   cloudWorkspaceName,
@@ -26,6 +28,7 @@ import {
 } from "@/data/repositories/local-workspace";
 import {
   exportReviewedOriginal,
+  originalReviewLockScope,
   reviewWorkspaceConflict,
   selectReviewedWorkspace,
   WorkspaceReviewStale,
@@ -40,6 +43,7 @@ import {
   rememberCloudSession,
   type CloudSession,
 } from "@/lib/cloud-session";
+import { appLockReadinessEnabled } from "@/lib/app-lock-mode";
 import { AppInitProvider, useAppInit } from "@/state/app-init";
 
 export { cloudSessionInvalidEvent } from "@/lib/cloud-session";
@@ -416,6 +420,7 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
     review: WorkspaceConflictReview,
     signal: AbortSignal,
     selection?: boolean,
+    grant?: AppLockGrant | null,
   ) {
     if (
       authorization.current?.signal !== signal ||
@@ -433,8 +438,9 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
     setReviewError(null);
     try {
       if (selection === undefined) {
-        const json = await exportReviewedOriginal(review, access);
+        const json = await exportReviewedOriginal(review, access, grant);
         check();
+        grant?.check();
         downloadBackupFile(json, `panam-original-v2-${new Date().toISOString().slice(0, 10)}.json`);
         return;
       }
@@ -472,17 +478,43 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
 
   if (gate.status === "review") {
     const { session, review, signal } = gate;
-    return (
+    const showReview = (grant?: AppLockGrant | null) => (
       <WorkspaceConflict
         review={review}
         pending={reviewPending}
         error={reviewError}
         stale={reviewStale}
         onSelect={(useCloud) => void handleReview(session, review, signal, useCloud)}
-        onExport={() => void handleReview(session, review, signal)}
+        onExport={() => void handleReview(session, review, signal, undefined, grant)}
         onCancel={() => cancelReview(session.ownerId)}
         onRefresh={restartGate}
       />
+    );
+    if (!appLockReadinessEnabled) return showReview();
+    const checkAccess = () => checkWorkspaceAccess(signal, session.expiresAt);
+    const cancel = (
+      <div>
+        <Button variant="ghost" onClick={() => cancelReview(session.ownerId)}>
+          Cancel
+        </Button>
+      </div>
+    );
+    return (
+      <AppLockReadinessGate
+        scope={originalReviewLockScope(review)}
+        checkAccess={checkAccess}
+        blockedActions={cancel}
+      >
+        {(grant) => (
+          <AppLockReadinessGate
+            scope={{ databaseName: cloudWorkspaceName(session.ownerId), ownerId: session.ownerId }}
+            checkAccess={checkAccess}
+            blockedActions={cancel}
+          >
+            {() => showReview(grant)}
+          </AppLockReadinessGate>
+        )}
+      </AppLockReadinessGate>
     );
   }
 
