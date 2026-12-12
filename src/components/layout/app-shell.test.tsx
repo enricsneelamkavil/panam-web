@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
     reload: vi.fn(),
     logout: vi.fn(),
     completeOnboarding: vi.fn(),
-    repoContext: null,
+    repoContext: { db: { name: "panam" } },
   },
   replace: vi.fn(),
   pwa: { offline: false, updateAvailable: false, reloadForUpdate: vi.fn() },
@@ -37,9 +37,9 @@ vi.mock("./cloud-sync-status", () => ({ CloudSyncStatus: () => null }));
 vi.mock("./theme-toggle", () => ({ ThemeToggle: () => null }));
 vi.mock("@/components/profile/profile-menu", () => ({ ProfileMenu: () => null }));
 vi.mock("@/components/layout/breadcrumbs", () => ({ AppBreadcrumbs: () => null }));
-vi.mock("@/components/layout/app-lock", () => ({
-  AppLockController: () => null,
-  AppLockOverlay: ({ children }: { children: React.ReactNode }) => children,
+vi.mock("@/components/layout/app-lock-readiness", () => ({
+  AppLockReadinessGate: ({ children }: { children: (grant: null) => React.ReactNode }) =>
+    children(null),
 }));
 
 import { AppShell } from "./app-shell";

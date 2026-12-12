@@ -3,8 +3,6 @@ import { useEffect, useId, useRef, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { Button } from "./button";
 import { useAppInit } from "@/state/app-init";
-import { useLockStore } from "@/state/use-lock-store";
-import { appLockActive } from "@/components/layout/app-lock";
 
 export function ContextPanel({
   title,
@@ -19,8 +17,7 @@ export function ContextPanel({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const app = useAppInit();
-  const { locked, appLockReady } = useLockStore();
-  const suspended = appLockActive(app, locked, appLockReady) || app.restoring;
+  const suspended = app.restoring;
   const headingId = useId();
   const onCloseRef = useRef(onClose);
   useEffect(() => {

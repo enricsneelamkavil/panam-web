@@ -41,11 +41,38 @@ passphrase. A lost response or aborted write requires a fresh Google attempt. A 
 committed write still requires unlocking with the new passphrase. The browser sends neither the
 passphrase nor provider tokens to the recovery endpoints. Tab storage holds only flow state.
 
-## Release limits
+## AL1.4b migration and release
 
-`NEXT_PUBLIC_PANAM_AL1_READINESS` stays opt-in for local verification. Recovery requires an online
-session and usable key, and does not cover guests, guest-linked or provenance-ambiguous identities,
-unbound originals, ambiguous legacy enrollment, missing credentials or missing/invalid keys.
-See [AL1.3 device authentication](20-al13-device-authentication.md) for verified local WebAuthn.
-App lock protects local UI access as defined in D-06.
-IndexedDB ledger contents remain readable to someone with direct access to the browser profile.
+Strict readiness is active in the ordinary local and cloud candidate builds. The Vercel build
+command and Next.js configuration enforce the deployment hold. AL1.4c and separate integration
+approval are required before release. [Owner decisions AD01–AD06](08-decisions.md#al14b-owner-approved-app-lock-decisions)
+
+| Device-local evidence | Candidate behavior |
+| --- | --- |
+| Newly created database with an unenrolled marker | Opens normally and can enroll a passphrase without Google. |
+| Enabled marker with one matching readable passphrase | Requires that passphrase or a current verified device enrollment. |
+| Disabled marker with one matching readable passphrase | Stays disabled. Keeps the credential and key. |
+| One readable unmarked legacy passphrase | Accepts the existing passphrase, then records a device-local enrollment for the existing scope. Keeps the same credential ID, ciphertext and key. This works with or without a cloud owner. |
+| Unmarked database with no passphrase | Blocks access because earlier enrollment cannot be established. Legacy WebAuthn alone cannot unlock it. |
+| Missing enrolled credential, duplicates, contradictory markers or mismatched owner | Blocks access and preserves the records. The legacy setting and portable backups provide no enrollment or recovery evidence. |
+| Missing key with ciphertext or invalid stored key | Blocks access and preserves the ciphertext and any existing key. |
+| Temporary storage or browser crypto failure | Blocks access and offers retry. |
+
+Eligible direct Google owners can recover a forgotten passphrase or an unreadable credential with
+a verified owner-bound enabled enrollment, the matching credential envelope and a usable key.
+The session response reports eligibility based on the same identity check used by recovery
+start and consume. Guests and guest-linked owners share a stable financial owner ID over CL9
+linking. They retain supported passphrase and device unlock but are ineligible for app-lock
+recovery. Recovery also excludes unbound originals, ambiguous provenance or enrollment, missing
+credentials, missing or invalid keys, and loss of access to the independent Google identity.
+
+Before any separately approved update of the personal installation, verify the current passphrase
+in the existing installation. Retain the original browser profile, site data and authenticators.
+If already unlocked, keep an independent portable financial backup and reconcile it before the
+upgrade. A portable backup cannot establish enrollment or recreate device-local keys, credentials,
+or pending sync state. An unknown or unreadable credential state should be resolved before any
+personal installation upgrade. AL1.4b verification uses synthetic data only.
+
+Enrollment and credentials stay on the device and are excluded from publication, synchronization,
+and portable backups. App lock protects local UI access under D-06. Direct IndexedDB access can
+still read the ledger. [Verified device authentication](20-al13-device-authentication.md)

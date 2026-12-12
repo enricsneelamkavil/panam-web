@@ -17,6 +17,7 @@ import {
 import { pool, withOwner } from "./db";
 import { backendEnvironment, type BackendEnvironment } from "./env";
 import {
+  canRecoverAppLock,
   cancelGoogleLink,
   checkGmail,
   consumeGoogleRecovery,
@@ -516,11 +517,16 @@ export function createApi(env: BackendEnvironment) {
       return json(await workspaces.publish(ownerId, await readWorkspaceInput(request)));
     }
     if (method === "GET" && path === "/api/session") {
-      if (url.searchParams.get("existing") === "1") {
-        const owner = await currentOwner(authDb, session, false);
-        return owner ? json(owner) : new Response(null, { status: 204, headers: apiHeaders });
-      }
-      return json(await currentOwner(authDb, session));
+      const owner =
+        url.searchParams.get("existing") === "1"
+          ? await currentOwner(authDb, session, false)
+          : await currentOwner(authDb, session);
+      if (!owner) return new Response(null, { status: 204, headers: apiHeaders });
+      return json({
+        ...owner,
+        appLockRecoveryEligible:
+          !owner.guest && (await canRecoverAppLock(authDb, session, owner.ownerId)),
+      });
     }
     if (method === "POST" && path === "/api/guest/recovery-code") {
       await rateLimit(authDb, `guest-issue:${session.user.id}`, 5);

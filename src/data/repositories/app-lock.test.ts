@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { setAppLockPassphrase } from "@/integrations/app-lock";
+import { seedLegacyAppLockPassphrase } from "@/data/testing/app-lock";
 import * as deviceAuthentication from "@/integrations/device-authentication";
 import type { AppLockRecoveryAttempt } from "@/lib/app-lock-recovery";
 import { appLockDeviceKey, appLockEnrollmentKey } from "../db/app-lock-enrollment";
@@ -31,8 +31,6 @@ import {
 } from "./sync-outbox";
 import { unitOfWorkFor } from "./unit-of-work";
 
-vi.mock("@/lib/app-lock-mode", () => ({ appLockReadinessEnabled: true }));
-
 const passphrase = "synthetic-app-lock";
 const scope = { databaseName: "panam", ownerId: null };
 const ownerId = "b2eb2153-7cc1-4cf5-8722-d1026bafca3a";
@@ -59,36 +57,49 @@ describe("device-local app lock readiness", () => {
       disabled: null,
     });
     await ctx.db.meta.delete(appLockEnrollmentKey);
-    await expect(readAppLockReadiness(ctx, scope)).resolves.toEqual({ status: "ambiguous" });
+    await expect(readAppLockReadiness(ctx, scope)).resolves.toEqual({
+      status: "ambiguous",
+      cause: "unmarked",
+    });
     await ctx.db.settings.update("app", { biometricLockEnabled: false });
-    await expect(readAppLockReadiness(ctx, scope)).resolves.toEqual({ status: "ambiguous" });
+    await expect(readAppLockReadiness(ctx, scope)).resolves.toMatchObject({ status: "ambiguous" });
   });
 
-  it("adopts one readable legacy credential after verification, preserving the key and record", async () => {
-    await ctx.db.meta.delete(appLockEnrollmentKey);
-    await ctx.db.settings.update("app", { biometricLockEnabled: false });
-    await setAppLockPassphrase(ctx, passphrase);
-    const records = await ctx.db.secrets.toArray();
-    const key = await ctx.db.meta.get("masterKey");
-    const bound = { ...scope, ownerId };
-    await legacyWorkspaceOwner(ownerId);
-    await expect(readAppLockReadiness(ctx, scope)).resolves.toEqual({ status: "ambiguous" });
-    await expect(readAppLockReadiness(ctx, bound)).resolves.toMatchObject({ status: "configured" });
-    await expect(verifyLocalAppLock(ctx, bound, "synthetic-wrong", check)).rejects.toThrow(
-      "Incorrect passphrase",
-    );
-    expect(await ctx.db.meta.get(appLockEnrollmentKey)).toBeUndefined();
-    const grant = await verifyLocalAppLock(ctx, bound, passphrase, check);
-    expect((await ctx.db.meta.get(appLockEnrollmentKey))?.value).toMatchObject({
-      status: "enabled",
-      ownerId,
-      credentialId: records[0]?.id,
-    });
-    await expect(assertAppLockAccess(ctx, bound, grant)).resolves.toBeUndefined();
-    await expect(assertAppLockAccess(ctx, scope, grant)).rejects.toThrow("must be resolved");
-    expect(await ctx.db.secrets.toArray()).toEqual(records);
-    expect(await ctx.db.meta.get("masterKey")).toEqual(key);
-  });
+  it.each([null, ownerId])(
+    "adopts a readable legacy credential without replacing it (owner: %s)",
+    async (legacyOwner) => {
+      await ctx.db.settings.update("app", { biometricLockEnabled: false });
+      await seedLegacyAppLockPassphrase(ctx, passphrase);
+      const records = await ctx.db.secrets.toArray();
+      const key = await ctx.db.meta.get("masterKey");
+      const bound = { ...scope, ownerId: legacyOwner };
+      if (legacyOwner) {
+        await legacyWorkspaceOwner(legacyOwner);
+        await expect(readAppLockReadiness(ctx, scope)).resolves.toMatchObject({
+          status: "ambiguous",
+        });
+      }
+      await expect(readAppLockReadiness(ctx, bound)).resolves.toMatchObject({
+        status: "configured",
+      });
+      await expect(verifyLocalAppLock(ctx, bound, "synthetic-wrong", check)).rejects.toThrow(
+        "Incorrect passphrase",
+      );
+      expect(await ctx.db.meta.get(appLockEnrollmentKey)).toBeUndefined();
+      const grant = await verifyLocalAppLock(ctx, bound, passphrase, check);
+      expect((await ctx.db.meta.get(appLockEnrollmentKey))?.value).toMatchObject({
+        status: "enabled",
+        ownerId: legacyOwner,
+        credentialId: records[0]?.id,
+      });
+      await expect(assertAppLockAccess(ctx, bound, grant)).resolves.toBeUndefined();
+      if (legacyOwner)
+        await expect(assertAppLockAccess(ctx, scope, grant)).rejects.toThrow("must be resolved");
+      expect((await legacyWorkspaceOwner()) ?? null).toBe(legacyOwner);
+      expect(await ctx.db.secrets.toArray()).toEqual(records);
+      expect(await ctx.db.meta.get("masterKey")).toEqual(key);
+    },
+  );
 
   it("retains explicit disablement across settings updates and reopening", async () => {
     await enrollLocalAppLock(ctx, scope, passphrase, check);
@@ -105,35 +116,56 @@ describe("device-local app lock readiness", () => {
     await setLocalAppLockEnabled(ctx, scope, true, null, check);
     await expect(assertAppLockAccess(ctx, scope, grant)).rejects.toThrow("must be resolved");
     await ctx.db.secrets.delete(grant.credentialId);
-    await expect(readAppLockReadiness(ctx, scope)).resolves.toEqual({ status: "damaged" });
+    await expect(readAppLockReadiness(ctx, scope)).resolves.toEqual({
+      status: "damaged",
+      cause: "missing-credential",
+    });
+    await expect(assertAppLockAccess(ctx, scope, null)).rejects.toThrow("must be resolved");
+    await expect(enrollLocalAppLock(ctx, scope, passphrase, check)).rejects.toThrow("changed");
   });
 
-  it.each(["missing key", "invalid key", "unreadable ciphertext"])(
-    "keeps a legacy credential with %s damaged and preserved",
-    async (damage) => {
-      await ctx.db.meta.delete(appLockEnrollmentKey);
-      await setAppLockPassphrase(ctx, passphrase);
-      if (damage === "missing key") await ctx.db.meta.delete("masterKey");
-      if (damage === "invalid key") await ctx.db.meta.put({ key: "masterKey", value: {} });
-      if (damage === "unreadable ciphertext")
-        await ctx.db.secrets.toCollection().modify({ ciphertext: new ArrayBuffer(32) });
-      const before = await ctx.db.secrets.toArray();
-      const key = await ctx.db.meta.get("masterKey");
-      await expect(readAppLockReadiness(ctx, scope)).resolves.toEqual({ status: "damaged" });
-      await expect(enrollLocalAppLock(ctx, scope, passphrase, check)).rejects.toThrow();
-      expect(await ctx.db.meta.get("masterKey")).toEqual(key);
-      expect(await ctx.db.secrets.toArray()).toEqual(before);
-    },
-  );
+  it.each([
+    ["missing key", { status: "key-unavailable", cause: "missing" }],
+    ["invalid key", { status: "key-unavailable", cause: "invalid" }],
+    ["unreadable ciphertext", { status: "damaged", cause: "unreadable-credential" }],
+  ])("blocks access and keeps the legacy credential with %s", async (damage, readiness) => {
+    await ctx.db.meta.delete(appLockEnrollmentKey);
+    await seedLegacyAppLockPassphrase(ctx, passphrase);
+    if (damage === "missing key") await ctx.db.meta.delete("masterKey");
+    if (damage === "invalid key") await ctx.db.meta.put({ key: "masterKey", value: {} });
+    if (damage === "unreadable ciphertext")
+      await ctx.db.secrets.toCollection().modify({ ciphertext: new ArrayBuffer(32) });
+    const before = await ctx.db.secrets.toArray();
+    const key = await ctx.db.meta.get("masterKey");
+    await expect(readAppLockReadiness(ctx, scope)).resolves.toEqual(readiness);
+    await expect(assertAppLockAccess(ctx, scope, null)).rejects.toThrow("must be resolved");
+    await expect(enrollLocalAppLock(ctx, scope, passphrase, check)).rejects.toThrow();
+    expect(await ctx.db.meta.get("masterKey")).toEqual(key);
+    expect(await ctx.db.secrets.toArray()).toEqual(before);
+  });
 
   it("preserves duplicate credentials and never accepts either one", async () => {
-    await setAppLockPassphrase(ctx, passphrase);
-    await setAppLockPassphrase(ctx, "synthetic-duplicate");
+    await seedLegacyAppLockPassphrase(ctx, passphrase);
+    await seedLegacyAppLockPassphrase(ctx, "synthetic-duplicate");
     const records = await ctx.db.secrets.toArray();
-    await expect(readAppLockReadiness(ctx, scope)).resolves.toEqual({ status: "ambiguous" });
+    await expect(readAppLockReadiness(ctx, scope)).resolves.toEqual({
+      status: "ambiguous",
+      cause: "conflicting",
+    });
     await expect(verifyLocalAppLock(ctx, scope, passphrase, check)).rejects.toThrow();
     await expect(enrollLocalAppLock(ctx, scope, passphrase, check)).rejects.toThrow();
     expect(await ctx.db.secrets.toArray()).toEqual(records);
+  });
+
+  it("blocks an unenrolled marker that contradicts a saved credential", async () => {
+    await seedLegacyAppLockPassphrase(ctx, passphrase);
+    await ctx.db.meta.put({
+      key: appLockEnrollmentKey,
+      value: { status: "unenrolled", ownerId: null },
+    });
+    await expect(verifyLocalAppLock(ctx, scope, passphrase, check)).rejects.toThrow("changed");
+    await expect(assertAppLockAccess(ctx, scope, null)).rejects.toThrow("must be resolved");
+    expect(await ctx.db.secrets.count()).toBe(1);
   });
 
   it("commits exactly one enrollment and credential when two connections enroll", async () => {

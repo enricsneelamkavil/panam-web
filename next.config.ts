@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
 
-if (process.env.VERCEL && process.env.NEXT_PUBLIC_PANAM_AL1_READINESS === "true") {
-  throw new Error("AL1 readiness is restricted to local verification pending legacy recovery.");
+if (process.env.VERCEL || process.env.VERCEL_ENV || process.env.PANAM_HOSTED_BUILD) {
+  throw new Error("AL1 deployment is on hold pending AL1.4c and separate integration approval.");
 }
 
 /**

@@ -107,13 +107,14 @@ describe.skipIf(!database)("B1 with isolated PostgreSQL", () => {
   async function owner(cookie: string) {
     const response = await call("/api/session", cookie);
     expect(response.status).toBe(200);
-    const { ownerId, guest, expiresAt } = (await response.json()) as {
+    const { ownerId, guest, expiresAt, appLockRecoveryEligible } = (await response.json()) as {
       ownerId: string;
       guest: boolean;
       expiresAt: number;
+      appLockRecoveryEligible: boolean;
     };
     expect(Number.isSafeInteger(expiresAt)).toBe(true);
-    return { ownerId, guest, expiresAt };
+    return { ownerId, guest, expiresAt, appLockRecoveryEligible };
   }
 
   async function simulateConsent(
@@ -572,6 +573,7 @@ describe.skipIf(!database)("B1 with isolated PostgreSQL", () => {
       ownerId: original.ownerId,
       guest: false,
       expiresAt: persisted!.expiresAt.getTime(),
+      appLockRecoveryEligible: false,
     });
     expect(Number.isSafeInteger(linked.expiresAt)).toBe(true);
     expect(linked.expiresAt).toBeGreaterThan(Date.now());
@@ -655,6 +657,7 @@ describe.skipIf(!database)("B1 with isolated PostgreSQL", () => {
   it("excludes guests, linked guests after Google sign-in, and identities without independent provenance", async () => {
     const cookie = await guest();
     const { ownerId } = await owner(cookie);
+    expect(await owner(cookie)).toMatchObject({ guest: true, appLockRecoveryEligible: false });
     const binding = randomBytes(32).toString("hex");
     expect((await recovery("start", cookie, ownerId, binding)).status).toBe(403);
     const subject = syntheticGoogleSubject();
@@ -665,16 +668,22 @@ describe.skipIf(!database)("B1 with isolated PostgreSQL", () => {
     await identityDb.query("UPDATE public.account SET scope = 'openid' WHERE \"accountId\" = $1", [
       subject,
     ]);
-    expect(await owner(linked)).toMatchObject({ ownerId, guest: false });
+    expect(await owner(linked)).toMatchObject({
+      ownerId,
+      guest: false,
+      appLockRecoveryEligible: false,
+    });
     expect((await recovery("start", linked, ownerId, binding)).status).toBe(403);
     expect((await recovery("consume", linked, ownerId, binding)).status).toBe(403);
 
     const legacySubject = syntheticGoogleSubject();
     const legacy = await loginGoogle(legacySubject);
     const legacyOwner = await owner(legacy);
+    expect(legacyOwner).toMatchObject({ appLockRecoveryEligible: true });
     await identityDb.query('UPDATE public.account SET scope = NULL WHERE "accountId" = $1', [
       legacySubject,
     ]);
+    expect(await owner(legacy)).toMatchObject({ appLockRecoveryEligible: false });
     expect((await recovery("start", legacy, legacyOwner.ownerId, binding)).status).toBe(403);
   });
 

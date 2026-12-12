@@ -33,6 +33,20 @@ test('staged private environment file is blocked without displaying contents', (
   assert.equal(result.stdout.includes(secret), false);
 });
 
+test('staged deletions are ignored and remaining index blobs are scanned', (t) => {
+  const root = fixture();
+  t.after(() => { tempDirs.delete(root); rmSync(root, { recursive: true, force: true }); });
+  writeFileSync(join(root, 'removed.txt'), 'synthetic file');
+  execFileSync('git', ['add', 'removed.txt'], { cwd: root });
+  execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-m', 'Fixture'], { cwd: root });
+  execFileSync('git', ['rm', 'removed.txt'], { cwd: root });
+  writeFileSync(join(root, 'kept.txt'), 'synthetic content');
+  execFileSync('git', ['add', 'kept.txt'], { cwd: root });
+  const result = run(root, '--staged');
+  assert.equal(result.status, 0, result.stdout);
+  assert.match(result.stdout, /1 file\(s\)/);
+});
+
 test('tracked source finds credential classes while preserving only safe locations/categories', (t) => {
   const root = fixture();
   t.after(() => { tempDirs.delete(root); rmSync(root, { recursive: true, force: true }); });

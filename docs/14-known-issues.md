@@ -324,7 +324,10 @@ PWA implementation is preserved as recoverable WIP (`public/sw.js`, `public/offl
 `scripts/generate-sw-precache.mjs`, `src/state/service-worker.tsx`, offline/update UI,
 the sw-precache build output, `e2e/offline-pwa.spec.ts`, `e2e-pw` `updateTx`/`removeTx`).
 FP-1.2 was **not** marked complete; service-worker race/WebKit debugging intentionally stopped.
-CR3 records the local serial acceptance above. Installed-PWA and physical-device coverage remain open.
+CR3 records local serial acceptance. FR6.2 passed all 30 smoke and offline cases on the corrected
+harness in serial and six-worker runs across Chromium and mobile WebKit. CL7.1 and CL8 add local
+authorization, expiry, logout and switching evidence. Installed-PWA, physical-device and hosted
+coverage remain open.
 
 **CL2 impact:** FP-1.2 remains incomplete per priority change. No service-worker races will be debugged during CL2.
 
@@ -492,7 +495,7 @@ CR3 records the local serial acceptance above. Installed-PWA and physical-device
 
 ## Deferred
 
-- **FP-1.3 app lock** implemented as UI-only gate; **not data-encryption**; no live WebAuthn smoke claim. `docs/08 D-05/D-06`, `FP-AS-012`, `FP-AS-022..FP-AS-027`, `docs/13-functional-feature-checklist.md`, `docs/11-web-product-acceptance-checklist.md`, `useLockStore`; no invented recovery; app lock is not encryption.
+- **FP-1.3 app lock** implemented as UI-only gate; **not data-encryption**; no live WebAuthn smoke claim. `docs/08 D-05/D-06`, `FP-AS-012`, `FP-AS-022..FP-AS-027`, `docs/13-functional-feature-checklist.md`, `docs/11-web-product-acceptance-checklist.md`, see the current AL1 section below.
 - **Comprehensive testing, security, performance, production hardening, cross-browser, a11y audit** — moved to final verification stage per updated priorities; not per-module now.
 - Phase 2 persistence gates (`docs/13-functional-feature-checklist.md` §5, `docs/11-web-product-acceptance-checklist.md` §Persistence sign-off): **not complete**; no `repairOrphans`; no rollback; no silent repair. No automatic orphan repair.
 
@@ -523,20 +526,17 @@ In the Milestone 3 Chromium smoke check on an isolated profile, saving a new pas
   and V1/V2 backups. Explicit disablement keeps the existing passphrase and key. A missing or
   unreadable enrolled passphrase blocks access as damaged. Storage and cryptographic failures
   also block access.
-- **Legacy migration limits.** One readable legacy passphrase stays usable regardless of the legacy
-  flag. Successful verification records enrollment under the established owner binding and keeps
-  the original record and key. The original database's device binding controls access after an
-  owner claim. Its passphrase enrollment is rebound on the next successful unlock. Duplicate
-  passphrases are preserved and block access as ambiguous. Without the
-  fresh-database marker or readable passphrase, an existing database's missing credential could
-  reflect no enrollment, legacy WebAuthn-only use, or lost local data. The new gate reports that
-  ambiguity and offers no legacy assertion as recovery proof. Duplicate or missing credential rows,
-  loss of the key with existing ciphertext, and ambiguous originals can block financial access and
-  CL6 review. Standalone and unbound originals still lack a verified cloud-owner recovery path.
-- **Temporary non-release boundary.** `NEXT_PUBLIC_PANAM_AL1_READINESS=true` compiles the new gate
-  for local synthetic verification only. Vercel builds reject that opt-in. With the switch absent
-  the legacy path remains available to existing installations. Hold the combined AL1 branch from
-  integration and deployment pending the combined migration and recovery policy and physical device verification.
+- **AL1.4b migration.** A newly created database is explicitly unenrolled. A verified disabled
+  enrollment stays disabled. One readable unmarked passphrase can be verified and adopted on
+  a local-only database or an owner-bound workspace. Duplicate credentials, contradictory
+  markers, missing enrolled credentials, missing or invalid keys, and unmarked databases
+  without a passphrase all block access. A legacy device credential alone supplies no local
+  proof. The legacy preference, including its default, supplies no evidence of enrollment or
+  disablement. [Migration precautions and limits](19-al12c-app-lock-recovery.md#al14b-migration-and-release)
+- **Candidate activation and release hold.** The ordinary builds always enforce strict readiness.
+  Next.js rejects Vercel builds and the checked-in Vercel build command passes an independent
+  hold signal. AL1.4c integrated verification and separate approval are required before integration
+  or deployment.
 - **Verification scope.** The browser offline cold-launch case serves the static shell locally
   while session and sync requests fail. It exercises cached-owner authorization and IndexedDB
   unlocking independently of the open FP-1.2 service-worker issues.
@@ -547,13 +547,10 @@ In the Milestone 3 Chromium smoke check on an isolated profile, saving a new pas
   identities without independent provider provenance, unbound originals, ambiguous enrollment
   and missing or invalid key recovery remain unresolved. Provider account loss and hosted
   verification remain outside this checkpoint. See [the recovery contract](19-al12c-app-lock-recovery.md).
-- **AL1.3 — Verified device authentication in opt-in builds.** Owners with a usable passphrase
-  can enroll again using the exact owner-bound workspace. Existing unbound authenticator
-  registrations cannot unlock the opt-in gate. Legacy-only users whose passphrase is missing
-  or unusable remain a release blocker unless eligible for AL1.2c. The default compatibility path
-  still has the legacy assertion defect, so strict readiness requires an approved rollout before
-  replacing it. No physical Touch ID, Face ID or security-key verification is recorded. See
-  [device authentication](20-al13-device-authentication.md).
+- **AL1.3/AL1.4b device authentication.** A readable passphrase lets the user enroll a verified
+  device on a local-only or owner-bound workspace. CL9 guests and guest-linked Google users retain
+  the same financial owner ID and can use verified local authentication. No physical Touch ID,
+  Face ID, or security-key verification is recorded. [Device authentication](20-al13-device-authentication.md)
 - **CL10.2 remains blocked** by the app-lock migration and security prerequisites. Complete AL1 before
   CL12 hosted acceptance.
 
@@ -614,7 +611,10 @@ In the Milestone 3 Chromium smoke check on an isolated profile, saving a new pas
 
 ### FP-1.2 (investigated; NOT resolved; per priority stop FP-1.2 debugging)
 
-Documented FP-1.2 remains: **4 failing E2E** (`e2e/offline-pwa.spec.ts`, Chromium + mobile-Safari: onboarding `<html> intercepts pointer events`; SW obsolete-cache `caches.keys()` race; WebKit `Load failed` / SW re-registration / cache-cleanup race); **pre-existing smoke regression** `e2e/smoke.spec.ts` "light and dark theme persists across reload" (`panam-theme=dark` stored but `dark` not applied after reload; tied to hydration/SW); **`Minified React error #418` hydration mismatch** observed `/today` + `<html> intercepts pointer events` (not fully diagnosed); **historical service-worker registration-disabled note** (current source has `SERVICE_WORKER_REGISTRATION_ENABLED=true` in `src/state/service-worker.tsx`, so that old status no longer describes the tree), implementation preserved `public/sw.js`+`offline.html`+`generate-sw-precache.mjs`; FP-1.2 **not complete**, not marking passing. **Per AGENTS.md, service-worker race/WebKit debugging intentionally stopped; B5.2a does not modify FP-1.2.**
+B5.2a carried historical FP-1.2 reports of onboarding and service-worker test races, WebKit load
+failures, dark-theme reload and React #418. FR6.2 later passed the local smoke/offline matrix,
+and CL7.1 and CL8 added local offline authorization coverage. React #418 remains a historical
+report. See [current FP-1.2 status](#fp-12-pwa--offline--not-complete-stopped-per-priority-change).
 
 ### ESLint (repository-wide clean; no rules disabled; no tests removed/weakened)
 
@@ -714,7 +714,7 @@ owner and SHA-256. The review shows up to ten ledger candidates per source row.
 
 **Actual object-storage provider verification — BLOCKED (not performed).** B5.1a.1 used **in-memory mock S3** + real PG; **no actual cloud-provider test.** Cannot safely reach isolated provider in this environment. Exact blocker: no isolated provider namespace/credentials + no production-safe target; **not weakening safeguards; not changing grace; no unrestricted bucket-wide; no deleting existing objects; no production cleanup.** Verification list (upload/retrieval, inventory+pagination, dry-run, owner isolation, referenced/active/grace, eligible synthetic orphan delete, missing, retry after metadata removal + interrupted physical, retry discovery after restart, concurrent, logical vs physical) is implemented against mock + PG; **actual provider-level test is a remaining deployment requirement.**
 
-**Browser verification:** existing Playwright `statement-reviews` (desktop+mobile-Safari) + `financial-imports` + `investment-reviews` + B4.3 + B4.2; **not a hosted two-profile re-run; no FP-1.2/SW changes; pre-existing FP-1.2 offline/#418/theme; FP-1.2 remains open; not claimed resolved.**
+**Browser verification:** existing Playwright `statement-reviews` (desktop+mobile-Safari) + `financial-imports` + `investment-reviews` + B4.3 + B4.2; **not a hosted two-profile re-run; no FP-1.2/SW changes; historical FP-1.2 reports are tracked in the FP-1.2 section above.**
 
 **Security (local verified; hosted re-run required):** unauthenticated denied (`401`); cross-user source/attachment/credential/maintenance denied (RLS + explicit + `x-panam-workspace-owner`); secrets absent responses/logs/backups/sync (`statement_passwords`/`unlock_proofs`, no plaintext/key); deployment protection preserved; temp creds revocation (deployment requirement).
 
@@ -1022,8 +1022,8 @@ Webpack production export succeeded on Node 24.15.0 and generated the expected *
   coalesces revalidation and discards superseded authorization before mounting. It checks again when opening
   an installed cloud cache online. A mismatch without a queued event leaves the workspace locked until retry.
 - The local marker gates app access and is mutable within the browser profile. Hidden tabs can throttle the
-  expiry timer. Returning to the app revalidates, and the server checks every protected request. App lock and
-  at-rest encryption remain deferred under FP-1.3 and G-27.
+  expiry timer. Returning to the app revalidates, and the server checks every protected request. The AL1 candidate
+  adds app lock as a local UI boundary. Financial encryption at rest remains deferred under G-27.
 - CR3 forced server-row expiry while the browser's session cookie was still present. A direct guest sign-in
   returned 204 and the following session check failed in both engines. The passing fixture explicitly signs out
   the expired session before creating a fresh guest and recovering the same owner. Natural seven-day browser

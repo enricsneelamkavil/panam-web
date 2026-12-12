@@ -12,14 +12,12 @@ import { ContextPanel } from "@/components/ui/context-panel";
 import { TransactionForm } from "@/components/transactions/transaction-form";
 import { TransactionWorkspace } from "@/components/transactions/transaction-workspace";
 import { cn } from "@/lib/utils";
-import { cloudAccessLock, cloudAuthEnabled } from "@/lib/cloud-session";
-import { appLockReadinessEnabled } from "@/lib/app-lock-mode";
+import { cloudAccessLock, cloudAuthEnabled, signOutCloudSession } from "@/lib/cloud-session";
 import { useAppInit } from "@/state/app-init";
 import { useCloudSession } from "@/state/cloud-workspace";
 import { isDownloadedWorkspace } from "@/data/repositories/cloud-workspace";
 import { usePWA } from "@/state/service-worker";
 import { Wordmark } from "./wordmark";
-import { AppLockController, AppLockOverlay } from "@/components/layout/app-lock";
 import { AppLockReadinessGate } from "./app-lock-readiness";
 import { AppBreadcrumbs } from "@/components/layout/breadcrumbs";
 import { ThemeToggle } from "./theme-toggle";
@@ -98,7 +96,7 @@ function InitState({
 export function AppShell({ children }: { children: ReactNode }) {
   const app = useAppInit();
   const session = useCloudSession();
-  if (!appLockReadinessEnabled) return <WorkspaceShell>{children}</WorkspaceShell>;
+  const router = useRouter();
   if (app.status !== "ready" || app.restoring || (!cloudAuthEnabled && !app.onboardingCompleted))
     return <WorkspaceShell startupOnly>{children}</WorkspaceShell>;
   if (!app.repoContext) return <p role="status">Opening Panam…</p>;
@@ -106,7 +104,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     <AppLockReadinessGate
       ctx={app.repoContext}
       scope={{ databaseName: app.repoContext.db.name, ownerId: session?.ownerId ?? null }}
-      recoveryOwner={session && !session.guest ? session.ownerId : undefined}
+      recoveryOwner={session?.appLockRecoveryEligible ? session.ownerId : undefined}
       deviceSession={session ?? undefined}
       allowOfflineDevice={!!session && isDownloadedWorkspace(app.repoContext, session.ownerId)}
       minutes={app.settings?.autoLockMinutes ?? 5}
@@ -117,7 +115,15 @@ export function AppShell({ children }: { children: ReactNode }) {
       blockedActions={
         session && (
           <div className="justify-self-end">
-            <ProfileMenu />
+            <Button
+              variant="ghost"
+              onClick={() => {
+                void signOutCloudSession();
+                if (!navigator.onLine) router.replace("/login/");
+              }}
+            >
+              Sign out
+            </Button>
           </div>
         )
       }
@@ -225,8 +231,15 @@ function WorkspaceShell({
     content = children;
   }
 
-  if (startupOnly) return <main className="mx-auto max-w-lg px-6">{content}</main>;
-  const LegacyOverlay = appLockReadinessEnabled ? WorkspaceContent : AppLockOverlay;
+  if (startupOnly)
+    return (
+      <main
+        className="mx-auto max-w-lg px-6"
+        aria-busy={appInit.status === "loading" || appInit.restoring || onboardingRedirect}
+      >
+        {content}
+      </main>
+    );
   return (
     <div
       className={cn(
@@ -236,7 +249,6 @@ function WorkspaceShell({
           : "md:grid-cols-[5rem_minmax(0,1fr)] lg:grid-cols-[14rem_minmax(0,1fr)]",
       )}
     >
-      {!appLockReadinessEnabled && <AppLockController />}
       <a
         href="#main"
         className="sr-only rounded-md bg-background px-3 py-2 text-sm focus-visible:not-sr-only focus-visible:absolute focus-visible:top-3 focus-visible:left-3 focus-visible:z-50 focus-visible:ring-2 focus-visible:ring-ring"
@@ -352,60 +364,58 @@ function WorkspaceShell({
               </Button>
             </div>
           ) : null}
-          <LegacyOverlay>
-            <AppBreadcrumbs />
-            {currentWorkspace && (
-              <p className="mb-2 text-xs text-muted-foreground">
-                Viewing {currentWorkspace.toLowerCase()}
-              </p>
-            )}
-            {cloudAuthEnabled && (
-              <CloudMigrationOffer show={pathname.replace(/\/$/, "") !== "/backup"} />
-            )}
-            <TransactionWorkspace.Provider value={{ revision, openEntry }}>
-              {content}
-            </TransactionWorkspace.Provider>
-            {appInit.status === "ready" &&
-            !onboardingRedirect &&
-            !appInit.restoring &&
-            panel === "add" ? (
-              <ContextPanel title="Add transaction" onClose={() => setPanel(null)}>
-                <TransactionForm
-                  mode="create"
-                  onCancel={() => setPanel(null)}
-                  onSaved={() => {
-                    setPanel(null);
-                    setRevision((v) => v + 1);
-                    if (!["/today", "/flow", "/flow/search"].includes(pathname.replace(/\/$/, "")))
-                      router.push("/flow/");
-                  }}
-                />
-                <Link
-                  href="/flow/new/"
-                  className="mt-4 inline-block text-sm text-primary underline"
-                  onClick={() => setPanel(null)}
-                >
-                  Full entry & import tools
-                </Link>
-              </ContextPanel>
-            ) : null}
-            {panel === "more" ? (
-              <ContextPanel title="Destinations" onClose={() => setPanel(null)}>
-                <div className="grid gap-5 sm:grid-cols-2">
-                  {groups.map(([label, links]) => (
-                    <nav key={label} aria-label={label}>
-                      <h3 className="px-3 text-xs font-medium text-muted-foreground">{label}</h3>
-                      <div onClick={() => setPanel(null)}>
-                        {links.map((item) => (
-                          <NavLink key={item.href} item={item} pathname={pathname} />
-                        ))}
-                      </div>
-                    </nav>
-                  ))}
-                </div>
-              </ContextPanel>
-            ) : null}
-          </LegacyOverlay>
+          <AppBreadcrumbs />
+          {currentWorkspace && (
+            <p className="mb-2 text-xs text-muted-foreground">
+              Viewing {currentWorkspace.toLowerCase()}
+            </p>
+          )}
+          {cloudAuthEnabled && (
+            <CloudMigrationOffer show={pathname.replace(/\/$/, "") !== "/backup"} />
+          )}
+          <TransactionWorkspace.Provider value={{ revision, openEntry }}>
+            {content}
+          </TransactionWorkspace.Provider>
+          {appInit.status === "ready" &&
+          !onboardingRedirect &&
+          !appInit.restoring &&
+          panel === "add" ? (
+            <ContextPanel title="Add transaction" onClose={() => setPanel(null)}>
+              <TransactionForm
+                mode="create"
+                onCancel={() => setPanel(null)}
+                onSaved={() => {
+                  setPanel(null);
+                  setRevision((v) => v + 1);
+                  if (!["/today", "/flow", "/flow/search"].includes(pathname.replace(/\/$/, "")))
+                    router.push("/flow/");
+                }}
+              />
+              <Link
+                href="/flow/new/"
+                className="mt-4 inline-block text-sm text-primary underline"
+                onClick={() => setPanel(null)}
+              >
+                Full entry & import tools
+              </Link>
+            </ContextPanel>
+          ) : null}
+          {panel === "more" ? (
+            <ContextPanel title="Destinations" onClose={() => setPanel(null)}>
+              <div className="grid gap-5 sm:grid-cols-2">
+                {groups.map(([label, links]) => (
+                  <nav key={label} aria-label={label}>
+                    <h3 className="px-3 text-xs font-medium text-muted-foreground">{label}</h3>
+                    <div onClick={() => setPanel(null)}>
+                      {links.map((item) => (
+                        <NavLink key={item.href} item={item} pathname={pathname} />
+                      ))}
+                    </div>
+                  </nav>
+                ))}
+              </div>
+            </ContextPanel>
+          ) : null}
         </main>
       </div>
 
@@ -467,8 +477,4 @@ function WorkspaceShell({
       </nav>
     </div>
   );
-}
-
-function WorkspaceContent({ children }: { children: ReactNode }) {
-  return children;
 }

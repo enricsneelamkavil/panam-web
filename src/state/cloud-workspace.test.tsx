@@ -22,6 +22,11 @@ const mocks = vi.hoisted(() => ({
   exportReviewedOriginal: vi.fn(),
 }));
 
+vi.mock("@/components/layout/app-lock-readiness", () => ({
+  AppLockReadinessGate: ({ children }: { children: (grant: null) => React.ReactNode }) =>
+    children(null),
+}));
+
 vi.mock("next/navigation", () => {
   const router = { replace: mocks.replace };
   return { useRouter: () => router };

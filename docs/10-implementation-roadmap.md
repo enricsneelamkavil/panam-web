@@ -21,7 +21,7 @@ Complete **Panam** as a standalone financial management web application. Existin
 6. **Owner-led UI/UX redesign.**
 7. **FP-15 final verification and production hardening.**
 
-**Functionality first; minimal verification during implementation; comprehensive testing and refinement at the end.** Build complete functional modules, preserve all existing financial functionality and data, use logical commits, and do not mark unverified functionality complete. **FP-1.2 stopped/not complete; FP-1.3 app lock currently deferred** pending explicit feature work; known issues in `docs/14-known-issues.md`; existing implemented app-lock functionality is preserved. No push; no original iOS access. The active feature checklist remains `docs/13-functional-feature-checklist.md`, currently **424 items with unchanged actual statuses**; FP-15 does not retroactively mark items verified.
+**Functionality first; minimal verification during implementation; comprehensive testing and refinement at the end.** Build complete functional modules, preserve all existing financial functionality and data, use logical commits, and do not mark unverified functionality complete. FP-1.2 remains open for installed PWA and physical devices. FP-1.3 strict app lock is active in the AL1 candidate and awaits AL1.4c. See `docs/14-known-issues.md`. No push; no original iOS access. The active feature checklist remains `docs/13-functional-feature-checklist.md`, currently **424 items with unchanged actual statuses**; FP-15 does not retroactively mark items verified.
 
 **CL2 ratified:** all nine product decisions D-CL-01 through D-CL-09 are approved. No behaviour change. Documentation-only checkpoint. Roadmap and known-issues updated to reflect approved decisions and revised backup scope.
 
@@ -64,7 +64,7 @@ Panam Web is an independent, local-first web application with an optional cloud-
 | Persistence          | Dexie schema versions + ordered migrations; `UnitOfWork`; transactional repositories/cascades; derived `events`; `scanOrphans`/`scanAmounts`/`scanEventsDrift`; `recalculateBalances`; `rebuildEvents`; AES-GCM `secrets`; backup v1 + v1-compatible + v2; one-`rw` restore with abort and no post-commit rollback; storage helper. `repairOrphans` is **not implemented**. |
 | Payment linkage      | `linked-payments.ts` atomic recurring/investment/EMI/loan commands; safe reversal; `unresolvedLegacyLinks`; `createTransaction:false`. Ordinary linked edits, raw writes, card-payment, and lending paths still have mandatory feature-level gates.                                                                                                                         |
 | Cloud mode           | B1–B5 code exists under `backend/`: guest/Google owner auth, owner-scoped PostgreSQL/RLS, private object storage, explicit workspace migration, ordered revisions/sync, and Financial Imports. Production authoritative cutover, full recovery objectives, and hosted acceptance remain bounded by the B2–B5 evidence/known issues.                                         |
-| Integrations/offline | Local Google/PDF/OCR/voice/Upstox/app-lock adapters exist; optional cloud Gmail/Drive-backed import paths exist. Service-worker registration is enabled in current source, but FP-1.2 is **not complete/verified** and its known E2E/hydration/WebKit failures remain open. No closed-tab/background guarantee.                                                             |
+| Integrations/offline | Local Google/PDF/OCR/voice/Upstox/app-lock adapters exist; optional cloud Gmail/Drive-backed import paths exist. Service-worker registration is enabled. FR6.2 passed the local smoke/offline matrix in both engines, and CL7.1 and CL8 verified local authorization cases. Installed-PWA, physical-device and hosted verification remain open. No closed-tab/background guarantee.                                                             |
 | Original parity      | Domain + persistence readiness does not count. Functional rows remain partial/unverified as recorded in `docs/13-functional-feature-checklist.md`; the 424-item checklist is unchanged.                                                                                                                                                                                     |
 
 **Current conflicts/limits preserved (not silently fixed):** `repairOrphans` remains absent; payment-state ordinary-write and linked-edit/delete fences are not complete; `cardTransactionId` X-10 is not fully verified; `CardPayment` reversal is separate from `linked-payments`; people/lending linked reversal is incomplete; remaining FI2.0 findings are tracked in known issues; and actual key retirement remains open after S1.2 containment. See `docs/13-functional-feature-checklist.md` §3.1/§5 and `docs/14-known-issues.md`.
@@ -108,12 +108,10 @@ Panam Web is an independent, local-first web application with an optional cloud-
 
 ----
 
-## 5. FP-1.2 app lock
+## 5. FP-1.2 offline and FP-1.3 app lock
 
-- **Status:** not complete / currently deferred
-- **Known issue:** FP-1.2 app lock deferred pending explicit feature work
-- **Preserved functionality:** existing app-lock implementation is retained without modification
-- **No behavioral change**; documentation only
+FP-1.2 remains open for installed-PWA and physical-device coverage. FP-1.3 uses the strict AL1
+gate in the candidate. [AL1 implementation and release status](#al1--local-app-lock-security-prerequisites)
 
 ----
 
@@ -487,18 +485,24 @@ recovery prerequisites.
 - **AL1.2a — Feasibility complete.** The existing settings and unbound WebAuthn cannot establish local
   enrollment or owner recovery. Separate local readiness from verified recovery.
 - **AL1.2b — Readiness and enrollment.** Gate financial rendering and CL6 review/export on
-  workspace-specific readiness and passphrase authentication in local verification builds.
-- **AL1.2c — Bounded recovery implemented in opt-in builds.** An established direct Google
+  workspace-specific readiness and passphrase authentication.
+- **AL1.2c — Bounded recovery.** An eligible direct Google
   owner can replace a forgotten or unreadable passphrase on an installed cache or bound original
   with a verified enrollment and usable master key. Guest-linked and provenance-ambiguous
   identities remain ineligible. See [the recovery contract](19-al12c-app-lock-recovery.md).
-- **AL1.3 — Implemented in opt-in builds.** Local passphrase verification authorizes device
-  enrollment, replacement and removal. The app verifies owner-bound WebAuthn assertions
-  locally, including for an authorized offline cache. Unbound legacy credentials require a
-  supported migration decision before rollout. See [device authentication](20-al13-device-authentication.md).
-
-Hold the combined AL1 branch from integration and deployment until the migration and recovery
-prerequisites are resolved. See the AL1 section of [known issues](14-known-issues.md).
+- **AL1.3 — Verified device authentication.** Local passphrase verification authorizes device
+  enrollment, replacement and removal. The app verifies WebAuthn assertions for the exact local
+  enrollment, including for an authorized offline cache. [Device authentication](20-al13-device-authentication.md)
+- **AL1.4b — Strict migration candidate.** The ordinary local and cloud builds use strict readiness.
+  The legacy assertion and readiness switches were removed. AD01–AD06 govern migration and
+  unsupported states. On Node 24.15.0, both Webpack exports generated 64 pages. Focused verification
+  passed 198 frontend tests, 17 B1 tests on disposable PostgreSQL, and 17 Chromium and mobile WebKit
+  browser cases with synthetic data. The cloud virtual-authenticator case requires Chromium CDP.
+  [Owner decisions](08-decisions.md#al14b-owner-approved-app-lock-decisions)
+- **AL1.4c — Integrated verification pending.** Run the full matrix separately using OpenCode.
+  Physical authenticator, installed PWA and dependency verification remain open. The Vercel
+  configuration and Next.js build guard hold the branch until AL1.4c passes and integration is
+  separately approved. CL10.2 remains blocked. [Known issues](14-known-issues.md#al1--local-secret-initialization-and-app-lock-migration)
 
 ## 14. CR reliability baseline and execution plan
 

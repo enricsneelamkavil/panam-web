@@ -1,6 +1,5 @@
 import Dexie from "dexie";
 
-import { appLockReadinessEnabled } from "@/lib/app-lock-mode";
 import { migrationDigest } from "../cloud/migration";
 import { checkpointSchema } from "../cloud/sync";
 import { workspaceReport, workspaceText } from "../cloud/workspace";
@@ -127,8 +126,7 @@ export async function exportReviewedOriginal(
   await verifyWorkspaceSession(ownerId, access);
   await verifyCandidate(ownerId, local, access);
   const json = await withLocalSnapshot(local.name, async (ctx) => {
-    if (appLockReadinessEnabled)
-      await Dexie.waitFor(assertAppLockAccess(ctx, originalReviewLockScope(review), grant));
+    await Dexie.waitFor(assertAppLockAccess(ctx, originalReviewLockScope(review), grant));
     await checkLocalSnapshot(ctx, review);
     access.check();
     return backupRepository(ctx).exportJson("v2");

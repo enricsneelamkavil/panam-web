@@ -13,7 +13,10 @@ vi.mock("@/data/repositories/app-lock", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/data/repositories/app-lock")>()),
   withAppLockDatabase: (name: string, action: (repo: { name: string }) => unknown) =>
     action({ name }),
-  readAppLockReadiness: mocks.read,
+  readAppLockPrompt: async (...args: unknown[]) => ({
+    readiness: await mocks.read(...args),
+    recoveryCandidate: false,
+  }),
   verifyLocalAppLock: mocks.verify,
 }));
 

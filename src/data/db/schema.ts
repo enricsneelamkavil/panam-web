@@ -16,7 +16,6 @@
  */
 
 import Dexie, { type Table, type Transaction as DexieTransaction } from "dexie";
-import { appLockReadinessEnabled } from "@/lib/app-lock-mode";
 import { appLockEnrollmentKey } from "./app-lock-enrollment";
 
 import type {
@@ -170,15 +169,13 @@ export class PanamDatabase extends Dexie {
   constructor(name: string = DB_NAME, versions: readonly SchemaDefinition[] = SCHEMA_VERSIONS) {
     super(name);
     applySchema(this, versions);
-    if (appLockReadinessEnabled) {
-      // Only a database created by this build has known unenrolled provenance.
-      this.on("populate", (tx) =>
-        tx.table("meta").add({
-          key: appLockEnrollmentKey,
-          value: { status: "unenrolled", ownerId: null },
-        }),
-      );
-    }
+    // Only a database created by this build has known unenrolled provenance.
+    this.on("populate", (tx) =>
+      tx.table("meta").add({
+        key: appLockEnrollmentKey,
+        value: { status: "unenrolled", ownerId: null },
+      }),
+    );
     if (isCloudDatabase(this)) trackWrites(this);
   }
 }

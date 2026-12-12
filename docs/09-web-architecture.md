@@ -970,7 +970,7 @@ Month-end behaviour uses the integer civil-date `addMonths` clamp (Jan 31 + 1 â†
 | Store             | Contents                                                     | Persistence            |
 | ----------------- | ------------------------------------------------------------ | ---------------------- |
 | `useSessionStore` | auth mode (`guest`/`google`), google connected, token expiry | `settings` (mode only) |
-| `useLockStore`    | locked/unlocked, last background time                        | memory                 |
+| App-lock gate     | Verified grant scoped to the active database and owner       | memory                 |
 | `useUIStore`      | sidebar, command palette, theme, density                     | `settings`             |
 | `usePrivacyStore` | amounts hidden                                               | `settings`             |
 | `useRestoreStore` | restoring flag + progress                                    | memory                 |
@@ -1006,7 +1006,7 @@ repositories, `UnitOfWork`, financial invariants, or offline behavior.
 
 | Concern            | Strategy                                                                                                                                                                                                                                                                                                                                                         |
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| App shell          | Generated precache manifest + `public/sw.js`; registration is currently enabled in source, but FP-1.2 is **not complete/verified** and its known E2E/hydration/WebKit failures remain open in `docs/14-known-issues.md` |
+| App shell          | Generated precache manifest + `public/sw.js`; registration remains enabled. FR6.2, CL7.1 and CL8 record local browser results. Installed-PWA, physical-device and hosted verification remain open in `docs/14-known-issues.md` |
 | Navigation         | Network-first navigation with cached-shell/offline fallback                                                                                                                                                                                                                                                                                                      |
 | Data               | IndexedDB remains the offline working store; optional cloud mode adds an authenticated owner-scoped replica/sync path                                                                                                                                                                                                                                            |
 | Icons/images       | Cache-first, versioned                                                                                                                                                                                                                                                                                                                                           |

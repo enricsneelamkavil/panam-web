@@ -15,8 +15,6 @@ import { transactionsRepository } from "@/data/repositories/transactions";
 import type { RepoContext } from "@/data/repositories/run";
 import { TYPE_LABEL } from "@/components/transactions/type-label";
 import { useAppInit } from "@/state/app-init";
-import { useLockStore } from "@/state/use-lock-store";
-import { appLockActive } from "./app-lock";
 import { cn } from "@/lib/utils";
 
 type Crumb = { label: string; href?: string };
@@ -366,16 +364,13 @@ function BreadcrumbTrail() {
   const pathname = usePathname();
   const params = useSearchParams();
   const searchKey = params.toString();
-  const locked = useLockStore((s) => s.locked);
-  const appLockReady = useLockStore((s) => s.appLockReady);
-  const appLocked = appLockActive(app, locked, appLockReady);
   const path = normalize(pathname);
   const base = useMemo(() => baseTrail(path, new URLSearchParams(searchKey)), [path, searchKey]);
   const key = `${path}?${searchKey}`;
   const [resolved, setResolved] = useState<{ key: string; trail: Crumb[] } | null>(null);
 
   useEffect(() => {
-    if (!ctx || app.status !== "ready" || appLocked) return;
+    if (!ctx || app.status !== "ready") return;
     let cancelled = false;
     void resolveDynamicTrail(path, new URLSearchParams(searchKey), ctx)
       .then((trail) => {
@@ -385,15 +380,9 @@ function BreadcrumbTrail() {
     return () => {
       cancelled = true;
     };
-  }, [app.status, appLocked, ctx, key, path, searchKey]);
+  }, [app.status, ctx, key, path, searchKey]);
 
-  if (
-    app.status !== "ready" ||
-    !app.onboardingCompleted ||
-    app.restoring ||
-    appLocked ||
-    path === "/today"
-  )
+  if (app.status !== "ready" || !app.onboardingCompleted || app.restoring || path === "/today")
     return null;
 
   const trail = resolved?.key === key ? resolved.trail : base;

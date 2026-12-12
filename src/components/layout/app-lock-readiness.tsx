@@ -15,6 +15,7 @@ import {
   enrollLocalAppLock,
   manageAppLockDevice,
   setLocalAppLockEnabled,
+  supportsAppLockDevice,
   supportsAppLockRecovery,
   verifyAppLockDevice,
   verifyLocalAppLock,
@@ -52,6 +53,7 @@ type SettingsContext = {
   enroll: (passphrase: string) => Promise<void>;
   setEnabled: (enabled: boolean) => Promise<void>;
   manageDevice?: (passphrase: string, action: "register" | "remove") => Promise<void>;
+  recoveryEligible: boolean;
 };
 
 const LocalProtectionContext = createContext<SettingsContext | null>(null);
@@ -66,6 +68,7 @@ export function AppLockReadinessGate(props: GateProps) {
         props.scope.ownerId,
         props.deviceSession?.expiresAt,
         props.deviceSession?.guest,
+        props.recoveryOwner,
         attempt,
       ])}
       {...props}
@@ -86,7 +89,7 @@ function ProtectionCheck({
   children,
   retry,
 }: GateProps & { retry: () => void }) {
-  const readiness = useAppLockReadiness(scope, ctx);
+  const { readiness, recoveryCandidate } = useAppLockReadiness(scope, ctx);
   const [grant, setGrant] = useState<AppLockGrant | null>(null);
   const lifetime = useRef<AbortController>(null);
   const deviceOperation = useRef<AbortController>(null);
@@ -157,10 +160,15 @@ function ProtectionCheck({
     return result;
   }
 
+  const canManageDevice =
+    supportsAppLockDevice(scope) &&
+    (scope.ownerId === null || deviceSession?.ownerId === scope.ownerId);
+  const recoveryEligible = recoveryOwner !== undefined && recoveryOwner === scope.ownerId;
+
   async function runDevice<T>(
     action: (repo: RepoContext, access: AppLockDeviceAccess) => Promise<T>,
   ) {
-    if (!deviceSession || deviceSession.ownerId !== scope.ownerId || deviceOperation.current)
+    if (!canManageDevice || deviceOperation.current)
       throw new Error("Verify your workspace before using device authentication.");
     const operation = new AbortController();
     deviceOperation.current = operation;
@@ -182,8 +190,12 @@ function ProtectionCheck({
               operation.signal.throwIfAborted();
               check();
             },
-            verifySession: () =>
-              verifyCloudDeviceSession(deviceSession, allowOfflineDevice, operation.signal),
+            async verifySession() {
+              if (deviceSession)
+                await verifyCloudDeviceSession(deviceSession, allowOfflineDevice, operation.signal);
+              operation.signal.throwIfAborted();
+              check();
+            },
           });
         } finally {
           gateSignal.removeEventListener("abort", abort);
@@ -201,13 +213,12 @@ function ProtectionCheck({
   }
 
   const match = appLockGrantMatches(grant, readiness);
-  const canManageDevice =
-    deviceSession?.ownerId === scope.ownerId && supportsAppLockRecovery(scope);
   if (readiness.status === "unconfigured" || match) {
     return (
       <LocalProtectionContext.Provider
         value={{
           readiness,
+          recoveryEligible,
           enroll: (passphrase) =>
             run((repo, check) => enrollLocalAppLock(repo, scope, passphrase, check)),
           setEnabled: (enabled) =>
@@ -232,6 +243,8 @@ function ProtectionCheck({
       <p role="status">Checking local protection…</p>
     ) : readiness.status === "configured" ? (
       <PassphrasePrompt
+        legacy={readiness.revision === null}
+        canRecover={recoveryEligible && recoveryCandidate}
         unlock={async (passphrase) => {
           const next = await run((repo, check) =>
             verifyLocalAppLock(repo, scope, passphrase, check),
@@ -252,26 +265,18 @@ function ProtectionCheck({
     ) : (
       <>
         <h1 className="text-xl font-semibold">Workspace is locked</h1>
-        <p role="alert">
-          {readiness.status === "damaged"
-            ? "This workspace’s local protection is damaged."
-            : readiness.status === "ambiguous"
-              ? "This workspace’s previous local enrollment could not be verified."
-              : readiness.cause === "storage"
-                ? "Local protection could not be checked because storage is unavailable."
-                : "Local protection could not be checked because encryption is unavailable."}
-        </p>
-        <div>
-          <Button onClick={retry}>Try again</Button>
-        </div>
+        <p role="alert">{blockedMessage(readiness)}</p>
+        {readiness.status === "failure" && (
+          <div>
+            <Button onClick={retry}>Try again</Button>
+          </div>
+        )}
       </>
     );
 
   return (
     <main className="mx-auto grid min-h-dvh w-full max-w-lg content-center gap-4 px-6 py-8">
-      {recoveryOwner === scope.ownerId &&
-      supportsAppLockRecovery(scope) &&
-      (readiness.status === "configured" || readiness.status === "damaged") ? (
+      {recoveryEligible && recoveryCandidate && supportsAppLockRecovery(scope) ? (
         <AppLockRecovery
           scope={scope}
           run={run}
@@ -291,10 +296,40 @@ function ProtectionCheck({
   );
 }
 
+function blockedMessage(
+  readiness: Extract<
+    AppLockReadiness,
+    { status: "ambiguous" | "damaged" | "key-unavailable" | "failure" }
+  >,
+) {
+  switch (readiness.status) {
+    case "ambiguous":
+      return readiness.cause === "unmarked"
+        ? "Panam cannot verify whether this workspace was protected. Legacy device authentication cannot unlock it. Keep this browser profile and its data."
+        : "The saved enrollment contains conflicting information. Keep this browser profile and its data.";
+    case "damaged":
+      return readiness.cause === "missing-credential"
+        ? "The enrolled passphrase record is missing. Keep this browser profile and its data."
+        : "The saved passphrase record is damaged. Keep this browser profile and its data.";
+    case "key-unavailable":
+      return readiness.cause === "missing"
+        ? "The encryption key is missing. Panam kept the encrypted records. Keep this browser profile and its data."
+        : "The stored encryption key is invalid. Panam kept it and the encrypted records. Keep this browser profile and its data.";
+    case "failure":
+      return readiness.cause === "storage"
+        ? "Panam could not read local storage. Check that this browser allows site storage, then try again."
+        : "Panam could not use browser encryption. Open Panam in a secure browser context, then try again.";
+  }
+}
+
 function PassphrasePrompt({
+  legacy,
+  canRecover,
   unlock,
   unlockDevice,
 }: {
+  legacy: boolean;
+  canRecover: boolean;
   unlock: (passphrase: string) => Promise<void>;
   unlockDevice: (() => Promise<void>) | undefined;
 }) {
@@ -325,6 +360,12 @@ function PassphrasePrompt({
       }}
     >
       <h1 className="text-xl font-semibold">Panam is locked</h1>
+      {legacy && (
+        <p className="text-sm text-muted-foreground">
+          Use your existing passphrase. If you previously used device authentication, set it up
+          again in Settings after unlocking.
+        </p>
+      )}
       {unlockDevice && (
         <Button
           type="button"
@@ -348,6 +389,11 @@ function PassphrasePrompt({
         {pending === "passphrase" ? "Unlocking…" : "Unlock with passphrase"}
       </Button>
       {message && <p role="alert">{message}</p>}
+      {!canRecover && (
+        <p className="text-sm text-muted-foreground">
+          Forgotten-passphrase recovery is unavailable for this enrollment.
+        </p>
+      )}
     </form>
   );
 }
@@ -358,7 +404,7 @@ export function LocalAppLockSettings() {
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
   if (!protection) return null;
-  const { readiness, manageDevice } = protection;
+  const { readiness, manageDevice, recoveryEligible } = protection;
   const enabled = readiness.status === "configured";
   const canEnroll = readiness.status === "unconfigured" && !readiness.disabled;
 
@@ -380,6 +426,11 @@ export function LocalAppLockSettings() {
       <h2 className="w-full font-semibold">Application lock on this device</h2>
       {canEnroll ? (
         <>
+          <p className="w-full text-muted-foreground">
+            {recoveryEligible
+              ? "Keep your passphrase somewhere safe. Google recovery requires a verified enrollment and the existing encryption key."
+              : "Keep your passphrase somewhere safe. Forgotten-passphrase recovery is unavailable for this workspace, including local-only, guest, and guest-linked accounts."}
+          </p>
           <input
             className="w-full rounded border px-2 py-1"
             type="password"

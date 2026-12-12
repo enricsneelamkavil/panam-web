@@ -59,7 +59,8 @@ function walk(root) {
 let files;
 let read;
 if (mode === '--staged' && args.length === 1) {
-  files = git('diff', '--cached', '--name-only', '-z').toString('utf8').split('\0').filter(Boolean);
+  // Staged deletions have no index blob to scan.
+  files = git('diff', '--cached', '--diff-filter=d', '--name-only', '-z').toString('utf8').split('\0').filter(Boolean);
   read = (path) => git('show', `:${path}`);
 } else if (mode === '--tracked' && args.length === 1) {
   files = git('ls-files', '-z').toString('utf8').split('\0').filter(Boolean);

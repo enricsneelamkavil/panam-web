@@ -5,6 +5,7 @@ export const cloudAuthEnabled = process.env.NEXT_PUBLIC_PANAM_CLOUD_AUTH === "tr
 const sessionSchema = z.object({
   ownerId: z.uuid(),
   guest: z.boolean(),
+  appLockRecoveryEligible: z.boolean().optional(),
   expiresAt: z.number().optional(),
 });
 const offlineKey = "panam.cloud.offline-owner";

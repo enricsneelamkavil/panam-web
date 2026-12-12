@@ -22,7 +22,7 @@ const base64url = z
 export const appLockDeviceSchema = z.strictObject({
   revision: z.uuid(),
   databaseName: z.string(),
-  ownerId: z.uuid(),
+  ownerId: z.uuid().nullable(),
   lockRevision: z.uuid(),
   lockSnapshot: z.string().regex(/^[a-f0-9]{64}$/),
   credentialId: base64url,

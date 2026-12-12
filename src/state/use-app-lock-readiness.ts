@@ -3,7 +3,7 @@
 import { useLiveQuery } from "dexie-react-hooks";
 
 import {
-  readAppLockReadiness,
+  readAppLockPrompt,
   withAppLockDatabase,
   type AppLockReadiness,
   type AppLockScope,
@@ -11,14 +11,15 @@ import {
 import type { RepoContext } from "@/data/repositories/run";
 
 export function useAppLockReadiness({ databaseName, ownerId }: AppLockScope, ctx?: RepoContext) {
-  return useLiveQuery<AppLockReadiness, AppLockReadiness>(
+  type Prompt = { readiness: AppLockReadiness; recoveryCandidate: boolean };
+  return useLiveQuery<Prompt, Prompt>(
     () => {
       const scope = { databaseName, ownerId };
       return ctx
-        ? readAppLockReadiness(ctx, scope)
-        : withAppLockDatabase(databaseName, (repo) => readAppLockReadiness(repo, scope));
+        ? readAppLockPrompt(ctx, scope)
+        : withAppLockDatabase(databaseName, (repo) => readAppLockPrompt(repo, scope));
     },
     [ctx, databaseName, ownerId],
-    { status: "checking" },
+    { readiness: { status: "checking" }, recoveryCandidate: false },
   );
 }

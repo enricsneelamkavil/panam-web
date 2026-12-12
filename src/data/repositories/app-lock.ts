@@ -7,6 +7,7 @@ import {
   type AppLockRecoveryAttempt,
 } from "@/lib/app-lock-recovery";
 import { authenticateDevice, registerDevice } from "@/integrations/device-authentication";
+import type { SecretRecord } from "@/domain/models/supporting";
 import { newId } from "@/lib/ids";
 
 import { migrationDigest, sha256 } from "../cloud/migration";
@@ -18,7 +19,13 @@ import {
   type AppLockDevice,
 } from "../db/app-lock-enrollment";
 import { DB_NAME, PanamDatabase } from "../db/schema";
-import { encryptSecret, readMasterKey, secretsService } from "../secrets/aes";
+import {
+  decryptSecret,
+  encryptSecret,
+  readMasterKey,
+  secretCryptoAvailable,
+  secretsService,
+} from "../secrets/aes";
 import { localWorkspaceName } from "./cloud-workspace";
 import { legacyWorkspaceOwner } from "./local-workspace";
 import { createRepoContext, write, type RepoContext } from "./run";
@@ -31,10 +38,22 @@ type Credential = { credentialId: string; revision: string | null };
 export type AppLockReadiness =
   | { status: "checking" }
   | { status: "unconfigured"; disabled: Credential | null }
-  | ({ status: "configured"; deviceRevision?: string; hasDeviceEnrollment?: true } & Credential)
-  | { status: "damaged" }
+  | ({
+      status: "configured";
+      deviceRevision?: string;
+      hasDeviceEnrollment?: true;
+    } & Credential)
+  | { status: "damaged"; cause: "missing-credential" | "unreadable-credential" }
+  | { status: "key-unavailable"; cause: "missing" | "invalid" }
   | { status: "failure"; cause: "storage" | "crypto" }
-  | { status: "ambiguous" };
+  | { status: "ambiguous"; cause: "unmarked" | "conflicting" };
+
+type Inspection = {
+  readiness: AppLockReadiness;
+  evidence?: Evidence;
+  plaintext?: string;
+  recoveryCandidate?: true;
+};
 
 const grantBrand = Symbol();
 export type AppLockGrant = Credential &
@@ -75,48 +94,72 @@ function deviceBelongs(device: AppLockDevice, scope: AppLockScope) {
   return device.ownerId === scope.ownerId && device.databaseName === scope.databaseName;
 }
 
-async function inspect(
-  ctx: RepoContext,
-  scope: AppLockScope,
-): Promise<{ readiness: AppLockReadiness; evidence?: Evidence; plaintext?: string }> {
+async function inspect(ctx: RepoContext, scope: AppLockScope): Promise<Inspection> {
   try {
-    if (ctx.db.name !== scope.databaseName) return { readiness: { status: "ambiguous" } };
+    if (ctx.db.name !== scope.databaseName)
+      return { readiness: { status: "ambiguous", cause: "conflicting" } };
+    // Start the Dexie reads in the live-query context before awaiting native IndexedDB.
     const [result, bound] = await Promise.all([inspectRecords(ctx, scope), scopeMatches(scope)]);
-    return bound ? result : { readiness: { status: "ambiguous" } };
+    return bound ? result : { readiness: { status: "ambiguous", cause: "conflicting" } };
   } catch {
     return { readiness: { status: "failure", cause: "storage" } };
   }
 }
 
-async function inspectRecords(
-  ctx: RepoContext,
-  scope: AppLockScope,
-): Promise<{ readiness: AppLockReadiness; evidence?: Evidence; plaintext?: string }> {
-  const evidence = await readEvidence(ctx);
-  const { records, enrollment, marker, malformed } = evidence;
-  if (malformed || records.length > 1) return { readiness: { status: "ambiguous" } };
+async function inspectRecords(ctx: RepoContext, scope: AppLockScope): Promise<Inspection> {
+  const { evidence, key, hasSecrets, installed } = await ctx.db.transaction(
+    "r",
+    [ctx.db.meta, ctx.db.secrets],
+    async () => ({
+      evidence: await readEvidence(ctx),
+      key: secretCryptoAvailable() ? await readMasterKey(ctx.db) : null,
+      hasSecrets: (await ctx.db.secrets.count()) > 0,
+      installed: (await ctx.db.meta.get(initialDigestKey))?.value,
+    }),
+  );
+  const { records, enrollment, marker, malformed, deviceRow } = evidence;
+  const [record] = records;
   if (
-    marker &&
-    marker.ownerId !== scope.ownerId &&
-    !(marker.ownerId === null && scope.databaseName === DB_NAME)
+    malformed ||
+    records.length > 1 ||
+    (record && record.refId !== refId) ||
+    (enrollment?.status === "unenrolled" && (record || deviceRow)) ||
+    (marker &&
+      marker.ownerId !== scope.ownerId &&
+      !(marker.ownerId === null && scope.databaseName === DB_NAME))
   )
-    return { readiness: { status: "ambiguous" } };
-  const record = records[0];
-  if (marker && record?.id !== marker.credentialId) return { readiness: { status: "damaged" } };
-  if (!record)
+    return { readiness: { status: "ambiguous", cause: "conflicting" } };
+  if (marker && record?.id !== marker.credentialId)
     return {
-      readiness: enrollment ? { status: "unconfigured", disabled: null } : { status: "ambiguous" },
+      readiness: record
+        ? { status: "ambiguous", cause: "conflicting" }
+        : { status: "damaged", cause: "missing-credential" },
     };
-  if (record.refId !== refId) return { readiness: { status: "ambiguous" } };
-  const secret = await secretsService(ctx).get(record.id);
-  if (!secret.ok)
+  if (!key) return { readiness: { status: "failure", cause: "crypto" } };
+  if (!key.ok) return { readiness: { status: "key-unavailable", cause: "invalid" } };
+  if (!key.value && hasSecrets)
+    return { readiness: { status: "key-unavailable", cause: "missing" } };
+  if (!record || !key.value)
     return {
-      readiness:
-        secret.error.code === "secret.crypto-unavailable"
-          ? { status: "failure", cause: "crypto" }
-          : { status: "damaged" },
+      readiness: enrollment
+        ? { status: "unconfigured", disabled: null }
+        : { status: "ambiguous", cause: deviceRow ? "conflicting" : "unmarked" },
     };
-  if (secret.value.length < 6) return { readiness: { status: "damaged" } };
+  const recoveryCandidate =
+    scope.ownerId !== null &&
+    marker?.status === "enabled" &&
+    marker.ownerId === scope.ownerId &&
+    isCredentialEnvelope(record) &&
+    (scope.databaseName !== cloudDatabaseName(scope.ownerId) ||
+      migrationDigest.safeParse(installed).success);
+  const secret = await decryptSecret(key.value, record);
+  if (!secret.ok && secret.error.code === "secret.crypto-unavailable")
+    return { readiness: { status: "failure", cause: "crypto" } };
+  if (!secret.ok || secret.value.length < 6)
+    return {
+      readiness: { status: "damaged", cause: "unreadable-credential" },
+      ...(recoveryCandidate ? { recoveryCandidate: true } : {}),
+    };
   const credential = { credentialId: record.id, revision: marker?.revision ?? null };
   const device = appLockDeviceSchema.safeParse(evidence.deviceRow?.value).data;
   const bound = device && deviceBelongs(device, scope);
@@ -136,7 +179,13 @@ async function inspectRecords(
           },
     evidence,
     plaintext: secret.value,
+    ...(recoveryCandidate ? { recoveryCandidate: true } : {}),
   };
+}
+
+export async function readAppLockPrompt(ctx: RepoContext, scope: AppLockScope) {
+  const { readiness, recoveryCandidate } = await inspect(ctx, scope);
+  return { readiness, recoveryCandidate: recoveryCandidate === true };
 }
 
 export async function withAppLockDatabase<T>(
@@ -194,14 +243,16 @@ async function writeEnrollment(
   credential: Credential,
   status: "enabled" | "disabled",
   check: () => void,
+  verifiedPassphrase?: string,
 ) {
   if (!(await scopeMatches(scope))) throw changed();
   return ctx.db.transaction("rw", [ctx.db.meta, ctx.db.secrets], async () => {
-    const { records, marker, malformed } = await readEvidence(ctx);
+    const { records, enrollment, marker, malformed } = await readEvidence(ctx);
     check();
     const [record] = records;
     if (
       malformed ||
+      enrollment?.status === "unenrolled" ||
       records.length !== 1 ||
       record?.id !== credential.credentialId ||
       record.refId !== refId ||
@@ -209,6 +260,13 @@ async function writeEnrollment(
       (marker?.ownerId != null && marker.ownerId !== scope.ownerId)
     )
       throw changed();
+    if (verifiedPassphrase !== undefined) {
+      const key = await readMasterKey(ctx.db);
+      if (!key.ok || !key.value) throw changed();
+      const latest = await Dexie.waitFor(decryptSecret(key.value, record));
+      if (!latest.ok || latest.value !== verifiedPassphrase) throw changed();
+    }
+    check();
     const revision = newId();
     await ctx.db.meta.put({
       key: appLockEnrollmentKey,
@@ -230,7 +288,7 @@ export async function verifyLocalAppLock(
   if (plaintext !== passphrase) throw new Error("Incorrect passphrase.");
   const revision =
     !evidence?.marker || evidence.marker.ownerId !== scope.ownerId
-      ? await writeEnrollment(ctx, scope, readiness, "enabled", check)
+      ? await writeEnrollment(ctx, scope, readiness, "enabled", check, passphrase)
       : readiness.revision;
   check();
   return { ...scope, credentialId: readiness.credentialId, revision, [grantBrand]: true, check };
@@ -249,9 +307,9 @@ export async function enrollLocalAppLock(
   const result = await secretsService(ctx).set(
     { kind: "appLock", refId, plaintext: passphrase },
     async (credentialId) => {
-      const { records, enrollment } = await readEvidence(ctx);
+      const { records, enrollment, deviceRow } = await readEvidence(ctx);
       check();
-      if (records.length || enrollment?.status !== "unenrolled") throw changed();
+      if (records.length || deviceRow || enrollment?.status !== "unenrolled") throw changed();
       await ctx.db.meta.put({
         key: appLockEnrollmentKey,
         value: { status: "enabled", ownerId: scope.ownerId, credentialId, revision: newId() },
@@ -304,7 +362,14 @@ async function checkOwnerBoundWorkspace(ctx: RepoContext, scope: AppLockScope) {
   throw new Error("This workspace has no verified owner binding.");
 }
 
-async function readOwnerLockCredential(ctx: RepoContext, scope: AppLockScope) {
+function isCredentialEnvelope(record: SecretRecord) {
+  return (
+    Object.prototype.toString.call(record.ciphertext) === "[object ArrayBuffer]" &&
+    Object.prototype.toString.call(record.iv) === "[object Uint8Array]"
+  );
+}
+
+async function readEnrolledCredential(ctx: RepoContext, scope: AppLockScope) {
   const cloud = scope.ownerId !== null && scope.databaseName === cloudDatabaseName(scope.ownerId);
   const installed = cloud ? (await ctx.db.meta.get(initialDigestKey))?.value : null;
   const { marker, records, deviceRow } = await readEvidence(ctx);
@@ -316,8 +381,7 @@ async function readOwnerLockCredential(ctx: RepoContext, scope: AppLockScope) {
     records.length !== 1 ||
     record?.id !== marker.credentialId ||
     record.refId !== refId ||
-    Object.prototype.toString.call(record.ciphertext) !== "[object ArrayBuffer]" ||
-    Object.prototype.toString.call(record.iv) !== "[object Uint8Array]"
+    !isCredentialEnvelope(record)
   )
     throw new Error("This app-lock enrollment cannot be verified.");
   const key = await readMasterKey(ctx.db);
@@ -330,7 +394,7 @@ async function lockCredentialSnapshot({
   marker,
   record,
   installed,
-}: Awaited<ReturnType<typeof readOwnerLockCredential>>) {
+}: Awaited<ReturnType<typeof readEnrolledCredential>>) {
   const ciphertext = await sha256(new Uint8Array(record.ciphertext));
   return sha256(
     new TextEncoder().encode(
@@ -350,7 +414,7 @@ async function lockCredentialSnapshot({
 export async function readAppLockRecoverySnapshot(ctx: RepoContext, scope: AppLockScope) {
   await checkOwnerBoundWorkspace(ctx, scope);
   const evidence = await ctx.db.transaction("r", [ctx.db.meta, ctx.db.secrets], () =>
-    readOwnerLockCredential(ctx, scope),
+    readEnrolledCredential(ctx, scope),
   );
   return lockCredentialSnapshot(evidence);
 }
@@ -364,15 +428,31 @@ export type AppLockDeviceAccess = {
 function readDeviceEnrollment(row: Evidence["deviceRow"], scope: AppLockScope) {
   if (!row) return null;
   const parsed = appLockDeviceSchema.safeParse(row.value);
-  if (!parsed.success || !deviceBelongs(parsed.data, scope))
+  if (
+    !parsed.success ||
+    (!deviceBelongs(parsed.data, scope) &&
+      !(scope.databaseName === DB_NAME && deviceBelongs(parsed.data, { ...scope, ownerId: null })))
+  )
     throw new Error("The saved device enrollment could not be verified.");
   return parsed.data;
 }
 
-async function deviceState(ctx: RepoContext, scope: AppLockScope) {
+export function supportsAppLockDevice(scope: AppLockScope) {
+  return scope.databaseName === DB_NAME || supportsAppLockRecovery(scope);
+}
+
+async function checkDeviceWorkspace(ctx: RepoContext, scope: AppLockScope) {
+  if (ctx.db.name === DB_NAME && scope.databaseName === DB_NAME && scope.ownerId === null) {
+    if (!(await scopeMatches(scope))) throw changed();
+    return;
+  }
   await checkOwnerBoundWorkspace(ctx, scope);
+}
+
+async function deviceState(ctx: RepoContext, scope: AppLockScope) {
+  await checkDeviceWorkspace(ctx, scope);
   const current = await ctx.db.transaction("r", [ctx.db.meta, ctx.db.secrets], () =>
-    readOwnerLockCredential(ctx, scope),
+    readEnrolledCredential(ctx, scope),
   );
   return {
     connection: ctx.db.backendDB(),
@@ -391,11 +471,11 @@ async function updateDevice(
   access: AppLockDeviceAccess,
 ) {
   await access.verifySession();
-  await checkOwnerBoundWorkspace(ctx, scope);
+  await checkDeviceWorkspace(ctx, scope);
   await writeWithAppLockSignal(ctx, access.signal, async () => {
     access.check();
     if (ctx.db.backendDB() !== before.connection) throw changed();
-    const current = await readOwnerLockCredential(ctx, scope);
+    const current = await readEnrolledCredential(ctx, scope);
     if (
       (await Dexie.waitFor(lockCredentialSnapshot(current))) !== before.lockSnapshot ||
       JSON.stringify(readDeviceEnrollment(current.deviceRow, scope)) !==
@@ -417,10 +497,8 @@ export async function manageAppLockDevice(
   action: "register" | "remove",
   access: AppLockDeviceAccess,
 ) {
-  if (!supportsAppLockRecovery(scope))
-    throw new Error("Device authentication requires an owner-bound workspace.");
   await access.verifySession();
-  await checkOwnerBoundWorkspace(ctx, scope);
+  await checkDeviceWorkspace(ctx, scope);
   const grant = await verifyLocalAppLock(ctx, scope, passphrase, access.check);
   const before = await deviceState(ctx, scope);
   if (grant.credentialId !== before.credentialId || grant.revision !== before.lockRevision)
@@ -449,6 +527,7 @@ export async function verifyAppLockDevice(
   const { device } = before;
   if (
     !device ||
+    !deviceBelongs(device, scope) ||
     device.lockSnapshot !== before.lockSnapshot ||
     device.lockRevision !== before.lockRevision ||
     (await readAppLockReadiness(ctx, scope)).status !== "configured"
@@ -523,7 +602,7 @@ export async function recoverLocalAppLock(
   await writeWithAppLockSignal(ctx, signal, async () => {
     check();
     if (ctx.db.backendDB() !== connection) throw changed();
-    const evidence = await readOwnerLockCredential(ctx, scope);
+    const evidence = await readEnrolledCredential(ctx, scope);
     if ((await Dexie.waitFor(lockCredentialSnapshot(evidence))) !== attempt.snapshot)
       throw changed();
     const encrypted = await Dexie.waitFor(encryptSecret(evidence.key, passphrase));

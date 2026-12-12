@@ -13,10 +13,7 @@ const cloudPassphrase = "synthetic-cloud-passphrase";
 const lockEvent = "panam.cloud.signed-out";
 
 test.use({ serviceWorkers: "block" });
-test.skip(
-  process.env.NEXT_PUBLIC_PANAM_AL1_READINESS !== "true",
-  "Requires the AL1 local verification export.",
-);
+test.skip(process.env.NEXT_PUBLIC_PANAM_CLOUD_AUTH !== "true", "Uses the cloud-enabled export.");
 
 async function loadHarness(page: Page) {
   await page.goto("/offline.html");
@@ -36,7 +33,7 @@ async function seed(page: Page, databaseName: string, label: string, protect = f
         const unit = repo.unitOfWorkFor(db);
         await repo.seedBank(db, label, 123_456);
         await unit.settings.update({ onboardingCompleted: true, autoLockMinutes: 0 });
-        if (protect) await repo.setAppLockPassphrase(unit.ctx, passphrase);
+        if (protect) await repo.seedLegacyAppLockPassphrase(unit.ctx, passphrase);
         return await repo.captureWorkspace(unit.ctx);
       } finally {
         db.close();
@@ -46,7 +43,13 @@ async function seed(page: Page, databaseName: string, label: string, protect = f
   );
 }
 
-async function mockSessionAndWorkspace(context: BrowserContext, a: Workspace, b = a, guest = true) {
+async function mockSessionAndWorkspace(
+  context: BrowserContext,
+  a: Workspace,
+  b = a,
+  startsAsGuest = true,
+) {
+  let guest = startsAsGuest;
   const workspaces = new Map([
     [ownerA, { workspace: a, epoch: epochA }],
     [ownerB, { workspace: b, epoch: epochB }],
@@ -60,7 +63,9 @@ async function mockSessionAndWorkspace(context: BrowserContext, a: Workspace, b 
     const path = new URL(route.request().url()).pathname;
     const digest = createHash("sha256").update(workspaceText(workspace)).digest("hex");
     if (path === "/api/session")
-      return route.fulfill({ json: { ownerId: owner, guest, expiresAt } });
+      return route.fulfill({
+        json: { ownerId: owner, guest, expiresAt, appLockRecoveryEligible: !startsAsGuest },
+      });
     if (path === "/api/workspace/status")
       return route.fulfill({ json: { ownerId: owner, committed: { id: epoch, digest } } });
     if (path === "/api/workspace")
@@ -75,6 +80,9 @@ async function mockSessionAndWorkspace(context: BrowserContext, a: Workspace, b 
     switchTo: (next: string) => {
       owner = next;
     },
+    linkGuest: () => {
+      guest = false;
+    },
     setOffline: (value: boolean) => {
       offline = value;
     },
@@ -88,6 +96,13 @@ function accounts(page: Page) {
 async function unlock(page: Page, value = passphrase) {
   await page.getByLabel("App lock passphrase").fill(value);
   await page.getByRole("button", { name: "Unlock with passphrase" }).click();
+}
+
+async function configurePassphrase(page: Page) {
+  await page.goto("/settings/#security");
+  await page.getByLabel("New local passphrase").fill(passphrase);
+  await page.getByRole("button", { name: "Set passphrase and enable lock" }).click();
+  await expect(page.getByRole("heading", { name: "Panam is locked" })).toBeVisible();
 }
 
 test("protects direct routes after reload, offline cold launch and cross-tab A → B → A changes", async ({
@@ -165,7 +180,7 @@ test("holds CL6 summaries and original export behind the legacy passphrase", asy
       });
       const db = await repo.open(`panam-cloud-${ownerA}`);
       try {
-        await repo.setAppLockPassphrase(repo.unitOfWorkFor(db).ctx, cloudPassphrase);
+        await repo.seedLegacyAppLockPassphrase(repo.unitOfWorkFor(db).ctx, cloudPassphrase);
       } finally {
         db.close();
       }
@@ -219,6 +234,14 @@ test("blocks an ambiguous legacy workspace even with a platform authenticator av
 }) => {
   await loadHarness(page);
   await seed(page, "panam", "AL1 ambiguous original bank");
+  await page.evaluate(async () => {
+    const db = await window.PanamBench!.open("panam");
+    try {
+      await db.meta.delete("local.appLockEnrollment");
+    } finally {
+      db.close();
+    }
+  });
   const remote = await seed(page, "fixture-al1-remote", "AL1 remote bank");
   await mockSessionAndWorkspace(context, remote);
   await page.addInitScript(() => {
@@ -233,7 +256,7 @@ test("blocks an ambiguous legacy workspace even with a platform authenticator av
   });
   await page.goto("/accounts/");
   await expect(
-    page.getByRole("alert").filter({ hasText: "previous local enrollment" }),
+    page.getByRole("alert").filter({ hasText: "Legacy device authentication cannot unlock it" }),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: /authenticator|export/i })).toHaveCount(0);
   await expect(accounts(page)).toHaveCount(0);
@@ -285,13 +308,6 @@ async function mockRecovery(context: BrowserContext) {
     verified = false;
     await route.fulfill({ status: 204 });
   });
-}
-
-async function configurePassphrase(page: Page) {
-  await page.goto("/settings/#security");
-  await page.getByLabel("New local passphrase").fill(passphrase);
-  await page.getByRole("button", { name: "Set passphrase and enable lock" }).click();
-  await expect(page.getByRole("heading", { name: "Panam is locked" })).toBeVisible();
 }
 
 async function beginRecovery(page: Page) {
@@ -435,8 +451,27 @@ test.describe("verified device authentication", () => {
     await loadHarness(page);
     const a = await seed(page, "device-fixture-a", "Device-authenticated owner A");
     const b = await seed(page, "device-fixture-b", "Device-authenticated owner B");
-    const api = await mockSessionAndWorkspace(context, a, b, false);
-    await configurePassphrase(page);
+    const api = await mockSessionAndWorkspace(context, a, b);
+    await page.goto("/accounts/");
+    await expect(accounts(page)).toBeVisible();
+    await loadHarness(page);
+    await page.evaluate(
+      async ({ ownerA, passphrase }) => {
+        const repo = window.PanamBench!;
+        const db = await repo.open(`panam-cloud-${ownerA}`);
+        try {
+          await repo.seedLegacyAppLockPassphrase(repo.unitOfWorkFor(db).ctx, passphrase);
+        } finally {
+          db.close();
+        }
+      },
+      { ownerA, passphrase },
+    );
+    await page.goto("/settings/#security");
+    await expect(
+      page.getByRole("button", { name: "Unlock with device authentication" }),
+    ).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Recover app lock with Google" })).toHaveCount(0);
     await unlock(page);
     const pass = page.getByLabel("Current passphrase for device authentication");
     const enroll = page.getByRole("button", { name: "Set up device authentication" });
@@ -473,7 +508,10 @@ test.describe("verified device authentication", () => {
       );
 
     await page.goto("/accounts/");
-    await cdp.send("WebAuthn.setAutomaticPresenceSimulation", { authenticatorId, enabled: false });
+    await cdp.send("WebAuthn.setAutomaticPresenceSimulation", {
+      authenticatorId,
+      enabled: false,
+    });
     await deviceUnlock.click();
     await expect(page.getByRole("button", { name: "Waiting for device…" })).toBeVisible();
     api.switchTo(ownerB);
@@ -491,6 +529,12 @@ test.describe("verified device authentication", () => {
     await lockOtherTabs(false);
     await page.goto("/accounts/");
     await expect(accounts(page)).toHaveCount(0);
+    await deviceUnlock.click();
+    await expect(page.getByText("Device-authenticated owner A", { exact: true })).toBeVisible();
+
+    api.linkGuest();
+    await page.goto("/accounts/");
+    await expect(page.getByRole("button", { name: "Recover app lock with Google" })).toHaveCount(0);
     await deviceUnlock.click();
     await expect(page.getByText("Device-authenticated owner A", { exact: true })).toBeVisible();
 

@@ -548,6 +548,28 @@ the original `date-fns` approval even though FR2.2 later removed both date packa
 
 ---
 
+### AL1.4b owner-approved app-lock decisions
+
+- **AD01 — Retire legacy WebAuthn authentication.** Preserve authenticator credentials and existing
+  local data. Unlock requires a verified passphrase or a verified assertion bound to a saved device enrollment.
+- **AD02 — Preserve damaged keys and ciphertext.** Missing or invalid keys and unreadable credentials
+  must remain intact. No automatic replacement of a lost master key or destructive credential cleanup.
+- **AD03 — Block ambiguous enrollment.** Require trusted device-local enrollment evidence or a single
+  readable legacy passphrase verified by the user. A backup, legacy setting, duplicate credential, or
+  missing enrolled credential cannot establish that protection was disabled.
+- **AD04 — Defer independent guest app-lock recovery.** Guests and guest-linked Google owners retain
+  passphrase and verified device authentication under their stable CL9 owner binding. AL1.2c recovery
+  remains limited to independently eligible direct Google owners.
+- **AD05 — Keep local authentication available without Google.** Local-only owners can enroll, unlock,
+  and register a verified device using their passphrase. An unbound local installation cannot use AL1.2c
+  recovery for a forgotten passphrase.
+- **AD06 — Activate strict readiness in the combined candidate after focused verification.** Hold
+  deployment until AL1.4c passes and integration receives separate owner approval.
+
+The owner confirmed that the current personal installation contains their real financial data and has
+no other real users. Verification uses synthetic databases. The owner accepts the documented unsupported
+recovery states and has not authorized inspection, change, deletion, or reset of the personal installation.
+
 ## 7. Rejected alternatives (recorded)
 
 | Alternative                                          | Why rejected                                                                                                       |

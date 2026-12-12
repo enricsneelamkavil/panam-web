@@ -10,11 +10,11 @@ import { describe, expect, it, vi } from "vitest";
 
 import { PanamDatabase } from "@/data/db/schema";
 import { withTestDatabase } from "@/data/testing/harness";
-import { setAppLockPassphrase, unlockWithPassphrase } from "@/integrations/app-lock";
+import { seedLegacyAppLockPassphrase } from "@/data/testing/app-lock";
 import { connectGoogleIdentity, getGoogleIdentity } from "@/integrations/google-identity";
 
 import { createRepoContext, type RepoContext } from "@/data/repositories/run";
-import { secretsService } from "./aes";
+import { decryptSecret, readMasterKey, secretsService } from "./aes";
 
 const NOW = 1_772_000_000_000;
 
@@ -52,16 +52,18 @@ describe("secretsService", () => {
         await identityEncrypting.promise;
         try {
           expect((await second.meta.get("masterKey"))?.value).toBeInstanceOf(CryptoKey);
-          await setAppLockPassphrase(lockCtx, "synthetic-passphrase");
+          await seedLegacyAppLockPassphrase(lockCtx, "synthetic-passphrase");
         } finally {
           resumeIdentity.resolve();
           await identityWrite;
         }
 
         expect(await getGoogleIdentity(lockCtx)).toEqual(claims);
-        await expect(
-          unlockWithPassphrase(identityCtx, "synthetic-passphrase"),
-        ).resolves.toBeUndefined();
+        const [passphrase] = await secretsService(identityCtx).listByKind("appLock");
+        expect(await secretsService(identityCtx).get(passphrase!.id)).toEqual({
+          ok: true,
+          value: "synthetic-passphrase",
+        });
       } finally {
         second.close();
       }
@@ -284,19 +286,22 @@ describe("secretsService", () => {
         const ownerB = ctxFor(second);
         const generate = vi.spyOn(crypto.subtle, "generateKey");
         await Promise.all([
-          setAppLockPassphrase(ownerA, "synthetic-first-owner"),
-          setAppLockPassphrase(ownerB, "synthetic-second-owner"),
+          seedLegacyAppLockPassphrase(ownerA, "synthetic-first-owner"),
+          seedLegacyAppLockPassphrase(ownerB, "synthetic-second-owner"),
         ]);
         expect(generate).toHaveBeenCalledTimes(2);
-        await expect(
-          unlockWithPassphrase(ownerA, "synthetic-first-owner"),
-        ).resolves.toBeUndefined();
-        await expect(
-          unlockWithPassphrase(ownerB, "synthetic-second-owner"),
-        ).resolves.toBeUndefined();
-        await expect(unlockWithPassphrase(ownerB, "synthetic-first-owner")).rejects.toThrow(
-          "Incorrect passphrase",
-        );
+        const a = secretsService(ownerA);
+        const b = secretsService(ownerB);
+        const [recordA] = await a.listByKind("appLock");
+        const [recordB] = await b.listByKind("appLock");
+        expect(await a.get(recordA!.id)).toEqual({ ok: true, value: "synthetic-first-owner" });
+        expect(await b.get(recordB!.id)).toEqual({ ok: true, value: "synthetic-second-owner" });
+        const secondKey = await readMasterKey(second);
+        if (!secondKey.ok || !secondKey.value) throw new Error("Second key missing");
+        expect(await decryptSecret(secondKey.value, recordA!)).toMatchObject({
+          ok: false,
+          error: { code: "secret.unreadable" },
+        });
       });
     });
   });

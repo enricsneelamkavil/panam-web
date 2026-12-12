@@ -43,7 +43,6 @@ import {
   rememberCloudSession,
   type CloudSession,
 } from "@/lib/cloud-session";
-import { appLockReadinessEnabled } from "@/lib/app-lock-mode";
 import { clearAppLockRecovery, readAppLockRecovery } from "@/lib/app-lock-recovery";
 import { AppInitProvider, useAppInit } from "@/state/app-init";
 
@@ -162,8 +161,11 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
         const result = await readCloudAuthorization(signal);
         session = result.session;
         check();
-        const recovery = appLockReadinessEnabled ? readAppLockRecovery() : null;
-        if (recovery && (session?.ownerId !== recovery.ownerId || session.guest))
+        const recovery = readAppLockRecovery();
+        if (
+          recovery &&
+          (session?.ownerId !== recovery.ownerId || session.appLockRecoveryEligible !== true)
+        )
           clearAppLockRecovery();
         if (result.status === "signed-out") throw new WorkspaceSessionChanged(true);
         if (revalidate) return;
@@ -332,7 +334,7 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
     }
     function invalidate() {
       authorization.current?.abort();
-      if (appLockReadinessEnabled) clearAppLockRecovery();
+      clearAppLockRecovery();
       rememberCloudSession(null);
       openedWorkspace = undefined;
       if (cloudAccessLock()) flushSync(() => setGate({ status: "checking" }));
@@ -483,7 +485,7 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
 
   if (gate.status === "review") {
     const { session, review, signal } = gate;
-    const showReview = (grant?: AppLockGrant | null) => (
+    const showReview = (grant: AppLockGrant | null) => (
       <WorkspaceConflict
         review={review}
         pending={reviewPending}
@@ -495,7 +497,6 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
         onRefresh={restartGate}
       />
     );
-    if (!appLockReadinessEnabled) return showReview();
     const checkAccess = () => checkWorkspaceAccess(signal, session.expiresAt);
     const cancel = (
       <div>
@@ -507,7 +508,7 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
     return (
       <AppLockReadinessGate
         scope={originalReviewLockScope(review)}
-        recoveryOwner={session.guest ? undefined : session.ownerId}
+        recoveryOwner={session.appLockRecoveryEligible ? session.ownerId : undefined}
         deviceSession={session}
         checkAccess={checkAccess}
         blockedActions={cancel}
@@ -515,7 +516,7 @@ function CloudWorkspace({ children }: { children: ReactNode }) {
         {(grant) => (
           <AppLockReadinessGate
             scope={{ databaseName: cloudWorkspaceName(session.ownerId), ownerId: session.ownerId }}
-            recoveryOwner={session.guest ? undefined : session.ownerId}
+            recoveryOwner={session.appLockRecoveryEligible ? session.ownerId : undefined}
             deviceSession={session}
             checkAccess={checkAccess}
             blockedActions={cancel}

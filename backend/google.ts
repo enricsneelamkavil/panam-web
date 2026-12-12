@@ -54,6 +54,17 @@ async function recoverySubject(client: PoolClient, session: Session, ownerId: st
   return rows[0].subject;
 }
 
+/** A UI capability hint. Recovery start and consume independently verify eligibility. */
+export async function canRecoverAppLock(authDb: Pool, session: Session, ownerId: string) {
+  try {
+    await transaction(authDb, (client) => recoverySubject(client, session, ownerId));
+    return true;
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 403) return false;
+    throw error;
+  }
+}
+
 function invalidRecovery() {
   return new HttpError(
     409,

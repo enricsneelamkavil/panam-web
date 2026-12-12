@@ -7,7 +7,7 @@ import { workspaceText, type Workspace } from "../cloud/workspace";
 import { deleteDatabase, openDatabase } from "../db/open";
 import { PanamDatabase } from "../db/schema";
 import { loadFixture } from "../testing/harness";
-import { setAppLockPassphrase } from "@/integrations/app-lock";
+import { seedLegacyAppLockPassphrase } from "@/data/testing/app-lock";
 import { verifyLocalAppLock } from "./app-lock";
 import {
   captureWorkspace,
@@ -37,12 +37,6 @@ const epoch = "00000000-0000-4000-8000-000000000003";
 const cloudName = cloudWorkspaceName(owner);
 const candidate = { name: "panam", legacyOwner: undefined, selection: undefined };
 const transport = vi.fn<typeof fetch>();
-const mode = vi.hoisted(() => ({ readiness: false }));
-vi.mock("@/lib/app-lock-mode", () => ({
-  get appLockReadinessEnabled() {
-    return mode.readiness;
-  },
-}));
 const digestOf = (workspace: Workspace) =>
   sha256(new TextEncoder().encode(workspaceText(workspace)));
 
@@ -81,7 +75,6 @@ async function review() {
 }
 
 beforeEach(async () => {
-  mode.readiness = false;
   const { signal } = new AbortController();
   access = { signal, check: () => signal.throwIfAborted() };
   vi.stubGlobal("crypto", webcrypto);
@@ -158,9 +151,8 @@ describe("workspace conflict selection", () => {
   });
 
   it("requires current original-workspace proof to export a protected CL6 snapshot", async () => {
-    mode.readiness = true;
     const passphrase = "synthetic-cl6-passphrase";
-    await setAppLockPassphrase(local, passphrase);
+    await seedLegacyAppLockPassphrase(local, passphrase);
     const reviewed = await review();
     await expect(exportReviewedOriginal(reviewed, access)).rejects.toThrow("must be resolved");
     let locked = false;

@@ -38,7 +38,7 @@ the existing Vercel deployment URL; no product renaming/rebranding; preserve wor
   implementation as recoverable WIP; **FP-1.2 not complete**; known issues tracked in `docs/14-known-issues.md`.
   Do not debug service-worker races / WebKit compatibility now. If incomplete service worker interferes
   with normal development, **disable its registration temporarily without deleting** implementation.
-  **FP-1.3 app lock deferred.**
+  **FP-1.3 app lock uses strict readiness in the AL1 candidate.** AL1.4c and separate integration approval gate deployment.
 - **Start FP-2 — Accounts** (`docs/13-functional-feature-checklist.md` Module 2 + archived mobile audit).
   Implement the entire Accounts module in one session where feasible; use existing domain logic +
   persistence repositories + `UnitOfWork`; real IndexedDB; no hardcoded balances; no invented features.

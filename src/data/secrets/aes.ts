@@ -49,6 +49,10 @@ function storageUnavailable(): AppError {
   return { kind: "storage", code: "secret.write-failed", message: "Could not save the secret." };
 }
 
+export function secretCryptoAvailable() {
+  return typeof crypto !== "undefined" && !!crypto.subtle && typeof CryptoKey !== "undefined";
+}
+
 /** Reads the stored key without initializing or changing it. */
 export async function readMasterKey(db: PanamDatabase): Promise<Result<CryptoKey | null>> {
   const row = await db.meta.get(MASTER_KEY_META);
@@ -78,6 +82,23 @@ export async function encryptSecret(key: CryptoKey, plaintext: string) {
     encoder.encode(plaintext),
   );
   return { iv, ciphertext };
+}
+
+export async function decryptSecret(
+  key: CryptoKey,
+  { iv, ciphertext }: Pick<SecretRecord, "iv" | "ciphertext">,
+): Promise<Result<string>> {
+  try {
+    const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext);
+    return ok(decoder.decode(plain));
+  } catch (error) {
+    const name = error && typeof error === "object" && "name" in error ? error.name : null;
+    return err(
+      name === "OperationError" || name === "DataError" || name === "TypeError"
+        ? unreadable()
+        : cryptoUnavailable(),
+    );
+  }
 }
 
 async function readOrAllowInitialization(db: PanamDatabase): Promise<Result<CryptoKey | null>> {
@@ -178,26 +199,11 @@ export function secretsService(ctx: RepoContext): SecretsService {
           message: "That secret is no longer stored.",
         });
       }
-      if (typeof crypto === "undefined" || !crypto.subtle || typeof CryptoKey === "undefined")
-        return err(cryptoUnavailable());
+      if (!secretCryptoAvailable()) return err(cryptoUnavailable());
       const key = await readMasterKey(db);
       if (!key.ok) return key;
       if (!key.value) return err(unreadable());
-      try {
-        const plain = await crypto.subtle.decrypt(
-          { name: "AES-GCM", iv: record.iv },
-          key.value,
-          record.ciphertext,
-        );
-        return ok(decoder.decode(plain));
-      } catch (error) {
-        const name = error && typeof error === "object" && "name" in error ? error.name : null;
-        return err(
-          name === "OperationError" || name === "DataError" || name === "TypeError"
-            ? unreadable()
-            : cryptoUnavailable(),
-        );
-      }
+      return decryptSecret(key.value, record);
     },
 
     async listByKind(kind) {
