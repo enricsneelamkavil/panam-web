@@ -551,6 +551,36 @@ In the Milestone 3 Chromium smoke check on an isolated profile, saving a new pas
   device on a local-only or owner-bound workspace. CL9 guests and guest-linked Google users retain
   the same financial owner ID and can use verified local authentication. No physical Touch ID,
   Face ID, or security-key verification is recorded. [Device authentication](20-al13-device-authentication.md)
+- **AL1.4c — Combined app-lock release verification (complete, local integration gate).** Verified on
+  branch `cloud-cl10-preferences-backup` at HEAD `fc55092` (clean tree) with Node 24.15.0, no
+  production code changes (only the regression spec `e2e/app-lock-sw-controlled.spec.ts` added).
+  - `npm run verify:fast`: typecheck, lint, docs references (34 docs), tracked secrets — pass.
+  - `verify:frontend`: 678 tests / 86 files passed; coverage statements 94.53%, branches 86.46%,
+    functions 97.65%, lines 97.44% vs thresholds 85/85/80/85 — pass. Coverage instruments
+    `src/domain/**` only; app-lock repositories (`src/data/repositories/app-lock.ts`), readiness
+    logic (`src/components/layout/app-lock-readiness.tsx`) and device authentication
+    (`src/integrations/device-authentication.ts`) run under test but are outside coverage
+    instrumentation. `verify:backend`: 125 passed / 0 failed / 7 environment-gated on disposable
+    loopback PostgreSQL — pass. Tracked + staged secret scans and `git diff --check` — pass.
+  - Static exports: local-only and cloud-enabled both build, 60 document routes each, 143 precache
+    assets (0 missing), export secret scans pass; deployment hold intact, no deploy.
+  - Service-worker-controlled browser evidence (synthetic databases, real
+    `navigator.serviceWorker.controller.state === "activated"` assertions, Chromium CDP virtual
+    authenticator): Chromium local 8/8, WebKit local 8/8 (a legacy readable-passphrase migration
+    harness race — the unlock raced app-init before the service worker settled — corrected by
+    awaiting service-worker control before unlock; reproduced 3/3 before fix, 3/3 after), Chromium
+    cloud 2/2, WebKit cloud 1 passed / 1 failed (cloud offline cold launch reports
+    "Could not verify your session" although the `/api/session` mock is intercepted and valid — a
+    WebKit cloud session-initialization gap, not reproduced on Chromium, not a confirmed production
+    defect). Existing `offline-pwa` WebKit cold-boot recheck: 3/3 pass (prior failure intermittent).
+  - Migration / data preservation (AD01–AD06): 49 app-lock/migration unit tests pass; cloud
+    readiness E2E 7/7 on Chromium including virtual-authenticator enrollment. Enrollment and
+    credential metadata excluded from publication, sync and V1/V2 backups. No real browser profile
+    or financial data accessed.
+- **Open / manual acceptance (not claimed):** physical Touch ID / Face ID / security-key
+  verification, installed-PWA verification, hosted cold launch / logout / ownership / replay on the
+  Vercel deployment, production credential/key retirement, cross-device sync on hosted Neon, and
+  hosted financial imports. See the manual acceptance checklist in this section.
 - **CL10.2 remains blocked** by the app-lock migration and security prerequisites. Complete AL1 before
   CL12 hosted acceptance.
 

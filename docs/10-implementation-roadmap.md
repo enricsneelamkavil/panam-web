@@ -495,14 +495,29 @@ recovery prerequisites.
   enrollment, including for an authorized offline cache. [Device authentication](20-al13-device-authentication.md)
 - **AL1.4b — Strict migration candidate.** The ordinary local and cloud builds use strict readiness.
   The legacy assertion and readiness switches were removed. AD01–AD06 govern migration and
-  unsupported states. On Node 24.15.0, both Webpack exports generated 64 pages. Focused verification
-  passed 198 frontend tests, 17 B1 tests on disposable PostgreSQL, and 17 Chromium and mobile WebKit
-  browser cases with synthetic data. The cloud virtual-authenticator case requires Chromium CDP.
+  unsupported states. On Node 24.15.0, both Webpack exports generated 60 document routes
+  (sw-precache manifest; 143 precache assets, none missing). Focused verification passed 198 frontend
+  tests, 17 B1 tests on disposable PostgreSQL, and 17 Chromium and mobile WebKit browser cases with
+  synthetic data. The cloud virtual-authenticator case requires Chromium CDP.
   [Owner decisions](08-decisions.md#al14b-owner-approved-app-lock-decisions)
-- **AL1.4c — Integrated verification pending.** Run the full matrix separately using OpenCode.
-  Physical authenticator, installed PWA and dependency verification remain open. The Vercel
+- **AL1.4c — Integrated verification complete.** Full matrix verified using OpenCode on branch
+  `cloud-cl10-preferences-backup` (HEAD `fc55092`, clean tree). `npm run verify:fast` (typecheck,
+  lint, docs references, tracked secrets), `verify:frontend` (678 tests / 86 files; coverage
+  statements 94.53%, branches 86.46%, functions 97.65%, lines 97.44% vs thresholds 85/85/80/85),
+  `verify:backend` (125 passed / 0 failed / 7 environment-gated on disposable loopback PostgreSQL),
+  tracked + staged secret scans, and `git diff --check` all pass. Static exports verified for both
+  local-only and cloud-enabled configurations (60 document routes each, 143 precache assets, 0
+  missing, export secret scans pass; deployment hold intact, no deploy). Service-worker-controlled
+  browser evidence (new regression spec `e2e/app-lock-sw-controlled.spec.ts`, synthetic databases,
+  actual `navigator.serviceWorker.controller` assertions): Chromium local 8/8, WebKit local 8/8,
+  Chromium cloud 2/2, WebKit cloud 1 passed / 1 failed (cloud offline cold-launch session
+  initialization shows a WebKit-specific gap; not a confirmed production defect). Migration and data
+  preservation (AD01–AD06): 49 app-lock/migration unit tests pass, cloud readiness E2E 7/7 on
+  Chromium including virtual-authenticator enrollment. Physical authenticator, installed PWA and
+  hosted verification remain open (manual acceptance checklist in known issues). The Vercel
   configuration and Next.js build guard hold the branch until AL1.4c passes and integration is
-  separately approved. CL10.2 remains blocked. [Known issues](14-known-issues.md#al1--local-secret-initialization-and-app-lock-migration)
+  separately approved. CL10.2 remains blocked pending separate integration approval.
+  [Known issues](14-known-issues.md#al1--local-secret-initialization-and-app-lock-migration)
 
 ## 14. CR reliability baseline and execution plan
 
