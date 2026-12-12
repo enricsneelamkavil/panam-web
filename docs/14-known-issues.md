@@ -1178,3 +1178,21 @@ Webpack production export succeeded on Node 24.15.0 and generated the expected *
   Google identity must use Google's account recovery or a previously saved financial backup.
 - Local Google verification uses synthetic OpenID Connect responses. Live Google, hosted containment, hosted
   recovery-key and vault-key remediation, and physical iOS verification remain open. See [S1.2](#s12--reversible-backend-containment--unresolved-key-retirement).
+
+## FI2.3.2 — independent Gmail content and attachment classification
+
+- Staged message content and each staged attachment are classified deterministically from already-staged
+  evidence only (existing transaction extraction, statement parser and investment extractor; no AI, no
+  external service, no Gmail call). A password-protected attachment stays `protected` and never claims a
+  statement/investment type; unlock still flows through the existing vault + proof flow after the attachment
+  is staged into a review source. A readable document that shows both investment candidates and statement
+  facts reports `alsoStatementLike` so ambiguity stays visible and reviewable in both flows.
+- Classification is computed on request and intentionally not persisted: `email_import_messages` /
+  `email_import_attachments` have no classification column and migration 018 is M2-owned. Re-parsing readable
+  attachments (bounded: ≤8 attachments × ≤4 MiB per message) on each classification request is accepted for
+  this milestone; a persisted classification cache is a future optimization requiring an M2-coordinated
+  schema slot, not a correctness gap.
+- Statement review from Gmail staging still requires a statement-kind rule association for the message
+  (existing accepted gate); investment review accepts any owned staged attachment (existing behavior).
+  Classification reports eligibility per item and creates no review records, ledger transactions, balance
+  changes, statement approvals, investment quantity changes or acquisition lots.

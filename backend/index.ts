@@ -28,6 +28,7 @@ import {
   startGoogle,
 } from "./google";
 import { verificationScope } from "./gmail-verification";
+import { financialClassification } from "./financial-classification";
 import { financialImports } from "./financial-imports";
 import { transactionEmailReview } from "./transaction-email-review";
 import { statementImports } from "./statement-imports";
@@ -87,6 +88,7 @@ export function createApi(env: BackendEnvironment) {
   const sync = syncService(appDb, media);
   const staging = stagedMigration(appDb, media);
   const imports = financialImports(appDb);
+  const classification = financialClassification(appDb);
   const transactionReviews = transactionEmailReview(appDb);
   const statements = statementImports(appDb, env.keys, env.VAULT_ACTIVE_KEY_ID);
   const investmentReviews = investmentImports(appDb, env.keys, env.VAULT_ACTIVE_KEY_ID);
@@ -223,7 +225,9 @@ export function createApi(env: BackendEnvironment) {
     const financialImport =
       method === "GET"
         ? (path.match(/^\/api\/financial-imports\/(reviews)$/) ??
-          path.match(/^\/api\/financial-imports(?:\/(sources|attachment|body)\/([a-f0-9-]{36}))?$/))
+          path.match(
+            /^\/api\/financial-imports(?:\/(sources|attachment|body|classification)\/([a-f0-9-]{36}))?$/,
+          ))
         : method === "POST"
           ? path.match(/^\/api\/financial-imports\/(connect|rule|start|step|stop|reviews)$/)
           : null;
@@ -338,6 +342,8 @@ export function createApi(env: BackendEnvironment) {
         const id = z.uuid().safeParse(financialImport[2]);
         if (!id.success) throw new HttpError(404, "Source not found.");
         if (action === "sources") return json(await imports.sources(ownerId, id.data, offset.data));
+        if (action === "classification")
+          return json(await classification.message(ownerId, id.data));
         if (action === "body") return json({ body: await imports.body(ownerId, id.data) });
         const file = await imports.attachment(ownerId, id.data);
         const name = file.filename.replace(/[^a-zA-Z0-9._ -]/g, "_");
