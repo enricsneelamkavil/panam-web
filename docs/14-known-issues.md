@@ -581,8 +581,23 @@ In the Milestone 3 Chromium smoke check on an isolated profile, saving a new pas
   verification, installed-PWA verification, hosted cold launch / logout / ownership / replay on the
   Vercel deployment, production credential/key retirement, cross-device sync on hosted Neon, and
   hosted financial imports. See the manual acceptance checklist in this section.
-- **CL10.2 remains blocked** by the app-lock migration and security prerequisites. Complete AL1 before
-  CL12 hosted acceptance.
+- CL10.2 uses the integrated strict AL1 baseline. The deployment hold and manual acceptance remain active.
+
+## CL10.2 preferences and backup boundaries
+
+- Legacy cloud-cache job rows cannot establish which device ran the job. They stay on disk until
+  the corresponding local execution replaces them. Existing mixed settings may already contain
+  values applied by older clients. Device values overwritten in earlier releases cannot be recovered.
+- Separate authorized devices can repeat the on-open Gmail search. Server financial imports retain
+  their per-owner concurrency and deduplication protections. Device claims do not schedule the
+  server import pipeline. On-open autopay can also be attempted independently before cloud pull.
+  The existing revision and linked-payment checks still govern reconciliation.
+- Conflicts covering the same preference group still require review. A legacy command with no
+  confirmed settings preimage remains available in conflict review. General sync edge cases remain
+  CL11 work. An unfinished pre-CL10.2 staged upload may need a new migration preview and explicit
+  publication from the original local workspace. Drive and backup UI changes remain CL10.3 work.
+- Hosted verification, physical authenticator and installed-PWA acceptance remain open.
+  [Settings and backup contract](18-cl10-preferences-backup-inventory.md)
 
 ## B2.3 cloud sync
 

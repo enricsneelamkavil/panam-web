@@ -4,20 +4,19 @@ import { workspaceTables } from "./workspace-tables";
 export const supportTables = {
   importBatches: "import_batches",
   importCandidates: "import_candidates",
-  jobRuns: "job_runs",
   syncLog: "legacy_sync_log",
 } as const;
 
 export const syncTables = { ...workspaceTables, ...supportTables, settings: "settings" } as const;
-export type SyncStore = keyof typeof syncTables;
-export const syncStores = Object.keys(syncTables) as SyncStore[];
+export const syncStores = Object.keys(syncTables) as (keyof typeof syncTables)[];
 export const revisionSchema = z.number().int().nonnegative();
 export const changeSchema = z.strictObject({
-  store: z.enum(syncStores),
+  store: z.enum([...syncStores, "jobRuns"]),
   id: z.string().min(1),
   row: z.record(z.string(), z.json()).nullable(),
 });
 export type Change = z.infer<typeof changeSchema>;
+export type SyncStore = Change["store"];
 
 export const checkpointSchema = z.strictObject({ epoch: z.uuid(), revision: revisionSchema });
 export type Checkpoint = z.infer<typeof checkpointSchema>;
@@ -29,7 +28,8 @@ export const commandSchema = z.strictObject({
 });
 export const commitSchema = z.strictObject({
   revision: revisionSchema,
-  changes: z.array(changeSchema).min(1),
+  // A legacy revision containing only device jobs still advances the cursor.
+  changes: z.array(changeSchema),
 });
 export const pullSchema = z.strictObject({
   epoch: z.uuid(),

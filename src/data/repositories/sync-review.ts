@@ -11,9 +11,12 @@ import {
 } from "../cloud/workspace";
 import { ALL_STORES } from "../db/schema";
 import { newId } from "@/lib/ids";
+import { payloadSchema } from "../backup/v2";
+import { mergeOwnerSettings, portableSettings } from "../settings-boundary";
 import { captureWorkspace } from "./cloud-workspace";
 import { rebuildEvents } from "./events";
 import type { RepoContext } from "./run";
+import { putOwnerSettings } from "./settings";
 import {
   archivePrefix,
   checkpointKey,
@@ -45,10 +48,10 @@ function asRows(workspace: Workspace): Rows {
   for (const store of syncStores) {
     const values =
       store === "settings"
-        ? [workspace.backup.settings]
+        ? [portableSettings(workspace.backup.settings)]
         : store in workspaceTables
           ? workspace.backup[store as keyof typeof workspaceTables]
-          : workspace[store as "importBatches" | "importCandidates" | "jobRuns" | "syncLog"];
+          : workspace[store as "importBatches" | "importCandidates" | "syncLog"];
     for (const value of values) {
       const row = JSON.parse(JSON.stringify(value)) as Row;
       const change = { store, id: value.id, row };
@@ -72,7 +75,7 @@ function validateRows(rows: Rows) {
       list.push(row);
     }
   }
-  validateWorkspace({ version: 1, backup, ...extra });
+  validateWorkspace({ version: 1, backup, jobRuns: [], ...extra });
 }
 
 function setRow(rows: Rows, change: Change) {
@@ -137,6 +140,24 @@ const safeOverlaps = new Set([
 
 function merge(change: Change, before: Change | undefined, cloud: Change["row"], deleted: boolean) {
   if (change.row && deleted) return { error: "The cloud record was deleted." } as const;
+  if (change.store === "settings") {
+    const codec = payloadSchema.shape.settings;
+    const local = codec.safeParse(change.row);
+    const remote = codec.safeParse(cloud);
+    if (!local.success || !remote.success)
+      return { error: "The saved preferences cannot be reapplied safely." } as const;
+    const previous = codec.safeParse(before?.row);
+    if (!previous.success) {
+      return same(portableSettings(local.data), portableSettings(remote.data))
+        ? { row: cloud, needsReview: true }
+        : ({ error: "These preferences have no confirmed starting values." } as const);
+    }
+    const { row, overlaps } = mergeOwnerSettings(previous.data, local.data, remote.data);
+    return {
+      row,
+      needsReview: overlaps,
+    };
+  }
   if (same(change.row, cloud)) return { row: cloud, needsReview: true };
   if (!before) return { error: "This edit predates conflict tracking." } as const;
   if (same(before.row, cloud)) return { row: change.row, needsReview: false };
@@ -151,11 +172,7 @@ function merge(change: Change, before: Change | undefined, cloud: Change["row"],
     );
   const cloudChangedMaterial = changedFields(cloud).some((field) => !safeOverlaps.has(field));
   const localFields = local ? changedFields(local) : [];
-  if (
-    change.store !== "settings" &&
-    cloudChangedMaterial &&
-    (!local || localFields.some((field) => !safeOverlaps.has(field)))
-  )
+  if (cloudChangedMaterial && (!local || localFields.some((field) => !safeOverlaps.has(field))))
     return {
       error: "Concurrent financial or relationship changes require a new operation.",
     } as const;
@@ -183,6 +200,7 @@ function analyzeGroup(
     const changes: Change[] = [];
     const before: Change[] = [];
     for (const change of command.changes) {
+      if (change.store === "jobRuns") continue;
       const beforeRow = command.before?.find((entry) => keyOf(entry) === keyOf(change));
       const cloud = working.get(keyOf(change))?.row ?? null;
       const result = merge(change, beforeRow, cloud, tombstones.has(keyOf(change)));
@@ -202,7 +220,8 @@ function analyzeGroup(
   const written = new Set(items.flatMap(({ command }) => command.changes.map(({ id }) => id)));
   let staleDependency = items.some(({ command }) => command.staleDependency);
   for (const { command } of items) {
-    for (const { row } of [...command.changes, ...(command.before ?? [])]) {
+    for (const { store, row } of [...command.changes, ...(command.before ?? [])]) {
+      if (store === "jobRuns" || store === "settings") continue;
       stringValues(row, (id) => {
         if (changedIds.has(id) && !written.has(id)) staleDependency = true;
       });
@@ -220,7 +239,16 @@ function analyzeGroup(
   const differences = new Map<string, { local: Change; cloud: Row | null }>();
   for (const { command } of items) {
     for (const local of command.changes) {
-      differences.set(keyOf(local), { local, cloud: baseline.get(keyOf(local))?.row ?? null });
+      if (local.store === "jobRuns") continue;
+      let row = local.row;
+      if (local.store === "settings") {
+        const parsed = payloadSchema.shape.settings.safeParse(row);
+        row = parsed.success ? portableSettings(parsed.data) : null;
+      }
+      differences.set(keyOf(local), {
+        local: { ...local, row },
+        cloud: baseline.get(keyOf(local))?.row ?? null,
+      });
     }
   }
   return {
@@ -261,6 +289,7 @@ export async function reviewWorkspaceChanges(
   ctx: RepoContext,
   ownerId: string,
   transport: typeof fetch = fetch,
+  signal?: AbortSignal,
 ) {
   if (ctx.db.name !== cloudDatabaseName(ownerId)) throw new Error("The workspace changed.");
   const state = await readState(ctx);
@@ -270,12 +299,17 @@ export async function reviewWorkspaceChanges(
   const response = await transport(`/api/workspace?review=1&after=${previous?.revision ?? 0}`, {
     cache: "no-store",
     credentials: "same-origin",
+    signal: signal ?? null,
+    headers: { "x-panam-workspace-owner": ownerId },
   });
   if (!response.ok) throw new Error("Sign in and connect to review the cloud values.");
   const snapshot = responseSchema.parse(await response.json());
   if (snapshot.ownerId !== ownerId) throw new Error("The signed-in workspace changed.");
   const workspace = validateWorkspace(snapshot.workspace);
-  if ((await sha256(new TextEncoder().encode(workspaceText(workspace)))) !== snapshot.digest)
+  if (
+    (await sha256(new TextEncoder().encode(workspaceText(workspace)))) !== snapshot.digest &&
+    (await sha256(new TextEncoder().encode(sortedStringify(workspace)))) !== snapshot.digest
+  )
     throw new Error("The cloud snapshot checksum did not match.");
   const baseline = asRows(workspace);
   const tombstones = new Set(snapshot.tombstones.map(keyOf));
@@ -325,6 +359,7 @@ export async function applyWorkspaceReview(
   ownerId: string,
   review: SyncReview,
   choices: Record<string, ReviewChoice>,
+  signal?: AbortSignal,
 ) {
   if (!isCloudDatabase(ctx.db) || ctx.db.name !== cloudDatabaseName(ownerId))
     throw new Error("The workspace changed.");
@@ -351,6 +386,15 @@ export async function applyWorkspaceReview(
       continue;
     }
     if (group.reason) throw new Error(group.reason);
+    // Keep the exact old request, including its original ID and submitted base.
+    archive.push(
+      ...group.items
+        .filter(
+          ({ key, command }) =>
+            key && command.changes.some(({ store }) => store === "settings" || store === "jobRuns"),
+        )
+        .map(({ command }) => command),
+    );
     for (const command of group.rebased) {
       for (const change of command.changes) setRow(rows, change);
       outgoing.push({ ...command, id: newId() });
@@ -361,6 +405,7 @@ export async function applyWorkspaceReview(
   validateRows(rows);
 
   await db.transaction("rw", [...ALL_STORES], async () => {
+    signal?.throwIfAborted();
     if (!same(await readState(ctx), review.state))
       throw new Error("Pending changes changed. Review the latest values before continuing.");
     const local = asRows(await captureWorkspace(ctx));
@@ -368,7 +413,9 @@ export async function applyWorkspaceReview(
       const before = local.get(key);
       const after = rows.get(key);
       if (same(before, after)) continue;
-      if (after?.row) await db.table(after.store).put(after.row);
+      if (after?.store === "settings" && after.row)
+        await putOwnerSettings(ctx, payloadSchema.shape.settings.parse(after.row));
+      else if (after?.row) await db.table(after.store).put(after.row);
       else if (before) await db.table(before.store).delete(before.id);
     }
     await rebuildEvents(ctx);
@@ -395,5 +442,28 @@ export async function applyWorkspaceReview(
       });
     }
     await db.meta.put({ key: orderKey, value: order });
+    signal?.throwIfAborted();
   });
+}
+
+/** Only a rejected settings-only queue can rebase without a financial review. */
+export async function tryRebaseOwnerSettings(
+  ctx: RepoContext,
+  ownerId: string,
+  transport: typeof fetch,
+  signal: AbortSignal,
+) {
+  const isSettingsOnly = ({ command, parked }: QueueItem) =>
+    !parked && command.changes.every(({ store }) => store === "settings");
+  const queue = await readQueue(ctx);
+  if (!queue.length || !queue.every(isSettingsOnly)) return false;
+  const review = await reviewWorkspaceChanges(ctx, ownerId, transport, signal);
+  if (
+    !review.state.queue.length ||
+    !review.state.queue.every(isSettingsOnly) ||
+    review.groups.some((group) => group.requiresChoice)
+  )
+    return false;
+  await applyWorkspaceReview(ctx, ownerId, review, {}, signal);
+  return true;
 }

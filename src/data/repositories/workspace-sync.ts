@@ -2,19 +2,27 @@ import { z } from "zod";
 
 import { ALL_STORES, type PanamDatabase } from "../db/schema";
 import { checkpointSchema, pullSchema } from "../cloud/sync";
+import { payloadSchema } from "../backup/v2";
+import { sortedStringify } from "../backup/json";
+import { sha256 } from "../cloud/migration";
 import { workspaceText } from "../cloud/workspace";
-import { captureWorkspace } from "./cloud-workspace";
+import { captureLegacyWorkspaceText, captureWorkspace } from "./cloud-workspace";
 import { rebuildEvents } from "./events";
 import type { RepoContext } from "./run";
+import { putOwnerSettings } from "./settings";
+import { tryRebaseOwnerSettings } from "./sync-review";
 import {
   checkpointKey,
+  archivePrefix,
   cloudDatabaseName,
   conflictKey,
   queuePrefix,
   orderKey,
   parkedPrefix,
+  projectUnsubmittedCommand,
   type QueuedCommand,
 } from "./sync-outbox";
+import { newId } from "@/lib/ids";
 
 export type SyncResult = "synced" | "pending" | "conflict" | "session" | "blocked";
 
@@ -61,17 +69,21 @@ export async function syncWorkspace(
       .parse(await response.json());
     if (status.ownerId !== ownerId) return "session";
     const before = workspaceText(await captureWorkspace(ctx));
-    const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(before));
-    const digest = Array.from(new Uint8Array(hash), (value) =>
-      value.toString(16).padStart(2, "0"),
-    ).join("");
+    const encoder = new TextEncoder();
+    const digest = await sha256(encoder.encode(before));
+    const legacy =
+      digest === status.committed.digest ? null : await captureLegacyWorkspaceText(ctx);
+    const matches =
+      digest === status.committed.digest ||
+      (legacy !== null && (await sha256(encoder.encode(legacy))) === status.committed.digest);
     return db.transaction("rw", [...ALL_STORES], async () => {
       signal.throwIfAborted();
       if (await db.meta.get(checkpointKey)) return "pending";
       if (
-        digest !== status.committed.digest ||
+        !matches ||
         (await firstQueued(db)) ||
-        workspaceText(await captureWorkspace(ctx)) !== before
+        workspaceText(await captureWorkspace(ctx)) !== before ||
+        (legacy !== null && (await captureLegacyWorkspaceText(ctx)) !== legacy)
       ) {
         await db.meta.put({
           key: conflictKey,
@@ -88,19 +100,46 @@ export async function syncWorkspace(
   for (let step = 0; step < 8; step++) {
     signal.throwIfAborted();
     const state = await db.transaction("rw", db.meta, async () => {
-      if (await db.meta.get(conflictKey)) return { kind: "conflict" } as const;
+      const savedConflict = await db.meta.get(conflictKey);
+      if (savedConflict) {
+        const { ownerSettings } = z
+          .object({ ownerSettings: z.boolean().optional() })
+          .parse(savedConflict.value);
+        return { kind: "conflict", ownerSettings } as const;
+      }
       const saved = await db.meta.get(checkpointKey);
       if (!saved) return { kind: "enroll" } as const;
       const base = checkpointSchema.parse(saved.value);
       const item = await firstQueued(db);
       if (!item) return { kind: "pull", base } as const;
       const queued = item.value as QueuedCommand;
-      const command = { ...queued, base: queued.base ?? base };
+      if (queued.base)
+        return { kind: "push", key: item.key, command: { ...queued, base: queued.base } } as const;
+      const projected = projectUnsubmittedCommand(queued);
+      if (!projected) {
+        await db.meta.put({ key: conflictKey, value: { reason: "legacy-settings-preimage" } });
+        return { kind: "conflict", ownerSettings: false } as const;
+      }
+      if (sortedStringify(projected) !== sortedStringify(queued))
+        await db.meta.add({
+          key: archivePrefix + newId(),
+          value: { at: ctx.now(), commands: [queued] },
+        });
+      if (!projected.changes.length) {
+        await db.meta.delete(item.key);
+        return { kind: "continue" } as const;
+      }
+      const command = { ...projected, base };
       // Persist the exact request before sending. Another tab or a restart can retry it.
-      if (!queued.base) await db.meta.put({ key: item.key, value: command });
+      await db.meta.put({ key: item.key, value: command });
       return { kind: "push", key: item.key, command } as const;
     });
-    if (state.kind === "conflict") return "conflict";
+    if (state.kind === "continue") continue;
+    if (state.kind === "conflict") {
+      if (state.ownerSettings && (await tryRebaseOwnerSettings(ctx, ownerId, transport, signal)))
+        continue;
+      return "conflict";
+    }
     if (state.kind === "enroll") {
       const result = await enrollLegacyCopy();
       if (result !== "pending") return result;
@@ -124,11 +163,20 @@ export async function syncWorkspace(
       const current = checkpointSchema.parse((await db.meta.get(checkpointKey))?.value);
       if (current.epoch !== base.epoch || current.revision !== base.revision) return "pending";
       if (rejected.success) {
+        const ownerSettings =
+          state.kind === "push" &&
+          rejected.data.conflict.epoch === base.epoch &&
+          rejected.data.conflict.revision > base.revision &&
+          state.command.changes.every(({ store }) => store === "settings");
         await db.meta.put({
           key: conflictKey,
-          value: { local: base, server: rejected.data.conflict },
+          value: {
+            local: base,
+            server: rejected.data.conflict,
+            ...(ownerSettings && { ownerSettings }),
+          },
         });
-        return "conflict";
+        return ownerSettings ? "pending" : "conflict";
       }
       if (state.kind === "push") {
         const { acknowledged } = acknowledgement.parse(payload);
@@ -148,16 +196,16 @@ export async function syncWorkspace(
       for (const commit of page.commits) {
         if (commit.revision !== ++revision) throw new Error("Sync changes are out of order.");
         for (const { id, row, store } of commit.changes) {
+          if (store === "jobRuns") continue;
+          if (store === "settings") {
+            if (id !== "app") throw new Error("Invalid settings ID.");
+            await putOwnerSettings(ctx, payloadSchema.shape.settings.parse(row));
+            continue;
+          }
           const table = db.table(store);
           if (row) await table.put(row);
           else await table.delete(id);
-          if (
-            store !== "settings" &&
-            store !== "jobRuns" &&
-            store !== "importBatches" &&
-            store !== "importCandidates" &&
-            store !== "syncLog"
-          )
+          if (store !== "importBatches" && store !== "importCandidates" && store !== "syncLog")
             rebuild = true;
         }
       }

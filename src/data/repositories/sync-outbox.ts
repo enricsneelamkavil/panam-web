@@ -6,6 +6,9 @@ import { ALL_STORES, type PanamDatabase } from "../db/schema";
 
 import { trackedWrites, type TrackedWrites } from "../db/track-writes";
 import { newId } from "@/lib/ids";
+import type { Settings } from "@/domain/models/supporting";
+import { portableSettings } from "../settings-boundary";
+import { payloadSchema } from "../backup/v2";
 
 export const initialDigestKey = "cloud.initialWorkspaceDigest";
 export const checkpointKey = "cloud.sync.checkpoint";
@@ -25,6 +28,33 @@ export type QueuedCommand = {
   staleDependency?: boolean;
   base?: Checkpoint;
 };
+
+/** A persisted base means the request may already have reached the server. */
+export function projectUnsubmittedCommand(command: QueuedCommand) {
+  const changes: Change[] = [];
+  const before: Change[] = [];
+  for (const change of command.changes) {
+    if (change.store === "jobRuns") continue;
+    const previous = command.before?.find(
+      ({ store, id }) => store === change.store && id === change.id,
+    );
+    if (change.store !== "settings") {
+      changes.push(change);
+      if (previous) before.push(previous);
+      continue;
+    }
+    const settings = payloadSchema.shape.settings.safeParse(change.row);
+    const baseline = payloadSchema.shape.settings.safeParse(previous?.row);
+    if (!settings.success || !baseline.success || change.id !== "app") return null;
+    const row = portableSettings(settings.data);
+    const prior = portableSettings(baseline.data);
+    if (sortedStringify(row) !== sortedStringify(prior)) {
+      changes.push({ ...change, row });
+      before.push({ ...change, row: prior });
+    }
+  }
+  return { ...command, changes, ...(command.before && { before }) };
+}
 
 export async function recordCloudWrite<T>(
   db: PanamDatabase,
@@ -46,8 +76,10 @@ export async function recordCloudWrite<T>(
       const ids = [...touched.keys()];
       const rows = await db.table<Record<string, unknown>, string>(store).bulkGet(ids);
       for (const [index, id] of ids.entries()) {
-        const before = touched.get(id);
-        const row = rows[index];
+        const project = (value: Record<string, unknown> | undefined) =>
+          store === "settings" && value ? portableSettings(value as unknown as Settings) : value;
+        const before = project(touched.get(id));
+        const row = project(rows[index]);
         if (sortedStringify(before ?? null) === sortedStringify(row ?? null)) continue;
         preimages.push(
           changeSchema.parse({

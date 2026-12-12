@@ -6,7 +6,7 @@ import { PageHeader } from "../ui/finance";
 import { ContentTabs } from "@/components/ui/content-tabs";
 import { cloudAuthEnabled } from "@/lib/cloud-session";
 import { GoogleIdentityPanel } from "@/components/google/google-identity-panel";
-import { LocalAppLockSettings } from "@/components/layout/app-lock-readiness";
+import { appLockIdleMinutes, LocalAppLockSettings } from "@/components/layout/app-lock-readiness";
 import { ThemeToggle } from "@/components/layout/theme-toggle";
 import type { Settings, SettingsPatch } from "@/domain/models/supporting";
 import { runUnitOfWork } from "@/data/repositories/unit-of-work";
@@ -216,21 +216,28 @@ export function SettingsScreen() {
         {group === "Security" && (
           <div id="security" className="scroll-mt-16">
             <Card title="Privacy & application security">
+              <Check
+                label="Prefer app lock across my workspace"
+                checked={settings.biometricLockEnabled}
+                onChange={(value) => void save({ biometricLockEnabled: value })}
+              />
               <label className="block text-sm">
                 Idle time before locking (minutes)
                 <select
                   className={inputClass}
-                  value={String(settings.autoLockMinutes)}
+                  value={String(
+                    appLockIdleMinutes.find((value) => value === settings.autoLockMinutes) ?? 5,
+                  )}
                   onChange={(e) => void save({ autoLockMinutes: Number(e.target.value) })}
                 >
-                  <option value="0">never</option>
-                  <option value="1">1</option>
-                  <option value="5">5</option>
-                  <option value="15">15</option>
-                  <option value="30">30</option>
+                  {appLockIdleMinutes.map((minutes) => (
+                    <option key={minutes} value={minutes}>
+                      {minutes || "never"}
+                    </option>
+                  ))}
                 </select>
               </label>
-              <LocalAppLockSettings />
+              <LocalAppLockSettings preferred={settings.biometricLockEnabled} />
               <p className="text-xs text-muted-foreground">
                 The lock protects access to the interface. It does not encrypt your financial
                 database.

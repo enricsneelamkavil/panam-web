@@ -4,6 +4,7 @@ import {
   devices as profiles,
   type Page,
   type APIRequestContext,
+  type BrowserContext,
 } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -13,6 +14,8 @@ import { MIGRATION_CHUNK_BYTES } from "../src/data/cloud/migration";
 import type { Checkpoint, Change } from "../src/data/cloud/sync";
 import type { UnitOfWork } from "../src/data/repositories/unit-of-work";
 import type { QueuedCommand } from "../src/data/repositories/sync-outbox";
+import type { SettingsPatch } from "../src/domain/models/supporting";
+import { portableSettings } from "../src/data/settings-boundary";
 
 declare global {
   interface Window {
@@ -473,6 +476,283 @@ test("two devices converge through publication, conflicts and interrupted financ
   } finally {
     try {
       await Promise.all(devices.map((ctx) => ctx.close()));
+      await server.close();
+    } finally {
+      await pg?.stop();
+    }
+  }
+});
+
+test("CL10.2 two replicas converge owner preferences and keep device state isolated", async ({
+  browser,
+}, info) => {
+  const bin = process.env.PANAM_CR3_PG_BIN;
+  const dir = process.env.PANAM_CR3_CLOUD_EXPORT;
+  test.skip(!bin || !dir, "Requires the local PostgreSQL binaries and cloud-enabled export.");
+  test.setTimeout(120_000);
+  const server = await serveCr3Export(dir!);
+  const devices: BrowserContext[] = [];
+  let pg: Awaited<ReturnType<typeof startCr3Database>> | undefined;
+  const passphrase = "synthetic-cl102-browser-lock";
+  const update = (page: Page, patch: SettingsPatch) =>
+    page.evaluate((patch) => window.device.settings.update(patch), patch);
+  const readLocal = (page: Page) =>
+    page.evaluate(async () => ({
+      settings: await window.device.settings.get(),
+      jobs: await window.device.ctx.db.jobRuns.count(),
+      credentials: await window.device.ctx.db.secrets.count(),
+    }));
+  async function openDevice(storageState?: Awaited<ReturnType<BrowserContext["storageState"]>>) {
+    const profile =
+      profiles[info.project.name === "mobile-safari" ? "iPhone 13" : "Desktop Chrome"];
+    const context = await browser.newContext({
+      ...profile,
+      baseURL: server.origin,
+      serviceWorkers: "block",
+      ...(storageState && { storageState }),
+    });
+    devices.push(context);
+    const page = await context.newPage();
+    await harness(page);
+    return { context, page };
+  }
+  async function guest(page: Page) {
+    expect(
+      (
+        await page.request.post("/api/auth/sign-in/anonymous", {
+          headers: { origin: server.origin },
+        })
+      ).status(),
+    ).toBe(204);
+    return (await (await page.request.get("/api/session")).json()).ownerId as string;
+  }
+  try {
+    pg = await startCr3Database(info.outputPath("db"), bin!, server.origin);
+    server.installApi(pg.api);
+    const { context: first, page: a } = await openDevice();
+    const owner = await guest(a);
+    const { page: b } = await openDevice(await first.storageState());
+    const { context: foreign, page: c } = await openDevice();
+    const other = await guest(c);
+    expect(other).not.toBe(owner);
+    const workspace = await a.evaluate(async () => {
+      const B = window.PanamBench!;
+      const db = await B.open("cl102-source");
+      try {
+        const uow = B.unitOfWorkFor(db);
+        await B.seedBank(db, "CL10.2 synthetic bank", 123_457);
+        await uow.settings.update({ onboardingCompleted: true, autoLockMinutes: 0 });
+        return await B.captureWorkspace(uow.ctx);
+      } finally {
+        db.close();
+      }
+    });
+    const headers = { origin: server.origin, "x-panam-workspace-owner": owner };
+    const publish = (page: Page, ownerId: string) =>
+      page.request.post("/api/workspace", {
+        headers: { ...headers, "x-panam-workspace-owner": ownerId },
+        data: workspace,
+      });
+    expect((await publish(a, owner)).status()).toBe(200);
+    expect((await publish(c, other)).status()).toBe(200);
+    await Promise.all([bootstrap(a, "A"), bootstrap(b, "B")]);
+    await update(a, { amountsHidden: true, dailyReminderEnabled: true, dailyReminderMinute: 37 });
+    await a.evaluate(
+      async ({ passphrase, date }) => {
+        const B = window.PanamBench!;
+        const ctx = window.device.ctx;
+        await B.enrollLocalAppLock(
+          ctx,
+          { databaseName: ctx.db.name, ownerId: window.syncOwner },
+          passphrase,
+          () => {},
+        );
+        const jobs = B.jobRunsRepository(ctx);
+        await jobs.claimOnce("autoEmailFetch", date);
+        await jobs.succeed("autoEmailFetch", date, 777);
+      },
+      { passphrase, date },
+    );
+    expect((await state(a)).pending).toEqual([]);
+    expect(workspaceText((await state(a)).workspace)).toBe(workspaceText(workspace));
+    expect((await readLocal(b)).settings.amountsHidden).toBe(false);
+
+    await test.step("independent preference groups survive both arrival orders", async () => {
+      for (const [index, firstWriter] of [a, b].entries()) {
+        const order = ["balances", `section-${index}`];
+        await update(a, { salaryDay: 10 + index, salaryDayMode: "custom" });
+        await update(b, { dashboardSectionOrder: order });
+        expect(await sync(firstWriter)).toBe("synced");
+        expect(await sync(firstWriter === a ? b : a)).toBe("synced");
+        const cloud = await converged(a, b, 2 * (index + 1));
+        expect(cloud.workspace.backup.settings).toMatchObject({
+          salaryDay: 10 + index,
+          dashboardSectionOrder: order,
+          amountsHidden: false,
+        });
+      }
+    });
+
+    await test.step("overlapping salary schedules stay in explicit conflict review", async () => {
+      await update(a, { salaryDay: 18 });
+      await update(b, { salaryDayMode: "last" });
+      expect(await sync(a)).toBe("synced");
+      expect(await sync(b)).toBe("conflict");
+      expect((await state(b)).pending).toHaveLength(1);
+      expect(await review(b, "reapply")).toMatchObject({ requiresChoice: true });
+      const result = await converged(a, b, 6);
+      expect(result.workspace.backup.settings).toMatchObject({
+        salaryDay: 11,
+        salaryDayMode: "last",
+      });
+    });
+
+    await test.step("a submitted full legacy request replays unchanged after a lost acknowledgement", async () => {
+      const cloud = await authoritative(a.request);
+      const settings = cloud.workspace.backup.settings;
+      const cmd: QueuedCommand = {
+        version: 1,
+        id: crypto.randomUUID(),
+        base: cloud.checkpoint,
+        changes: [
+          {
+            store: "settings",
+            id: "app",
+            row: {
+              ...portableSettings(settings),
+              salaryDay: 22,
+              amountsHidden: true,
+              autoBackupEnabled: true,
+              biometricLockEnabled: false,
+              updatedAt: 987,
+            },
+          },
+          {
+            store: "jobRuns",
+            id: "autoEmailFetch",
+            row: { id: "autoEmailFetch", lastResult: "error" },
+          },
+        ],
+      };
+      await b.evaluate(async (serialized) => {
+        const command = JSON.parse(serialized) as QueuedCommand;
+        const db = window.device.ctx.db;
+        const existing = (await db.settings.get("app"))!;
+        await db.settings.put({ ...existing, salaryDay: 22, biometricLockEnabled: false });
+        await db.meta.add({ key: "cloud.sync.command.0000000000000100", value: command });
+      }, JSON.stringify(cmd));
+      await expect(
+        b.evaluate(() =>
+          window.PanamBench!.syncWorkspace(
+            window.device.ctx,
+            window.syncOwner,
+            new AbortController().signal,
+            async (input, init) => {
+              const response = await fetch(input, init);
+              const { acknowledged } = await response.json();
+              if (!response.ok || acknowledged?.revision !== 7)
+                throw new Error("Expected a committed legacy request");
+              throw new TypeError("Synthetic lost acknowledgement");
+            },
+          ),
+        ),
+      ).rejects.toThrow("Synthetic lost acknowledgement");
+      expect((await state(b)).pending).toEqual([cmd.id]);
+      await harness(b);
+      await bootstrap(b, "B");
+      expect(await sync(b)).toBe("synced");
+      const sent = server.pushes.filter(({ body }) => JSON.parse(body).id === cmd.id);
+      expect(sent.length).toBeGreaterThanOrEqual(2);
+      expect(new Set(sent.map(({ body }) => body)).size).toBe(1);
+      const changedReplay = await b.request.post("/api/sync/push", {
+        headers,
+        data: { ...cmd, changes: cmd.changes.slice(0, 1) },
+      });
+      expect(changedReplay.status()).toBe(422);
+      const result = await converged(a, b, 7);
+      expect(result.workspace.jobRuns).toEqual([]);
+      expect(result.workspace.backup.settings).toMatchObject({
+        salaryDay: 22,
+        amountsHidden: false,
+        autoBackupEnabled: false,
+        biometricLockEnabled: false,
+        updatedAt: 0,
+      });
+      expect(await readLocal(a)).toMatchObject({
+        settings: { amountsHidden: true, dailyReminderEnabled: true, dailyReminderMinute: 37 },
+        jobs: 1,
+        credentials: 1,
+      });
+      expect(await readLocal(b)).toMatchObject({
+        settings: { amountsHidden: false },
+        jobs: 0,
+        credentials: 0,
+      });
+    });
+
+    await test.step("reload and switch owners in the same browser without transferring device state", async () => {
+      const original = await first.cookies();
+      await first.clearCookies();
+      await first.addCookies(await foreign.cookies());
+      await harness(a);
+      await bootstrap(a, "A");
+      expect(await readLocal(a)).toMatchObject({
+        settings: { amountsHidden: false, dailyReminderEnabled: false },
+        jobs: 0,
+        credentials: 0,
+      });
+      await first.clearCookies();
+      await first.addCookies(original);
+      await harness(a);
+      await bootstrap(a, "A");
+      expect(await readLocal(a)).toMatchObject({
+        settings: { amountsHidden: true, dailyReminderMinute: 37 },
+        jobs: 1,
+        credentials: 1,
+      });
+      expect(await a.evaluate(() => window.device.accounts.list())).toMatchObject([
+        { name: "CL10.2 synthetic bank", balanceMinor: 123_457 },
+      ]);
+    });
+
+    await test.step("a remote disable keeps AL1 locked through cancellation and failed fresh authentication", async () => {
+      await b.goto("/accounts/");
+      await expect(b.getByText("CL10.2 synthetic bank", { exact: true })).toBeVisible();
+      await a.goto("/settings/#security");
+      await expect(a.getByRole("heading", { name: "Panam is locked" })).toBeVisible();
+      await a.getByLabel("App lock passphrase").fill(passphrase);
+      await a.getByRole("button", { name: "Unlock with passphrase" }).click();
+      const disable = a.getByRole("button", { name: "Disable local application lock" });
+      await disable.click();
+      await a.getByRole("button", { name: "Cancel", exact: true }).click();
+      await disable.click();
+      await a.getByLabel("Passphrase to disable app lock").fill("synthetic-incorrect");
+      await a.getByRole("button", { name: "Confirm disable on this device" }).click();
+      await expect(a.getByText("Incorrect passphrase.", { exact: true })).toBeVisible();
+      await a.reload();
+      await expect(a.getByRole("heading", { name: "Panam is locked" })).toBeVisible();
+    });
+
+    await test.step("an incoming enable leaves an unenrolled replica usable", async () => {
+      await harness(a);
+      await bootstrap(a, "A");
+      await update(a, { biometricLockEnabled: true });
+      expect(await sync(a)).toBe("synced");
+      await harness(b);
+      await bootstrap(b, "B");
+      expect(await sync(b)).toBe("synced");
+      expect(await readLocal(b)).toMatchObject({
+        settings: { biometricLockEnabled: true },
+        credentials: 0,
+      });
+      await b.goto("/accounts/");
+      await expect(b.getByText("CL10.2 synthetic bank", { exact: true })).toBeVisible();
+      await b.goto("/settings/#security");
+      await expect(b.getByLabel("New local passphrase")).toBeVisible();
+    });
+  } finally {
+    try {
+      await Promise.all(devices.map((context) => context.close()));
       await server.close();
     } finally {
       await pg?.stop();

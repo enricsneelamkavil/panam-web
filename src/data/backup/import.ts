@@ -55,7 +55,7 @@ export type ImportReport = {
   /** Rows written per entity table. */
   counts: Record<string, number>;
   eventsRebuilt: number;
-  settingsApplied: "lists" | "replaced" | "none";
+  settingsApplied: "lists" | "owner preferences" | "none";
   /** v1: defaulted fields, unsupported keys, dangling refs (`09` §14.1). */
   parse: V1ParseReport | null;
 };
@@ -93,7 +93,7 @@ export async function applyParsedBackup(
 }
 
 export function settingsAppliedFor(parsed: ParsedBackup): ImportReport["settingsApplied"] {
-  if (parsed.version === 2) return "replaced";
+  if (parsed.version === 2) return "owner preferences";
   if (parsed.data.settingsLists) return "lists";
   return "none";
 }
@@ -140,7 +140,7 @@ export async function applyParsedBackupCore(
   progress?.({ phase: "events", table: EVENT_STORE, done: inserted, total: inserted });
 
   if (parsed.version === 2) {
-    await settingsRepository(ctx).replace(parsed.data.settings);
+    await settingsRepository(ctx).applyOwner(parsed.data.settings);
     progress?.({ phase: "settings", table: "settings", done: 1, total: 1 });
     return inserted;
   }

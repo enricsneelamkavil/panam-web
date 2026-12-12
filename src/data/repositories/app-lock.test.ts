@@ -104,7 +104,14 @@ describe("device-local app lock readiness", () => {
   it("retains explicit disablement across settings updates and reopening", async () => {
     await enrollLocalAppLock(ctx, scope, passphrase, check);
     const grant = await verifyLocalAppLock(ctx, scope, passphrase, check);
-    await setLocalAppLockEnabled(ctx, scope, false, grant, check);
+    await expect(setLocalAppLockEnabled(ctx, scope, false, null, check)).rejects.toThrow(
+      "Incorrect passphrase",
+    );
+    await expect(
+      setLocalAppLockEnabled(ctx, scope, false, "synthetic-wrong", check),
+    ).rejects.toThrow("Incorrect passphrase");
+    await expect(readAppLockReadiness(ctx, scope)).resolves.toMatchObject({ status: "configured" });
+    await setLocalAppLockEnabled(ctx, scope, false, passphrase, check);
     await ctx.db.settings.update("app", { biometricLockEnabled: true });
     ctx.db.close();
     await ctx.db.open();
@@ -454,9 +461,8 @@ describe("same-owner app lock recovery", () => {
   it("rechecks the credential snapshot after the server accepts the flow", async () => {
     const attempt = await enrollOriginal();
     const access = { check, signal: new AbortController().signal };
-    const grant = await verifyLocalAppLock(ctx, bound, passphrase, check);
     vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
-      await setLocalAppLockEnabled(ctx, bound, false, grant, check);
+      await setLocalAppLockEnabled(ctx, bound, false, passphrase, check);
       return new Response(null, { status: 204 });
     });
     const before = await ctx.db.secrets.toArray();

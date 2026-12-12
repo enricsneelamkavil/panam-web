@@ -62,14 +62,19 @@ describe("B2.2 local transaction", () => {
       ).rejects.toThrow("abort");
       expect(await db.people.count()).toBe(0);
       expect(await db.meta.where(":id").startsWith(queuePrefix).count()).toBe(0);
+      await unitOfWorkFor(db).settings.update({ amountsHidden: true });
+      expect(await db.meta.where(":id").startsWith(queuePrefix).count()).toBe(0);
       await runUnitOfWork(ctx, async (uow) => {
         await uow.people.create({ name: "Synthetic person" });
-        await uow.settings.update({ amountsHidden: true });
+        await uow.settings.update({ salaryDay: 10 });
       });
       const queue = await db.meta.where(":id").startsWith(queuePrefix).toArray();
       expect(queue).toHaveLength(1);
       expect(queue[0]?.value).toMatchObject({
-        changes: [{ store: "people" }, { store: "settings" }],
+        changes: [
+          { store: "people" },
+          { store: "settings", row: { amountsHidden: false, salaryDay: 10 } },
+        ],
       });
     } finally {
       db.close();
@@ -111,6 +116,17 @@ describe("B2.2 local transaction", () => {
       const transport: typeof fetch = async (path) => {
         if (String(path).endsWith("/push"))
           return Response.json({ conflict: { ...base, revision: 1 } });
+        if (String(path).startsWith("/api/workspace?review")) {
+          const workspace = { ...original, backup: { ...original.backup, settings: change.row } };
+          return Response.json({
+            ownerId: owner,
+            workspace,
+            checkpoint: { ...base, revision: 1 },
+            digest: createHash("sha256").update(workspaceText(workspace)).digest("hex"),
+            tombstones: [],
+            changedIds: ["app"],
+          });
+        }
         await unitOfWorkFor(db).settings.update({ salaryDay: 7 });
         return Response.json({
           epoch: base.epoch,

@@ -498,6 +498,9 @@ export function createApi(env: BackendEnvironment) {
     }
     if (path === "/api/workspace/status" || path === "/api/workspace") {
       const { ownerId } = await currentOwner(authDb, session);
+      const expectedOwner = request.headers.get("x-panam-workspace-owner");
+      if (expectedOwner !== null && expectedOwner !== ownerId)
+        throw new HttpError(409, "The signed-in workspace changed.");
       if (path.endsWith("/status"))
         return json({ ownerId, committed: await workspaces.status(ownerId) });
       if (method === "GET") {

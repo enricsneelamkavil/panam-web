@@ -12,6 +12,7 @@ import { importsOverview, runSources } from "../src/lib/financial-imports";
 import { pool, withOwner } from "./db";
 import { backendEnvironment } from "./env";
 import { createApi } from "./index";
+import { financialImports } from "./financial-imports";
 
 const origin = "https://panam-b3.invalid";
 const endpoint = "/api/financial-imports";
@@ -21,6 +22,60 @@ const syntheticPdf = Buffer.from("%PDF-1.7\nSynthetic fixture\n%%EOF");
 const matchedTime = Date.parse("2026-05-02T08:00:00Z");
 const newTime = Date.parse("2026-05-03T08:00:00Z");
 type Device = { owner: string; cookie: string };
+
+it.skipIf(!process.env.PANAM_B1_TEST_DATABASE)(
+  "keeps one server Gmail run per owner and deduplicates staged Gmail IDs on loopback PostgreSQL",
+  async () => {
+    const url = new URL(process.env.PANAM_B1_TEST_DATABASE!);
+    if (url.hostname !== "127.0.0.1" || !url.pathname.startsWith("/panam_b1_"))
+      throw new Error("Requires disposable loopback PostgreSQL.");
+    const operator = pool(url.toString());
+    url.username = "panam_b1_app";
+    const app = pool(url.toString());
+    const owner = randomUUID();
+    const other = randomUUID();
+    try {
+      await operator.query("INSERT INTO panam.owners(id) VALUES ($1),($2)", [owner, other]);
+      await operator.query(
+        "INSERT INTO panam.email_import_rules(owner_id,sender,subject_contains,kind,enabled) VALUES($1,'sender@example.invalid','Fixture','transaction',true)",
+        [owner],
+      );
+      const imports = financialImports(app);
+      const start = () =>
+        imports.start(
+          owner,
+          "synthetic-subject",
+          new Request("http://localhost/api/financial-imports/start", {
+            method: "POST",
+            body: JSON.stringify({ range: { from: "2026-01-15", to: "2026-01-15" } }),
+          }),
+        );
+      await withOwner(app, owner, async (client) => {
+        await client.query("SELECT pg_advisory_xact_lock(3873491, hashtext($1))", [owner]);
+        await expect(start()).resolves.toEqual({ status: "busy" });
+      });
+      const result = await start();
+      expect(result).toMatchObject({ status: "active", id: expect.any(String) });
+      await expect(start()).resolves.toEqual(result);
+      await expect(
+        operator.query(
+          "INSERT INTO panam.email_import_runs(owner_id,google_subject) VALUES($1,'fixture')",
+          [owner],
+        ),
+      ).rejects.toMatchObject({ code: "23505" });
+      const insert = (owner: string) =>
+        operator.query(
+          "INSERT INTO panam.email_import_messages(owner_id,gmail_id,sender,subject,received_at) VALUES($1,'synthetic-message','sender@example.invalid','Fixture',now())",
+          [owner],
+        );
+      await insert(owner);
+      await expect(insert(owner)).rejects.toMatchObject({ code: "23505" });
+      await expect(insert(other)).resolves.toMatchObject({ rowCount: 1 });
+    } finally {
+      await Promise.all([operator.end(), app.end()]);
+    }
+  },
+);
 
 it.skipIf(process.env.PANAM_B3_TEST !== "true")(
   "runs Financial Imports over authenticated requests and real isolated Neon with synthetic Gmail",

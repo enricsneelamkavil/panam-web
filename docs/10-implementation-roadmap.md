@@ -471,13 +471,11 @@ in V2 backups; theme and sidebar stay in `localStorage`; secrets, `meta` and the
 the device; on-open scheduled Drive backup exists (D-12, default off) while backup history does not exist.
 Eight gaps (G1–G8) and seven unresolved decisions (UD-1–UD-7, including lock-preference scope, the fate of
 `autoBackup*` fields, and the Drive mobile-backup discovery tension with D-CL-09) are recorded for owner
-approval before CL10.2. No production, schema, dependency, authentication or backup-behaviour change; all
-424 functional checklist entries remain; CL10.2 and CL10.3 are not implemented.
+approval before CL10.2. CL10.1 was documentation-only and kept all 424 functional checklist entries.
 
 ### AL1 — local app-lock security prerequisites
 
-AL1 runs before CL12 hosted acceptance. CL10.2 remains blocked pending the app-lock security and
-recovery prerequisites.
+AL1 is integrated on the CL10.2 branch. Hosted acceptance and the deployment hold remain open.
 
 - **AL1.1 — Local key initialization, complete.** Select and commit the authoritative key in an
   IndexedDB transaction before encrypting secrets. Preserve existing keys and ciphertext. An
@@ -516,8 +514,28 @@ recovery prerequisites.
   Chromium including virtual-authenticator enrollment. Physical authenticator, installed PWA and
   hosted verification remain open (manual acceptance checklist in known issues). The Vercel
   configuration and Next.js build guard hold the branch until AL1.4c passes and integration is
-  separately approved. CL10.2 remains blocked pending separate integration approval.
+  separately approved. CL10.2 uses the integrated strict AL1 baseline.
   [Known issues](14-known-issues.md#al1--local-secret-initialization-and-app-lock-migration)
+
+### CL10.2 — owner preferences and device boundaries
+
+Implemented UD1–UD7 from `fcae8bc` with AL1 and S1.2 in ancestry. The shared projection and the
+existing revision and review flow preserve independent preference groups. The destination retains
+device preferences and local protection across owner hydration, sync, and portable restore.
+Workspace v1 and V2 backup formats keep their compatible shapes. Device job history is excluded
+from the owner workspace. The 424 functional checklist entries are unchanged. CL10.3, CL11 and
+hosted acceptance remain open under the AL1 deployment hold.
+[Classification and compatibility details](18-cl10-preferences-backup-inventory.md)
+
+Node 24.15.0 verified 684 frontend tests and 127 disposable PostgreSQL backend tests.
+Seven backend tests remained environment-gated. Coverage measured `src/domain` only
+(94.53% statements, 86.46% branches, 97.65% functions, 97.44% lines).
+The standard frontend verification hit the known Turbopack worker-port failure. The
+Webpack fallback completed both local and cloud exports with 64 build entries and 187
+precache URLs each. All precache references resolved and both export secret scans passed.
+All 14 targeted Chromium and mobile WebKit cases passed, including two-replica sync and
+service-worker-controlled cold offline launches using the real loopback cloud API. Four
+additional Chromium AL1 recovery and virtual-authenticator cases passed with synthetic identity.
 
 ## 14. CR reliability baseline and execution plan
 

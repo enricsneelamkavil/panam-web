@@ -1,14 +1,16 @@
 # 18 — CL10.1 preferences classification and backup inventory
 
-**Status:** documentation-only checkpoint (CL10.1) on `cloud-cl10-preferences-backup`, starting from accepted `main` at `d163e93` (CL9) with S1.2 (`6160bf1`) in ancestry. No production code, schema, dependency, authentication or recovery change. All 424 functional checklist entries unchanged. Governing decisions: **D-CL-08** (synchronize financial preferences; device-local items never leave the device; exact field classification verified here) and **D-CL-09** (manual backup download/upload only; no cloud backup system, no Drive integration, no scheduled backups — removal executes in CL10.3).
+CL10.1 recorded the baseline on `cloud-cl10-preferences-backup` from `d163e93`. CL10.2
+implements the approved UD1–UD7 data boundaries from the integrated AL1 base `fcae8bc`.
+Sections 1 and 3–4 retain the CL10.1 baseline for context. Sections 2 and 5 describe the
+implemented settings classification and behavior. D-CL-08 governs preferences. D-CL-09 governs
+the manual backup direction and the CL10.3 work.
 
-Method: every claim below was verified against the cited source at `d163e93`. Ambiguities are flagged as unresolved decisions (§7) instead of invented policy.
-
-## 1. Where preferences live today (storage map)
+## 1. CL10.1 storage map (historical baseline)
 
 | Location | Contents | Published | Hydrated | Incremental sync | Manual backup |
 | --- | --- | --- | --- | --- | --- |
-| IndexedDB `settings` row (`id:"app"`) | 27 fields (`src/domain/models/supporting.ts` `Settings`) | Yes (`backup.settings`) | Yes | Yes (`syncTables` includes `settings`) | V2: full row; V1: 4 lists + optional `upiLogos` only |
+| IndexedDB `settings` row (`id:"app"`) | 28 fields (`src/domain/models/supporting.ts` `Settings`) | Yes (`backup.settings`) | Yes | Yes (`syncTables` includes `settings`) | V2: full row; V1: 4 lists + optional `upiLogos` only |
 | IndexedDB `secrets` table | AES-GCM `{ciphertext,iv}` records | **No** | **No** | **No** | **No** (`secretsIncluded:false`, `src/data/repositories/backup.ts`) |
 | IndexedDB `meta` table | master key, schema version, cloud sync state | **No** | Only sync keys inside a new cloud copy | **No** | **No** |
 | IndexedDB `jobRuns` | on-open job last-run records | Yes (`supportTables`) | Yes | Yes | **No** (not in v1/v2 payload schema) |
@@ -18,32 +20,18 @@ Method: every claim below was verified against the cited source at `d163e93`. Am
 
 Sync wiring: `src/data/cloud/sync.ts` (`syncTables = workspaceTables + supportTables + settings`); outbox `src/data/repositories/sync-outbox.ts` (`recordCloudWrite` tracks all sync stores, queue in `meta`); scheduler `src/state/use-workspace-sync.ts` (visible-tab only); server `backend/sync.ts` (validates settings changes with `payloadSchema.shape.settings`, stores `upiLogos` in `panam.upi_logos` object storage, per-owner revision, tombstones). Publication/hydration: `captureWorkspace`/`hydrateWorkspace` in `src/data/repositories/cloud-workspace.ts` (entities + settings + import/candidate/job/sync-log rows; **never** `secrets`, `meta`, `events`); server `backend/workspace.ts` `load`/`publishWorkspace` with digest + staged-chunk upload (`src/data/repositories/local-workspace-migration.ts`, 24 MiB cap).
 
-## 2. Field-level preference classification (Task A)
+## 2. Final settings classification
 
-Legend — Classification: **OS** owner-synchronized (D-CL-08), **DL** device-local, **CR** credential/security-sensitive (always DL), **D** derived/temporary. "Change" is what CL10.2 must implement; "—" means current behavior already matches.
+| Class | Fields |
+| --- | --- |
+| Owner-synchronized (20) | `salaryDay`, `salaryDayMode`, `timezone`, `currency`, `autopayHour`, `autoEmailFetchEnabled`, `autoEmailFetchHour`, `hideAutoRecurringTransactions`, `aiProvider`, `gmailSenderTerms`, `gmailStatementSenderTerms`, `gmailDematSenderTerms`, `knownUPIApps`, `upiLogos`, `dashboardSectionOrder`, `dashboardHiddenSections`, `categoryColorPaletteOrder`, `biometricLockEnabled`, `autoLockMinutes`, `onboardingCompleted` |
+| Device-local (4) | `amountsHidden`, `dailyReminderEnabled`, `dailyReminderHour`, `dailyReminderMinute` |
+| Obsolete (2) | `autoBackupEnabled`, `autoBackupHour` |
+| Technical (2) | `id`, `updatedAt` |
 
-### 2.1 `settings` row (`src/data/repositories/settings.ts`; edits via `SettingsScreen` → `settings.update` → `UnitOfWork`)
-
-| Field(s) | Edited at | Sync/pub/hydrate/backup today | Proposed | Change / risk |
-| --- | --- | --- | --- | --- |
-| `salaryDay`, `salaryDayMode` | /settings → Money & accounts | all four | **OS** financial period | — |
-| `timezone`, `currency` | read-only display | all four | **OS** (INR-only invariant) | — |
-| `autopayHour` | /settings → Automation | all four | **OS** (financial scheduling) | — |
-| `autoEmailFetchEnabled`, `autoEmailFetchHour` | /settings → Connections | all four | **OS** (email imports are financial data) | — |
-| `gmailSenderTerms`, `gmailStatementSenderTerms`, `gmailDematSenderTerms` | /settings → Connections | all four (V1: yes) | **OS** | — |
-| `knownUPIApps`, `upiLogos` | /settings/upi-apps | all four; `upiLogos` stored server-side as objects (`backend/workspace.ts`, `backend/sync.ts`) | **OS** | Size: data-URL images inside the row; bounded by 4 MiB workspace limit and 400 KB/object server bound |
-| `dashboardSectionOrder`, `dashboardHiddenSections` | /settings/dashboard (`dashboard-settings.tsx`) | all four | **OS** (workspace layout preference) | — |
-| `hideAutoRecurringTransactions` | /settings → Preferences | all four | **OS** (FP-ST-015 limitation unchanged) | — |
-| `amountsHidden` | /settings, dashboard | all four | **OS** — flagged UD-4 (privacy display pref could be argued DL) | — |
-| `categoryColorPaletteOrder` | **no web UI** (carried field; `supporting.ts`, `v2.ts` only) | all four | **OS** carried | — |
-| `aiProvider` | display-only (`aiProvider: "none"` default) | all four | **OS** enum; `aiApiKey` secret kind reserved, unused | — |
-| `dailyReminderEnabled/Hour/Minute` | /settings → Automation | all four | **DL candidate** — device notification behaviour (`notification-panel.tsx` claims `jobRuns.dailyReminder` and fires browser notifications when the app is open) — flagged UD-4 | Exclusion would need per-field sync merge |
-| `biometricLockEnabled`, `autoLockMinutes` | /settings → Security | **all four — leaves the device** | **DL** per D-CL-08 "lock" example — flagged UD-1 | Exclusion is a code change (§6); passphrase itself is already DL (`secrets`, kind `appLock`) |
-| `autoBackupEnabled`, `autoBackupHour` | /settings → Automation | all four | **Backup-specific**; fate per D-CL-09 removal — flagged UD-2 | CL10.3 removes the UI + job; field disposition decided first |
-| `onboardingCompleted` | `app-init.tsx` (`completeOnboarding`), seeded by `open.ts` `ensureSeeded` | all four | **OS** (a hydrated workspace must open ready; local-mode login gate reads it) | — |
-| `id`, `updatedAt` | technical | all four | technical | — |
-
-Settings apply semantics: restore — V2 replaces the full row (`settings.replace`), V1 merges exactly the four lists + optional `upiLogos` (`applyV1Lists`); hydration — full row via `importV2Backup`; sync pull — whole-row `table.put` (`workspace-sync.ts`), so a pulled settings change **overwrites all fields** (no field merge; see UD-6).
+The existing IndexedDB row and schema version are retained. The shared projection is in
+`src/data/settings-boundary.ts`. The technical row identifier stays fixed at `app`. The local
+write timestamp stays in IndexedDB, and the compatibility representation uses zero.
 
 ### 2.2 Credentials and security-sensitive state (all **CR/DL**, verified never to leave the device)
 
@@ -52,7 +40,7 @@ Settings apply semantics: restore — V2 replaces the full row (`settings.replac
 | AES-256 master key | `src/data/secrets/aes.ts` | `meta.masterKey` (non-extractable `CryptoKey`) | Never exported, published or synced |
 | Google Drive/Gmail GIS access token | `src/integrations/google.ts` (`connectGoogle`, `getValidGoogleToken`) | `secrets` kind `oauth`, refId `google` | Scopes `openid email profile` + `gmail.readonly` + `drive.appdata` (`GOOGLE_SCOPES`); no refresh token |
 | Local Google display identity | `src/integrations/google-identity.ts` | `secrets` kind `oauth`, refId `google-identity` | Unverified claims, display profile only (local mode) |
-| App-lock passphrase | `src/integrations/app-lock.ts` | `secrets` kind `appLock`, refId `app-lock` | UI gate only (D-CL-12); WebAuthn registration is not persisted |
+| App-lock passphrase and verified device binding | `src/data/repositories/app-lock.ts` | `secrets` kind `appLock`, refId `app-lock`, and device-local enrollment in `meta` | Strict AL1 readiness gates financial access and CL6 summaries and exports |
 | Statement PDF password | `src/components/email/statement-import-screen.tsx`, `gmail-panel.tsx` | `secrets` kind `pdfStatement` | `pdfDemat`, `aiApiKey` kinds reserved — **no current writes** (proposed only) |
 | Cloud session + offline marker + access lock | `src/lib/cloud-session.ts` | Better Auth cookie; `localStorage` `panam.cloud.offline-owner`, `panam.cloud.signed-out`; cookies `panam_offline_owner`, `panam_cloud_access_lock` | Expire with the seven-day authorization (D-CL-10) |
 
@@ -66,15 +54,19 @@ Settings apply semantics: restore — V2 replaces the full row (`settings.replac
 - `meta` sync keys: `cloud.initialWorkspaceDigest`, `cloud.sync.checkpoint`, `cloud.sync.conflict`, `cloud.sync.order`, `cloud.sync.command.*`, `cloud.sync.parked.*`, `cloud.sync.archive.*` (`src/data/repositories/sync-outbox.ts`); `meta.schemaVersion`. Never published; never in backups. ✓
 - Device bindings: IndexedDB `panam-b1-device` — `legacy-owner`, `downloaded:<ownerId>` (`src/data/repositories/local-workspace.ts`). ✓
 
-### 2.5 Job execution records (`jobRuns`) — **flagged UD-5**
+### 2.5 Device job execution records
 
-`jobRuns` rows (`autoBackup`, `autoEmailFetch`, `dailyReminder`, `statementCheck:<id>`; `src/data/repositories/job-runs.ts`) are device execution state but are **synchronized and published** (`supportTables`) and count toward the workspace digest. Only the `lastRun*`/`lastResult` of a run is recorded — this is **not** a backup history.
+`jobRuns` are local to the device and owner cache. Workspace v1 retains an empty compatibility
+array. It never carries job entries in new publications, downloads, digests, or sync changes.
+Prior cloud-cache job rows had mixed provenance. They stay in storage until a local execution
+replaces the row. Only newly labeled runs count as current-device history in a cloud cache.
+Local-only job history continues to be read. V1 and V2 omit job history.
 
 ### 2.6 Profile information — no stored profile fields exist
 
 There is no profile name/email/picture field anywhere (`docs/14-known-issues.md` FP-12: "no invented profile name"). `/profile` (`profile-screen.tsx`, `use-profile-identity.ts`) derives display identity at render time from the cloud session (server-owned) or, in local mode, from the `google-identity` secret. `onboardingCompleted` is the only persisted profile-adjacent field. Nothing to migrate.
 
-## 3. Synchronization and backup gaps (current state)
+## 3. CL10.1 synchronization and backup gaps (historical baseline)
 
 1. **G1 — Lock preferences leave the device.** `biometricLockEnabled`/`autoLockMinutes` are inside the synchronized settings row (sync, publication, hydration, V2 backup). D-CL-08 names "lock" as device-local. Harmless in content (the passphrase never leaves), but not yet decision-conformant. → UD-1.
 2. **G2 — Settings row has no field-level scope.** Sync and pull apply the whole row; one device's change to any field overwrites all fields on pull (row-level last-write-wins). Excluding any field per D-CL-08 requires explicit per-field merge/stripping at four boundaries. → UD-1/UD-4/UD-6 + §6.
@@ -85,7 +77,7 @@ There is no profile name/email/picture field anywhere (`docs/14-known-issues.md`
 7. **G7 — No backup history exists** (verified): neither app-managed history nor run log; only the single `jobRuns.autoBackup` last-run row and Drive's own file listing.
 8. **G8 — Scheduled backup exists today.** On-open auto backup to Drive is implemented (`on-open-integrations.ts`: once-per-local-date `jobRuns` claim → V2 export → Drive upload, `autoBackupEnabled` default **false**). It is D-12 on-open only (no background/closed-tab). D-CL-09 removes it in CL10.3.
 
-## 4. Exact backup functionality inventory (Task B)
+## 4. CL10.1 backup functionality inventory (historical baseline)
 
 ### 4.1 Manual backup export and restore — **RETAIN (D-CL-09)**
 
@@ -130,19 +122,47 @@ There is no profile name/email/picture field anywhere (`docs/14-known-issues.md`
 - **Shared / retain:** §4.1 manual backup download + upload (file), V1/V2 validation + compatibility, authorized offline export (local-file restore works offline; cloud-copy guard), owner-bound restore safeguards, §4.5 Google authentication, §4.6 Gmail integration, §4.7 publication/sync, Google connection plumbing (`connectGoogle`/`getValidGoogleToken`/`GoogleConnectionPanel` with Gmail scope), `secrets` service.
 - **Backup-specific / obsolete under D-CL-09:** `DriveBackupPanel` (+ its `/backup` mount), Drive helpers in `google-api.ts` (`listDriveBackups`, `discoverMobileDriveBackups`, `downloadDriveBackup`, `uploadDriveBackup`), the Drive-scope default of `GoogleConnectionPanel`, the auto-backup settings controls + `processOnOpenIntegrations` autoBackup branch + `jobRuns.autoBackup` usage. The legacy mobile discovery finder is flagged UD-3 (see §7) because repository priorities also name "existing mobile backup discovery + restoration".
 
-## 5. Minimal CL10.2 implementation plan (preferences)
+## 5. CL10.2 publication, sync, app lock and backup behavior
 
-Scope is conditional on §7 decisions; with every decision resolved as "accept current behavior", CL10.2 is documentation-only. If any device-local exclusion (UD-1, and any UD-4/UD-5 exclusion the owner approves) is confirmed:
-
-1. **Keep the `Settings` row shape and schema unchanged** (no migration; no IndexedDB schema version bump). Device-local fields stay in the row for local use.
-2. **Strip device-local fields at the publication boundary** — `captureWorkspace`/`snapshot` in `src/data/repositories/cloud-workspace.ts` (and the local-migration preview in `local-workspace-migration.ts`, which must hash the same stripped shape) replace them with `defaultSettings` values before `workspaceText`.
-3. **Server pass-through needs no change** if stripping happens client-side (`backend/workspace.ts` and `backend/sync.ts` keep validating with `payloadSchema.shape.settings`; stripped fields simply always carry defaults). Verify `insert`/`encode` handle the defaults unchanged.
-4. **Preserve device-local values on apply** — hydration (`hydrateWorkspace`, which runs `importV2Backup`) and sync pull (`workspace-sync.ts` settings `put`) must re-apply the local device-local values after writing the incoming row (read-before-write merge inside the existing transaction; no new store).
-5. **Incremental push** — `recordCloudWrite` already diffs row snapshots; the post-write normalization in (4) keeps device-local fields constant so no spurious commands are queued. Add a test for this.
-6. **Manual backups unchanged** (V2 still carries the full row; V1 still carries the four lists) unless the owner decides otherwise — flag in the CL10.2 note if so.
-7. **Cloud-mode auto-backup guard** (G4) is resolved by CL10.3 removal (§6), not by CL10.2.
-
-No dependency changes; no route changes; no new stores; presentation untouched.
+- **Publication and hydration.** Workspace capture and hashing use the owner projection.
+  Workspace v1, PostgreSQL's required columns, and strict V2 use fixed defaults for the four
+  device fields and the obsolete schedule. New server writes store those defaults. Existing
+  revision-zero receipts keep their original hash. The server verifies that legacy hash against
+  the stored legacy snapshot when needed and returns a digest of the canonical download.
+  Hydration and pull merge the owner preferences into the destination row. An existing cache
+  keeps its device preferences. Initial installation can carry the four device preferences from
+  an authorized original on the same browser for the same owner.
+- **Sync and conflicts.** Local-only updates write IndexedDB and enqueue no command. An untouched
+  owner digest also survives a local job update. Owner settings reuse the existing atomic revision
+  and postimage command format. A settings-only rejection at a newer revision can rebase through
+  CL6 review automatically when the changed groups are independent. Changes to the same group
+  keep the explicit cloud or reapply choice. Reapply uses the complete value for salary day and
+  mode, email enabled and hour, dashboard order and visibility, and the UPI list and logo map.
+  Other arrays and objects are whole values. A queue containing financial changes or parked work
+  follows the established review flow.
+- **Legacy commands.** An unsubmitted command keeps its ID and queue position when its settings
+  are projected. The original is archived if the command is normalized. Device-only no-ops are
+  archived. A missing settings preimage that prevents safe normalization keeps the original
+  command in review. A command with a persisted base retries exactly as recorded. The server
+  hashes that original request before applying only owner settings and ignoring obsolete job
+  writes. A job-only legacy replay can acknowledge an empty owner revision. Reapplication after
+  rejection uses a new ID and retains the original request in the archive.
+- **Effective local protection.** The synchronized Boolean expresses a workspace preference.
+  Strict AL1 readiness uses verified local enrollment, credentials, and owner binding for access.
+  Turning off protection here requires explicit confirmation and freshly entering the current
+  local passphrase. A device with an unenrolled marker can open and enroll at its owner's choice.
+  The existing supported idle values (0, 1, 5, 15 or 30 minutes) apply to configured protection.
+  Unsupported legacy idle values use five minutes locally. The zero-minute policy still locks
+  when the document is hidden. Recovery and verified WebAuthn continue under AL1.
+- **Portable backups.** V2 preserves the 20 owner preferences with the compatibility placeholders
+  above. V1 retains its existing four lists and optional UPI artwork. V1/V2 restore keeps the
+  destination device preferences, keys, enrollments, and credentials, and retains the existing
+  atomic financial restore and cloud-copy guard. Old backup schedule fields have no restore effect.
+  The existing scheduled backup runs only from the local workspace and remains in scope for CL10.3.
+- **Email checks.** The local on-open Gmail search has a device-level daily claim and uses local
+  authorization. Multiple authorized devices may repeat that read-only search. The separate
+  financial-import API keeps its per-owner advisory lock, one-active-run constraint, and owner/Gmail
+  message uniqueness. It does not use the device job history.
 
 ## 6. Minimal CL10.3 removal plan (D-CL-09)
 
@@ -167,20 +187,18 @@ Run the targeted existing suites listed below plus the new cases; no full E2E pe
 3. **T3 Publication/hydration envelope:** `captureWorkspace` output contains settings + support tables and **no** `secrets`/`meta`/`events` rows; hydration of the same workspace reproduces the digest; refuse-non-empty still aborts. Suites: `src/data/repositories/cloud-workspace.test.ts`, `backend/workspace.test.ts`.
 4. **T4 Manual backup envelope (existing, keep green):** `v2-round-trip.test.ts` (deterministic, strict, no secrets/events), `v1-import.test.ts` (four lists only; other settings untouched), `restore.test.ts`/`restore-cash.test.ts`/`restore-concurrency.test.ts` (single transaction, verification, no rollback).
 5. **T5 Owner-bound guard (existing):** `backup-restore-guards.test.ts` — restore/reset refused on cloud copies; local copies unaffected.
-6. **T6 CL10.2 (new, if exclusions approved):** published settings carry default values for the approved device-local fields; hydration and pull merge preserve the local values; no spurious sync command is queued when only device-local fields change; local V2 export/import of those fields unchanged.
+6. **T6 CL10.2:** canonical owner publication and portable exports use placeholders; hydration, pull and restore preserve local values; local-only edits create no command and leave the owner digest unchanged.
 7. **T7 CL10.3 (new):** `/backup` renders manual export/restore (and the cloud panel in cloud mode) with no Drive panel in either mode; Automation card exposes no backup controls; `processOnOpenIntegrations` records no `autoBackup` claim while `autoEmailFetch` still runs; `jobRuns` history of prior `autoBackup` rows neither crashes nor syncs new entries.
 8. **T8 Gmail regression:** `gmail-panel.test.tsx` + email-screen flows still authorize with `gmail.readonly` and `getValidGoogleToken` scope checks pass after the Drive default removal.
 
-## 8. Unresolved product decisions (owner approval required — none implemented here)
+## 8. Approved User Decisions
 
-- **UD-1 Lock preference scope (G1).** D-CL-08 lists "lock" as device-local, but `biometricLockEnabled`/`autoLockMinutes` currently sync, publish and ride in V2 backups. Options: (a) exclude per decision text (§5 plan, code change), or (b) accept as synchronized with the rationale that only the UI gate travels while the credential stays local (D-CL-12 defers lock hardening). Recommend (a) as the decision-conformant reading; owner to confirm.
-- **UD-2 Fate of `autoBackupEnabled`/`autoBackupHour` after CL10.3.** Remove the fields from the type/schema (migration + V2 compatibility risk), keep them dormant in the row (recommended; no schema change), or repurpose later. Also whether the stale `jobRuns.autoBackup` rows should be ignored (recommended) or actively cleaned.
-- **UD-3 Legacy mobile backup discovery.** D-CL-09 removes Drive integration, while the Phase-1 priority list names "existing mobile backup discovery + restoration". Retain the read-only `panam_backup.json` Drive finder (not a cloud *backup* of this app) or remove it with the Drive panel? Owner to decide; if retained, scope it to discovery + manual file save (no restore-into-cloud-copy without the existing guards).
-- **UD-4 Display/notification preference scope.** Confirm `amountsHidden`, `dashboardSectionOrder`/`dashboardHiddenSections`, `dailyReminder*` remain owner-synchronized (recommended default: keep current behavior) or move to device-local.
-- **UD-5 `jobRuns` synchronization.** Confirm device execution records stay in the synced/published set (current; recommended for CL10 minimalism) or move device-local (larger change; overlaps CL11 verification).
-- **UD-6 Settings conflict granularity.** Row-level last-write-wins on pull is current behavior; field-level merge (or per-field conflict records) is deferred to CL11 unless the owner requests it now.
-- **UD-7 Manual-backup contents after classification.** If device-local fields are excluded from sync (UD-1), should V2 manual backups also exclude them, or keep the full row (current; recommended for restore-completeness)? Owner to confirm.
+UD1 keeps lock preferences owner-synchronized and enforcement local. UD2 keeps obsolete schedule
+fields for compatibility. UD3 leaves Drive discovery and the backup UI decisions to CL10.3.
+UD4 makes amount visibility and daily reminders device-local and keeps dashboard layout with the
+owner. UD5 keeps job history on the device. UD6 requires field-level owner preference rebasing.
+UD7 applies the owner preference boundary to portable backups.
 
 ## 9. CL10.1 record
 
-Documentation-only. Branch `cloud-cl10-preferences-backup` from `d163e93`; docs reference validation, staged secret scan and `git diff --check` run before commit; no production, schema, dependency, auth or backup-behaviour change; 424 checklist entries unchanged; CL10.2/CL10.3 not implemented.
+Documentation-only. Branch `cloud-cl10-preferences-backup` from `d163e93`; docs reference validation, staged secret scan and `git diff --check` run before commit; no production, schema, dependency, auth or backup-behaviour change; 424 checklist entries were unchanged at the CL10.1 checkpoint.

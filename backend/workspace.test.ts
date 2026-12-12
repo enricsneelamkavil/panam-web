@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { S3Client } from "@aws-sdk/client-s3";
 import { describe, expect, it, vi } from "vitest";
 
+import { sortedStringify } from "../src/data/backup/json";
 import { eventKey, diffRows, V1_ROUND_TRIP_IGNORES } from "../src/data/backup/diff";
 import { importV1Backup } from "../src/data/backup/restore";
 import { validateWorkspace, workspaceReport, workspaceText } from "../src/data/cloud/workspace";
@@ -17,10 +18,113 @@ import { createRepoContext } from "../src/data/repositories/run";
 import { createTestDatabase, loadFixture } from "../src/data/testing/harness";
 import { backendEnvironment } from "./env";
 import { createApi } from "./index";
+import { pool } from "./db";
+import { syncService } from "./sync";
+import { digest, workspaceService } from "./workspace";
 
 const enabled = process.env.PANAM_B21_LIVE_TEST === "true";
 const image =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jKZkAAAAASUVORK5CYII=";
+
+it.skipIf(!process.env.PANAM_B1_TEST_DATABASE)(
+  "verifies a legacy receipt and projects legacy job-only revisions without rewriting history",
+  async () => {
+    const url = new URL(process.env.PANAM_B1_TEST_DATABASE!);
+    if (url.hostname !== "127.0.0.1" || !url.pathname.startsWith("/panam_b1_"))
+      throw new Error("Requires disposable loopback PostgreSQL.");
+    const operator = pool(url.toString());
+    url.username = "panam_b1_app";
+    const app = pool(url.toString());
+    const storage = {
+      client: new S3Client({ endpoint: "http://127.0.0.1:1", region: "us-east-1" }),
+      bucket: "unused",
+    };
+    const source = await createTestDatabase();
+    try {
+      const owner = crypto.randomUUID();
+      await operator.query("INSERT INTO panam.owners(id) VALUES ($1)", [owner]);
+      const canonical = await captureWorkspace(createRepoContext(source.db));
+      const workspaces = workspaceService(app, storage);
+      const sync = syncService(app, storage);
+      const receipt = await workspaces.publish(owner, canonical);
+      const job = {
+        id: "autoEmailFetch",
+        lastRunAt: 456,
+        lastRunLocalDate: "2026-01-15",
+        lastResult: "ok" as const,
+      };
+      const legacy = validateWorkspace({
+        ...canonical,
+        backup: {
+          ...canonical.backup,
+          settings: {
+            ...canonical.backup.settings,
+            amountsHidden: true,
+            autoBackupEnabled: true,
+            updatedAt: 123,
+          },
+        },
+        jobRuns: [job],
+      });
+      const legacyDigest = digest(sortedStringify(legacy));
+      await operator.query(
+        "UPDATE panam.migration_runs SET payload_sha256=decode($1,'hex') WHERE owner_id=$2",
+        [legacyDigest, owner],
+      );
+      await operator.query(
+        "UPDATE panam.settings SET amounts_hidden=true,auto_backup_enabled=true,updated_at_ms=123 WHERE owner_id=$1",
+        [owner],
+      );
+      await operator.query(
+        "INSERT INTO panam.job_runs(owner_id,id,last_run_at_ms,last_run_local_date,last_result) VALUES($1,$2,$3,$4,$5)",
+        [owner, job.id, job.lastRunAt, job.lastRunLocalDate, job.lastResult],
+      );
+      const snapshot = await workspaces.download(owner);
+      expect(snapshot.initialDigest).toBe(legacyDigest);
+      expect(snapshot.digest).toBe(receipt.digest);
+      expect(snapshot.workspace.jobRuns).toEqual([]);
+      expect(snapshot.workspace.backup.settings).toMatchObject({
+        amountsHidden: false,
+        autoBackupEnabled: false,
+        updatedAt: 0,
+      });
+      const command = {
+        version: 1,
+        id: crypto.randomUUID(),
+        base: snapshot.checkpoint,
+        changes: [{ store: "jobRuns", id: job.id, row: null }],
+      };
+      const send = () =>
+        sync.push(
+          owner,
+          new Request("http://localhost/api/sync/push", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(command),
+          }),
+        );
+      const result = { acknowledged: { epoch: receipt.id, revision: 1 } };
+      expect(await send()).toEqual(result);
+      expect(await send()).toEqual(result);
+      const pull = new URL("http://localhost/api/sync/pull?epoch=" + receipt.id + "&after=0");
+      expect(await sync.pull(owner, pull)).toEqual({
+        epoch: receipt.id,
+        commits: [{ revision: 1, changes: [] }],
+        more: false,
+      });
+      expect(
+        (
+          await operator.query("SELECT last_run_at_ms FROM panam.job_runs WHERE owner_id=$1", [
+            owner,
+          ])
+        ).rows,
+      ).toEqual([{ last_run_at_ms: "456" }]);
+    } finally {
+      storage.client.destroy();
+      await Promise.all([source.destroy(), operator.end(), app.end()]);
+    }
+  },
+);
 
 describe.skipIf(!enabled)("B2.1 with synthetic data on isolated Neon", () => {
   it("round-trips every portable store and survives interruption without publishing partial data", async () => {

@@ -51,13 +51,14 @@ type GateProps = {
 type SettingsContext = {
   readiness: AppLockReadiness;
   enroll: (passphrase: string) => Promise<void>;
-  setEnabled: (enabled: boolean) => Promise<void>;
+  setEnabled: (enabled: boolean, passphrase: string | null) => Promise<void>;
   manageDevice?: (passphrase: string, action: "register" | "remove") => Promise<void>;
   recoveryEligible: boolean;
 };
 
 const LocalProtectionContext = createContext<SettingsContext | null>(null);
 const activityEvents = ["pointerdown", "keydown", "touchstart", "mousemove"];
+export const appLockIdleMinutes = [0, 1, 5, 15, 30] as const;
 
 export function AppLockReadinessGate(props: GateProps) {
   const [attempt, setAttempt] = useState(0);
@@ -80,7 +81,7 @@ export function AppLockReadinessGate(props: GateProps) {
 function ProtectionCheck({
   scope,
   ctx,
-  minutes = 5,
+  minutes: requestedMinutes = 5,
   checkAccess,
   recoveryOwner,
   deviceSession,
@@ -89,6 +90,7 @@ function ProtectionCheck({
   children,
   retry,
 }: GateProps & { retry: () => void }) {
+  const minutes = appLockIdleMinutes.find((value) => value === requestedMinutes) ?? 5;
   const { readiness, recoveryCandidate } = useAppLockReadiness(scope, ctx);
   const [grant, setGrant] = useState<AppLockGrant | null>(null);
   const lifetime = useRef<AbortController>(null);
@@ -221,8 +223,8 @@ function ProtectionCheck({
           recoveryEligible,
           enroll: (passphrase) =>
             run((repo, check) => enrollLocalAppLock(repo, scope, passphrase, check)),
-          setEnabled: (enabled) =>
-            run((repo, check) => setLocalAppLockEnabled(repo, scope, enabled, grant, check)),
+          setEnabled: (enabled, passphrase) =>
+            run((repo, check) => setLocalAppLockEnabled(repo, scope, enabled, passphrase, check)),
           ...(canManageDevice
             ? {
                 manageDevice: (passphrase, action) =>
@@ -398,9 +400,11 @@ function PassphrasePrompt({
   );
 }
 
-export function LocalAppLockSettings() {
+export function LocalAppLockSettings({ preferred }: { preferred: boolean }) {
   const protection = useContext(LocalProtectionContext);
   const [passphrase, setPassphrase] = useState("");
+  const [confirmingDisable, setConfirmingDisable] = useState(false);
+  const [disablePassphrase, setDisablePassphrase] = useState("");
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
   if (!protection) return null;
@@ -424,6 +428,13 @@ export function LocalAppLockSettings() {
   return (
     <section className="flex flex-wrap items-center gap-3 border-t pt-4 text-sm">
       <h2 className="w-full font-semibold">Application lock on this device</h2>
+      {preferred !== enabled && (
+        <p className="w-full text-muted-foreground">
+          {preferred
+            ? "Your workspace prefers app lock. Enable it here to protect this device."
+            : "Your workspace prefers app lock off. This device remains protected until you confirm."}
+        </p>
+      )}
       {canEnroll ? (
         <>
           <p className="w-full text-muted-foreground">
@@ -449,12 +460,56 @@ export function LocalAppLockSettings() {
             Set passphrase and enable lock
           </Button>
         </>
+      ) : enabled && confirmingDisable ? (
+        <form
+          className="flex w-full flex-wrap items-center gap-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!pending && disablePassphrase)
+              void change(async () => {
+                try {
+                  await protection.setEnabled(false, disablePassphrase);
+                  setConfirmingDisable(false);
+                } finally {
+                  setDisablePassphrase("");
+                }
+              });
+          }}
+        >
+          <input
+            className="w-full rounded border px-2 py-1"
+            type="password"
+            autoComplete="current-password"
+            aria-label="Passphrase to disable app lock"
+            value={disablePassphrase}
+            onChange={(event) => setDisablePassphrase(event.target.value)}
+          />
+          <Button size="sm" disabled={pending || !disablePassphrase}>
+            Confirm disable on this device
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={pending}
+            onClick={() => {
+              setDisablePassphrase("");
+              setConfirmingDisable(false);
+              setMessage("");
+            }}
+          >
+            Cancel
+          </Button>
+        </form>
       ) : (
         <Button
           size="sm"
           variant="outline"
           disabled={pending}
-          onClick={() => void change(() => protection.setEnabled(!enabled))}
+          onClick={() => {
+            if (enabled) setConfirmingDisable(true);
+            else void change(() => protection.setEnabled(true, null));
+          }}
         >
           {enabled ? "Disable local application lock" : "Enable local application lock"}
         </Button>

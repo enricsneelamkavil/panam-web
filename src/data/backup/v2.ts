@@ -25,6 +25,7 @@ import { z } from "zod";
 
 import type { Instant } from "@/domain/models/entities";
 import { defaultSettings, type Settings } from "@/domain/models/supporting";
+import { portableSettings } from "../settings-boundary";
 import { err, ok, type AppError, type Result } from "@/lib/result";
 
 import type { PanamDatabase } from "../db/schema";
@@ -611,7 +612,7 @@ export async function exportV2Backup(
     cardPayments,
     loans,
     loanInstallments,
-    settings: settings ?? defaultSettings(exportedAt),
+    settings: portableSettings(settings ?? defaultSettings(exportedAt)),
   };
 
   return sortedStringify(payload);

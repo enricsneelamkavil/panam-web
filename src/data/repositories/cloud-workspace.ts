@@ -6,7 +6,9 @@ import { presetCategoryDrafts } from "@/domain/services/category-seeding";
 import { readCloudSession } from "@/lib/cloud-session";
 
 import { importV2Backup } from "../backup/restore";
+import { sortedStringify } from "../backup/json";
 import {
+  ownerWorkspace,
   validateWorkspace,
   workspaceTables,
   workspaceText,
@@ -17,6 +19,7 @@ import { checkpointSchema, type Checkpoint } from "../cloud/sync";
 import { appLockEnrollmentKey, appLockEnrollmentSchema } from "../db/app-lock-enrollment";
 import { openDatabase } from "../db/open";
 import { ALL_STORES, ENTITY_STORES, PanamDatabase } from "../db/schema";
+import { pickSettings, settingsFields, type DeviceSettings } from "../settings-boundary";
 import { seedPresetCategories } from "./category-seeding";
 import {
   downloadedWorkspaceSelection,
@@ -55,6 +58,7 @@ const downloadSchema = z.object({
   ownerId: z.uuid(),
   id: z.uuid(),
   digest: migrationDigest,
+  initialDigest: migrationDigest.optional(),
   workspace: z.unknown(),
   checkpoint: checkpointSchema,
 });
@@ -88,8 +92,13 @@ export async function readVerifiedCloudWorkspace(ownerId: string, access: Worksp
   const workspace = validateWorkspace(value.workspace);
   const digest = await sha256(new TextEncoder().encode(workspaceText(workspace)));
   access.check();
-  if (digest !== value.digest) throw new Error("The downloaded workspace checksum did not match.");
-  return { ...value, workspace };
+  if (
+    digest !== value.digest &&
+    (await sha256(new TextEncoder().encode(sortedStringify(workspace)))) !== value.digest
+  )
+    throw new Error("The downloaded workspace checksum did not match.");
+  access.check();
+  return { ...value, workspace: ownerWorkspace(workspace) };
 }
 
 export async function downloadAndHydrateWorkspace(
@@ -97,18 +106,28 @@ export async function downloadAndHydrateWorkspace(
   access: WorkspaceAccess,
   candidate?: LocalCandidate,
   receipt?: WorkspaceReceipt,
+  deviceSettings?: DeviceSettings,
 ) {
   const value = await readVerifiedCloudWorkspace(ownerId, access);
   if (!value) return "missing";
   if (
     receipt &&
     (value.id !== receipt.id ||
-      (value.checkpoint.revision === 0 && value.digest !== receipt.digest))
+      (value.checkpoint.revision === 0 && (value.initialDigest ?? value.digest) !== receipt.digest))
   )
     throw new Error("The downloaded workspace did not match the migration receipt.");
   await verifyWorkspaceSession(ownerId, access);
+  deviceSettings ??= candidate && (await readOwnerDevicePreferences(ownerId, candidate, access));
+  const initialDigest = value.initialDigest ?? value.digest;
   const install = () =>
-    hydrateWorkspace(ownerId, value.workspace, value.digest, value.checkpoint, access);
+    hydrateWorkspace(
+      ownerId,
+      value.workspace,
+      initialDigest,
+      value.checkpoint,
+      access,
+      deviceSettings,
+    );
   if (candidate?.selection === true) {
     const db = new PanamDatabase(candidate.name);
     try {
@@ -150,7 +169,7 @@ export async function downloadAndHydrateWorkspace(
   return "installed";
 }
 
-async function snapshot(db: PanamDatabase) {
+async function snapshot(db: PanamDatabase, legacy = false) {
   const stores = Object.keys(workspaceTables) as (keyof typeof workspaceTables)[];
   const financial = Object.fromEntries(
     await Promise.all(stores.map(async (name) => [name, await db[name].toArray()])),
@@ -160,13 +179,24 @@ async function snapshot(db: PanamDatabase) {
     backup: { ...financial, settings: await db.settings.get("app") },
     importBatches: await db.importBatches.toArray(),
     importCandidates: await db.importCandidates.toArray(),
-    jobRuns: await db.jobRuns.toArray(),
+    jobRuns: legacy ? await db.jobRuns.toArray() : [],
     syncLog: await db.syncLog.toArray(),
   });
 }
 
 export function captureWorkspace({ db }: RepoContext) {
-  return db.transaction("r", [...ALL_STORES], () => snapshot(db));
+  return db.transaction("r", [...ALL_STORES], async () => ownerWorkspace(await snapshot(db)));
+}
+
+/** Used only to verify pre-CL10.2 revision-zero enrollment receipts. */
+export async function captureLegacyWorkspaceText({ db }: RepoContext) {
+  try {
+    return await db.transaction("r", [...ALL_STORES], async () =>
+      sortedStringify(await snapshot(db, true)),
+    );
+  } catch {
+    return null;
+  }
 }
 
 export const cloudWorkspaceName = cloudDatabaseName;
@@ -177,6 +207,7 @@ export async function hydrateWorkspace(
   digest: string,
   checkpoint?: Checkpoint,
   access?: WorkspaceAccess,
+  deviceSettings?: DeviceSettings,
 ) {
   const db = new PanamDatabase(cloudWorkspaceName(ownerId));
   const ctx = createRepoContext(db);
@@ -200,6 +231,8 @@ export async function hydrateWorkspace(
         return;
       await assertEmptyCloudTarget(db);
       access?.check();
+      if (deviceSettings && !(await db.settings.get("app")))
+        await db.settings.put({ ...defaultSettings(ctx.now()), ...deviceSettings });
       const restored = await importV2Backup(db, {
         ...workspace.backup,
         schemaVersion: 2,
@@ -209,7 +242,6 @@ export async function hydrateWorkspace(
       if (!restored.ok) throw new Error(restored.error.message);
       await db.importBatches.bulkAdd(workspace.importBatches);
       await db.importCandidates.bulkAdd(workspace.importCandidates);
-      await db.jobRuns.bulkAdd(workspace.jobRuns);
       await db.syncLog.bulkAdd(workspace.syncLog);
       if (workspaceText(await snapshot(db)) !== workspaceText(workspace)) {
         throw new Error("The downloaded workspace failed the local integrity check.");
@@ -227,11 +259,18 @@ export async function hydrateWorkspace(
 
 async function assertEmptyCloudTarget(db: PanamDatabase) {
   for (const store of ALL_STORES) {
-    if (store === "meta" && (await db.meta.count()) === 1) {
-      const marker = appLockEnrollmentSchema.safeParse(
-        (await db.meta.get(appLockEnrollmentKey))?.value,
-      );
-      if (marker.success && marker.data.status === "unenrolled") continue;
+    if (store === "jobRuns") continue;
+    if (store === "settings" && !(await db.settings.where(":id").notEqual("app").count())) continue;
+    if (store === "meta") {
+      const metadata = await db.meta.toArray();
+      const safe = metadata.every(({ key, value }) => {
+        if (key === "schemaVersion") return Number.isInteger(value);
+        const marker = appLockEnrollmentSchema.safeParse(value);
+        return (
+          key === appLockEnrollmentKey && marker.success && marker.data.status === "unenrolled"
+        );
+      });
+      if (safe) continue;
     }
     if (await db.table(store).count())
       throw new Error("This device already has a cloud copy. Its data was kept.");
@@ -318,7 +357,7 @@ export async function withLocalMigrationSnapshot<T>(
       );
     if (!(await hasLocalRecords(db)))
       throw new Error("There are no local financial records to migrate.");
-    return inspect(await snapshot(db));
+    return inspect(ownerWorkspace(await snapshot(db)));
   });
 }
 
@@ -341,6 +380,29 @@ type LocalCandidate = LocalWorkspaceCandidate & { selection: true | undefined };
 
 export function localWorkspaceName(ownerId: string, legacyOwner: string | undefined) {
   return legacyOwner && legacyOwner !== ownerId ? `panam-owner-${ownerId}` : "panam";
+}
+
+export async function readOwnerDevicePreferences(
+  ownerId: string,
+  candidate: LocalWorkspaceCandidate,
+  access: WorkspaceAccess,
+) {
+  const binding = await legacyWorkspaceOwner();
+  access.check();
+  if (
+    !binding ||
+    binding !== candidate.legacyOwner ||
+    candidate.name !== localWorkspaceName(ownerId, binding)
+  )
+    return undefined;
+  const db = new PanamDatabase(candidate.name);
+  try {
+    const settings = await db.settings.get("app");
+    access.check();
+    return settings && pickSettings(settings, settingsFields.device);
+  } finally {
+    db.close();
+  }
 }
 
 export async function selectHydratedWorkspace(
@@ -384,22 +446,16 @@ export async function bootstrapEmptyWorkspace(
   const { db } = opened.value;
   try {
     const ctx = createRepoContext(db);
-    const body = await write(ctx, async () => {
+    const seeded = await write(ctx, async () => {
       access.check();
-      if (await hasLocalRecords(db)) return null;
+      if (await hasLocalRecords(db)) return false;
       access.check();
       await seedPresetCategories(ctx);
-      const workspace = await captureWorkspace(ctx);
       access.check();
-      return workspaceText({
-        ...workspace,
-        backup: { ...workspace.backup, settings: defaultSettings(ctx.now()) },
-        jobRuns: [],
-        syncLog: [],
-      });
+      return true;
     });
     access.check();
-    if (body === null) return "local";
+    if (!seeded) return "local";
 
     await verifyWorkspaceSession(ownerId, access);
     const [binding, currentSelection] = await Promise.all([
@@ -426,6 +482,15 @@ export async function bootstrapEmptyWorkspace(
     access.check();
     const publication = await db.transaction("r", [...ALL_STORES], async () => {
       if (await hasLocalRecords(db)) return null;
+      const workspace = await captureWorkspace(ctx);
+      const body = workspaceText({
+        ...workspace,
+        backup: {
+          ...workspace.backup,
+          settings: legacyOwner ? workspace.backup.settings : defaultSettings(ctx.now()),
+        },
+        syncLog: [],
+      });
       access.check();
       // Dispatch while local writes are excluded. Do not keep the transaction open for HTTP.
       const result = workspaceRequest(access.signal, {

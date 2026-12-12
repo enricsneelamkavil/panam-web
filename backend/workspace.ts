@@ -3,6 +3,7 @@ import { GetObjectCommand, PutObjectCommand, type S3Client } from "@aws-sdk/clie
 import type { Pool, PoolClient } from "pg";
 
 import {
+  ownerWorkspace,
   validateWorkspace,
   workspaceReport,
   workspaceTables,
@@ -10,6 +11,7 @@ import {
   WORKSPACE_LIMIT,
   type Workspace,
 } from "../src/data/cloud/workspace";
+import { sortedStringify } from "../src/data/backup/json";
 import { HttpError } from "./auth";
 import { withOwner } from "./db";
 
@@ -231,14 +233,20 @@ async function load(client: PoolClient, storage: Storage, expected?: string) {
   }
   backup.settings = restoredSettings;
   const supporting: Row = {};
+  // Read legacy job rows only when needed to verify an immutable revision-zero receipt.
+  supporting.jobRuns = [];
   for (const [key, table] of Object.entries(supportTables))
     supporting[key] = (await rows(client, table)).map((row) =>
       decode(row, ["fetch_run_id", "payload_version", "lease_until"]),
     );
   const workspace = validateWorkspace({ version: 1, backup, ...supporting });
-  if (expected !== undefined && digest(workspaceText(workspace)) !== expected)
-    throw new Error("Cloud workspace reconciliation failed.");
-  return workspace;
+  if (expected !== undefined && digest(workspaceText(workspace)) !== expected) {
+    const jobRuns = (await rows(client, "job_runs")).map((row) => decode(row));
+    const legacy = validateWorkspace({ ...workspace, jobRuns });
+    if (digest(sortedStringify(legacy)) !== expected)
+      throw new Error("Cloud workspace reconciliation failed.");
+  }
+  return ownerWorkspace(workspace);
 }
 
 // The migration receipt is the epoch. Revision zero is the verified initial copy.
@@ -260,6 +268,7 @@ export async function publishWorkspace(
   owner: string,
   workspace: Workspace,
 ) {
+  workspace = ownerWorkspace(workspace);
   const fingerprint = digest(workspaceText(workspace));
   const committed = await receipt(client);
   if (committed) {
@@ -388,6 +397,7 @@ export function workspaceService(db: Pool, storage: Storage) {
         return {
           ownerId: owner,
           id: committed.id,
+          initialDigest: committed.digest,
           digest: digest(workspaceText(workspace)),
           checkpoint,
           workspace,
@@ -395,7 +405,7 @@ export function workspaceService(db: Pool, storage: Storage) {
             ? {
                 tombstones: (
                   await client.query(
-                    "SELECT store,id FROM panam.sync_tombstones WHERE owner_id=$1",
+                    "SELECT store,id FROM panam.sync_tombstones WHERE owner_id=$1 AND store <> 'jobRuns'",
                     [owner],
                   )
                 ).rows,
@@ -403,7 +413,7 @@ export function workspaceService(db: Pool, storage: Storage) {
                   await client.query<{ id: string }>(
                     `SELECT DISTINCT entry->>'id' AS id FROM panam.sync_changes,
                LATERAL jsonb_array_elements(changes->'changes') entry
-               WHERE owner_id=$1 AND sequence>$2 AND sequence<=$3`,
+               WHERE owner_id=$1 AND sequence>$2 AND sequence<=$3 AND entry->>'store' <> 'jobRuns'`,
                     [owner, review, checkpoint.revision],
                   )
                 ).rows.map(({ id }) => id),

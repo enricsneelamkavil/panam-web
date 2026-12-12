@@ -32,6 +32,8 @@ import {
 import { recordCardPayment } from "../../src/data/repositories/card-payment-commands";
 import { recordRecurringPayment } from "../../src/data/repositories/linked-payments";
 import { seedLegacyAppLockPassphrase } from "../../src/data/testing/app-lock";
+import { enrollLocalAppLock } from "../../src/data/repositories/app-lock";
+import { jobRunsRepository } from "../../src/data/repositories/job-runs";
 import {
   downloadedWorkspaceSelected,
   legacyWorkspaceOwner,
@@ -57,6 +59,8 @@ export const api = {
   downloadedWorkspaceSelected,
   legacyWorkspaceOwner,
   seedLegacyAppLockPassphrase,
+  enrollLocalAppLock,
+  jobRunsRepository,
   async open(name: string) {
     return openDb(name);
   },

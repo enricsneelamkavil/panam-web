@@ -20,6 +20,8 @@ import {
 } from "./cloud-workspace";
 import { legacyWorkspaceOwner } from "./local-workspace";
 import type { RepoContext } from "./run";
+import { settingsRepository } from "./settings";
+import { pickSettings, settingsFields, type DeviceSettings } from "../settings-boundary";
 
 const endpoint = "/api/workspace/migration";
 const statusSchema = z.object({ ownerId: z.uuid(), committed: workspaceReceiptSchema.nullable() });
@@ -95,8 +97,12 @@ export async function installWorkspaceReceipt(
   ownerId: string,
   receipt: WorkspaceReceipt,
   access: WorkspaceAccess,
+  deviceSettings?: DeviceSettings,
 ) {
-  if ((await downloadAndHydrateWorkspace(ownerId, access, undefined, receipt)) !== "installed")
+  if (
+    (await downloadAndHydrateWorkspace(ownerId, access, undefined, receipt, deviceSettings)) !==
+    "installed"
+  )
     throw new Error("The cloud workspace is not available yet. Try again.");
 }
 
@@ -182,6 +188,8 @@ export async function publishReviewedWorkspace(
     throw new Error("The cloud migration receipt could not be verified.");
 
   progress("Installing the verified cloud copy…", false);
-  await installWorkspaceReceipt(ownerId, authoritative, access);
+  await verifySource(ctx, ownerId, access);
+  const deviceSettings = pickSettings(await settingsRepository(ctx).get(), settingsFields.device);
+  await installWorkspaceReceipt(ownerId, authoritative, access, deviceSettings);
   return authoritative;
 }

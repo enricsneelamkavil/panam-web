@@ -44,7 +44,7 @@ export interface Settings {
   gmailSenderTerms: string;
   gmailStatementSenderTerms: string;
   gmailDematSenderTerms: string;
-  upiLogos?: Record<string, string>;
+  upiLogos?: Record<string, string> | undefined;
   knownUPIApps: string;
   /** Empty means "use the built-in order" (iOS `DashboardView` behaviour). */
   dashboardSectionOrder: string[];
@@ -112,6 +112,8 @@ export interface JobRun {
   lastRunLocalDate?: LocalDate;
   lastResult: JobRunResult;
   error?: string;
+  /** Provenance for runs written on this device after CL10.2. */
+  deviceLocal?: true;
 }
 
 export interface SyncLogEntry {

@@ -4,6 +4,7 @@ import { toLocalDate } from "@/domain/dates";
 import type { JobRun } from "@/domain/models/supporting";
 
 import { recordInvestmentContribution, recordRecurringPayment } from "./linked-payments";
+import { readDeviceJobRun } from "./job-runs";
 import type { RepoContext } from "./run";
 import { write } from "./run";
 import { settingsRepository } from "./settings";
@@ -24,9 +25,15 @@ export async function processOnOpenAutopay(
 
   // CAS once/day claim inside one transaction
   const claimed = await write(ctx, async () => {
-    const existing = await db.jobRuns.get(JOB_ID);
+    const existing = await readDeviceJobRun(ctx, JOB_ID);
     if (existing?.lastRunLocalDate === today) return false;
-    const next: JobRun = { id: JOB_ID, lastRunAt: now, lastRunLocalDate: today, lastResult: "ok" };
+    const next: JobRun = {
+      id: JOB_ID,
+      lastRunAt: now,
+      lastRunLocalDate: today,
+      lastResult: "ok",
+      deviceLocal: true,
+    };
     await db.jobRuns.put(next);
     return true;
   });

@@ -3,6 +3,7 @@ import { toLocalDate } from "@/domain/dates";
 import { backupRepository } from "./backup";
 import { jobRunsRepository } from "./job-runs";
 import { settingsRepository } from "./settings";
+import { isCloudDatabase } from "./sync-outbox";
 import type { RepoContext } from "./run";
 import { uploadDriveBackup, listGmailMessages, gmailQuery } from "@/integrations/google-api";
 import { getValidGoogleToken, GoogleConnectionError } from "@/integrations/google";
@@ -23,7 +24,11 @@ export async function processOnOpenIntegrations(
   const jobs = jobRunsRepository(ctx);
   let autoBackup: "skipped" | "ok" | "error" | "user-action" = "skipped";
   let autoEmail: "skipped" | "ok" | "error" | "user-action" = "skipped";
-  if (settings.autoBackupEnabled && istHour(now) >= settings.autoBackupHour) {
+  if (
+    !isCloudDatabase(ctx.db) &&
+    settings.autoBackupEnabled &&
+    istHour(now) >= settings.autoBackupHour
+  ) {
     const claimed = await jobs.claimOnce("autoBackup", today);
     if (claimed) {
       try {

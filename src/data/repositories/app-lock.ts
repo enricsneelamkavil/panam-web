@@ -323,22 +323,25 @@ export async function setLocalAppLockEnabled(
   ctx: RepoContext,
   scope: AppLockScope,
   enabled: boolean,
-  grant: AppLockGrant | null,
+  passphrase: string | null,
   check: () => void,
 ) {
-  const readiness = await readAppLockReadiness(ctx, scope);
+  const { readiness, plaintext } = await inspect(ctx, scope);
   check();
-  if (!enabled) grant?.check();
   const credential = enabled
     ? readiness.status === "unconfigured" && readiness.disabled
-    : readiness.status === "configured" &&
-      grant?.[grantBrand] &&
-      grant.databaseName === scope.databaseName &&
-      grant.ownerId === scope.ownerId &&
-      appLockGrantMatches(grant, readiness) &&
-      readiness;
+    : readiness.status === "configured" && readiness;
   if (!credential) throw changed();
-  await writeEnrollment(ctx, scope, credential, enabled ? "enabled" : "disabled", check);
+  if (!enabled && (passphrase === null || passphrase !== plaintext))
+    throw new Error("Incorrect passphrase.");
+  await writeEnrollment(
+    ctx,
+    scope,
+    credential,
+    enabled ? "enabled" : "disabled",
+    check,
+    enabled ? undefined : (passphrase ?? undefined),
+  );
 }
 
 export function supportsAppLockRecovery(

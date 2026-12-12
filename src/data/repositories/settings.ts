@@ -12,6 +12,7 @@
 
 import type { Settings, V1SettingsLists } from "@/domain/models/supporting";
 import { defaultSettings } from "@/domain/models/supporting";
+import { applyOwnerSettings, settingsFields } from "../settings-boundary";
 
 import type { RepoContext } from "./run";
 import { write } from "./run";
@@ -21,11 +22,18 @@ export type SettingsRepository = {
   get(): Promise<Settings>;
   /** Merge-patches the row, refreshing `updatedAt`. */
   update(patch: Partial<Omit<Settings, "id" | "updatedAt">>): Promise<Settings>;
-  /** Full-row replace — used by restore, never by user edits. */
-  replace(entity: Settings): Promise<void>;
+  /** Install owner preferences while retaining the current device's preferences. */
+  applyOwner(entity: Settings): Promise<void>;
   /** v1 import: only the four lists from `SettingsBackup`. */
   applyV1Lists(lists: V1SettingsLists): Promise<Settings>;
 };
+
+/** Caller owns the transaction. Incoming sync writes must stay outside the outbox. */
+export async function putOwnerSettings({ db, now }: RepoContext, incoming: Settings) {
+  const instant = now();
+  const local = (await db.settings.get("app")) ?? defaultSettings(instant);
+  await db.settings.put(applyOwnerSettings(local, incoming, instant));
+}
 
 export function settingsRepository(ctx: RepoContext): SettingsRepository {
   const { db } = ctx;
@@ -43,14 +51,22 @@ export function settingsRepository(ctx: RepoContext): SettingsRepository {
     async update(patch) {
       return write(ctx, async () => {
         const existing = await current();
-        const next: Settings = { ...existing, ...patch, updatedAt: ctx.now() };
+        const next: Settings = { ...existing, updatedAt: ctx.now() };
+        for (const field of [
+          ...settingsFields.owner,
+          ...settingsFields.device,
+          ...settingsFields.obsolete,
+        ]) {
+          if (Object.hasOwn(patch, field) && (field === "upiLogos" || patch[field] !== undefined))
+            Object.assign(next, { [field]: patch[field] });
+        }
         await db.settings.put(next);
         return next;
       });
     },
 
-    async replace(entity) {
-      await write(ctx, () => db.settings.put(entity));
+    async applyOwner(entity) {
+      await write(ctx, () => putOwnerSettings(ctx, entity));
     },
 
     async applyV1Lists(lists) {

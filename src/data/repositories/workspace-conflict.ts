@@ -11,6 +11,7 @@ import {
   cloudWorkspaceName,
   hydrateWorkspace,
   localWorkspaceName,
+  readOwnerDevicePreferences,
   readVerifiedCloudWorkspace,
   verifyWorkspaceSession,
   type LocalWorkspaceCandidate,
@@ -87,7 +88,8 @@ export async function reviewWorkspaceConflict(
     receipt &&
     (!remote ||
       remote.id !== receipt.id ||
-      (remote.checkpoint.revision === 0 && remote.digest !== receipt.digest))
+      (remote.checkpoint.revision === 0 &&
+        (remote.initialDigest ?? remote.digest) !== receipt.digest))
   )
     throw new WorkspaceReviewStale();
 
@@ -184,7 +186,15 @@ export async function selectReviewedWorkspace(
       });
       expected = { ...local, selection: undefined };
     }
-    await hydrateWorkspace(ownerId, remote.workspace, remote.digest, remote.checkpoint, access);
+    const deviceSettings = await readOwnerDevicePreferences(ownerId, local, access);
+    await hydrateWorkspace(
+      ownerId,
+      remote.workspace,
+      remote.initialDigest ?? remote.digest,
+      remote.checkpoint,
+      access,
+      deviceSettings,
+    );
     await recheckCloud(review, access);
   }
 

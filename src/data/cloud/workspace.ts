@@ -7,6 +7,7 @@ import { loanRemainingAmountMinor } from "../../domain/services/loan";
 import { outstandingMinor } from "../../domain/services/lending";
 import { sortedStringify } from "../backup/json";
 import { parseV2Backup, type BackupEntities } from "../backup/v2";
+import { portableSettings } from "../settings-boundary";
 import type { ImportBatch, JobRun, Settings } from "../../domain/models/supporting";
 
 export const WORKSPACE_LIMIT = 4 * 1024 * 1024;
@@ -134,8 +135,16 @@ export function validateWorkspace(value: unknown): Workspace {
   };
 }
 
+export function ownerWorkspace(workspace: Workspace): Workspace {
+  return {
+    ...workspace,
+    backup: { ...workspace.backup, settings: portableSettings(workspace.backup.settings) },
+    jobRuns: [],
+  };
+}
+
 export function workspaceText(workspace: Workspace) {
-  return sortedStringify(workspace);
+  return sortedStringify(ownerWorkspace(workspace));
 }
 
 export function workspaceReport(workspace: Workspace) {

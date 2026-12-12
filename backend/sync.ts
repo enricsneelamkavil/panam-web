@@ -7,6 +7,7 @@ import { isLocalDate } from "../src/domain/dates";
 import { payloadSchema } from "../src/data/backup/v2";
 
 import { sortedStringify } from "../src/data/backup/json";
+import { portableSettings } from "../src/data/settings-boundary";
 import {
   checkpointSchema,
   commandSchema,
@@ -36,6 +37,7 @@ function validateChanges(changes: Change[]) {
     const key = JSON.stringify([store, id]);
     if (seen.has(key)) throw new Error("Duplicate change.");
     seen.add(key);
+    if (store === "jobRuns") continue; // Legacy request identity is retained, with no job effects.
     if (store === "settings" && (id !== "app" || row === null))
       throw new Error("Invalid settings change.");
     if (row === null) continue;
@@ -153,6 +155,7 @@ function artworkReader(client: PoolClient, storage: Storage, owner: string) {
 
 async function applyChange(client: PoolClient, owner: string, revision: number, change: Change) {
   const { store, id, row } = change;
+  if (store === "jobRuns") throw new Error("Device jobs cannot be synchronized.");
   const table = syncTables[store];
   const key = [owner, id];
   const existing = await client.query<{ old: Record<string, unknown> }>(
@@ -310,7 +313,14 @@ export function syncService(db: Pool, storage: Storage) {
 
         const saveImage = artworkWriter(client, storage, owner);
         const changes: Change[] = [];
-        for (const change of command.changes) changes.push(await mapArtwork(change, saveImage));
+        for (const change of command.changes) {
+          if (change.store === "jobRuns") continue;
+          const row =
+            change.store === "settings"
+              ? portableSettings(payloadSchema.shape.settings.parse(change.row))
+              : change.row;
+          changes.push(await mapArtwork({ ...change, row }, saveImage));
+        }
         return commitWorkspaceCommand(
           client,
           owner,
@@ -379,8 +389,15 @@ export function syncService(db: Pool, storage: Storage) {
             break;
           bytes += entry.changes.bytes;
           const changes = [];
-          for (const change of entry.changes.changes)
-            changes.push(await mapArtwork(change, readImage));
+          for (const change of entry.changes.changes) {
+            if (change.store === "jobRuns") continue;
+            const decoded = await mapArtwork(change, readImage);
+            const row =
+              decoded.store === "settings"
+                ? portableSettings(payloadSchema.shape.settings.parse(decoded.row))
+                : decoded.row;
+            changes.push({ ...decoded, row });
+          }
           commits.push({ revision: Number(entry.sequence), changes });
         }
         return {
