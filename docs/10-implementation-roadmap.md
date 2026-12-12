@@ -278,6 +278,11 @@ requiring owner approval, and the CL1–CL12 sequence reconciled with the implem
 CR1–CR6 reliability work (reused, not rebuilt). No production code, schema, hosted service, or deployment changed;
 the 424-entry checklist is unchanged; hosted verification remains blocked per CR6 and S1.2. CL2 ratifies the decisions;
 CL3–CL11 implement the flows; CL12 owns hosted acceptance and cutover gates under separate execution authorization.
+CL11.4 local verification (`cloud-cl11-sync-correctness`, `b6b4193`): frontend 716/0 with thresholds 85/80/85/85,
+backend 127 passed / 0 failed / 17 skipped on disposable loopback PostgreSQL (`sync-pg.test.ts` 10/10 in isolation;
+shared-database beforeAll 409 is a harness artifact, not a defect), static exports valid, deployment hold active;
+browser verification blocked (no Chromium/WebKit binaries). Functional checklist 424 unchanged. No confirmed production
+defects; hosted acceptance remains pending separate authorization.
 
 ## 11. CR reliability baseline and execution plan
 

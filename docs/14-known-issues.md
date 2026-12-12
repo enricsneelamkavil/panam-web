@@ -90,6 +90,28 @@ time. Explicit deletion can release a source immediately while protecting any sh
 - **Blocked in this documentation-only checkpoint:** hosted containment verification, production recovery, and
   secret/key inspection/rotation require explicit authorized execution. No security remediation is marked complete.
 
+## CL11.4 — combined synchronization correctness verification (2026-12-12)
+
+- Local verification of the complete CL11 candidate (`cloud-cl11-sync-correctness`, HEAD `b6b4193`, main
+  `3e0542c`) on Node 24.15.0. Cherry-picked CL11.3 `backend/sync-pg.test.ts` onto CL11.2 cleanly
+  (`b6b4193`); original backend branch/worktree preserved; `main` untouched.
+- Frontend: 716 passed / 0 failed (90 files); coverage thresholds preserved 85/80/85/85
+  (94.53/86.46/97.65/97.44).
+- Backend (`verify:backend`, disposable loopback PostgreSQL): 127 passed / 0 failed test assertions / 17 skipped;
+  environment-gated suites stay skipped (isolated Neon / object storage / Gmail). `sync-pg.test.ts` (CL11.3) passes
+  **10/10** when run in isolation on a fresh disposable database; in the shared-database combined run its `beforeAll`
+  errors (409) because another suite pre-seeded the shared `panam_b1_b41` cloud workspace — a harness shared-state
+  artifact, not a production defect. Disposable cluster teardown verified.
+- Static exports: local-mode build passed (Turbopack, 64 routes, 144 precache entries); cloud-auth build is blocked by
+  the active deployment hold (`next.config.ts` / `vercel.json` `PANAM_HOSTED_BUILD`); `sw.js`,
+  `sw-precache.json`, `manifest.webmanifest`, `offline.html` present and valid; secret scans pass.
+- Browser verification blocked: no Chromium/WebKit binaries installed; none installed or downloaded per constraints.
+- Documentation: `docs:check` passes (35 active documents, 0 unresolved). The `drive-backup-panel.tsx` references are
+  intentional historical records of the CL10.3 retirement; no correction, no retired functionality restored.
+- Functional checklist `docs/13-functional-feature-checklist.md`: 424 entries unchanged.
+- No confirmed production defects. Remaining limitations: hosted backend acceptance (blocked by deployment hold,
+  pending authorization) and browser verification (no browser binaries).
+
 ## CR1 — targeted reliability baseline (2026-12-11)
 
 - Clean starting tree at expected main `0df27372a0096c2bf7c0b487812da9c1a541eabc`; S1.2 `6160bf1` is an ancestor.
