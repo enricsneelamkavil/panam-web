@@ -235,6 +235,20 @@ beforeAll(async () => {
       isPaused: false,
       autopayEnabled: false,
       priorAmountMinor: 0,
+      acquisition: {
+        lots: [
+          {
+            id: "fixture-lot",
+            acquiredOn: "2026-01-01",
+            quantity: "1.25",
+            unitPriceDecimal: "800",
+            grossAmountMinor: 100_000,
+            directCharges: { complete: true, items: [] },
+          },
+        ],
+        quantityComplete: false,
+        costComplete: false,
+      },
     });
     const account = await uow.accounts.create({
       name: "Fixture bank",

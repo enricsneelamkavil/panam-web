@@ -18,6 +18,7 @@ import type {
 } from "@/domain/models/entities";
 import { projectInvestmentOccurrence } from "@/domain/events/projector";
 
+import { investmentAcquisitionSchema } from "../investment-acquisition";
 import type { RepoContext } from "./run";
 import { touched, withIdentity, write } from "./run";
 import { removeEventsFor, syncEvent } from "./events";
@@ -51,6 +52,13 @@ export type InvestmentsRepository = {
 export function investmentsRepository(ctx: RepoContext): InvestmentsRepository {
   const { db } = ctx;
 
+  async function putInvestment(investment: Investment) {
+    if (investment.acquisition !== undefined) {
+      investmentAcquisitionSchema.parse(investment.acquisition);
+    }
+    await db.investments.put(investment);
+  }
+
   return {
     async get(id) {
       return (await db.investments.get(id)) ?? null;
@@ -62,12 +70,12 @@ export function investmentsRepository(ctx: RepoContext): InvestmentsRepository {
 
     async create(draft) {
       const investment = withIdentity<Investment>(ctx, draft);
-      await write(ctx, () => db.investments.put(investment));
+      await write(ctx, () => putInvestment(investment));
       return investment;
     },
 
     async put(entity) {
-      await write(ctx, () => db.investments.put(entity));
+      await write(ctx, () => putInvestment(entity));
     },
 
     async update(id, patch) {
@@ -78,7 +86,8 @@ export function investmentsRepository(ctx: RepoContext): InvestmentsRepository {
         // values (undefined only for keys being explicitly cleared, which are
         // optional on Investment), so the merge is still a full Investment.
         const next = touched(ctx, { ...existing, ...patch, id } as Investment);
-        await db.investments.put(next);
+        if (next.acquisition === undefined) delete next.acquisition;
+        await putInvestment(next);
         return next;
       });
     },

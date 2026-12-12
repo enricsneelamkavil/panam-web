@@ -30,6 +30,7 @@ import { err, ok, type AppError, type Result } from "@/lib/result";
 
 import type { PanamDatabase } from "../db/schema";
 import { findDuplicateKeys } from "../repositories/integrity";
+import { investmentAcquisitionSchema } from "../investment-acquisition";
 import { sortedStringify } from "./json";
 import type { ParsedV1Backup } from "./v1-codec";
 
@@ -219,6 +220,7 @@ const investmentSchema = z.strictObject({
   upstoxHoldingName: z.string().optional(),
   isin: z.string().optional(),
   symbol: z.string().optional(),
+  acquisition: investmentAcquisitionSchema.optional(),
 });
 
 const investmentOccurrenceSchema = z.strictObject({

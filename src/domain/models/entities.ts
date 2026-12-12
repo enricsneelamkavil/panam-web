@@ -7,6 +7,8 @@
  * relationships are flat IDs resolved by repositories (Phase 2).
  */
 
+import type { UnitDecimal } from "../investment-decimal";
+
 export type UUID = string;
 export type Paise = number;
 export type Instant = number;
@@ -204,6 +206,31 @@ export interface RecurringOccurrence extends BaseEntity {
  */
 export type EntityPatch<T extends BaseEntity> = { [K in keyof T]?: T[K] | undefined };
 
+/** Confirmed acquisition facts within one investment holding. */
+export interface InvestmentLot {
+  readonly id: UUID;
+  readonly acquiredOn: LocalDate;
+  readonly quantity?: UnitDecimal;
+  readonly unitPriceDecimal?: UnitDecimal;
+  /** Confirmed source gross before charges, if explicitly supplied. */
+  readonly grossAmountMinor?: Paise;
+  readonly directCharges?: {
+    readonly complete: boolean;
+    readonly items: readonly {
+      readonly description: string;
+      readonly amountMinor: Paise;
+    }[];
+  };
+}
+
+export interface InvestmentAcquisition {
+  readonly lots: readonly InvestmentLot[];
+  /** Explicit attestation that the lots account for the entire holding quantity. */
+  readonly quantityComplete: boolean;
+  /** Explicit attestation that the lots account for the entire holding cost basis. */
+  readonly costComplete: boolean;
+}
+
 export interface Investment extends BaseEntity {
   instrumentType: InstrumentType;
   name: string;
@@ -227,6 +254,8 @@ export interface Investment extends BaseEntity {
   isin?: string;
   /** Optional ticker/exchange symbol. Not globally unique. */
   symbol?: string;
+  /** Absent when no acquisition history has been confirmed. */
+  acquisition?: InvestmentAcquisition;
 }
 
 export interface InvestmentOccurrence extends BaseEntity {

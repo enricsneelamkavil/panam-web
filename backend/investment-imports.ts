@@ -16,7 +16,7 @@ import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 
 import { payloadSchema } from "../src/data/backup/v2";
-import type { Change } from "../src/data/cloud/sync";
+import { changeSchema } from "../src/data/cloud/sync";
 import type { Investment } from "../src/domain/models/entities";
 import { isPaise } from "../src/domain/money";
 import {
@@ -641,18 +641,17 @@ async function approveLine(
     pickDate(cand.valuationDate) ?? pickDate(cand.date) ?? pickDate(cand.periodEnd);
   if (!isPaise(marketValue) || marketValue < 0)
     throw new HttpError(422, "Invalid valuation amount.");
-  const updated = {
-    ...(investment.data as Investment),
+  const updated = payloadSchema.shape.investments.element.parse({
+    ...investment.data,
     currentValueMinor: marketValue,
     ...(valuationDate ? { lastValuationDate: valuationDate } : {}),
-  };
-  payloadSchema.shape.investments.element.parse(updated);
+  });
 
   const initial = await receipt(client);
   if (!initial) throw new HttpError(409, "Set up the cloud workspace before applying imports.");
   const checkpoint = await workspaceCheckpoint(client, initial.id);
   const commandId = randomUUID();
-  const changes: Change[] = [{ store: "investments", id: investmentId, row: { ...updated } }];
+  const changes = [changeSchema.parse({ store: "investments", id: investmentId, row: updated })];
   await commitWorkspaceCommand(
     client,
     owner,

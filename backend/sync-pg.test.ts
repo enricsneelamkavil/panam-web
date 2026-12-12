@@ -6,9 +6,16 @@ import { S3Client } from "@aws-sdk/client-s3";
 import { pool, withOwner } from "./db";
 import { syncService } from "./sync";
 import { workspaceService } from "./workspace";
-import type { Change, Checkpoint } from "../src/data/cloud/sync";
-import { captureWorkspace } from "../src/data/repositories/cloud-workspace";
+import { changeSchema, type Change, type Checkpoint } from "../src/data/cloud/sync";
+import { PanamDatabase } from "../src/data/db/schema";
+import { captureWorkspace, hydrateWorkspace } from "../src/data/repositories/cloud-workspace";
+import { investmentsRepository } from "../src/data/repositories/investments";
 import { createRepoContext } from "../src/data/repositories/run";
+import { cloudDatabaseName } from "../src/data/repositories/sync-outbox";
+import { applyWorkspaceReview, reviewWorkspaceChanges } from "../src/data/repositories/sync-review";
+import { syncWorkspace } from "../src/data/repositories/workspace-sync";
+import { account, investment } from "../src/domain/testing/factories";
+import type { InvestmentAcquisition } from "../src/domain/models/entities";
 import { createTestDatabase } from "../src/data/testing/harness";
 
 const now = 1_772_000_000_000;
@@ -663,5 +670,166 @@ describe.skipIf(!enabled)("CL11.3 backend sync on disposable loopback PostgreSQL
       return rows;
     });
     expect(otherRows).toHaveLength(0);
+  });
+
+  it("publishes and syncs independent acquisition lots with real PostgreSQL, hydration and conflict review (M2)", async () => {
+    const m2Owner = randomUUID();
+    await operator.query("INSERT INTO panam.owners(id) VALUES ($1)", [m2Owner]);
+    const source = await createTestDatabase();
+    const cache = new PanamDatabase(cloudDatabaseName(m2Owner));
+    const ctx = createRepoContext(cache);
+    const workspaces = workspaceService(app, storage);
+    const signal = new AbortController().signal;
+    const portfolioA = account({ name: "Portfolio A", balanceMinor: 250000 });
+    const portfolioB = account({ name: "Portfolio B", balanceMinor: 180000 });
+    const acquisition: InvestmentAcquisition = {
+      lots: [
+        {
+          id: "first",
+          acquiredOn: "2026-02-12",
+          quantity: "100",
+          unitPriceDecimal: "50.125",
+          grossAmountMinor: 501250,
+          directCharges: {
+            complete: true,
+            items: [{ description: "Acquisition charge", amountMinor: 250 }],
+          },
+        },
+        {
+          id: "second",
+          acquiredOn: "2026-03-26",
+          quantity: "0.100000000001",
+          unitPriceDecimal: "30.123456789012",
+          directCharges: { complete: true, items: [] },
+        },
+      ],
+      quantityComplete: true,
+      costComplete: true,
+    };
+    const identity = { isin: "INE009A01029", symbol: "SYNTHETIC" };
+    const first = investment({ ...identity, accountId: portfolioA.id, acquisition });
+    const second = investment({ ...identity, accountId: portfolioB.id, acquisition });
+    const legacy = investment({ amountMinor: 85100, currentValueMinor: 99000 });
+    const readAcquisitions = (reader: string) =>
+      withOwner(app, reader, async (client) => {
+        const { rows } = await client.query<{
+          id: string;
+          account_id: string | null;
+          acquisition: InvestmentAcquisition | null;
+        }>("SELECT id, account_id, acquisition FROM panam.investments WHERE id = ANY($1::text[])", [
+          [first.id, second.id, legacy.id],
+        ]);
+        return rows;
+      });
+    const transport: typeof fetch = async (path, init) => {
+      const url = new URL(String(path), "http://localhost");
+      switch (url.pathname) {
+        case "/api/sync/push":
+          return Response.json(await sync.push(m2Owner, new Request(url, init)));
+        case "/api/sync/pull":
+          return Response.json(await sync.pull(m2Owner, url));
+        case "/api/workspace":
+          return Response.json(
+            await workspaces.download(m2Owner, Number(url.searchParams.get("after"))),
+          );
+        default:
+          throw new Error("Unexpected workspace request.");
+      }
+    };
+    const syncCache = () => syncWorkspace(ctx, m2Owner, signal, transport);
+    function pushHolding(base: Checkpoint, row: unknown) {
+      const change = changeSchema.parse({ store: "investments", id: second.id, row });
+      return sync.push(m2Owner, pushRequest(command(randomUUID(), base, [change])));
+    }
+
+    try {
+      await source.db.accounts.bulkAdd([portfolioA, portfolioB]);
+      const sourceRepo = investmentsRepository(createRepoContext(source.db));
+      await sourceRepo.put(first);
+      await sourceRepo.put(legacy);
+      const published = await workspaces.publish(
+        m2Owner,
+        await captureWorkspace(createRepoContext(source.db)),
+      );
+      expect(await readAcquisitions(m2Owner)).toEqual(
+        expect.arrayContaining([
+          { id: first.id, account_id: portfolioA.id, acquisition },
+          { id: legacy.id, account_id: null, acquisition: null },
+        ]),
+      );
+      const snapshot = await workspaces.download(m2Owner);
+      expect(snapshot.digest).toBe(published.digest);
+      await hydrateWorkspace(m2Owner, snapshot.workspace, snapshot.digest, snapshot.checkpoint);
+      expect(await cache.investments.get(first.id)).toEqual(first);
+      expect(await cache.investments.get(legacy.id)).toEqual(legacy);
+
+      const repo = investmentsRepository(ctx);
+      await repo.put(second);
+      expect(await syncCache()).toBe("synced");
+      expect(await readAcquisitions(m2Owner)).toEqual(
+        expect.arrayContaining([
+          { id: first.id, account_id: portfolioA.id, acquisition },
+          { id: second.id, account_id: portfolioB.id, acquisition },
+        ]),
+      );
+      expect(await readAcquisitions(owner)).toEqual([]);
+
+      const base = (await workspaces.download(m2Owner)).checkpoint;
+      const invalid = { ...acquisition, lots: [...acquisition.lots, acquisition.lots[0]!] };
+      await expect(pushHolding(base, { ...second, acquisition: invalid })).rejects.toMatchObject({
+        status: 400,
+        message: "Invalid sync record.",
+      });
+      expect((await workspaces.download(m2Owner)).checkpoint).toEqual(base);
+
+      const revised = { ...acquisition, quantityComplete: false };
+      const { symbol, ...withoutSymbol } = second;
+      expect(symbol).toBe(identity.symbol);
+      const remote = { ...withoutSymbol, acquisition: revised, updatedAt: second.updatedAt + 1 };
+      await expect(pushHolding(base, remote)).resolves.toEqual({
+        acknowledged: { ...base, revision: base.revision + 1 },
+      });
+      expect(await syncCache()).toBe("synced");
+      expect(await cache.investments.get(second.id)).toEqual(remote);
+
+      await repo.update(second.id, { acquisition: { ...revised, costComplete: false } });
+      const amended = { ...revised, lots: revised.lots.slice(0, 1) };
+      await pushHolding(
+        { ...base, revision: base.revision + 1 },
+        { ...remote, acquisition: amended },
+      );
+      expect(await syncCache()).toBe("conflict");
+      const review = await reviewWorkspaceChanges(ctx, m2Owner, transport, signal);
+      expect(review.groups).toHaveLength(1);
+      const group = review.groups[0]!;
+      expect(group.requiresChoice).toBe(true);
+      expect(group.reason).toBe(
+        "Concurrent financial or relationship changes require a new operation.",
+      );
+      await applyWorkspaceReview(ctx, m2Owner, review, { [group.id]: "cloud" }, signal);
+      expect((await cache.investments.get(second.id))?.acquisition).toEqual(amended);
+
+      await repo.update(second.id, { acquisition: undefined });
+      expect(await syncCache()).toBe("synced");
+      expect(await readAcquisitions(m2Owner)).toEqual(
+        expect.arrayContaining([
+          { id: first.id, account_id: portfolioA.id, acquisition },
+          { id: second.id, account_id: portfolioB.id, acquisition: null },
+        ]),
+      );
+      const final = (await workspaces.download(m2Owner)).workspace.backup;
+      expect(final.investments.find(({ id }) => id === second.id)).not.toHaveProperty(
+        "acquisition",
+      );
+      expect(final.accounts.map(({ balanceMinor }) => balanceMinor).sort()).toEqual([
+        180000, 250000,
+      ]);
+      expect(final.transactions).toEqual([]);
+      expect(final.investmentOccurrences).toEqual([]);
+      expect(await cache.events.count()).toBe(0);
+    } finally {
+      await cache.delete();
+      await source.destroy();
+    }
   });
 });
