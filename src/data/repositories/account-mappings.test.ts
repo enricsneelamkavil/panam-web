@@ -13,7 +13,7 @@ import { describe, expect, it } from "vitest";
 import type { PanamDatabase } from "@/data/db/schema";
 import { withTestDatabase } from "@/data/testing/harness";
 
-import { accountMappingsRepository } from "./account-mappings";
+import { accountMappingsRepository, targetIsUnambiguous } from "./account-mappings";
 import { accountsRepository } from "./accounts";
 import { createRepoContext } from "./run";
 
@@ -356,6 +356,53 @@ describe("account mappings repository (FI2.6)", () => {
       expect(await accountMappingsRepository(ctx).list()).toHaveLength(1);
       const untouched = await accountMappingsRepository(ctx).findBySource("hdfc bank|bank|1234");
       expect(untouched?.targetAccountId).toBe(otherBank.id);
+    });
+  });
+
+  it("does not treat a single remembered mapping as unambiguous when a compatible account shares the evidence", async () => {
+    await withTestDatabase(async (db) => {
+      const { ctx, bank, card, otherBank } = await seedAccounts(db);
+      await accountMappingsRepository(ctx).confirm(source, bank.id, NOW);
+
+      const mapping = await accountMappingsRepository(ctx).findBySource("hdfc bank|bank|1234");
+      expect(mapping).not.toBeNull();
+      if (!mapping) return;
+
+      // Account A (bank) and account B (otherBank) are both bank accounts with the
+      // same masked last-four digits: indistinguishable available identity evidence.
+      // Only A has a confirmed mapping, so the statement must require explicit
+      // account selection rather than automatically preselecting A.
+      expect(
+        targetIsUnambiguous(mapping, [
+          { id: bank.id, type: "bank", lastFourDigits: "1234" },
+          { id: card.id, type: "creditCard", lastFourDigits: "9012" },
+          { id: otherBank.id, type: "bank", lastFourDigits: "1234" },
+        ]),
+      ).toBe(false);
+
+      // Different last-four digits: unambiguous.
+      expect(
+        targetIsUnambiguous(mapping, [
+          { id: bank.id, type: "bank", lastFourDigits: "1234" },
+          { id: otherBank.id, type: "bank", lastFourDigits: "9999" },
+        ]),
+      ).toBe(true);
+
+      // Same last-four but different account type: unambiguous.
+      expect(
+        targetIsUnambiguous(mapping, [
+          { id: bank.id, type: "bank", lastFourDigits: "1234" },
+          { id: card.id, type: "creditCard", lastFourDigits: "1234" },
+        ]),
+      ).toBe(true);
+
+      // No other compatible account: unambiguous.
+      expect(
+        targetIsUnambiguous(mapping, [{ id: bank.id, type: "bank", lastFourDigits: "1234" }]),
+      ).toBe(true);
+
+      // No usable last-four digits: not unambiguous.
+      expect(targetIsUnambiguous({ ...mapping, lastFourDigits: null }, [])).toBe(false);
     });
   });
 });

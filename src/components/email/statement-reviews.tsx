@@ -8,7 +8,7 @@ import { isLocalDate } from "@/domain/dates";
 import type { Account, PaymentMethod, Transaction } from "@/domain/models/entities";
 import type { AccountMapping, AccountMappingSource } from "@/domain/models/supporting";
 import type { RepoContext } from "@/data/repositories/run";
-import { hasEvidence, sourceKey } from "@/data/repositories/account-mappings";
+import { hasEvidence, sourceKey, targetIsUnambiguous } from "@/data/repositories/account-mappings";
 import { parseStatementDocument, type StatementFacts } from "@/domain/import/statementDocument";
 import { isStatementLineMatched } from "@/domain/import/statementReconciler";
 import { formatPaise, parseRupees } from "@/domain/money";
@@ -426,7 +426,14 @@ function StatementCard({
           const [remembered] = valid;
           if (valid.length === 1 && remembered) {
             setRememberedMapping(remembered);
-            setAccountId(remembered.targetAccountId);
+            // Safe account-selection contract: a single remembered mapping alone does not
+            // establish uniqueness among compatible accounts. Auto-preselect the remembered
+            // target only when its available identity evidence (type + masked last-four
+            // digits) is unambiguous; otherwise display it as a suggestion and require
+            // explicit account selection.
+            if (targetIsUnambiguous(remembered, accounts)) {
+              setAccountId(remembered.targetAccountId);
+            }
           } else if (valid.length > 1) {
             // Same source evidence matches several remembered accounts: require explicit selection.
             setRememberedMapping(null);

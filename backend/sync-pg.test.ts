@@ -1509,6 +1509,20 @@ describe.skipIf(!enabled)("CL11.3 backend sync on disposable loopback PostgreSQL
       );
       expect(published).toEqual({ acknowledged: { epoch, revision: base.revision + 1 } });
 
+      // Actual pull (not just direct SQL) returns the committed mapping.
+      const pull = await sync.pull(
+        owner,
+        new URL(`http://localhost/api/sync/pull?epoch=${epoch}&after=${base.revision}`),
+      );
+      const settingsChanges = (pull.commits ?? [])
+        .flatMap((c) => c.changes)
+        .filter((c) => c.store === "settings" && c.id === "app");
+      const mappings = settingsChanges.flatMap(
+        (c) => (c.row as { accountMappings?: unknown[] })?.accountMappings ?? [],
+      );
+      expect(mappings.some((m) => (m as { targetAccountId: string }).targetAccountId === bankId)).toBe(true);
+
+      // Direct storage check retained.
       const stored = await withOwner(app, owner, async (client) => {
         const { rows } = await client.query<{ account_mappings: unknown }>(
           "SELECT account_mappings FROM panam.settings WHERE owner_id=$1 AND id='app'",

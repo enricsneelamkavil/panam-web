@@ -214,3 +214,38 @@ export function accountMappingsRepository(ctx: RepoContext): AccountMappingRepos
     },
   };
 }
+
+/**
+ * Compatible account shape used by the safe account-selection contract. Only the
+ * available identity evidence (account type + masked last-four digits) plus the
+ * stable id is needed to judge whether a remembered target is unique.
+ */
+export type MappableAccountRef = {
+  id: UUID;
+  type: MappableAccountType;
+  lastFourDigits?: string | undefined;
+};
+
+/**
+ * Whether the target of a remembered mapping is distinguishable from every
+ * other compatible account using available identity evidence (account type +
+ * masked last-four digits).
+ *
+ * A remembered mapping alone is never sufficient for automatic selection:
+ * masked digits are not globally unique, and `findCandidates` reports only
+ * remembered mappings, not every account that could match the statement
+ * evidence. The target is unambiguous only when no other account of the same
+ * compatible type shares the same masked last-four digits.
+ */
+export function targetIsUnambiguous(
+  mapping: AccountMapping,
+  accounts: readonly MappableAccountRef[],
+): boolean {
+  if (!mapping.lastFourDigits) return false;
+  return !accounts.some(
+    (a) =>
+      a.id !== mapping.targetAccountId &&
+      a.type === mapping.accountType &&
+      a.lastFourDigits === mapping.lastFourDigits,
+  );
+}
