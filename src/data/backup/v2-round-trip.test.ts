@@ -328,4 +328,50 @@ describe("v2 strictness — corrupted backups rejected before any write", () => 
       expect((await db.accounts.get("keep-1"))?.name).toBe("Untouched");
     });
   });
+
+  it("rejects duplicate valuation ids within an investment without touching data", async () => {
+    const { db: src, json } = await seedSource();
+    await src.destroy();
+    const base = JSON.parse(json) as Record<string, unknown>;
+
+    await withTestDatabase(async (db) => {
+      await db.accounts.put({
+        id: "keep-1",
+        name: "Untouched",
+        type: "bank",
+        balanceMinor: 42_000,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deviceId: "test",
+      });
+
+      const bad = structuredClone(base);
+      const inv = (bad.investments as Array<Record<string, unknown>>)[0]!;
+      inv.valuations = [
+        {
+          id: "v-1",
+          source: "d",
+          valuationDate: "2026-01-01",
+          marketValueMinor: 100_000,
+          confirmed: true,
+          createdAt: NOW,
+        },
+        {
+          id: "v-1",
+          source: "d",
+          valuationDate: "2026-01-02",
+          marketValueMinor: 200_000,
+          confirmed: true,
+          createdAt: NOW,
+        },
+      ];
+
+      const result = await importV2Backup(db, bad, { now: () => NOW });
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error.code).toBe("import.invalid-backup");
+      // no checkpoint advancement / no write: pre-existing data untouched
+      expect(await db.accounts.count()).toBe(1);
+      expect((await db.accounts.get("keep-1"))?.name).toBe("Untouched");
+    });
+  });
 });

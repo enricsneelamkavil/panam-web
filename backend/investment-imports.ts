@@ -47,6 +47,14 @@ import {
   receipt,
   workspaceCheckpoint,
 } from "./workspace";
+import { toLocalDate } from "../src/domain/dates";
+import {
+  appendValuation,
+  makeValuation,
+  validateValuation,
+  valuationSnapshot,
+} from "../src/domain/services/investment-valuation";
+import { newId } from "../src/lib/ids";
 import { extractStatementPdf } from "./pdf-text";
 
 const uuid = z.uuid();
@@ -638,14 +646,52 @@ async function approveLine(
   if (!investment?.success) throw new HttpError(422, "Choose an existing investment.");
 
   const valuationDate =
-    pickDate(cand.valuationDate) ?? pickDate(cand.date) ?? pickDate(cand.periodEnd);
+    pickDate(cand.valuationDate) ??
+    pickDate(cand.date) ??
+    pickDate(cand.periodEnd) ??
+    pickDate(review.metadata?.valuationDate);
   if (!isPaise(marketValue) || marketValue < 0)
     throw new HttpError(422, "Invalid valuation amount.");
-  const updated = payloadSchema.shape.investments.element.parse({
-    ...investment.data,
-    currentValueMinor: marketValue,
-    ...(valuationDate ? { lastValuationDate: valuationDate } : {}),
-  });
+
+  // When a reliable valuation date is available, route through the shared
+  // historical-valuation contract (MD08): append the confirmed observation to
+  // the holding's evidence and re-derive currentValueMinor/lastValuationDate
+  // from the latest eligible confirmed valuation (chronological precedence),
+  // never overwriting by import order and never fabricating a date. Without a
+  // reliable date, preserve the legacy direct-write behavior rather than
+  // inventing one (no history entry can be dated).
+  let updatedInput: Record<string, unknown>;
+  if (valuationDate) {
+    const validated = validateValuation({
+      marketValueMinor: marketValue,
+      valuationDate,
+    });
+    if (!validated.ok) throw new HttpError(422, validated.reason);
+
+    const now = Date.now();
+    const today = toLocalDate(now);
+    const entry = makeValuation({
+      id: newId(),
+      /** Provenance reference for this confirmed observation (the import). */
+      source: importId,
+      valuationDate: validated.valuationDate,
+      marketValueMinor: validated.marketValueMinor,
+      confirmed: true,
+      createdAt: now,
+    });
+    const { investment: withHistory } = appendValuation(investment.data as Investment, entry);
+    const snapshot = valuationSnapshot(withHistory, today);
+    updatedInput = {
+      ...withHistory,
+      currentValueMinor: snapshot.currentValueMinor,
+      lastValuationDate: snapshot.lastValuationDate,
+    };
+  } else {
+    // No reliable valuation date: preserve legacy direct-write behavior rather
+    // than fabricate a date (no dated history entry can be created).
+    updatedInput = { ...investment.data, currentValueMinor: marketValue };
+  }
+  const updated = payloadSchema.shape.investments.element.parse(updatedInput);
 
   const initial = await receipt(client);
   if (!initial) throw new HttpError(409, "Set up the cloud workspace before applying imports.");

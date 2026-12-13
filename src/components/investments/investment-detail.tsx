@@ -25,6 +25,7 @@ import {
   investmentReturns,
   totalContributedMinor,
 } from "@/domain/services/investment";
+import { valuationSnapshot } from "@/domain/services/investment-valuation";
 import { parseRouteReference } from "@/lib/route-reference";
 import { useRepoContext } from "@/state/use-repo-context";
 
@@ -86,6 +87,7 @@ function Inner() {
   if (!inv) return <p>Loading…</p>;
   const invested = investedValueMinor(inv, occ);
   const ret = investmentReturns(inv, occ);
+  const snapshot = valuationSnapshot(inv, today);
   const pending = occ.filter((o) => !o.isContributed && !o.isBounced);
   const contributed = occ.filter((o) => o.isContributed);
   async function mark(o: InvestmentOccurrence) {
@@ -150,9 +152,9 @@ function Inner() {
         <FinancialMetric large label="Invested" value={formatPaise(invested)} />
         <FinancialMetric
           label={
-            inv.lastValuationDate ? `Valuation · ${inv.lastValuationDate}` : "Recorded valuation"
+            snapshot.lastValuationDate ? `Valuation · ${snapshot.lastValuationDate}` : "Recorded valuation"
           }
-          value={inv.currentValueMinor === undefined ? "—" : formatPaise(inv.currentValueMinor)}
+          value={snapshot.currentValueMinor === undefined ? "—" : formatPaise(snapshot.currentValueMinor)}
         />
         <FinancialMetric
           label="Valuation return"

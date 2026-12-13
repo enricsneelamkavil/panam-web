@@ -208,30 +208,49 @@ const recurringOccurrenceSchema = z.strictObject({
   linkedTransactionId: id.optional(),
 });
 
-const investmentSchema = z.strictObject({
-  ...base,
-  instrumentType,
-  name: z.string(),
-  amountMinor: paiseNonNeg,
-  date: localDate,
-  note,
-  accountId: id.optional(),
-  linkedTransactionId: id.optional(),
-  isRecurring: flag,
-  isActive: flag,
-  isPaused: flag,
-  pausedDate: localDate.optional(),
-  cadence: cadence.optional(),
-  autopayEnabled: flag,
-  priorAmountMinor: paiseNonNeg,
-  currentValueMinor: paiseNonNeg.optional(),
-  lastValuationDate: localDate.optional(),
-  upstoxHoldingName: z.string().optional(),
-  isin: z.string().optional(),
-  symbol: z.string().optional(),
-  acquisition: investmentAcquisitionSchema.optional(),
-  valuations: z.array(investmentValuationSchema).optional(),
-});
+const investmentSchema = z
+  .strictObject({
+    ...base,
+    instrumentType,
+    name: z.string(),
+    amountMinor: paiseNonNeg,
+    date: localDate,
+    note,
+    accountId: id.optional(),
+    linkedTransactionId: id.optional(),
+    isRecurring: flag,
+    isActive: flag,
+    isPaused: flag,
+    pausedDate: localDate.optional(),
+    cadence: cadence.optional(),
+    autopayEnabled: flag,
+    priorAmountMinor: paiseNonNeg,
+    currentValueMinor: paiseNonNeg.optional(),
+    lastValuationDate: localDate.optional(),
+    upstoxHoldingName: z.string().optional(),
+    isin: z.string().optional(),
+    symbol: z.string().optional(),
+    acquisition: investmentAcquisitionSchema.optional(),
+    valuations: z.array(investmentValuationSchema).optional(),
+  })
+  // Persistence validation: valuation history entries carry stable ids; a
+  // duplicate id would silently overwrite evidence on restore, so reject it
+  // before anything is written (v2 is strict, never repairs).
+  .superRefine((inv, ctx) => {
+    const vals = inv.valuations;
+    if (!vals) return;
+    const seen = new Set<string>();
+    for (const v of vals) {
+      if (seen.has(v.id)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["valuations"],
+          message: `Duplicate valuation id in investment ${inv.id}: ${v.id}.`,
+        });
+      }
+      seen.add(v.id);
+    }
+  });
 
 const investmentOccurrenceSchema = z.strictObject({
   ...base,

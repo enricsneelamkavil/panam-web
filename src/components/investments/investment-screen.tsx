@@ -6,11 +6,13 @@ import { InvestmentForm } from "./investment-form";
 import { instrumentLabel } from "./instrument-label";
 import type { Investment, InvestmentOccurrence } from "@/domain/models/entities";
 import { formatPaise } from "@/domain/money";
+import { toLocalDate } from "@/domain/dates";
 import {
   investmentsRepository,
   investmentOccurrencesRepository,
 } from "@/data/repositories/investments";
 import { investedValueMinor, investmentReturns } from "@/domain/services/investment";
+import { valuationSnapshot } from "@/domain/services/investment-valuation";
 import Link from "next/link";
 import { useRepoContext } from "@/state/use-repo-context";
 import { categoryColor } from "../master-data/category-icon";
@@ -21,6 +23,7 @@ export function InvestmentScreen() {
   const [occ, setOcc] = useState<InvestmentOccurrence[]>([]);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [reloadKey, setReloadKey] = useState(0);
+  const [today, setToday] = useState<string>("");
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<"name" | "invested">("name");
   useEffect(() => {
@@ -32,6 +35,7 @@ export function InvestmentScreen() {
         inv.map((i) => investmentOccurrencesRepository(ctx!).listByParent(i.id)),
       );
       if (cancelled) return;
+      setToday(toLocalDate(ctx!.now()));
       setInvestments(inv);
       setOcc(lists.flat());
       setStatus("ready");
@@ -71,7 +75,7 @@ export function InvestmentScreen() {
     0,
   );
   const currentValueOf = (i: Investment) =>
-    i.currentValueMinor ??
+    valuationSnapshot(i, today).currentValueMinor ??
     investedValueMinor(
       i,
       occ.filter((o) => o.parentId === i.id),
@@ -79,7 +83,7 @@ export function InvestmentScreen() {
   const totalCurrent = investments.reduce(
     (s, i) =>
       s +
-      (i.currentValueMinor ??
+      (valuationSnapshot(i, today).currentValueMinor ??
         investedValueMinor(
           i,
           occ.filter((o) => o.parentId === i.id),

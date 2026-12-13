@@ -4,11 +4,21 @@ import type {
   EntityPatch,
   InstrumentType,
   Investment,
+  InvestmentValuation,
+  Instant,
   LocalDate,
+  Paise,
   UUID,
 } from "@/domain/models/entities";
 import { generateInvestmentOccurrences, setInvestmentPaused } from "@/domain/services/investment";
+import {
+  appendValuation,
+  makeValuation,
+  validateValuation,
+  valuationSnapshot,
+} from "@/domain/services/investment-valuation";
 import { err, ok, toAppError, type AppError, type Result } from "@/lib/result";
+import { newId } from "@/lib/ids";
 
 import { runUnitOfWork } from "./unit-of-work";
 import type { RepoContext } from "./run";
@@ -51,6 +61,43 @@ export async function createInvestmentWithSchedule(
         const a = await uow.ctx.db.accounts.get(input.accountId);
         if (!a) throw new Error("account not found");
       }
+      // Route a manual (create-time) valuation through the same historical
+      // contract as demat approval: append a confirmed entry and derive the
+      // current snapshot from it, so the snapshot and history can never
+      // silently diverge. No valuation input ⇒ no history append, no fabricate
+      // of dates or provenance for a legacy-less holding.
+      const now = ctx.now();
+      let currentValue: Paise | undefined;
+      let valuationDate: LocalDate | undefined;
+      let valuations: readonly InvestmentValuation[] | undefined;
+      if (input.currentValueMinor !== undefined) {
+        const applied = applyManualValuation(
+          {
+            id: "create-temp",
+            instrumentType: input.instrumentType,
+            name: "",
+            amountMinor: 0,
+            date: today,
+            note: "",
+            isRecurring: false,
+            isActive: true,
+            isPaused: false,
+            autopayEnabled: false,
+            priorAmountMinor: 0,
+            createdAt: now,
+            updatedAt: now,
+            deviceId: ctx.deviceId,
+          },
+          input.currentValueMinor,
+          input.lastValuationDate,
+          today,
+          now,
+        );
+        currentValue = applied.currentValueMinor;
+        valuationDate = applied.lastValuationDate;
+        valuations = applied.valuations;
+      }
+
       const investment = await uow.investments.create({
         instrumentType: input.instrumentType,
         name: input.name.trim(),
@@ -65,10 +112,9 @@ export async function createInvestmentWithSchedule(
         ...(input.isRecurring && input.cadence ? { cadence: input.cadence } : {}),
         autopayEnabled: input.autopayEnabled ?? false,
         priorAmountMinor: input.priorAmountMinor ?? 0,
-        ...(input.currentValueMinor !== undefined
-          ? { currentValueMinor: input.currentValueMinor }
-          : {}),
-        ...(input.lastValuationDate ? { lastValuationDate: input.lastValuationDate } : {}),
+        ...(currentValue !== undefined ? { currentValueMinor: currentValue } : {}),
+        ...(valuationDate ? { lastValuationDate: valuationDate } : {}),
+        ...(valuations ? { valuations } : {}),
         ...(input.upstoxHoldingName ? { upstoxHoldingName: input.upstoxHoldingName } : {}),
       });
       const drafts = generateInvestmentOccurrences({ investment, today });
@@ -116,7 +162,39 @@ export async function updateInvestmentPreservingPaid(
       const existing = await uow.investments.get(id);
       if (!existing) throw new Error("investment not found");
       const occurrences = await uow.investmentOccurrences.listByParent(id);
-      await uow.investments.update(id, patch);
+      // Route a manual (edit-time) valuation through the same historical
+      // contract as demat approval: append a confirmed entry and re-derive the
+      // snapshot, never overwriting history by import order. An unrelated edit
+      // (no valuation input) leaves the existing snapshot and history untouched.
+      let valuationPatch:
+        | {
+            currentValueMinor: Paise | undefined;
+            lastValuationDate: LocalDate | undefined;
+            valuations: readonly InvestmentValuation[] | undefined;
+          }
+        | undefined;
+      if (patch.currentValueMinor !== undefined || patch.lastValuationDate !== undefined) {
+        const applied = applyManualValuation(
+          existing,
+          patch.currentValueMinor,
+          patch.lastValuationDate,
+          today,
+          ctx.now(),
+        );
+        valuationPatch = applied;
+      }
+
+      const restPatch = { ...patch } as EntityPatch<Investment>;
+      delete restPatch.currentValueMinor;
+      delete restPatch.lastValuationDate;
+      await uow.investments.update(id, {
+        ...restPatch,
+        ...(valuationPatch ? { currentValueMinor: valuationPatch.currentValueMinor } : {}),
+        ...(valuationPatch && valuationPatch.lastValuationDate !== undefined
+          ? { lastValuationDate: valuationPatch.lastValuationDate }
+          : {}),
+        ...(valuationPatch ? { valuations: valuationPatch.valuations } : {}),
+      });
       const after = await uow.investments.get(id);
       // preserve contributed history; regenerate future uncontributed safely; no silent reversal
       const futureUncontributed = occurrences.filter((o) => !o.isContributed && o.dueDate > today);
@@ -154,4 +232,58 @@ export async function deleteInvestment(ctx: RepoContext, id: UUID): Promise<Resu
 
 function appErr(thrown: unknown, message: string): AppError {
   return toAppError(thrown, { kind: "storage", code: "storage.unavailable", message });
+}
+
+/**
+ * Apply a manual (create/edit-time) valuation through the same historical
+ * contract as demat approval (`applyConfirmedDematValuation`, MD08).
+ *
+ * - A new currentValueMinor appends a confirmed manual entry (no external
+ *   provenance, never fabricated) and re-derives the current snapshot as the
+ *   latest eligible confirmed valuation, so snapshot and history never
+ *   silently diverge.
+ * - No valuation input ⇒ the existing snapshot (legacy values included) is
+ *   preserved unchanged and no history is appended (unrelated edits stay
+ *   history-free; unchanged values are idempotent via `appendValuation`).
+ */
+function applyManualValuation(
+  investment: Investment,
+  currentValueMinor: Paise | undefined,
+  lastValuationDate: LocalDate | undefined,
+  today: LocalDate,
+  now: Instant,
+): {
+  currentValueMinor: Paise | undefined;
+  lastValuationDate: LocalDate | undefined;
+  valuations: readonly InvestmentValuation[] | undefined;
+} {
+  if (currentValueMinor === undefined) {
+    return {
+      currentValueMinor: investment.currentValueMinor,
+      lastValuationDate: investment.lastValuationDate,
+      valuations: investment.valuations,
+    };
+  }
+
+  const validated = validateValuation({
+    marketValueMinor: currentValueMinor,
+    valuationDate: lastValuationDate ?? today,
+  });
+  if (!validated.ok) throw new Error(validated.reason);
+
+  const entry = makeValuation({
+    id: newId(),
+    source: undefined, // manual entry: no external provenance; never fabricated
+    valuationDate: lastValuationDate ?? today,
+    marketValueMinor: validated.marketValueMinor,
+    confirmed: true,
+    createdAt: now,
+  });
+  const { investment: withHistory } = appendValuation(investment, entry);
+  const snapshot = valuationSnapshot(withHistory, today);
+  return {
+    currentValueMinor: snapshot.currentValueMinor,
+    lastValuationDate: snapshot.lastValuationDate,
+    valuations: withHistory.valuations,
+  };
 }

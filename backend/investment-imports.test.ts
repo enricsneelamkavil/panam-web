@@ -370,7 +370,7 @@ async function valuationState() {
     (SELECT count(*)::int FROM panam.sync_changes WHERE owner_id=$1) AS changes,
     (SELECT jsonb_agg(to_jsonb(a) ORDER BY id) FROM panam.accounts a WHERE owner_id=$1) AS accounts,
     (SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM panam.transactions t WHERE owner_id=$1) AS transactions,
-    (SELECT jsonb_agg(to_jsonb(i) - ARRAY['current_value_minor','last_valuation_date','revision'] ORDER BY id) FROM panam.investments i WHERE owner_id=$1) AS contributions,
+    (SELECT jsonb_agg(to_jsonb(i) - ARRAY['current_value_minor','last_valuation_date','revision','valuations'] ORDER BY id) FROM panam.investments i WHERE owner_id=$1) AS contributions,
     (SELECT jsonb_agg(to_jsonb(o) ORDER BY id) FROM panam.investment_occurrences o WHERE owner_id=$1) AS investment_occurrences,
     (SELECT jsonb_agg(to_jsonb(r) ORDER BY id) FROM panam.recurring_occurrences r WHERE owner_id=$1) AS recurring_occurrences`,
     [one.ownerId],
@@ -674,6 +674,15 @@ it("end-to-end demat CAS: upload -> unlock -> parse -> extract -> approve valuat
   expect(Number(after.rows[0].current_value_minor)).toBe(2_500_000);
   expect(Number(after.rows[0].amount_minor)).toBe(100_000);
   expect(Number(after.rows[0].prior_amount_minor)).toBe(0);
+  // historical valuation evidence is persisted alongside the snapshot
+  const valRows = await operator.query(
+    "SELECT valuations FROM panam.investments WHERE id=$1",
+    [investmentId],
+  );
+  expect(valRows.rows).toHaveLength(1);
+  const stored = valRows.rows[0]!.valuations as unknown as Array<{ marketValueMinor: number; confirmed: boolean; valuationDate: string; source: string }>;
+  expect(stored.length).toBeGreaterThanOrEqual(1);
+  expect(stored.some((v) => v.marketValueMinor === 2_500_000 && v.confirmed === true && v.source === id)).toBe(true);
   // no income/expense + no investment transaction created
   expect(
     (
