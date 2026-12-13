@@ -121,7 +121,9 @@ export function FlowScreen({
         `${t.note} ${t.merchantName ?? ""} ${t.upiApp ?? ""}`.toLowerCase().includes(q),
       );
     if (typeFilter !== "all")
-      list = list.filter((t) => t.type === typeFilter && !t.investmentPurchase);
+      list = list.filter(
+        (t) => t.type === typeFilter && !t.investmentPurchase && !t.investmentDisposal,
+      );
     if (accountFilter !== "all")
       list = list.filter(
         (t) =>

@@ -141,3 +141,73 @@ it("reviews a source gross discrepancy before explicitly confirming a funded pur
     });
   });
 });
+
+it("attests existing units, previews FIFO and charges, and posts proceeds only on confirmation", async () => {
+  await withTestDatabase(async (db) => {
+    mocks.context = createRepoContext(db, { now: () => Date.UTC(2026, 6, 1) });
+    const proceeds = account({ name: "Proceeds account", balanceMinor: 200_000 });
+    await db.accounts.add(proceeds);
+    const holding = await investmentsRepository(mocks.context).create(
+      investment({
+        accountId: proceeds.id,
+        amountMinor: 100_000,
+        acquisition: {
+          quantityComplete: false,
+          costComplete: false,
+          lots: [
+            {
+              id: "synthetic",
+              acquiredOn: "2026-06-01",
+              quantity: "2",
+              grossAmountMinor: 1000,
+              directCharges: { complete: true, items: [] },
+            },
+          ],
+        },
+      }),
+    );
+    mocks.searchParams = new URLSearchParams("id=" + holding.id);
+    render(<InvestmentDetail />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Review acquisition units" }));
+    expect(screen.getByText("2026-06-01 · 2 units")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm complete acquisition units" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Record disposal" }));
+    fireEvent.change(screen.getByLabelText("Units sold"), { target: { value: "0.5" } });
+    fireEvent.change(screen.getByLabelText("Execution price (₹)"), { target: { value: "20.25" } });
+    fireEvent.change(screen.getByLabelText("Reported gross (₹)"), { target: { value: "10" } });
+    fireEvent.change(screen.getByLabelText("Gross to use for accounting"), {
+      target: { value: "reported" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add charge" }));
+    fireEvent.change(screen.getByLabelText("Charge 1 description"), {
+      target: { value: "Brokerage" },
+    });
+    fireEvent.change(screen.getByLabelText("Charge 1 amount (₹)"), { target: { value: "0.15" } });
+    fireEvent.change(screen.getByLabelText("Proceeds"), { target: { value: "funded" } });
+    await screen.findByRole("option", { name: proceeds.name });
+    fireEvent.click(screen.getByRole("button", { name: "Review disposal" }));
+    const confirm = await screen.findByRole("button", { name: "Confirm and post proceeds" });
+    expect(screen.getByText("FIFO allocations")).toBeInTheDocument();
+    expect(screen.getByText(/Lot 2026-06-01 · 0.5 units/)).toBeInTheDocument();
+    expect(await db.transactions.count()).toBe(0);
+    expect((await db.accounts.get(proceeds.id))?.balanceMinor).toBe(200_000);
+
+    fireEvent.click(confirm);
+    expect(await screen.findByRole("link", { name: "Proceeds credit" })).toBeInTheDocument();
+    expect(screen.getByText("Remaining units")).toBeInTheDocument();
+    expect(screen.getByText("1.5")).toBeInTheDocument();
+    expect(await db.transactions.count()).toBe(1);
+    expect((await db.accounts.get(proceeds.id))?.balanceMinor).toBe(200_985);
+    const saved = (await db.investments.get(holding.id))!;
+    expect(saved.acquisition).toEqual({ ...holding.acquisition, quantityComplete: true });
+    expect(saved.disposals?.[0]).toMatchObject({
+      quantity: "0.5",
+      calculatedGrossMinor: 1013,
+      confirmedGrossAmountMinor: 1000,
+      netProceedsMinor: 985,
+      allocatedCostMinor: 250,
+      realizedGainMinor: 735,
+    });
+  });
+});

@@ -2,6 +2,9 @@
 import { BalanceBand, FormPanel, listClass } from "../ui/workspace";
 import { PageHeader, FinancialMetric } from "../ui/finance";
 import { InvestmentForm } from "./investment-form";
+import { InvestmentDisposalForm } from "./investment-disposal-form";
+import { confirmInvestmentUnits } from "@/data/repositories/investment-disposals";
+import { investmentPosition } from "@/domain/services/investment-disposals";
 import { InvestmentPurchaseForm } from "./investment-purchase-form";
 import { acquisitionCostMinor } from "@/domain/services/investment-lots";
 import { lotPaymentId } from "@/data/investment-purchase-links";
@@ -60,6 +63,8 @@ function Inner() {
   const [today, setToday] = useState("");
   const [actual, setActual] = useState<Record<string, string>>({});
   const [resolving, setResolving] = useState(false);
+  const [reviewingUnits, setReviewingUnits] = useState(false);
+  const [confirmingUnits, setConfirmingUnits] = useState(false);
   const [resolution, setResolution] = useState<{
     kind: "evidence" | "manual";
     valuationId?: UUID;
@@ -101,6 +106,13 @@ function Inner() {
   if (!inv) return <p>Loading…</p>;
   const invested = investedValueMinor(inv, occ);
   const ret = investmentReturns(inv, occ, today);
+  const position = investmentPosition(inv, today);
+  const hasDisposals = !!inv.disposals?.length;
+  const lots = inv.acquisition?.lots ?? [];
+  const canReviewUnits =
+    !inv.acquisition?.quantityComplete &&
+    lots.length > 0 &&
+    lots.every(({ quantity }) => quantity !== undefined);
   const snapshot = valuationSnapshot(inv, today);
   const conflictState = valuationConflictState(inv, today);
   const conflictEntries =
@@ -206,12 +218,14 @@ function Inner() {
         <FinancialMetric large label="Invested" value={formatPaise(invested)} />
         <FinancialMetric
           label={
-            snapshot.lastValuationDate ? `Valuation · ${snapshot.lastValuationDate}` : "Recorded valuation"
+            snapshot.lastValuationDate
+              ? `${hasDisposals ? "Recorded valuation" : "Valuation"} · ${snapshot.lastValuationDate}`
+              : "Recorded valuation"
           }
           value={snapshot.currentValueMinor === undefined ? "—" : formatPaise(snapshot.currentValueMinor)}
         />
         <FinancialMetric
-          label="Valuation return"
+          label={hasDisposals ? "Unrealized return" : "Valuation return"}
           value={
             ret
               ? `${formatPaise(ret.absoluteReturnMinor)}${ret.percent === null ? "" : ` (${ret.percent.toFixed(2)}%)`}`
@@ -320,6 +334,116 @@ function Inner() {
           );
         })}
       </ul>
+      <section className="space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="font-semibold">Disposals</h2>
+          {ctx && position.ok && (
+            <FormPanel
+              secondary
+              label="Record disposal"
+              onChange={() => setReloadKey((key) => key + 1)}
+            >
+              {(actions) => <InvestmentDisposalForm investment={inv} today={today} {...actions} />}
+            </FormPanel>
+          )}
+        </div>
+        {position.ok ? (
+          <div className="flex flex-wrap gap-x-6 gap-y-2">
+            <FinancialMetric label="Remaining units" value={position.value.quantity} />
+            <FinancialMetric
+              label="Remaining cost basis"
+              value={
+                position.value.remainingCostMinor === undefined
+                  ? "Unknown"
+                  : formatPaise(position.value.remainingCostMinor)
+              }
+            />
+            {position.value.disposalCount > 0 && (
+              <FinancialMetric
+                label="Realized gain or loss"
+                value={
+                  position.value.unknownRealizedCount === position.value.disposalCount
+                    ? "Unknown"
+                    : `${formatPaise(position.value.knownRealizedGainMinor)}${position.value.unknownRealizedCount ? " (partial)" : ""}`
+                }
+              />
+            )}
+          </div>
+        ) : (
+          <p className="text-sm text-muted-foreground">{position.error.message}</p>
+        )}
+        {ctx &&
+          canReviewUnits &&
+          (reviewingUnits ? (
+            <div className="space-y-2 rounded border p-3 text-sm">
+              <p>
+                Review every recorded acquisition. Confirm only if these lots cover all units
+                acquired for this holding.
+              </p>
+              <ul className="list-disc pl-5">
+                {lots.map(({ id, acquiredOn, quantity }) => (
+                  <li key={id}>
+                    {acquiredOn} · {quantity} units
+                  </li>
+                ))}
+              </ul>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  disabled={confirmingUnits}
+                  onClick={async () => {
+                    setConfirmingUnits(true);
+                    const result = await confirmInvestmentUnits(ctx, inv.id, lots);
+                    setConfirmingUnits(false);
+                    setReviewingUnits(false);
+                    setMessage(result.ok ? "Acquisition units confirmed." : result.error.message);
+                    setReloadKey((key) => key + 1);
+                  }}
+                >
+                  Confirm complete acquisition units
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={confirmingUnits}
+                  onClick={() => setReviewingUnits(false)}
+                >
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <Button size="sm" variant="outline" onClick={() => setReviewingUnits(true)}>
+              Review acquisition units
+            </Button>
+          ))}
+        {hasDisposals && (
+          <ul className={listClass}>
+            {inv.disposals?.map((sale) => (
+              <li className="p-4 text-sm" key={sale.id}>
+                <p>
+                  {sale.disposedOn} · {sale.quantity} units · {formatPaise(sale.netProceedsMinor)}{" "}
+                  net
+                </p>
+                <p>
+                  Realized{" "}
+                  {sale.realizedGainMinor === undefined
+                    ? "return unknown"
+                    : formatPaise(sale.realizedGainMinor)}
+                </p>
+                {sale.proceeds.kind !== "historical" && (
+                  <Link
+                    className="text-xs underline"
+                    href={`/flow/detail/?id=${encodeURIComponent(sale.proceeds.transactionId)}`}
+                  >
+                    Proceeds credit
+                  </Link>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
       <h2 className="font-semibold">Contribution history & schedule</h2>
       <p className="text-xs text-muted-foreground">
         {contributed.length} recorded · {formatPaise(totalContributedMinor(occ))} contributed on

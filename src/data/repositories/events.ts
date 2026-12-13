@@ -44,7 +44,11 @@ export async function syncEvent(ctx: RepoContext, draft: Draft<MoneyEvent>): Pro
     updatedAt: now,
     deviceId: ctx.deviceId,
   };
-  await ctx.db.events.where("sourceId").equals(draft.sourceId).delete();
+  await ctx.db.events
+    .where("sourceId")
+    .equals(draft.sourceId)
+    .filter((entry) => entry.sourceType === draft.sourceType)
+    .delete();
   await ctx.db.events.put(event);
   return event;
 }

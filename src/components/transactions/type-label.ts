@@ -12,5 +12,6 @@ export const TYPE_LABEL: Record<TransactionType, string> = {
 };
 
 export function transactionTypeLabel(transaction: Transaction): string {
+  if (transaction.investmentDisposal) return "Investment proceeds";
   return transaction.investmentPurchase ? "Investment purchase" : TYPE_LABEL[transaction.type];
 }

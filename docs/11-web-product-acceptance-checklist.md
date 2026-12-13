@@ -155,6 +155,10 @@ below are not core persistence blockers); **Phase 2 not marked complete; no Phas
 | B-07 | **No new iOS dependencies:** original iOS repo / migration workspace not required at runtime or build; legacy backup compatibility is JSON-format-only                                                                                                                                                                                            |        |
 | B-08 | Legacy fixtures retained: `src/data/backup/fixtures/backup-v1-full.json`, `backup-v1-minimal.json`                                                                                                                                                                                                                                                |        |
 
+M5 disposal checks cover the holding's FIFO evidence, linked proceeds and separate realized and unrealized returns.
+V2 preserves the confirmed evidence and its references. Workspaces with disposals require V2 export.
+See [FIFO disposal invariants](investment-m5-disposals.md).
+
 ---
 
 ## 4. Known defects carried forward (must not regress)

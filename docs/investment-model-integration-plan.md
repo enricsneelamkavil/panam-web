@@ -259,7 +259,7 @@ MD01–MD12 resolve the owner-level accounting policies above. The following det
 - **M2 Unit precision + cost-basis fields (optional; no auto use).** `UnitDecimal`, `quantity?`, `costBasisMinor?`. Tests fractional; missing; migration; no fabrication.
 - **M3 Valuation history.** `InvestmentValuation`, append-only, latest-confirmed derive, keep `applyConfirmedDematValuation`. Tests no income/expense; no silent overwrite; concurrency.
 - **M4 Purchase accounting.** Extend the holding's acquisition lots. Keep reported gross and exact units and price, and require an explicit choice between calculated and reported gross when they disagree. Add itemized direct charges after rounding gross once. Historical evidence leaves cash and contribution totals alone. A new funded purchase adds one linked debit classified as investment. An existing payment can be linked only through confirmed provenance on the same holding, with no additional debit or contribution. Use lot identity and existing workspace receipts for retries. Preserve the V1 format and store purchase evidence and links in V2. See [M2 acquisition arithmetic](investment-m2-acquisition.md) for the established bounds and completeness rules.
-- **M5 Sale + realized returns** (after MD01–MD12 ratified; §5). partial sales; cost-basis method; charges/taxes (MD01, MD04, MD09).
+- **M5 Sale + realized returns.** Confirmed partial or full sales use holding-specific FIFO, direct disposal charges, and separately reported realized returns. See [M5 disposal evidence and constraints](investment-m5-disposals.md).
 - **M6 Dividends/distributions/charges/taxes** (MD04–MD06).
 - **M7 Transfers between investment accounts** (MD07).
 - **M8 B4.3 approval expansion** to purchase/sale using M4–M7 + reuse unlock/single-use.

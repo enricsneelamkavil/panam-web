@@ -22,7 +22,8 @@
  * transaction") is out of scope here: `03` §4 does not cascade it.
  */
 
-import type { Draft, Transaction, UUID } from "@/domain/models/entities";
+import { startOfLocalDayInstant } from "@/domain/dates";
+import type { Draft, InvestmentDisposal, Transaction, UUID } from "@/domain/models/entities";
 import { isTransferLike } from "@/domain/models/enums";
 import { assertPaise } from "@/domain/money";
 import {
@@ -33,6 +34,7 @@ import {
 } from "@/domain/services/balance";
 import { projectTransaction } from "@/domain/events/projector";
 
+import { compatibleDisposalCredit, eligibleProceedsAccount } from "../investment-disposals";
 import { isInvestmentPurchaseDebit, lotPaymentId, samePurchaseDebit } from "../investment-purchase-links";
 import { validationError } from "@/lib/result";
 import type { RepoContext } from "./run";
@@ -47,6 +49,7 @@ export type TransactionsRepository = {
   listByAccount(accountId: UUID): Promise<Transaction[]>;
   /** Creates the row, applies its balance effect, projects its event. */
   create(draft: Draft<Transaction>, id?: UUID): Promise<Transaction>;
+  applyDisposalProceeds(disposal: InvestmentDisposal, note: string): Promise<void>;
   /** Raw insert/replace for import and restore (no balance effect). */
   put(entity: Transaction): Promise<void>;
   /** Reverses the old effect, applies the new one, re-projects the event. */
@@ -112,8 +115,10 @@ export function transactionsRepository(ctx: RepoContext): TransactionsRepository
     if (tx.paidByPersonId && !(await db.people.get(tx.paidByPersonId))) {
       throw new Error("transaction references a missing person");
     }
-    if (tx.refundedTransactionId && !(await db.transactions.get(tx.refundedTransactionId))) {
-      throw new Error("transaction references a missing original transaction");
+    if (tx.refundedTransactionId) {
+      const original = await db.transactions.get(tx.refundedTransactionId);
+      if (!original) throw new Error("transaction references a missing original transaction");
+      if (original.investmentDisposal) throw settledDisposal();
     }
     // A mismatched reference must not be persisted (`09` §6.4): a refund cannot
     // reference itself, and a transfer cannot target its own source account.
@@ -163,6 +168,30 @@ export function transactionsRepository(ctx: RepoContext): TransactionsRepository
     "This payment is linked to a confirmed investment purchase.",
   );
 
+  const settledDisposal = () =>
+    validationError(
+      "investment.disposal-credit",
+      "This credit is linked to a confirmed investment disposal.",
+    );
+
+  async function create(draft: Draft<Transaction>, id?: UUID) {
+    const transaction = { ...withIdentity<Transaction>(ctx, draft), ...(id && { id }) };
+    await write(ctx, async () => {
+      if (transaction.investmentPurchase && transaction.investmentPurchase.lotId !== id) {
+        throw settledPurchase();
+      }
+      if (id && (await db.transactions.get(id))) {
+        throw new Error("Transaction ID already exists.");
+      }
+      assertValidTransactionAmount(transaction);
+      await assertValidTransactionRefs(transaction);
+      await applyBalance(transaction, 1);
+      await db.transactions.put(transaction);
+      await syncEvent(ctx, projectTransaction(transaction));
+    });
+    return transaction;
+  }
+
   return {
     async get(id) {
       return (await db.transactions.get(id)) ?? null;
@@ -181,31 +210,75 @@ export function transactionsRepository(ctx: RepoContext): TransactionsRepository
     },
 
     async create(draft, id) {
-      const transaction = { ...withIdentity<Transaction>(ctx, draft), ...(id && { id }) };
+      if (draft.investmentDisposal) throw settledDisposal();
+      return create(draft, id);
+    },
+
+    async applyDisposalProceeds(disposal, note) {
+      const { proceeds, disposedOn, netProceedsMinor: amountMinor } = disposal;
+      if (proceeds.kind === "historical") return;
       await write(ctx, async () => {
-        if (transaction.investmentPurchase && transaction.investmentPurchase.lotId !== id) {
-          throw settledPurchase();
+        const { accountId, transactionId } = proceeds;
+        const investmentDisposal = { investmentId: disposal.investmentId, disposalId: disposal.id };
+        const account = await db.accounts.get(accountId);
+        if (!eligibleProceedsAccount(account))
+          throw validationError(
+            "investment.disposal-account",
+            "Choose an available proceeds account.",
+          );
+        if (proceeds.kind === "funded") {
+          const balance = applyTransaction(account, amountMinor, "income").balanceMinor;
+          if (!Number.isSafeInteger(balance))
+            throw validationError(
+              "investment.disposal-overflow",
+              "The resulting balance is too large.",
+            );
+          await create(
+            {
+              accountId,
+              amountMinor,
+              investmentDisposal,
+              note,
+              type: "income",
+              occurredAt: startOfLocalDayInstant(disposedOn),
+              localDate: disposedOn,
+              isSplit: false,
+              isLendingRepayment: false,
+              isCardPaymentSettlement: false,
+            },
+            transactionId,
+          );
+        } else {
+          const existing = await db.transactions.get(transactionId);
+          if (
+            !compatibleDisposalCredit(existing, accountId, amountMinor, disposedOn) ||
+            existing.investmentDisposal
+          ) {
+            throw validationError(
+              "investment.disposal-link",
+              "Choose an eligible existing credit with the exact net proceeds.",
+            );
+          }
+          const next = touched(ctx, { ...existing, investmentDisposal });
+          await db.transactions.put(next);
+          await syncEvent(ctx, projectTransaction(next));
         }
-        if (id && (await db.transactions.get(id))) {
-          throw new Error("Transaction ID already exists.");
-        }
-        assertValidTransactionAmount(transaction);
-        await assertValidTransactionRefs(transaction);
-        await applyBalance(transaction, 1);
-        await db.transactions.put(transaction);
-        await syncEvent(ctx, projectTransaction(transaction));
       });
-      return transaction;
     },
 
     async put(entity) {
-      await write(ctx, () => db.transactions.put(entity));
+      await write(ctx, async () => {
+        if (entity.investmentDisposal || (await db.transactions.get(entity.id))?.investmentDisposal)
+          throw settledDisposal();
+        await db.transactions.put(entity);
+      });
     },
 
     async update(id, patch) {
       return write(ctx, async () => {
         const existing = await db.transactions.get(id);
         if (!existing) return null;
+        if (existing.investmentDisposal || patch.investmentDisposal) throw settledDisposal();
         const next = touched(ctx, { ...existing, ...patch, id });
         if (!samePurchaseDebit(existing, next) && await belongsToPurchase(existing)) {
           throw settledPurchase();
@@ -225,6 +298,7 @@ export function transactionsRepository(ctx: RepoContext): TransactionsRepository
       return write(ctx, async () => {
         const transaction = await db.transactions.get(id);
         if (!transaction) return false;
+        if (transaction.investmentDisposal) throw settledDisposal();
         if (await belongsToPurchase(transaction)) throw settledPurchase();
 
         // 1. Reverse the balance effect before anything disappears.

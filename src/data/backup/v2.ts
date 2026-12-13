@@ -33,6 +33,12 @@ import type { PanamDatabase } from "../db/schema";
 import { findDuplicateKeys } from "../repositories/integrity";
 import { investmentAcquisitionSchema } from "../investment-acquisition";
 import { investmentPurchaseLinksError } from "../investment-purchase-links";
+import {
+  disposalProvenanceSchema,
+  investmentDisposalLinksError,
+  investmentDisposalsSchema,
+} from "../investment-disposals";
+import { validateInvestmentDisposals } from "@/domain/services/investment-disposals";
 import { sortedStringify } from "./json";
 import type { ParsedV1Backup } from "./v1-codec";
 
@@ -164,6 +170,7 @@ const transactionSchema = z
     isCardPaymentSettlement: flag,
     refundedTransactionId: id.optional(),
     investmentPurchase: z.strictObject({ investmentId: id, lotId: id }).optional(),
+    investmentDisposal: disposalProvenanceSchema.exactOptional(),
   })
   // strict monetary validation (Checkpoint 2B.1 Task 2): integer safe paise;
   // ONLY `adjustment` may carry a signed amount; every other type non-negative.
@@ -234,6 +241,7 @@ const investmentSchema = z
     isin: z.string().optional(),
     symbol: z.string().optional(),
     acquisition: investmentAcquisitionSchema.optional(),
+    disposals: investmentDisposalsSchema.exactOptional(),
     valuations: z.array(investmentValuationSchema).optional(),
     valuationConflict: z
       .strictObject({
@@ -252,6 +260,14 @@ const investmentSchema = z
   // dates — nested entries are not reached by the generic top-level date scan
   // on the backend workspace-command path.
   .superRefine((inv, ctx) => {
+    const disposals = validateInvestmentDisposals({
+      id: inv.id,
+      ...(inv.acquisition === undefined ? {} : { acquisition: inv.acquisition }),
+      ...(inv.disposals === undefined ? {} : { disposals: inv.disposals }),
+      ...(inv.deletedAt === undefined ? {} : { deletedAt: inv.deletedAt }),
+    });
+    if (!disposals.ok)
+      ctx.addIssue({ code: "custom", path: ["disposals"], message: disposals.error.message });
     if (inv.lastValuationDate !== undefined && !isLocalDate(inv.lastValuationDate))
       ctx.addIssue({
         code: "custom",
@@ -670,6 +686,13 @@ export function parseV2Backup(json: unknown): Result<ParsedV2Backup> {
       entities.transactions.some(({ investmentPurchase }) => investmentPurchase)) {
     const error = investmentPurchaseLinksError(entities);
     if (error) return err(invalidBackup([{ path: "investments.acquisition", message: error }]));
+  }
+  if (
+    entities.investments.some(({ disposals }) => disposals?.length) ||
+    entities.transactions.some(({ investmentDisposal }) => investmentDisposal)
+  ) {
+    const error = investmentDisposalLinksError(entities);
+    if (error) return err(invalidBackup([{ path: "investments.disposals", message: error }]));
   }
   return ok({ entities, settings: payload.settings as Settings });
 }

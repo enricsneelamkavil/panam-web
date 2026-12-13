@@ -57,6 +57,7 @@ export type EventType =
   | "subscription"
   | "insurancePremium"
   | "investment"
+  | "investmentProceeds"
   | "lending"
   | "borrowing"
   | "splitExpense"
@@ -134,6 +135,8 @@ export interface Transaction extends BaseEntity {
   refundedTransactionId?: UUID;
   /** Present on a new debit posted by a confirmed investment purchase. */
   investmentPurchase?: { readonly investmentId: UUID; readonly lotId: UUID };
+  /** Reciprocal provenance for a confirmed disposal credit. */
+  investmentDisposal?: { readonly investmentId: UUID; readonly disposalId: UUID };
 }
 
 export interface AdditionalPaymentMethod {
@@ -234,10 +237,43 @@ export interface InvestmentLot {
 
 export interface InvestmentAcquisition {
   readonly lots: readonly InvestmentLot[];
-  /** Explicit attestation that the lots account for the entire holding quantity. */
+  /** Explicit attestation that the lots account for all acquired units, including units later sold. */
   readonly quantityComplete: boolean;
   /** Explicit attestation that the lots account for the entire holding cost basis. */
   readonly costComplete: boolean;
+}
+
+export interface DisposalAllocation {
+  readonly lotId: UUID;
+  readonly quantity: UnitDecimal;
+  readonly costMinor?: Paise;
+}
+
+export interface DisposalEvidence {
+  readonly id: UUID;
+  readonly investmentId: UUID;
+  readonly disposedOn: LocalDate;
+  readonly quantity: UnitDecimal;
+  readonly unitPriceDecimal?: UnitDecimal;
+  readonly grossAmountMinor?: Paise;
+  readonly confirmedGrossAmountMinor?: Paise;
+  readonly directCharges: NonNullable<InvestmentLot["directCharges"]>["items"];
+  readonly proceeds:
+    | { readonly kind: "historical" }
+    | {
+        readonly kind: "funded" | "linked";
+        readonly accountId: UUID;
+        readonly transactionId: UUID;
+      };
+}
+
+export interface InvestmentDisposal extends DisposalEvidence {
+  readonly calculatedGrossMinor?: Paise;
+  readonly authoritativeGrossMinor: Paise;
+  readonly netProceedsMinor: Paise;
+  readonly allocations: readonly DisposalAllocation[];
+  readonly allocatedCostMinor?: Paise;
+  readonly realizedGainMinor?: Paise;
 }
 
 export interface Investment extends BaseEntity {
@@ -269,6 +305,8 @@ export interface Investment extends BaseEntity {
   symbol?: string;
   /** Absent when no acquisition history has been confirmed. */
   acquisition?: InvestmentAcquisition;
+  /** Confirmed sales in append order, with frozen FIFO allocations. */
+  disposals?: readonly InvestmentDisposal[];
   /** Append-only confirmed valuation evidence. Stable identity per entry; the
    *  latest eligible confirmed entry derives `currentValueMinor` (MD08). */
   valuations?: readonly InvestmentValuation[];

@@ -20,12 +20,20 @@ import { importV2Backup } from "../src/data/backup/restore";
 import { startOfLocalDayInstant } from "../src/domain/dates";
 import { transactionsRepository } from "../src/data/repositories/transactions";
 import { createRepoContext } from "../src/data/repositories/run";
-import { cloudDatabaseName } from "../src/data/repositories/sync-outbox";
+import { archivePrefix, cloudDatabaseName } from "../src/data/repositories/sync-outbox";
 import { applyWorkspaceReview, reviewWorkspaceChanges } from "../src/data/repositories/sync-review";
 import { syncWorkspace } from "../src/data/repositories/workspace-sync";
 import { account, investment } from "../src/domain/testing/factories";
 import type { Investment, InvestmentAcquisition, InvestmentLot } from "../src/domain/models/entities";
 import { createTestDatabase } from "../src/data/testing/harness";
+import {
+  recordInvestmentDisposal,
+  type DisposalInput,
+} from "../src/data/repositories/investment-disposals";
+import {
+  investmentPosition,
+  previewInvestmentDisposal,
+} from "../src/domain/services/investment-disposals";
 
 const now = 1_772_000_000_000;
 const deviceId = "cl11-sync-pg-device";
@@ -1169,6 +1177,555 @@ describe.skipIf(!enabled)("CL11.3 backend sync on disposable loopback PostgreSQL
       await cache.delete();
       await source.destroy();
     }
+  });
+
+  describe("M5 FIFO disposal workspace commands", () => {
+    const disposedOn = "2026-06-15";
+    const now = () => startOfLocalDayInstant("2026-06-20");
+    const startingBalance = 20_000;
+    const oneUnitNet = 995;
+    const signal = new AbortController().signal;
+    const change = (store: Change["store"], id: string, row: unknown) =>
+      changeSchema.parse({ store, id, row });
+
+    async function setupM5() {
+      const saleOwner = randomUUID();
+      await operator.query("INSERT INTO panam.owners(id) VALUES ($1)", [saleOwner]);
+      const source = await createTestDatabase();
+      const cache = new PanamDatabase(cloudDatabaseName(saleOwner));
+      const bank = account({ balanceMinor: startingBalance, name: "Synthetic proceeds" });
+      const holding = investment({
+        accountId: bank.id,
+        acquisition: {
+          quantityComplete: true,
+          costComplete: true,
+          lots: [
+            {
+              id: "synthetic-lot",
+              acquiredOn: "2026-01-10",
+              quantity: "3",
+              grossAmountMinor: 1000,
+              directCharges: {
+                complete: true,
+                items: [{ description: "Acquisition charge", amountMinor: 2 }],
+              },
+            },
+          ],
+        },
+      });
+      await source.db.accounts.add(bank);
+      await source.db.investments.add(holding);
+      const sourceCtx = createRepoContext(source.db, { now });
+      const cacheCtx = createRepoContext(cache, { now });
+      const workspaces = workspaceService(app, storage);
+      const download = () => workspaces.download(saleOwner);
+      async function publish() {
+        await workspaces.publish(saleOwner, await captureWorkspace(sourceCtx));
+        return download();
+      }
+      const sale = (proceeds: DisposalInput["proceeds"], quantity = "1"): DisposalInput => ({
+        id: randomUUID(),
+        investmentId: holding.id,
+        disposedOn,
+        quantity,
+        unitPriceDecimal: "10",
+        proceeds,
+        directCharges: [{ amountMinor: 5, description: "Disposal charge" }],
+      });
+      const funded = (quantity = "1") => sale({ kind: "funded", accountId: bank.id }, quantity);
+      const pull = (base: Checkpoint) =>
+        sync.pull(
+          saleOwner,
+          new URL(`http://localhost/api/sync/pull?epoch=${base.epoch}&after=${base.revision}`),
+        );
+      let requestBody: unknown;
+      const transport: typeof fetch = async (path, init) => {
+        const url = new URL(String(path), "http://localhost");
+        if (url.pathname.endsWith("/push")) {
+          const request = new Request(url, init);
+          requestBody = await request.clone().json();
+          return Response.json(await sync.push(saleOwner, request));
+        }
+        if (url.pathname.endsWith("/pull")) return Response.json(await sync.pull(saleOwner, url));
+        return Response.json(
+          await workspaces.download(saleOwner, Number(url.searchParams.get("after"))),
+        );
+      };
+      const syncCache = () => syncWorkspace(cacheCtx, saleOwner, signal, transport);
+      const push = (base: Checkpoint, changes: Change[], id: string = randomUUID()) =>
+        sync.push(saleOwner, pushRequest(command(id, base, changes)));
+      const hydrate = async () => {
+        const snapshot = await download();
+        await hydrateWorkspace(saleOwner, snapshot.workspace, snapshot.digest, snapshot.checkpoint);
+        return snapshot;
+      };
+      async function close() {
+        await cache.delete();
+        await source.destroy();
+      }
+      return {
+        saleOwner,
+        cache,
+        bank,
+        holding,
+        sourceCtx,
+        cacheCtx,
+        sale,
+        funded,
+        pull,
+        transport,
+        publish,
+        download,
+        push,
+        hydrate,
+        syncCache,
+        requestBody: () => requestBody,
+        close,
+      };
+    }
+
+    async function fundedChanges(
+      snapshot: Awaited<ReturnType<Awaited<ReturnType<typeof setupM5>>["download"]>>,
+      input: DisposalInput,
+    ): Promise<Change[]> {
+      const local = await createTestDatabase();
+      try {
+        const loaded = await importV2Backup(local.db, {
+          ...snapshot.workspace.backup,
+          schemaVersion: 2,
+          exportedAt: now(),
+          deviceId,
+        });
+        if (!loaded.ok) throw Error(loaded.error.message);
+        const result = await recordInvestmentDisposal(createRepoContext(local.db, { now }), input);
+        if (!result.ok) throw Error(result.error.message);
+        const proceeds = result.value.proceeds;
+        if (proceeds.kind !== "funded") throw Error("Expected a funded test disposal");
+        return [
+          change(
+            "investments",
+            input.investmentId,
+            await local.db.investments.get(input.investmentId),
+          ),
+          change(
+            "transactions",
+            proceeds.transactionId,
+            await local.db.transactions.get(proceeds.transactionId),
+          ),
+          change("accounts", proceeds.accountId, await local.db.accounts.get(proceeds.accountId)),
+        ];
+      } finally {
+        await local.destroy();
+      }
+    }
+
+    it("publishes and hydrates disposal evidence, posts and replays one exact credit, and pulls the full commit", async () => {
+      const m5 = await setupM5();
+      try {
+        const historical = await recordInvestmentDisposal(
+          m5.sourceCtx,
+          m5.sale({ kind: "historical" }, "0.5"),
+        );
+        if (!historical.ok) throw Error(historical.error.message);
+        const published = await recordInvestmentDisposal(m5.sourceCtx, m5.funded("0.5"));
+        if (!published.ok) throw Error(published.error.message);
+        const publishedProceeds = 495;
+        await m5.publish();
+        const initial = await m5.hydrate();
+        expect(initial.workspace.backup.transactions).toEqual([
+          expect.objectContaining({
+            id: published.value.id,
+            amountMinor: publishedProceeds,
+            investmentDisposal: { disposalId: published.value.id, investmentId: m5.holding.id },
+          }),
+        ]);
+        expect(initial.workspace.backup.accounts[0]?.balanceMinor).toBe(
+          startingBalance + publishedProceeds,
+        );
+        expect((await m5.cache.investments.get(m5.holding.id))?.disposals).toEqual([
+          historical.value,
+          published.value,
+        ]);
+        expect(await m5.cache.events.toArray()).toEqual([
+          expect.objectContaining({
+            type: "investmentProceeds",
+            sourceId: published.value.id,
+            amountMinor: publishedProceeds,
+          }),
+        ]);
+        const input = m5.funded();
+        const funded = await recordInvestmentDisposal(m5.cacheCtx, input);
+        if (!funded.ok) throw Error(funded.error.message);
+        expect(await m5.syncCache()).toBe("synced");
+        const posted = await m5.download();
+        expect(posted.checkpoint.revision).toBe(initial.checkpoint.revision + 1);
+        expect(await sync.push(m5.saleOwner, pushRequest(m5.requestBody()))).toEqual({
+          acknowledged: posted.checkpoint,
+        });
+        const replay = m5.requestBody() as { id: string; base: Checkpoint; changes: Change[] };
+        await expect(
+          m5.push(
+            replay.base,
+            [change("accounts", m5.bank.id, initial.workspace.backup.accounts[0])],
+            replay.id,
+          ),
+        ).rejects.toMatchObject({ status: 422 });
+        expect((await m5.download()).checkpoint).toEqual(posted.checkpoint);
+        expect(posted.workspace.backup.transactions).toHaveLength(2);
+        expect(posted.workspace.backup.transactions).toContainEqual(
+          expect.objectContaining({
+            id: input.id,
+            amountMinor: oneUnitNet,
+            accountId: m5.bank.id,
+            investmentDisposal: { investmentId: m5.holding.id, disposalId: input.id },
+          }),
+        );
+        expect(flowTotals(posted.workspace.backup.transactions).incomeMinor).toBe(0);
+        expect(netWorthBreakdown(posted.workspace.backup.accounts).netWorthMinor).toBe(
+          startingBalance + publishedProceeds + oneUnitNet,
+        );
+        expect(await m5.cache.events.count()).toBe(2);
+        expect(await m5.cache.events.toArray()).toContainEqual(
+          expect.objectContaining({
+            type: "investmentProceeds",
+            sourceId: input.id,
+            amountMinor: oneUnitNet,
+          }),
+        );
+
+        const pulled = await m5.pull(initial.checkpoint);
+        expect(pulled.commits).toEqual([
+          expect.objectContaining({
+            revision: posted.checkpoint.revision,
+            changes: expect.arrayContaining([
+              expect.objectContaining({
+                store: "accounts",
+                id: m5.bank.id,
+                row: expect.objectContaining({
+                  balanceMinor: startingBalance + publishedProceeds + oneUnitNet,
+                }),
+              }),
+              expect.objectContaining({
+                store: "transactions",
+                id: input.id,
+                row: expect.objectContaining({
+                  investmentDisposal: { investmentId: m5.holding.id, disposalId: input.id },
+                }),
+              }),
+              expect.objectContaining({
+                store: "investments",
+                id: m5.holding.id,
+                row: expect.objectContaining({
+                  acquisition: m5.holding.acquisition,
+                  disposals: [historical.value, published.value, funded.value],
+                }),
+              }),
+            ]),
+          }),
+        ]);
+        // A second device consumes the real pull and reprojects the transaction event.
+        await m5.cache.delete();
+        await hydrateWorkspace(m5.saleOwner, initial.workspace, initial.digest, initial.checkpoint);
+        await m5.cache.open();
+        expect(await m5.syncCache()).toBe("synced");
+        expect((await m5.cache.investments.get(m5.holding.id))?.disposals).toEqual([
+          historical.value,
+          published.value,
+          funded.value,
+        ]);
+        expect((await m5.cache.accounts.get(m5.bank.id))?.balanceMinor).toBe(
+          startingBalance + publishedProceeds + oneUnitNet,
+        );
+        expect(await m5.cache.events.count()).toBe(2);
+        expect(await m5.cache.events.toArray()).toContainEqual(
+          expect.objectContaining({
+            type: "investmentProceeds",
+            sourceId: input.id,
+            amountMinor: oneUnitNet,
+          }),
+        );
+      } finally {
+        await m5.close();
+      }
+    });
+
+    it("links a settled existing credit in a workspace command and preserves the ledger balance on pull", async () => {
+      const m5 = await setupM5();
+      try {
+        const credit = await transactionsRepository(m5.sourceCtx).create({
+          type: "income",
+          accountId: m5.bank.id,
+          amountMinor: oneUnitNet,
+          localDate: disposedOn,
+          occurredAt: startOfLocalDayInstant(disposedOn),
+          note: "Synthetic settlement",
+          isSplit: false,
+          isCardPaymentSettlement: false,
+          isLendingRepayment: false,
+        });
+        await m5.publish();
+        const initial = await m5.hydrate();
+        const linked = await recordInvestmentDisposal(
+          m5.cacheCtx,
+          m5.sale({
+            kind: "linked",
+            transactionId: credit.id,
+            accountId: m5.bank.id,
+          }),
+        );
+        if (!linked.ok) throw Error(linked.error.message);
+        expect(await m5.syncCache()).toBe("synced");
+        const snapshot = await m5.download();
+        expect(snapshot.workspace.backup.accounts[0]?.balanceMinor).toBe(
+          startingBalance + oneUnitNet,
+        );
+        expect(snapshot.workspace.backup.transactions).toEqual([
+          expect.objectContaining({
+            id: credit.id,
+            amountMinor: oneUnitNet,
+            investmentDisposal: { investmentId: m5.holding.id, disposalId: linked.value.id },
+          }),
+        ]);
+        const pulled = await m5.pull(initial.checkpoint);
+        expect(pulled.commits?.[0]?.changes.map(({ store }) => store).sort()).toEqual([
+          "investments",
+          "transactions",
+        ]);
+        expect(pulled.commits?.[0]?.changes).toContainEqual(
+          expect.objectContaining({
+            store: "investments",
+            row: expect.objectContaining({ disposals: [linked.value] }),
+          }),
+        );
+        const protectedCredit = snapshot.workspace.backup.transactions[0]!;
+        await expect(
+          m5.push(snapshot.checkpoint, [
+            change("transactions", credit.id, { ...protectedCredit, amountMinor: oneUnitNet + 1 }),
+          ]),
+        ).rejects.toMatchObject({ status: 422 });
+        expect((await m5.download()).checkpoint).toEqual(snapshot.checkpoint);
+      } finally {
+        await m5.close();
+      }
+    });
+
+    it("rejects invalid allocations, cross-owner references and inconsistent proceeds without advancing the checkpoint", async () => {
+      const m5 = await setupM5();
+      const foreign = await setupM5();
+      try {
+        const initial = await m5.publish();
+        const foreignCredit = await recordInvestmentDisposal(foreign.sourceCtx, foreign.funded());
+        if (!foreignCredit.ok) throw Error(foreignCredit.error.message);
+        const foreignInitial = await foreign.publish();
+        const input = m5.funded();
+        const [holdingChange, creditChange, accountChange] = await fundedChanges(initial, input);
+        const valid = holdingChange!.row as unknown as Investment;
+        const [disposal] = valid.disposals!;
+        const invalidHolding = (changes: object) =>
+          change("investments", m5.holding.id, {
+            ...valid,
+            disposals: [{ ...disposal, ...changes }],
+          });
+        await expect(
+          m5.push(initial.checkpoint, [
+            invalidHolding({
+              allocations: [{ lotId: "synthetic-lot", quantity: "1", costMinor: 1 }],
+            }),
+            creditChange!,
+            accountChange!,
+          ]),
+        ).rejects.toMatchObject({ status: 400 });
+        await expect(
+          m5.push(initial.checkpoint, [
+            invalidHolding({ investmentId: foreign.holding.id }),
+            creditChange!,
+            accountChange!,
+          ]),
+        ).rejects.toMatchObject({ status: 400 });
+        await expect(
+          m5.push(initial.checkpoint, [
+            invalidHolding({
+              proceeds: { kind: "funded", accountId: foreign.bank.id, transactionId: input.id },
+            }),
+            change("transactions", input.id, { ...creditChange!.row, accountId: foreign.bank.id }),
+          ]),
+        ).rejects.toMatchObject({ status: 422 });
+
+        await expect(
+          m5.push(initial.checkpoint, [
+            invalidHolding({
+              proceeds: {
+                kind: "linked",
+                accountId: m5.bank.id,
+                transactionId: foreignCredit.value.id,
+              },
+            }),
+            change("transactions", foreignCredit.value.id, {
+              ...creditChange!.row,
+              id: foreignCredit.value.id,
+            }),
+          ]),
+        ).rejects.toMatchObject({
+          status: 422,
+          message: "Choose an existing credit and preserve its original payment evidence.",
+        });
+
+        const duplicate = { ...disposal!, proceeds: { kind: "historical" } };
+        const otherHoldingId = randomUUID();
+        await expect(
+          m5.push(initial.checkpoint, [
+            invalidHolding(duplicate),
+            change("investments", otherHoldingId, {
+              ...m5.holding,
+              id: otherHoldingId,
+              disposals: [{ ...duplicate, investmentId: otherHoldingId }],
+            }),
+          ]),
+        ).rejects.toMatchObject({
+          status: 422,
+          message: "Each disposal ID must be unique in the workspace.",
+        });
+
+        // This passes the credit/account preimage checks, then fails after the three writes
+        // when the owner-scoped relationship validator cannot find reciprocal provenance.
+        await expect(
+          m5.push(initial.checkpoint, [
+            holdingChange!,
+            accountChange!,
+            change("transactions", input.id, {
+              ...creditChange!.row,
+              investmentDisposal: { investmentId: foreign.holding.id, disposalId: input.id },
+            }),
+          ]),
+        ).rejects.toMatchObject({
+          status: 422,
+          message:
+            "The sale requires an eligible account and an exclusive matching proceeds credit.",
+        });
+        await expect(
+          m5.push(initial.checkpoint, [
+            holdingChange!,
+            creditChange!,
+            change("accounts", m5.bank.id, initial.workspace.backup.accounts[0]),
+          ]),
+        ).rejects.toMatchObject({
+          status: 422,
+          message: "The account balance does not match the proceeds credit.",
+        });
+        const after = await m5.download();
+        expect(after.checkpoint).toEqual(initial.checkpoint);
+        expect(after.workspace.backup).toEqual(initial.workspace.backup);
+        expect((await m5.pull(initial.checkpoint)).commits).toEqual([]);
+        expect((await foreign.download()).workspace.backup).toEqual(
+          foreignInitial.workspace.backup,
+        );
+      } finally {
+        await foreign.close();
+        await m5.close();
+      }
+    });
+
+    it("serializes competing disposals, preserves rejected intent for review, and checks available units again", async () => {
+      const m5 = await setupM5();
+      try {
+        const initial = await m5.publish();
+        const competing = [m5.funded("2"), m5.funded("2")];
+        const operations = await Promise.all(
+          competing.map((input) => fundedChanges(initial, input)),
+        );
+        const outcomes = await Promise.all(
+          operations.map((changes) => m5.push(initial.checkpoint, changes)),
+        );
+        expect(
+          outcomes.filter(
+            (result) => result && typeof result === "object" && "acknowledged" in result,
+          ),
+        ).toHaveLength(1);
+        expect(
+          outcomes.filter((result) => result && typeof result === "object" && "conflict" in result),
+        ).toHaveLength(1);
+        const raced = await m5.hydrate();
+        expect(raced.checkpoint.revision).toBe(initial.checkpoint.revision + 1);
+        expect(raced.workspace.backup.transactions).toHaveLength(1);
+        expect(raced.workspace.backup.investments[0]?.disposals).toHaveLength(1);
+        expect(
+          investmentPosition(raced.workspace.backup.investments[0]!, disposedOn),
+        ).toMatchObject({ ok: true, value: { quantity: "1", remainingCostMinor: 334 } });
+        expect(raced.workspace.backup.accounts[0]?.balanceMinor).toBe(startingBalance + 1995);
+
+        const local = await recordInvestmentDisposal(m5.cacheCtx, m5.funded("0.75"));
+        if (!local.ok) throw Error(local.error.message);
+        const remote = m5.funded("0.75");
+        await m5.push(raced.checkpoint, await fundedChanges(raced, remote));
+        expect(await m5.syncCache()).toBe("conflict");
+        const review = await reviewWorkspaceChanges(
+          m5.cacheCtx,
+          m5.saleOwner,
+          m5.transport,
+          signal,
+        );
+        expect(review.groups).toHaveLength(1);
+        expect(review.groups[0]).toMatchObject({
+          requiresChoice: true,
+          reason: "Concurrent financial or relationship changes require a new operation.",
+          items: [
+            {
+              command: {
+                changes: expect.arrayContaining([
+                  expect.objectContaining({ store: "transactions", id: local.value.id }),
+                ]),
+              },
+            },
+          ],
+        });
+        await expect(
+          applyWorkspaceReview(
+            m5.cacheCtx,
+            m5.saleOwner,
+            review,
+            {
+              [review.groups[0]!.id]: "reapply",
+            },
+            signal,
+          ),
+        ).rejects.toThrow("Concurrent financial or relationship changes");
+        await applyWorkspaceReview(
+          m5.cacheCtx,
+          m5.saleOwner,
+          review,
+          {
+            [review.groups[0]!.id]: "cloud",
+          },
+          signal,
+        );
+        const archived = await m5.cache.meta.where("key").startsWith(archivePrefix).toArray();
+        expect(archived).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              value: expect.objectContaining({
+                commands: expect.arrayContaining([
+                  expect.objectContaining({
+                    changes: expect.arrayContaining([
+                      expect.objectContaining({ id: local.value.id, store: "transactions" }),
+                    ]),
+                  }),
+                ]),
+              }),
+            }),
+          ]),
+        );
+        expect(await m5.cache.transactions.get(local.value.id)).toBeUndefined();
+        expect(await m5.cache.transactions.get(remote.id)).toBeDefined();
+        const current = (await m5.cache.investments.get(m5.holding.id))!;
+        expect(previewInvestmentDisposal(current, local.value)).toMatchObject({
+          ok: false,
+          error: { code: "investment.disposal-insufficient" },
+        });
+        expect((await m5.download()).checkpoint.revision).toBe(initial.checkpoint.revision + 2);
+      } finally {
+        await m5.close();
+      }
+    });
   });
 
   it("publishes and hydrates M4 purchases, syncs exact debits once and reviews conflicting funded purchases", async () => {

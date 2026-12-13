@@ -32,19 +32,20 @@ export function directAcquisitionChargesMinor(
   return ok(total);
 }
 
-export function authoritativeAcquisitionGrossMinor(lot: InvestmentLot): Result<Paise | undefined> {
-  const reported = lot.grossAmountMinor;
+/** Both purchases and disposals reconcile source gross against one exact product. */
+export function reconcileInvestmentGrossMinor(
+  reported: Paise | undefined,
+  confirmed: Paise | undefined,
+  calculated: Paise | undefined,
+): Result<Paise | undefined> {
   if (reported !== undefined && (!Number.isSafeInteger(reported) || reported < 0)) {
     return err(
       validationError("investment.gross", "Use a nonnegative integer-paise gross amount."),
     );
   }
-  const confirmed = lot.confirmedGrossAmountMinor;
-  if (lot.quantity !== undefined && lot.unitPriceDecimal !== undefined) {
-    const calculated = acquisitionGrossMinor(lot.quantity, lot.unitPriceDecimal);
-    if (!calculated.ok) return calculated;
-    if (reported !== undefined && reported !== calculated.value) {
-      if (confirmed === reported || confirmed === calculated.value) return ok(confirmed);
+  if (calculated !== undefined) {
+    if (reported !== undefined && reported !== calculated) {
+      if (confirmed === reported || confirmed === calculated) return ok(confirmed);
       return err(
         validationError(
           "investment.gross-mismatch",
@@ -52,7 +53,7 @@ export function authoritativeAcquisitionGrossMinor(lot: InvestmentLot): Result<P
         ),
       );
     }
-    if (confirmed === undefined) return ok(calculated.value);
+    if (confirmed === undefined) return ok(calculated);
   } else if (confirmed === undefined) {
     return ok(reported);
   }
@@ -61,6 +62,19 @@ export function authoritativeAcquisitionGrossMinor(lot: InvestmentLot): Result<P
       "investment.gross-confirmation",
       "Gross confirmation requires differing reported and calculated amounts.",
     ),
+  );
+}
+
+export function authoritativeAcquisitionGrossMinor(lot: InvestmentLot): Result<Paise | undefined> {
+  const calculated =
+    lot.quantity !== undefined && lot.unitPriceDecimal !== undefined
+      ? acquisitionGrossMinor(lot.quantity, lot.unitPriceDecimal)
+      : ok(undefined);
+  if (!calculated.ok) return calculated;
+  return reconcileInvestmentGrossMinor(
+    lot.grossAmountMinor,
+    lot.confirmedGrossAmountMinor,
+    calculated.value,
   );
 }
 

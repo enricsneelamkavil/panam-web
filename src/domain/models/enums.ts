@@ -46,7 +46,8 @@ export function isExcludedFromFlow(transaction: Transaction): boolean {
     isExcludedType(transaction.type) ||
     transaction.isLendingRepayment ||
     transaction.isCardPaymentSettlement ||
-    transaction.investmentPurchase !== undefined
+    transaction.investmentPurchase !== undefined ||
+    transaction.investmentDisposal !== undefined
   );
 }
 

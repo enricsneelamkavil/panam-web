@@ -24,9 +24,21 @@ export function normalizeInvestmentDecimal(input: string): Result<UnitDecimal> {
   return ok(fraction === "" ? whole : `${whole}.${fraction}`);
 }
 
-function scaled(value: UnitDecimal): bigint {
+/** Converts a canonical investment decimal to integer units at the shared scale. */
+export function scaledInvestmentQuantity(value: UnitDecimal): bigint {
   const [whole, fraction = ""] = value.split(".");
   return BigInt(whole!) * factor + BigInt(fraction.padEnd(scale, "0"));
+}
+
+/** Converts a nonnegative scaled quantity back to its canonical decimal. */
+export function investmentQuantityFromScale(value: bigint): UnitDecimal {
+  const fraction = (value % factor).toString().padStart(scale, "0").replace(/0+$/, "");
+  return fraction ? `${value / factor}.${fraction}` : String(value / factor);
+}
+
+/** Nearest integer, with an exact half rounded up. Inputs are nonnegative. */
+export function roundInvestmentRatio(numerator: bigint, denominator: bigint): bigint {
+  return (numerator * 2n + denominator) / (denominator * 2n);
 }
 
 export function addInvestmentQuantities(
@@ -37,10 +49,8 @@ export function addInvestmentQuantities(
   if (!a.ok) return a;
   const b = normalizeInvestmentDecimal(right);
   if (!b.ok) return b;
-  const sum = scaled(a.value) + scaled(b.value);
-  return normalizeInvestmentDecimal(
-    `${sum / factor}.${(sum % factor).toString().padStart(scale, "0")}`,
-  );
+  const sum = scaledInvestmentQuantity(a.value) + scaledInvestmentQuantity(b.value);
+  return normalizeInvestmentDecimal(investmentQuantityFromScale(sum));
 }
 
 /** Multiply exact units by exact INR per unit, then round once to the nearest paise. */
@@ -53,11 +63,14 @@ export function acquisitionGrossMinor(
   const price = normalizeInvestmentDecimal(unitPrice);
   if (!price.ok) return price;
   const denominator = factor * factor;
-  const numerator = scaled(units.value) * scaled(price.value) * BigInt(PAISE_PER_RUPEE);
+  const numerator =
+    scaledInvestmentQuantity(units.value) *
+    scaledInvestmentQuantity(price.value) *
+    BigInt(PAISE_PER_RUPEE);
   // Values are unsigned. An exact half-paise rounds up.
-  const rounded = (numerator + denominator / 2n) / denominator;
+  const rounded = roundInvestmentRatio(numerator, denominator);
   if (rounded > BigInt(Number.MAX_SAFE_INTEGER)) {
-    return err(validationError("investment.gross-overflow", "Acquisition gross is too large."));
+    return err(validationError("investment.gross-overflow", "Investment gross is too large."));
   }
   return ok(Number(rounded));
 }

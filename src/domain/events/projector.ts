@@ -41,9 +41,11 @@ function tokensFor(...parts: readonly (string | undefined)[]): string[] {
 
 /** Transaction event, matching `makeEvent(from tx:)`. */
 export function projectTransaction(transaction: Transaction): Draft<MoneyEvent> {
-  const type = transaction.investmentPurchase
-    ? "investment"
-    : transactionEventType(transaction.type, transaction.isSplit);
+  const type = transaction.investmentDisposal
+    ? "investmentProceeds"
+    : transaction.investmentPurchase
+      ? "investment"
+      : transactionEventType(transaction.type, transaction.isSplit);
   return {
     type,
     amountMinor: transaction.amountMinor,

@@ -8,7 +8,8 @@
 import { err, ok, validationError, type Result } from "@/lib/result";
 
 import { addMonths, startOfLocalDayInstant, type LocalDate } from "../dates";
-import { valuationSnapshot } from "./investment-valuation";
+import { investmentPosition } from "./investment-disposals";
+import { currentValuation, valuationSnapshot } from "./investment-valuation";
 import { acquisitionCostMinor } from "./investment-lots";
 import type {
   Draft,
@@ -16,6 +17,7 @@ import type {
   Investment,
   InvestmentOccurrence,
   MoneyEvent,
+  Paise,
   Transaction,
   UUID,
 } from "../models/entities";
@@ -55,20 +57,52 @@ export type InvestmentReturns = {
   readonly percent: number | null;
 };
 
-/**
- * Returns are shown only once an eligible valuation exists. The current value
- * comes from the same chronological contract as every other valuation reader
- * (`valuationSnapshot`): a future-dated entry becomes the effective value only
- * on its date, so returns can never disagree with the displayed current value.
- */
+function remainingValuation(
+  investment: Investment,
+  today: LocalDate,
+  position: Extract<ReturnType<typeof investmentPosition>, { ok: true }>["value"],
+): Paise | undefined {
+  const valuation = currentValuation(investment, today);
+  if (
+    !valuation ||
+    (position.latestDisposalDate && valuation.valuationDate <= position.latestDisposalDate) ||
+    (position.latestAcquisitionDate && valuation.valuationDate <= position.latestAcquisitionDate) ||
+    (position.quantity === "0" && valuation.marketValueMinor !== 0)
+  )
+    return undefined;
+  return valuation.marketValueMinor;
+}
+
+export function hasEligibleDisposals(investment: Investment, today: LocalDate): boolean {
+  return investment.disposals?.some(({ disposedOn }) => disposedOn <= today) ?? false;
+}
+
+/** Market value uses MD15 chronology. A sale makes an earlier snapshot historical. */
+export function investmentMarketValue(investment: Investment, today: LocalDate): Paise | undefined {
+  if (!hasEligibleDisposals(investment, today))
+    return valuationSnapshot(investment, today).currentValueMinor;
+  const position = investmentPosition(investment, today);
+  return position.ok ? remainingValuation(investment, today, position.value) : undefined;
+}
+
+/** Legacy holdings use contribution history. Confirmed disposals use remaining FIFO basis. */
 export function investmentReturns(
   investment: Investment,
   occurrences: readonly InvestmentOccurrence[],
   today: LocalDate,
 ): InvestmentReturns | null {
-  const current = valuationSnapshot(investment, today).currentValueMinor;
+  let current: Paise | undefined;
+  let investedMinor: Paise;
+  if (hasEligibleDisposals(investment, today)) {
+    const position = investmentPosition(investment, today);
+    if (!position.ok || position.value.remainingCostMinor === undefined) return null;
+    investedMinor = position.value.remainingCostMinor;
+    current = remainingValuation(investment, today, position.value);
+  } else {
+    current = valuationSnapshot(investment, today).currentValueMinor;
+    investedMinor = investedValueMinor(investment, occurrences);
+  }
   if (current === undefined) return null;
-  const investedMinor = investedValueMinor(investment, occurrences);
   const absoluteReturnMinor = current - investedMinor;
   return {
     investedMinor,

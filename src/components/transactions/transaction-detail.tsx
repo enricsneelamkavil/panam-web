@@ -249,26 +249,35 @@ export function TransactionInspector({
         ))}
       </dl>
 
-      <div className="flex flex-wrap gap-2 border-t pt-4">
-        {!editing && <EditButton label="Edit transaction" onClick={() => setEditing(true)} />}
-        {deleteError && <p role="alert">Could not delete this transaction.</p>}
-        {confirmDelete ? (
-          <div className="flex flex-wrap gap-2">
-            <Button variant="destructive" onClick={() => void remove()}>
-              Confirm delete
-            </Button>
-            <Button variant="outline" onClick={() => setConfirmDelete(false)}>
-              Cancel
-            </Button>
-            <p className="text-xs text-muted-foreground">
-              Deleting reverses the balance change and removes linked split and lending entries.
-              This cannot be undone.
-            </p>
-          </div>
-        ) : (
-          <DeleteButton label="Delete transaction" onClick={() => setConfirmDelete(true)} />
-        )}
-      </div>
+      {transaction.investmentDisposal ? (
+        <Link
+          className="text-sm underline"
+          href={`/investments/detail/?id=${encodeURIComponent(transaction.investmentDisposal.investmentId)}`}
+        >
+          View confirmed investment disposal
+        </Link>
+      ) : (
+        <div className="flex flex-wrap gap-2 border-t pt-4">
+          {!editing && <EditButton label="Edit transaction" onClick={() => setEditing(true)} />}
+          {deleteError && <p role="alert">Could not delete this transaction.</p>}
+          {confirmDelete ? (
+            <div className="flex flex-wrap gap-2">
+              <Button variant="destructive" onClick={() => void remove()}>
+                Confirm delete
+              </Button>
+              <Button variant="outline" onClick={() => setConfirmDelete(false)}>
+                Cancel
+              </Button>
+              <p className="text-xs text-muted-foreground">
+                Deleting reverses the balance change and removes linked split and lending entries.
+                This cannot be undone.
+              </p>
+            </div>
+          ) : (
+            <DeleteButton label="Delete transaction" onClick={() => setConfirmDelete(true)} />
+          )}
+        </div>
+      )}
     </section>
   );
 }

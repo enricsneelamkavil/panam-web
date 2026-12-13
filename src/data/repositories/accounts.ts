@@ -36,6 +36,26 @@ export type AccountsRepository = {
 export function accountsRepository(ctx: RepoContext): AccountsRepository {
   const { db } = ctx;
 
+  async function assertDisposalAccountPreserved(before: Account, next: Account | null) {
+    if (next && next.type === before.type && next.deletedAt === undefined) return;
+    const credit = await db.transactions
+      .where("accountId")
+      .equals(before.id)
+      .filter((tx) => tx.investmentDisposal !== undefined)
+      .first();
+    const holding =
+      !next || next.deletedAt !== undefined
+        ? await db.investments
+            .filter((row) => row.accountId === before.id && !!row.disposals?.length)
+            .first()
+        : undefined;
+    if (credit || holding)
+      throw validationError(
+        "investment.disposal-account",
+        "This account is linked to confirmed investment disposal evidence.",
+      );
+  }
+
   return {
     async get(id) {
       return (await db.accounts.get(id)) ?? null;
@@ -60,6 +80,8 @@ export function accountsRepository(ctx: RepoContext): AccountsRepository {
 
     async put(entity) {
       await write(ctx, async () => {
+        const before = await db.accounts.get(entity.id);
+        if (before) await assertDisposalAccountPreserved(before, entity);
         await assertSingleCash(db, entity.type, entity.id);
         await db.accounts.put(entity);
       });
@@ -70,6 +92,7 @@ export function accountsRepository(ctx: RepoContext): AccountsRepository {
         const existing = await db.accounts.get(id);
         if (!existing) return null;
         const next = touched(ctx, { ...existing, ...patch, id });
+        await assertDisposalAccountPreserved(existing, next);
         await assertSingleCash(db, next.type, id);
         await db.accounts.put(next);
         return next;
@@ -80,6 +103,7 @@ export function accountsRepository(ctx: RepoContext): AccountsRepository {
       return write(ctx, async () => {
         const account = await db.accounts.get(id);
         if (!account) return false;
+        await assertDisposalAccountPreserved(account, null);
         const purchases = await db.investments.filter(({ acquisition }) =>
           acquisition?.lots.some(({ purchase }) => purchase !== undefined) ?? false).toArray();
         const paymentIds = new Set(purchases.flatMap(({ acquisition }) =>

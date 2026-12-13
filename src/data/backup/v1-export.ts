@@ -108,6 +108,15 @@ export async function exportV1Backup(
   // Exporting such transactions to V1 would lose the purchase link, causing the
   // funded debit to be reclassified as consumption on restore (double-counting
   // against investment lots). Refuse V1 export and direct the user to V2.
+  if (
+    investments.some(({ disposals }) => disposals?.length) ||
+    transactions.some(({ investmentDisposal }) => investmentDisposal)
+  ) {
+    throw new Error(
+      "V1 export is not available for confirmed investment disposals. Use V2 export instead.",
+    );
+  }
+
   const purchaseTxns = transactions.filter((t) => t.investmentPurchase !== undefined);
   if (purchaseTxns.length > 0) {
     throw new Error(

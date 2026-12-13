@@ -13,9 +13,16 @@ import type {
   Draft,
   EntityPatch,
   Investment,
+  DisposalEvidence,
+  InvestmentDisposal,
   InvestmentOccurrence,
   UUID,
 } from "@/domain/models/entities";
+import {
+  previewInvestmentDisposal,
+  validateInvestmentDisposals,
+} from "@/domain/services/investment-disposals";
+import { investmentDisposalsSchema, preservesDisposalEvidence } from "../investment-disposals";
 import { projectInvestmentOccurrence } from "@/domain/events/projector";
 
 import { investmentAcquisitionSchema } from "../investment-acquisition";
@@ -48,19 +55,44 @@ export type InvestmentsRepository = {
   create(draft: Draft<Investment>): Promise<Investment>;
   put(entity: Investment): Promise<void>;
   update(id: UUID, patch: EntityPatch<Investment>): Promise<Investment | null>;
+  appendDisposal(evidence: DisposalEvidence): Promise<InvestmentDisposal>;
   remove(id: UUID): Promise<{ deleted: boolean; occurrencesRemoved: number }>;
 };
 
 export function investmentsRepository(ctx: RepoContext): InvestmentsRepository {
   const { db } = ctx;
 
-  async function putInvestment(investment: Investment) {
+  async function putInvestment(investment: Investment, appendingDisposal = false) {
     if (investment.acquisition !== undefined) {
       investmentAcquisitionSchema.parse(investment.acquisition);
     }
     const previous = await db.investments.get(investment.id);
+    if (
+      investment.linkedTransactionId &&
+      (await db.transactions.get(investment.linkedTransactionId))?.investmentDisposal
+    ) {
+      throw validationError(
+        "investment.disposal-credit",
+        "A disposal credit cannot be used as a contribution.",
+      );
+    }
     if (previous && !preservesPurchaseEvidence(previous, investment)) {
       throw validationError("investment.purchase-edit", "This change would alter a confirmed purchase or payment link.");
+    }
+    if (
+      (previous && !preservesDisposalEvidence(previous, investment)) ||
+      (!appendingDisposal &&
+        (investment.disposals?.length ?? 0) !== (previous?.disposals?.length ?? 0))
+    ) {
+      throw validationError(
+        "investment.disposal-edit",
+        "This change would alter confirmed disposal evidence.",
+      );
+    }
+    if (investment.disposals !== undefined) {
+      investmentDisposalsSchema.parse(investment.disposals);
+      const valid = validateInvestmentDisposals(investment);
+      if (!valid.ok) throw valid.error;
     }
     await db.investments.put(investment);
   }
@@ -98,10 +130,29 @@ export function investmentsRepository(ctx: RepoContext): InvestmentsRepository {
       });
     },
 
+    async appendDisposal(evidence) {
+      return write(ctx, async () => {
+        const holding = await db.investments.get(evidence.investmentId);
+        if (!holding || holding.deletedAt !== undefined)
+          throw validationError("investment.disposal-holding", "Investment not found.");
+        const result = previewInvestmentDisposal(holding, evidence);
+        if (!result.ok) throw result.error;
+        const disposals = [...(holding.disposals ?? []), result.value];
+        await putInvestment(touched(ctx, { ...holding, disposals }), true);
+        return result.value;
+      });
+    },
+
     async remove(id) {
       return write(ctx, async () => {
         const investment = await db.investments.get(id);
         if (!investment) return { deleted: false, occurrencesRemoved: 0 };
+        if (investment.disposals?.length) {
+          throw validationError(
+            "investment.disposal-delete",
+            "This holding has confirmed disposals.",
+          );
+        }
         if (investment.acquisition?.lots.some(lotPaymentId)) {
           throw validationError("investment.purchase-delete", "This holding has confirmed purchases linked to payments.");
         }

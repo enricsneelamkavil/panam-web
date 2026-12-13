@@ -11,8 +11,12 @@ import {
   investmentsRepository,
   investmentOccurrencesRepository,
 } from "@/data/repositories/investments";
-import { investedValueMinor, investmentReturns } from "@/domain/services/investment";
-import { valuationSnapshot } from "@/domain/services/investment-valuation";
+import {
+  hasEligibleDisposals,
+  investedValueMinor,
+  investmentMarketValue,
+  investmentReturns,
+} from "@/domain/services/investment";
 import Link from "next/link";
 import { useRepoContext } from "@/state/use-repo-context";
 import { categoryColor } from "../master-data/category-icon";
@@ -74,27 +78,33 @@ export function InvestmentScreen() {
       ),
     0,
   );
-  const currentValueOf = (i: Investment) =>
-    valuationSnapshot(i, today).currentValueMinor ??
-    investedValueMinor(
-      i,
-      occ.filter((o) => o.parentId === i.id),
-    );
-  const totalCurrent = investments.reduce(
-    (s, i) =>
-      s +
-      (valuationSnapshot(i, today).currentValueMinor ??
+  let unvalued = 0;
+  let missingAfterSale = 0;
+  const values = new Map(
+    investments.map((holding) => {
+      const observed = investmentMarketValue(holding, today);
+      if (observed !== undefined) return [holding.id, observed];
+      if (hasEligibleDisposals(holding, today)) {
+        missingAfterSale++;
+        return [holding.id, undefined];
+      }
+      unvalued++;
+      return [
+        holding.id,
         investedValueMinor(
-          i,
-          occ.filter((o) => o.parentId === i.id),
-        )),
-    0,
+          holding,
+          occ.filter((row) => row.parentId === holding.id),
+        ),
+      ];
+    }),
   );
-  const unvalued = investments.filter((i) => valuationSnapshot(i, today).currentValueMinor === undefined).length;
   const allocation = investments
-    .map((i) => ({ id: i.id, name: i.name, value: currentValueOf(i) }))
-    .filter((g) => g.value !== 0)
+    .flatMap(({ id, name }) => {
+      const value = values.get(id);
+      return value ? [{ id, name, value }] : [];
+    })
     .sort((a, b) => b.value - a.value);
+  const totalCurrent = allocation.reduce((sum, { value }) => sum + value, 0);
   const allocationTotal = totalCurrent;
   const allocationRenderable = allocationTotal > 0 && allocation.length > 0;
   const allocationPercent = (value: number): number => (Math.max(0, value) / allocationTotal) * 100;
@@ -116,11 +126,17 @@ export function InvestmentScreen() {
             <FinancialMetric large label="Total invested" value={formatPaise(totalInvested)} />
             <FinancialMetric
               label={
-                unvalued
-                  ? "Recorded value · holdings without valuations use cost"
-                  : "Portfolio value"
+                missingAfterSale
+                  ? "Portfolio value · some holdings await valuation"
+                  : unvalued
+                    ? "Recorded value · holdings without valuations use cost"
+                    : "Portfolio value"
               }
-              value={formatPaise(totalCurrent)}
+              value={
+                investments.length > 0 && missingAfterSale === investments.length
+                  ? "Unavailable"
+                  : formatPaise(totalCurrent)
+              }
             />
             <div className="min-w-[12rem] grow basis-full space-y-2 pt-1">
               <p className="text-xs font-medium text-muted-foreground">Portfolio allocation</p>
@@ -183,7 +199,7 @@ export function InvestmentScreen() {
                 {rows.map((i) => {
                   const schedule = occ.filter((o) => o.parentId === i.id);
                   const invested = investedValueMinor(i, schedule);
-                  const current = currentValueOf(i);
+                  const current = values.get(i.id);
                   const returns = investmentReturns(i, schedule, today);
                   const returnsText = returns
                     ? `${formatPaise(returns.absoluteReturnMinor)}${returns.percent === null ? "" : ` (${returns.percent.toFixed(2)}%)`}`
@@ -214,11 +230,13 @@ export function InvestmentScreen() {
                               Current value
                             </dt>
                             <dd className="mt-1 text-sm font-semibold break-words tabular-nums">
-                              {formatPaise(current)}
+                              {current === undefined ? "Unavailable" : formatPaise(current)}
                             </dd>
                           </div>
                           <div className="min-w-0 text-right">
-                            <dt className="text-xs font-medium text-muted-foreground">Returns</dt>
+                            <dt className="text-xs font-medium text-muted-foreground">
+                              {hasEligibleDisposals(i, today) ? "Unrealized return" : "Returns"}
+                            </dt>
                             <dd
                               className={`mt-1 text-sm font-semibold break-words tabular-nums ${
                                 returns === null || returns.absoluteReturnMinor === 0

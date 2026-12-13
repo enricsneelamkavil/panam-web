@@ -4,24 +4,29 @@ import { isLocalDate } from "@/domain/dates";
 import { normalizeInvestmentDecimal } from "@/domain/investment-decimal";
 import { summarizeInvestmentAcquisition } from "@/domain/services/investment-lots";
 
-const decimal = z.string().refine((value) => {
+export const investmentDecimalSchema = z.string().refine((value) => {
   const normalized = normalizeInvestmentDecimal(value);
   return normalized.ok && normalized.value === value;
 }, "Expected a canonical investment decimal.");
-const paise = z.number().int().nonnegative();
+export const investmentPaiseSchema = z.number().int().nonnegative();
+export const investmentEvidenceDateSchema = z
+  .string()
+  .refine(
+    (value) => !value.startsWith("0000") && isLocalDate(value),
+    "Invalid investment evidence date.",
+  );
+export const investmentChargeSchema = z.strictObject({
+  description: z.string().refine((value) => value.trim().length > 0),
+  amountMinor: investmentPaiseSchema,
+});
 
 export const investmentLotSchema = z.strictObject({
   id: z.string().min(1),
-  acquiredOn: z
-    .string()
-    .refine(
-      (value) => value.length === 10 && !value.startsWith("0000") && isLocalDate(value),
-      "Invalid acquisition date.",
-    ),
-  quantity: decimal.exactOptional(),
-  unitPriceDecimal: decimal.exactOptional(),
-  grossAmountMinor: paise.exactOptional(),
-  confirmedGrossAmountMinor: paise.exactOptional(),
+  acquiredOn: investmentEvidenceDateSchema,
+  quantity: investmentDecimalSchema.exactOptional(),
+  unitPriceDecimal: investmentDecimalSchema.exactOptional(),
+  grossAmountMinor: investmentPaiseSchema.exactOptional(),
+  confirmedGrossAmountMinor: investmentPaiseSchema.exactOptional(),
   sourceEvidence: z
     .string()
     .refine((value) => value.trim().length > 0)
@@ -35,12 +40,7 @@ export const investmentLotSchema = z.strictObject({
   directCharges: z
     .strictObject({
       complete: z.boolean(),
-      items: z.array(
-        z.strictObject({
-          description: z.string().refine((value) => value.trim().length > 0),
-          amountMinor: paise,
-        }),
-      ),
+      items: z.array(investmentChargeSchema),
     })
     .exactOptional(),
 });
