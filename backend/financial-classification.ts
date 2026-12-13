@@ -142,13 +142,12 @@ export function financialClassification(db: Pool) {
             id: file.id,
             filename: file.filename,
             classification: await classifyAttachmentBytes(file.bytes),
-            // Existing review entry points for this staged attachment. Statement
-            // review from Gmail staging requires a statement-kind rule match
-            // (existing contract); investment review accepts any owned staged
-            // attachment (existing behavior). Eligibility never depends on the
-            // classification, so unknown/protected items stay reviewable.
+            // FI2.4: any owned staged attachment can enter statement or investment
+            // review independently of the original rule kind. Classification is
+            // advisory only; it never gates an entry point. Unknown, ambiguous and
+            // protected documents stay reviewable through explicit choices.
             review: {
-              statement: associations.some((association) => association.kind === "statement"),
+              statement: true,
               investment: true,
             },
           });
@@ -167,9 +166,11 @@ export function financialClassification(db: Pool) {
           associations,
           content,
           reviewPaths: {
-            // Existing gate: the transaction review lists messages with at least
-            // one transaction-kind rule association.
-            transactionContent: associations.some((association) => association.kind === "transaction"),
+            // FI2.4: any staged message with an authorized association can be
+            // reviewed as transaction content independently of the rule kind.
+            // Classification is advisory; the transaction review keeps its own
+            // eligibility and explicit approval gates.
+            transactionContent: true,
           },
           attachments,
         };

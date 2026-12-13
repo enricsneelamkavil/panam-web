@@ -72,7 +72,7 @@ const fromSources = `
     SELECT coalesce(array_agg(DISTINCT t.target_id::text) FILTER (WHERE t.target_id IS NOT NULL), '{}') AS targets
     FROM panam.email_import_matches x
     JOIN panam.email_import_tasks t USING (owner_id, run_id, rule_id)
-    WHERE x.owner_id=m.owner_id AND x.message_id=m.id AND t.kind='transaction'
+    WHERE x.owner_id=m.owner_id AND x.message_id=m.id
     HAVING count(*) > 0
   ) rules ON true`;
 

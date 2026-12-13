@@ -539,8 +539,12 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
             )
           ).rows[0];
           if (!row) throw new HttpError(404, "Statement attachment not found.");
+          // FI2.4: any owned staged attachment can enter statement review;
+          // the original rule kind is a routing hint, not an authorization gate.
+          // Owner isolation + staged-source integrity are preserved by withOwner,
+          // requireStagedAttachment and the digest check below.
           const linked = await client.query(
-            "SELECT 1 FROM panam.email_import_messages m JOIN panam.email_import_matches x ON x.owner_id=m.owner_id AND x.message_id=m.id JOIN panam.email_import_tasks t ON t.owner_id=x.owner_id AND t.run_id=x.run_id AND t.rule_id=x.rule_id WHERE m.id=$1 AND x.owner_id=$2 AND t.kind='statement'",
+            "SELECT 1 FROM panam.email_import_messages m JOIN panam.email_import_matches x ON x.owner_id=m.owner_id AND x.message_id=m.id JOIN panam.email_import_tasks t ON t.owner_id=x.owner_id AND t.run_id=x.run_id AND t.rule_id=x.rule_id WHERE m.id=$1 AND x.owner_id=$2",
             [input.data.messageId, owner],
           );
           if (!linked.rowCount) throw new HttpError(404, "Statement attachment not found.");
@@ -910,11 +914,14 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
           if (!found.rowCount) throw new HttpError(400, "Choose an existing bank or card account.");
         }
         if (input.ruleId) {
+          // FI2.4: the rule kind is a routing hint, not an authorization gate.
+          // Owner isolation is enforced by RLS (the rule belongs to the caller's owner);
+          // any owned import rule can scope a statement-password credential.
           const found = await client.query(
-            "SELECT 1 FROM panam.email_import_rules WHERE id=$1 AND kind='statement'",
+            "SELECT 1 FROM panam.email_import_rules WHERE id=$1",
             [input.ruleId],
           );
-          if (!found.rowCount) throw new HttpError(400, "Choose an existing statement rule.");
+          if (!found.rowCount) throw new HttpError(400, "Choose an existing import rule.");
         }
         await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
           `${owner}:statement-password:${JSON.stringify(scope)}`,
