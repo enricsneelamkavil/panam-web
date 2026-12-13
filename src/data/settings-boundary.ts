@@ -19,6 +19,7 @@ export const ownerSettingsGroups = [
   ["biometricLockEnabled"],
   ["autoLockMinutes"],
   ["onboardingCompleted"],
+  ["accountMappings"],
 ] as const satisfies readonly (readonly (keyof Settings)[])[];
 
 export const settingsFields = {

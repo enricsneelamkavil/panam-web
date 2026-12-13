@@ -18,9 +18,37 @@
  * `parityMode` flag ships in v1.
  */
 
-import type { Instant, LocalDate, UUID } from "./entities";
+import type { AccountType, Instant, LocalDate, UUID } from "./entities";
 
 export type SettingsId = "app";
+
+/** A persistent, owner-confirmed mapping from a statement source account to a Panam account.
+ *
+ * The source account is identified by reliable, masked evidence only (normalised institution,
+ * account type and masked last-four digits). Full account/card numbers are never stored. A mapping
+ * is created or replaced only through explicit user confirmation; it is never learned automatically.
+ */
+export interface AccountMapping {
+  id: UUID;
+  /** Stable key derived from normalised institution + account type + masked last four digits. */
+  sourceKey: string;
+  institution: string;
+  accountType: Extract<AccountType, "bank" | "creditCard">;
+  /** Masked evidence only; null when the statement did not carry usable last-four digits. */
+  lastFourDigits: string | null;
+  targetAccountId: UUID;
+  confirmedAt: Instant;
+  // JSON-serialisable shape so the settings row stays assignable to `Record<string, JSONType>`
+  // used by the cloud settings sync path. Every field is a JSON primitive.
+  [key: string]: string | number | boolean | null;
+}
+
+/** Minimal evidence used to derive a mapping source key. Full identifiers are never fabricated. */
+export type AccountMappingSource = {
+  institution: string | null;
+  accountType: Extract<AccountType, "bank" | "creditCard">;
+  lastFourDigits: string | null;
+};
 
 export type SalaryDayMode = "first" | "last" | "custom";
 
@@ -57,6 +85,8 @@ export interface Settings {
   aiProvider: AiProvider;
   /** FP-1.1 local onboarding; no app identity or backend account. */
   onboardingCompleted: boolean;
+  /** Owner-confirmed statement source-account → Panam account mappings (FI2.6). */
+  accountMappings: AccountMapping[];
   updatedAt: Instant;
 }
 
@@ -183,6 +213,7 @@ export function defaultSettings(now: Instant): Settings {
     currency: "INR",
     aiProvider: "none",
     onboardingCompleted: false,
+    accountMappings: [],
     updatedAt: now,
   };
 }
