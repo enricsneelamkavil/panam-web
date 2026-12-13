@@ -14,7 +14,13 @@
 
 import { describe, expect, it } from "vitest";
 
-import { createTestDatabase, loadFixture, withTestDatabase } from "@/data/testing/harness";
+import {
+  createTestDatabase,
+  loadFixture,
+  withTestDatabase,
+} from "@/data/testing/harness";
+
+import { startOfLocalDayInstant } from "@/domain/dates";
 
 import { diffJson, diffRows, eventKey, V1_ROUND_TRIP_IGNORES } from "./diff";
 import { importV1Backup } from "./restore";
@@ -132,5 +138,30 @@ describe("golden iOS fixture (09 §14.3)", () => {
       return exportV1Backup(db, { now: EXPORTED_AT });
     });
     expect(twice).toBe(once);
+  });
+
+  it("refuses V1 export when a transaction carries investmentPurchase provenance", async () => {
+    await withTestDatabase(async (db) => {
+      const txnId = "txn-purchase-1";
+      await db.transactions.add({
+        id: txnId,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deviceId: "test",
+        amountMinor: 50_000,
+        occurredAt: startOfLocalDayInstant("2026-01-15"),
+        localDate: "2026-01-15",
+        note: "Funded purchase",
+        type: "expense",
+        accountId: "acct-1",
+        isSplit: false,
+        isLendingRepayment: false,
+        isCardPaymentSettlement: false,
+        investmentPurchase: { investmentId: "inv-1", lotId: txnId },
+      });
+      await expect(
+        exportV1Backup(db, { now: EXPORTED_AT }),
+      ).rejects.toThrow(/v1 export is not available/i);
+    });
   });
 });

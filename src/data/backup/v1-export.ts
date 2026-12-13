@@ -104,6 +104,18 @@ export async function exportV1Backup(
     db.settings.get("app"),
   ]);
 
+  // V1 cannot represent M4 investment purchase provenance (`investmentPurchase`).
+  // Exporting such transactions to V1 would lose the purchase link, causing the
+  // funded debit to be reclassified as consumption on restore (double-counting
+  // against investment lots). Refuse V1 export and direct the user to V2.
+  const purchaseTxns = transactions.filter((t) => t.investmentPurchase !== undefined);
+  if (purchaseTxns.length > 0) {
+    throw new Error(
+      "V1 export is not available: this workspace contains investment purchases whose " +
+        "provenance cannot be represented in v1. Use v2 export instead.",
+    );
+  }
+
   const payload = {
     version: 1,
     exportedAt: v1Instant(exportedAt),

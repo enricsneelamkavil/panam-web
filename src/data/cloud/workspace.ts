@@ -78,6 +78,59 @@ function ordered<T extends { id: string }>(rows: T[]): T[] {
   return ordered;
 }
 
+/** Masked last-four digits: exactly four digits, never a full account or card number. */
+const maskedDigits = /^\d{4}$/;
+
+/**
+ * Backend boundary validation for owner-confirmed account mappings (FI2.6).
+ *
+ * Validates the mapping structure and the target relationship against the postimage's
+ * accounts (accounts created in the same operation count). An established mapping whose
+ * target account was later deleted remains stored but is not authorized here: a missing
+ * target fails validation rather than being silently remapped. An existing target must be
+ * compatible with the mapping's account type.
+ */
+export function validateAccountMappings(
+  mappings: readonly {
+    id: string;
+    sourceKey: string;
+    institution: string | null;
+    accountType: string;
+    lastFourDigits: string | null;
+    targetAccountId: string;
+  }[],
+  accountTypes: Map<string, string>,
+): void {
+  const seenIds = new Set<string>();
+  const seenKeys = new Set<string>();
+  for (const mapping of mappings) {
+    if (!mapping.id || typeof mapping.id !== "string") {
+      throw new Error("An account mapping has an invalid stable id.");
+    }
+    if (seenIds.has(mapping.id)) throw new Error("Duplicate account mapping id.");
+    seenIds.add(mapping.id);
+    if (typeof mapping.sourceKey !== "string" || mapping.sourceKey.length === 0) {
+      throw new Error("An account mapping has an invalid source key.");
+    }
+    if (seenKeys.has(mapping.sourceKey)) throw new Error("Conflicting duplicate account mapping source key.");
+    seenKeys.add(mapping.sourceKey);
+    if (mapping.lastFourDigits !== null && !maskedDigits.test(String(mapping.lastFourDigits))) {
+      throw new Error("An account mapping carries invalid masked digits.");
+    }
+    const expectedKey = `${String(mapping.institution ?? "").trim().toLowerCase()}|${mapping.accountType}|${mapping.lastFourDigits ?? ""}`;
+    if (mapping.sourceKey !== expectedKey) {
+      throw new Error("An account mapping source key is not consistent with its evidence.");
+    }
+    const targetType = accountTypes.get(mapping.targetAccountId);
+    if (targetType === undefined) {
+      throw new Error("An account mapping references a missing target account.");
+    }
+    if (targetType !== mapping.accountType) {
+      throw new Error("An account mapping targets an incompatible account type.");
+    }
+  }
+}
+
 export function validateWorkspace(value: unknown): Workspace {
   const { backup, ...extra } = support.parse(value);
   if (!backup || typeof backup !== "object" || Array.isArray(backup))
@@ -102,6 +155,7 @@ export function validateWorkspace(value: unknown): Workspace {
     }
   }
   const accounts = new Set(entities.accounts.map((row) => row.id));
+  const accountTypes = new Map(entities.accounts.map((row) => [row.id, row.type]));
   for (const row of entities.transactions) {
     for (const method of row.additionalPaymentMethods ?? []) {
       if (method.accountId !== undefined && !accounts.has(method.accountId)) {
@@ -109,6 +163,11 @@ export function validateWorkspace(value: unknown): Workspace {
       }
     }
   }
+  // FI2.6 backend boundary: authorize every owner-confirmed account mapping against the
+  // postimage (accounts created in the same operation count). Structure, duplicates and
+  // target relationships are validated here; V2 schema validation alone is not sufficient
+  // evidence of backend relationship authorization.
+  validateAccountMappings(parsed.value.settings.accountMappings, accountTypes);
   const batches = new Set(extra.importBatches.map((row) => row.id));
   if (extra.importCandidates.some((row) => !batches.has(row.batchId))) {
     throw new Error("An import candidate references a missing batch.");

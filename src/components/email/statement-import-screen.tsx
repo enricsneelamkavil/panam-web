@@ -12,6 +12,12 @@ import {
   applyConfirmedCandidates,
   PossibleStatementMatchError,
 } from "@/data/repositories/import-apply";
+import { accountMappingsRepository } from "@/data/repositories/account-mappings";
+import {
+  hasEvidence,
+  sourceKey,
+} from "@/data/repositories/account-mappings";
+import type { AccountMapping, AccountMappingSource } from "@/domain/models/supporting";
 import { prepareStatementCandidates } from "@/data/repositories/statement-candidates";
 import type { ImportCandidate } from "@/domain/models/supporting";
 import { formatPaise } from "@/domain/money";
@@ -33,6 +39,13 @@ export function StatementImportScreen({
   const [raw, setRaw] = useState("");
   const [password, setPassword] = useState("");
   const [rememberPassword, setRememberPassword] = useState(false);
+  // FI2.6: local manual import account mapping (advisory, never automatic posting).
+  const [institution, setInstitution] = useState("");
+  const [rememberedMapping, setRememberedMapping] = useState<AccountMapping | null>(null);
+  const [rememberMapping, setRememberMapping] = useState(false);
+  const [mappingMessage, setMappingMessage] = useState("");
+  const [mappingBusy, setMappingBusy] = useState(false);
+  const [mappingConflict, setMappingConflict] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [status, setStatus] = useState("idle");
   const [message, setMessage] = useState<string | null>(null);
@@ -63,6 +76,50 @@ export function StatementImportScreen({
       active = false;
     };
   }, [ctx, revision]);
+
+  // FI2.6: load the remembered account mapping for this statement source (advisory only).
+  useEffect(() => {
+    if (!ctx || !parsed) return;
+    let active = true;
+    void Promise.resolve().then(async () => {
+      const lastFour = parsed.lastFourDigits ?? null;
+      const inst = institution.trim() || null;
+      const hasSourceEvidence = hasEvidence({
+        institution: inst,
+        accountType: "bank",
+        lastFourDigits: lastFour,
+      });
+      if (hasSourceEvidence && inst) {
+        try {
+          const accounts = await accountsRepository(ctx).list();
+          const candidates = await accountMappingsRepository(ctx).findCandidates(inst, lastFour);
+          const valid = candidates.filter((m) => accounts.some((a) => a.id === m.targetAccountId));
+          if (active) {
+            if (valid.length === 1) {
+              setRememberedMapping(valid[0]!);
+            } else if (valid.length > 1) {
+              // Same source evidence matches several remembered accounts: require explicit selection.
+              setRememberedMapping(null);
+              setMappingMessage(
+                "Multiple remembered accounts match this source. Please select one explicitly.",
+              );
+            } else {
+              setRememberedMapping(null);
+            }
+          }
+        } catch {
+          // Mapping lookup is advisory; a failure must not block statement review.
+          if (active) setRememberedMapping(null);
+        }
+      } else if (active) {
+        setRememberedMapping(null);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [ctx, parsed, institution]);
+
   async function loadContext() {
     if (!ctx) return { accounts: [], categories: [], transactions: [] };
     const [a, t] = await Promise.all([
@@ -172,6 +229,18 @@ export function StatementImportScreen({
         setRequiresConfirmation((ids) => ids.filter((id) => id !== candidate.id));
         setCandidates((old) => old.filter((entry) => entry.id !== candidate.id));
         setMessage(result.alreadyImported ? "Entry was already imported." : "Entry imported.");
+        // FI2.6: optionally persist the account mapping after a confirmed import.
+        if (rememberMapping) {
+          const payload = candidate.payload;
+          const accountId =
+            payload && typeof payload === "object" && "accountId" in payload
+              ? (payload as { accountId?: string }).accountId
+              : undefined;
+          if (accountId) {
+            await persistImportMapping(accountId);
+            setRememberMapping(false);
+          }
+        }
       } catch (error) {
         if (error instanceof PossibleStatementMatchError)
           setRequiresConfirmation((ids) => [...ids, candidate.id]);
@@ -200,6 +269,76 @@ export function StatementImportScreen({
         setError([...new Set(result.failed.map((entry) => entry.message))].join(" "));
     });
   }
+
+  // FI2.6: persist an explicitly confirmed account mapping (never automatic).
+  async function persistImportMapping(accountId: string): Promise<void> {
+    if (!ctx || !parsed) return;
+    const account = await accountsRepository(ctx).get(accountId);
+    if (!account) return;
+    const lastFour = parsed.lastFourDigits ?? null;
+    const source: AccountMappingSource = {
+      institution: institution.trim() || null,
+      accountType: account.type as "bank" | "creditCard",
+      lastFourDigits: lastFour,
+    };
+    if (!hasEvidence(source)) {
+      setMappingMessage("Institution and masked last-four digits are required to remember a mapping.");
+      return;
+    }
+    setMappingBusy(true);
+    setMappingMessage("");
+    setMappingConflict(false);
+    try {
+      const key = sourceKey(source);
+      const existing = await accountMappingsRepository(ctx).findBySource(key);
+      if (existing && existing.targetAccountId !== accountId) {
+        setMappingConflict(true);
+        setMappingMessage(
+          "A different account is already remembered for this source. Confirm the change to replace it.",
+        );
+        return;
+      }
+      const result = await accountMappingsRepository(ctx).confirm(source, accountId, ctx.now());
+      if (result.ok) {
+        setRememberedMapping(result.value);
+        setMappingMessage("Account mapping remembered.");
+      } else {
+        setMappingMessage(result.error.message);
+      }
+    } catch {
+      setMappingMessage("Could not remember the account mapping.");
+    } finally {
+      setMappingBusy(false);
+    }
+  }
+
+  async function correctImportMapping(accountId: string): Promise<void> {
+    if (!ctx || !parsed) return;
+    const account = await accountsRepository(ctx).get(accountId);
+    if (!account) return;
+    const lastFour = parsed.lastFourDigits ?? null;
+    const source: AccountMappingSource = {
+      institution: institution.trim() || null,
+      accountType: account.type as "bank" | "creditCard",
+      lastFourDigits: lastFour,
+    };
+    setMappingBusy(true);
+    setMappingMessage("");
+    setMappingConflict(false);
+    try {
+      const result = await accountMappingsRepository(ctx).correct(source, accountId, ctx.now());
+      if (result.ok) {
+        setRememberedMapping(result.value);
+        setMappingMessage("Account mapping updated.");
+      } else {
+        setMappingMessage(result.error.message);
+      }
+    } catch {
+      setMappingMessage("Could not update the account mapping.");
+    } finally {
+      setMappingBusy(false);
+    }
+  }
   return (
     <section id="local-review" className="w-full space-y-4">
       <h2 className="text-lg font-semibold">{title}</h2>
@@ -216,6 +355,17 @@ export function StatementImportScreen({
           className="block max-w-full text-sm"
           accept="application/pdf"
           onChange={(e) => void processPdf(e.target.files?.[0] ?? null)}
+        />
+      </label>
+      <label className="block">
+        Institution (for account mapping)
+        <input
+          className="rounded border px-2 py-1"
+          type="text"
+          value={institution}
+          onChange={(e) => setInstitution(e.target.value)}
+          aria-label="Statement issuing institution"
+          placeholder="e.g. HDFC Bank"
         />
       </label>
       <div className="grid gap-2 sm:grid-cols-2">
@@ -277,6 +427,37 @@ export function StatementImportScreen({
           <Button disabled={!ctx || reviewBusy} onClick={() => void createCandidates()}>
             Prepare entries for review
           </Button>
+          {rememberedMapping && ctx && parsed && hasEvidence({
+            institution: institution.trim() || null,
+            accountType: "bank",
+            lastFourDigits: parsed.lastFourDigits ?? null,
+          }) && (
+            <div className="mt-2 rounded border p-2 bg-muted text-sm">
+              <p className="font-semibold">Remembered account mapping</p>
+              <p>
+                {rememberedMapping.institution} • {rememberedMapping.lastFourDigits} →{" "}
+                {rememberedMapping.targetAccountId}
+              </p>
+              <label className="flex items-center gap-2 mt-1">
+                <input
+                  type="checkbox"
+                  checked={rememberMapping}
+                  onChange={(e) => setRememberMapping(e.target.checked)}
+                  disabled={mappingBusy}
+                />
+                Remember this account for future statements from {institution}
+              </label>
+              {mappingConflict && rememberMapping && (
+                <button
+                  className="text-sm underline mt-1"
+                  onClick={() => void correctImportMapping(rememberedMapping.targetAccountId)}
+                >
+                  Correct mapping to selected account
+                </button>
+              )}
+              {mappingMessage && <p className="text-xs mt-1">{mappingMessage}</p>}
+            </div>
+          )}
         </div>
       ) : null}
       <div className="flex items-center justify-between border-t pt-4">

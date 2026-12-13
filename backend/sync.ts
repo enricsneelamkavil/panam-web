@@ -250,6 +250,72 @@ async function applyChange(client: PoolClient, owner: string, revision: number, 
     );
 }
 
+async function loadAccountTypes(
+  client: PoolClient,
+  owner: string,
+): Promise<Map<string, string>> {
+  const { rows } = await client.query<{ id: string; type: string }>(
+    "SELECT id, type FROM panam.accounts WHERE owner_id=$1",
+    [owner],
+  );
+  return new Map(rows.map((row) => [row.id, row.type]));
+}
+
+function storedMappings(previous: { account_mappings?: unknown } | undefined): {
+  sourceKey: string;
+  targetAccountId: string;
+}[] {
+  const raw = previous?.account_mappings;
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((m): m is { sourceKey: string; targetAccountId: string } => {
+      return (
+        typeof m === "object" &&
+        m !== null &&
+        typeof (m as { sourceKey?: unknown }).sourceKey === "string" &&
+        typeof (m as { targetAccountId?: unknown }).targetAccountId === "string"
+      );
+    })
+    .map((m) => ({ sourceKey: m.sourceKey, targetAccountId: m.targetAccountId }));
+}
+
+/**
+ * Authorize account-mapping targets at the backend boundary (FI2.6). Only mappings that are
+ * new or changed relative to the stored settings row are validated, so unrelated settings
+ * changes are not blocked by a pre-existing stale mapping. Targets may be accounts that exist
+ * in the database or accounts created in the same operation.
+ */
+function assertSettingsMappingsAuthorized(
+  nextMappings: unknown,
+  previous: { account_mappings?: unknown } | undefined,
+  accountTypes: Map<string, string>,
+  sameCommandAccounts: Map<string, string>,
+): void {
+  if (!Array.isArray(nextMappings)) return;
+  const before = new Map(
+    storedMappings(previous).map((m) => [m.sourceKey, m.targetAccountId]),
+  );
+  const allTargets = new Map([...accountTypes, ...sameCommandAccounts]);
+  for (const mapping of nextMappings) {
+    if (
+      typeof mapping !== "object" ||
+      mapping === null ||
+      typeof (mapping as { sourceKey?: unknown }).sourceKey !== "string" ||
+      typeof (mapping as { targetAccountId?: unknown }).targetAccountId !== "string"
+    )
+      continue; // structure is enforced by validateChanges / the settings schema
+    const m = mapping as { sourceKey: string; targetAccountId: string };
+    const beforeTarget = before.get(m.sourceKey);
+    if (beforeTarget !== undefined && beforeTarget === m.targetAccountId) continue; // unchanged
+    const targetType = allTargets.get(m.targetAccountId);
+    if (targetType === undefined)
+      throw new HttpError(422, "An account mapping references a missing target account.");
+    const mappingType = (mapping as { accountType?: unknown }).accountType;
+    if (typeof mappingType !== "string" || targetType !== mappingType)
+      throw new HttpError(422, "An account mapping targets an incompatible account type.");
+  }
+}
+
 /** Publish already-validated postimages under the caller's workspace lock and SQL transaction. */
 export async function commitWorkspaceCommand(
   client: PoolClient,
@@ -261,6 +327,25 @@ export async function commitWorkspaceCommand(
   bytes: number,
 ) {
   const checkPurchases = await assertPurchaseCommand(client, owner, changes);
+  const accountTypes = await loadAccountTypes(client, owner);
+  const sameCommandAccounts = new Map<string, string>();
+  for (const change of changes) {
+    if (change.store === "accounts" && change.row)
+      sameCommandAccounts.set(change.id, String(change.row.type));
+  }
+  for (const change of changes) {
+    if (change.store !== "settings" || !change.row || change.id !== "app") continue;
+    const previous = await client.query<{ account_mappings?: unknown }>(
+      "SELECT account_mappings FROM panam.settings WHERE owner_id=$1 AND id='app'",
+      [owner],
+    );
+    assertSettingsMappingsAuthorized(
+      (change.row as { accountMappings?: unknown }).accountMappings,
+      previous.rows[0],
+      accountTypes,
+      sameCommandAccounts,
+    );
+  }
   const next = { ...current, revision: current.revision + 1 };
   for (const change of [...changes].sort(
     (a, b) => Number(a.store === "accounts") - Number(b.store === "accounts"),
