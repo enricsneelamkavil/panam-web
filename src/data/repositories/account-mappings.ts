@@ -37,16 +37,29 @@ function normalise(value: string | null): string {
   return (value ?? "").trim().toLowerCase();
 }
 
-/** Stable source-account key from masked evidence only. Never a full account or card number. */
-export function sourceKey(source: AccountMappingSource): string {
-  return `${normalise(source.institution)}|${source.accountType}|${normalise(
-    source.lastFourDigits,
-  )}`;
+/** Valid masked last-four digits: exactly four digits and nothing else. Never a full number. */
+function validLastFour(digits: string | null): digits is string {
+  return typeof digits === "string" && /^\d{4}$/.test(digits);
 }
 
-/** Evidence is sufficient to justify remembering a mapping. Missing identifiers are not fabricated. */
+/**
+ * Stable source-account key from masked evidence only. Never a full account or card number.
+ * Callers must establish `hasEvidence` before deriving a key; a source without reliable
+ * masked evidence has no stable, reusable identity.
+ */
+export function sourceKey(source: AccountMappingSource): string {
+  return `${normalise(source.institution)}|${source.accountType}|${source.lastFourDigits ?? ""}`;
+}
+
+/**
+ * Reliable evidence sufficient to remember or persistently reuse a mapping.
+ *
+ * Weak evidence -- institution only, last-four only, sender only, or display name only -- may
+ * support a suggestion but must never create a reusable mapping or silently identify a financial
+ * account. Masked digits are not globally unique; the key is scoped to this owner's settings row.
+ */
 export function hasEvidence(source: AccountMappingSource): boolean {
-  return !!source.institution || !!source.lastFourDigits;
+  return Boolean(source.institution?.trim()) && validLastFour(source.lastFourDigits);
 }
 
 function mappingError(code: (typeof codes)[keyof typeof codes], message: string): AppError {
@@ -130,17 +143,18 @@ export function accountMappingsRepository(ctx: RepoContext): AccountMappingRepos
     },
     /**
      * Candidate remembered mappings for a statement source. Matched by normalised institution and
-     * (when present) masked last-four digits. The caller resolves ambiguity when more than one
-     * candidate is compatible; a single candidate is a remembered suggestion, not an authorization.
+     * masked last-four digits. Institution alone is weak evidence and yields no candidates; a
+     * remembered mapping is only suggested when both reliable evidence components are present.
+     * The caller resolves ambiguity when more than one candidate is compatible; a single
+     * candidate is a remembered suggestion, not an authorization.
      */
     async findCandidates(institution: string | null, lastFourDigits: string | null) {
       const mappings = await currentMappings();
       const key = normalise(institution);
       if (!key) return [];
+      if (!validLastFour(lastFourDigits)) return [];
       return mappings.filter(
-        (m) =>
-          m.institution === key &&
-          (lastFourDigits === null || m.lastFourDigits === null || m.lastFourDigits === lastFourDigits),
+        (m) => m.institution === key && m.lastFourDigits === lastFourDigits,
       );
     },
 
@@ -177,6 +191,9 @@ export function accountMappingsRepository(ctx: RepoContext): AccountMappingRepos
     },
 
     async correct(source, targetAccountId, confirmedAt) {
+      if (!hasEvidence(source)) {
+        return err(mappingError(codes.insufficientEvidence, "The statement does not carry enough account evidence to remember."));
+      }
       const target = await this.validateTarget(targetAccountId, source.accountType);
       if (!target.ok) return target;
       const updated = makeMapping(source, targetAccountId, confirmedAt);

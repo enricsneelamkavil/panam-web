@@ -4,7 +4,8 @@
  * Covers the mapping contract: explicit confirmation only, validation before saving,
  * reuse on matching evidence, ambiguity and missing-evidence handling, renamed/deleted
  * targets, and persistence across reload. Local (IndexedDB) baseline; cloud owner
- * isolation is enforced by the same owner-scoped settings row and the reserved migration 022.
+ * isolation is enforced by the same owner-scoped settings row and the existing settings sync
+ * path (no separate mapping table or migration).
  */
 
 import { describe, expect, it } from "vitest";
@@ -266,6 +267,95 @@ describe("account mappings repository (FI2.6)", () => {
       const removed = await accountMappingsRepository(ctx).remove(mapping!.id);
       expect(removed).toBe(true);
       expect(await accountMappingsRepository(ctx).list()).toHaveLength(0);
+    });
+  });
+
+  it("rejects institution-only evidence (no fabricated reusable mapping)", async () => {
+    await withTestDatabase(async (db) => {
+      const { ctx, bank } = await seedAccounts(db);
+      const institutionOnly = { institution: "hdfc bank", accountType: "bank" as const, lastFourDigits: null };
+      const result = await accountMappingsRepository(ctx).confirm(institutionOnly, bank.id, NOW);
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error.code).toBe("mapping.insufficient-evidence");
+      expect(await accountMappingsRepository(ctx).list()).toEqual([]);
+      // Institution alone yields no candidate, so it cannot silently suggest a reuse either.
+      expect(await accountMappingsRepository(ctx).findCandidates("hdfc bank", null)).toEqual([]);
+    });
+  });
+
+  it("rejects last-four-only evidence (no fabricated reusable mapping)", async () => {
+    await withTestDatabase(async (db) => {
+      const { ctx, bank } = await seedAccounts(db);
+      const digitsOnly = { institution: null, accountType: "bank" as const, lastFourDigits: "1234" };
+      const result = await accountMappingsRepository(ctx).confirm(digitsOnly, bank.id, NOW);
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error.code).toBe("mapping.insufficient-evidence");
+      expect(await accountMappingsRepository(ctx).list()).toEqual([]);
+      // Last four alone yields no candidate, so it cannot silently suggest a reuse either.
+      expect(await accountMappingsRepository(ctx).findCandidates(null, "1234")).toEqual([]);
+    });
+  });
+
+  it("rejects invalid masked digits", async () => {
+    await withTestDatabase(async (db) => {
+      const { ctx, bank } = await seedAccounts(db);
+      for (const bad of [null, "", "123", "12345", "abcd", " 1234 ", "12 34"]) {
+        const result = await accountMappingsRepository(ctx).confirm(
+          { ...source, lastFourDigits: bad },
+          bank.id,
+          NOW,
+        );
+        expect(result.ok).toBe(false);
+        if (!result.ok) expect(result.error.code).toBe("mapping.insufficient-evidence");
+      }
+      expect(await accountMappingsRepository(ctx).list()).toEqual([]);
+    });
+  });
+
+  it("does not suggest a reuse when only the institution matches an existing mapping", async () => {
+    await withTestDatabase(async (db) => {
+      const { ctx, bank } = await seedAccounts(db);
+      await accountMappingsRepository(ctx).confirm(source, bank.id, NOW);
+      // Same institution, no digits: weak evidence, no candidate.
+      expect(await accountMappingsRepository(ctx).findCandidates("hdfc bank", null)).toEqual([]);
+      // Same digits, no institution: weak evidence, no candidate.
+      expect(await accountMappingsRepository(ctx).findCandidates(null, "1234")).toEqual([]);
+    });
+  });
+
+  it("treats same institution and digits across bank and credit card as ambiguous", async () => {
+    await withTestDatabase(async (db) => {
+      const { ctx, bank, card } = await seedAccounts(db);
+      await accountMappingsRepository(ctx).confirm(
+        { ...source, accountType: "bank", lastFourDigits: "1234" },
+        bank.id,
+        NOW,
+      );
+      await accountMappingsRepository(ctx).confirm(
+        { ...source, accountType: "creditCard", lastFourDigits: "1234" },
+        card.id,
+        NOW + 1,
+      );
+      const candidates = await accountMappingsRepository(ctx).findCandidates("hdfc bank", "1234");
+      expect(candidates).toHaveLength(2);
+      // Two compatible targets: a single confirmed mapping does not silently override the ambiguity.
+      expect(new Set(candidates.map((m) => m.targetAccountId))).toEqual(new Set([bank.id, card.id]));
+    });
+  });
+
+  it("keeps a confirmed mapping until an explicit correction changes only the intended mapping", async () => {
+    await withTestDatabase(async (db) => {
+      const { ctx, bank, otherBank } = await seedAccounts(db);
+      await accountMappingsRepository(ctx).confirm(source, bank.id, NOW);
+
+      const corrected = await accountMappingsRepository(ctx).correct(source, otherBank.id, NOW + 1);
+      expect(corrected.ok).toBe(true);
+      if (!corrected.ok) return;
+      expect(corrected.value.targetAccountId).toBe(otherBank.id);
+      // Only the intended source mapping changed; still exactly one mapping for this source.
+      expect(await accountMappingsRepository(ctx).list()).toHaveLength(1);
+      const untouched = await accountMappingsRepository(ctx).findBySource("hdfc bank|bank|1234");
+      expect(untouched?.targetAccountId).toBe(otherBank.id);
     });
   });
 });

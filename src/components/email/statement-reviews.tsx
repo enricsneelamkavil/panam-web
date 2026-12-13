@@ -408,7 +408,14 @@ function StatementCard({
       setSelected({});
 
       // FI2.6: load the remembered account mapping for this statement source (advisory only).
-      const hasSourceEvidence = !!persistedFacts.institution || !!persistedFacts.accountLastFour;
+      // Automatic remembered reuse requires reliable evidence: a normalised institution plus valid
+      // masked last-four digits. Weak evidence (institution only or digits only) never silently
+      // identifies a financial account.
+      const hasSourceEvidence = hasEvidence({
+        institution: persistedFacts.institution ?? null,
+        accountType: "bank",
+        lastFourDigits: persistedFacts.accountLastFour ?? null,
+      });
       if (ctx && hasSourceEvidence) {
         try {
           const candidates = await accountMappingsRepository(ctx).findCandidates(
