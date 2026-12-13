@@ -168,6 +168,9 @@ export function validateWorkspace(value: unknown): Workspace {
   // target relationships are validated here; V2 schema validation alone is not sufficient
   // evidence of backend relationship authorization.
   validateAccountMappings(parsed.value.settings.accountMappings, accountTypes);
+  // FI2.7 backend boundary: authorize every owner-confirmed payment mapping against the
+  // postimage using the same validation (distinct settings key, distinct payment identity).
+  validateAccountMappings(parsed.value.settings.paymentMappings, accountTypes);
   const batches = new Set(extra.importBatches.map((row) => row.id));
   if (extra.importCandidates.some((row) => !batches.has(row.batchId))) {
     throw new Error("An import candidate references a missing batch.");

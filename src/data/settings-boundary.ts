@@ -20,6 +20,7 @@ export const ownerSettingsGroups = [
   ["autoLockMinutes"],
   ["onboardingCompleted"],
   ["accountMappings"],
+  ["paymentMappings"],
 ] as const satisfies readonly (readonly (keyof Settings)[])[];
 
 export const settingsFields = {

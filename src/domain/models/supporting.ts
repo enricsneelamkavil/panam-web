@@ -87,6 +87,14 @@ export interface Settings {
   onboardingCompleted: boolean;
   /** Owner-confirmed statement source-account → Panam account mappings (FI2.6). */
   accountMappings: AccountMapping[];
+  /** Owner-confirmed payment-method → Panam account mappings (FI2.7).
+   *
+   * Reuses the `AccountMapping` shape (masked institution + instrument type +
+   * masked last-four digits → target account) but is a distinct settings group
+   * so statement-source identity and transaction payment identity are never
+   * conflated. Full identifiers are never stored.
+   */
+  paymentMappings: AccountMapping[];
   updatedAt: Instant;
 }
 
@@ -214,6 +222,7 @@ export function defaultSettings(now: Instant): Settings {
     aiProvider: "none",
     onboardingCompleted: false,
     accountMappings: [],
+    paymentMappings: [],
     updatedAt: now,
   };
 }

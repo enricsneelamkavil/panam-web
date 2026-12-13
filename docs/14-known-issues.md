@@ -1212,3 +1212,32 @@ Webpack production export succeeded on Node 24.15.0 and generated the expected *
   references; git-ignored `out/` build outputs remain valid historical evidence references. Stale
   `drive-backup-panel.tsx` path citations in `docs/10-implementation-roadmap.md` and
   `docs/18-cl10-preferences-backup-inventory.md` now use explicit historical-removal notation.
+
+## FI2.7 — persistent confirmed payment-method mappings
+
+- Owner-confirmed payment-method → Panam account mappings are stored under the distinct
+  `paymentMappings` settings key, reusing the FI2.6 `makeMappingsRepository` infrastructure
+  (validation, confirmation, correction, removal, `targetIsUnambiguous`). Statement-source
+  identity (`accountMappings`, FI2.6) and transaction payment identity (`paymentMappings`,
+  FI2.7) are never conflated.
+- Supported reliable payment identity evidence: normalised institution + instrument type
+  (`bank` | `creditCard`) + masked last-four digits. Full account/card numbers are never stored.
+- Unsupported or ambiguous evidence: sender, merchant, amount, transaction date, generic payment
+  labels (UPI/debit-card/wallet terminology alone), and institution-only or last-four-only
+  evidence. These may support a suggestion but never create a reusable mapping.
+- Limitation: Gmail-staged transaction extraction provides instrument type + masked last-four
+  digits but no reliable institution, so a mapping key cannot be derived from extraction alone.
+  Automatic preselection from Gmail transaction extraction is therefore not available in FI2.7.
+  A mapping can be explicitly confirmed during Gmail-staged transaction review when a compatible
+  bank/credit-card account with masked digits is selected (the account's name/type/lastFour supply
+  the institution). Local-only workflows do not require Google login.
+- Migration `024_settings_payment_mappings.sql` adds `payment_mappings jsonb` to `panam.settings`.
+  Migrations `001`–`022` are unchanged; `023` remains reserved for M5. No separate mapping table or
+  API is created.
+- Backend validation at workspace publication and commit-command boundaries validates structure,
+  duplicate IDs, conflicting source keys, supported identity type, compatible target account type,
+  target existence and target ownership for both `accountMappings` and `paymentMappings`.
+- Mapping operations produce no ledger transactions, balance changes, investment changes or
+  financial events. Remembered mappings never authorize financial posting.
+- Legacy V1 backup format is unaltered; `paymentMappings` is a v2-only owner settings group and is
+  not carried by V1 (documented legacy backup limitation).

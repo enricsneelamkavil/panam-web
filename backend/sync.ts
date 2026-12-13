@@ -261,13 +261,9 @@ async function loadAccountTypes(
   return new Map(rows.map((row) => [row.id, row.type]));
 }
 
-function storedMappings(previous: { account_mappings?: unknown } | undefined): {
-  sourceKey: string;
-  targetAccountId: string;
-}[] {
-  const raw = previous?.account_mappings;
-  if (!Array.isArray(raw)) return [];
-  return raw
+function storedMappings(raw: unknown): { sourceKey: string; targetAccountId: string }[] {
+  const mappings = Array.isArray(raw) ? raw : [];
+  return mappings
     .filter((m): m is { sourceKey: string; targetAccountId: string } => {
       return (
         typeof m === "object" &&
@@ -280,21 +276,22 @@ function storedMappings(previous: { account_mappings?: unknown } | undefined): {
 }
 
 /**
- * Authorize account-mapping targets at the backend boundary (FI2.6). Only mappings that are
- * new or changed relative to the stored settings row are validated, so unrelated settings
- * changes are not blocked by a pre-existing stale mapping. Targets may be accounts that exist
- * in the database or accounts created in the same operation.
+ * Authorize confirmed mapping targets at the backend boundary (FI2.6 / FI2.7). Only
+ * mappings that are new or changed relative to the stored settings row are validated, so
+ * unrelated settings changes are not blocked by a pre-existing stale mapping. Targets may
+ * be accounts that exist in the database or accounts created in the same operation.
+ *
+ * Applies to both `accountMappings` (FI2.6, statement-source identity) and
+ * `paymentMappings` (FI2.7, payment-identity) -- distinct settings keys, same validation.
  */
 function assertSettingsMappingsAuthorized(
   nextMappings: unknown,
-  previous: { account_mappings?: unknown } | undefined,
+  previousMappings: { sourceKey: string; targetAccountId: string }[],
   accountTypes: Map<string, string>,
   sameCommandAccounts: Map<string, string>,
 ): void {
   if (!Array.isArray(nextMappings)) return;
-  const before = new Map(
-    storedMappings(previous).map((m) => [m.sourceKey, m.targetAccountId]),
-  );
+  const before = new Map(previousMappings.map((m) => [m.sourceKey, m.targetAccountId]));
   const allTargets = new Map([...accountTypes, ...sameCommandAccounts]);
   for (const mapping of nextMappings) {
     if (
@@ -309,10 +306,10 @@ function assertSettingsMappingsAuthorized(
     if (beforeTarget !== undefined && beforeTarget === m.targetAccountId) continue; // unchanged
     const targetType = allTargets.get(m.targetAccountId);
     if (targetType === undefined)
-      throw new HttpError(422, "An account mapping references a missing target account.");
+      throw new HttpError(422, "A mapping references a missing target account.");
     const mappingType = (mapping as { accountType?: unknown }).accountType;
     if (typeof mappingType !== "string" || targetType !== mappingType)
-      throw new HttpError(422, "An account mapping targets an incompatible account type.");
+      throw new HttpError(422, "A mapping targets an incompatible account type.");
   }
 }
 
@@ -335,13 +332,23 @@ export async function commitWorkspaceCommand(
   }
   for (const change of changes) {
     if (change.store !== "settings" || !change.row || change.id !== "app") continue;
-    const previous = await client.query<{ account_mappings?: unknown }>(
-      "SELECT account_mappings FROM panam.settings WHERE owner_id=$1 AND id='app'",
+    const previous = await client.query<{
+      account_mappings?: unknown;
+      payment_mappings?: unknown;
+    }>(
+      "SELECT account_mappings, payment_mappings FROM panam.settings WHERE owner_id=$1 AND id='app'",
       [owner],
     );
+    const prev = previous.rows[0];
     assertSettingsMappingsAuthorized(
       (change.row as { accountMappings?: unknown }).accountMappings,
-      previous.rows[0],
+      storedMappings(prev?.account_mappings),
+      accountTypes,
+      sameCommandAccounts,
+    );
+    assertSettingsMappingsAuthorized(
+      (change.row as { paymentMappings?: unknown }).paymentMappings,
+      storedMappings(prev?.payment_mappings),
       accountTypes,
       sameCommandAccounts,
     );
