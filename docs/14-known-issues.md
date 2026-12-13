@@ -1196,3 +1196,19 @@ Webpack production export succeeded on Node 24.15.0 and generated the expected *
   (existing accepted gate); investment review accepts any owned staged attachment (existing behavior).
   Classification reports eligibility per item and creates no review records, ledger transactions, balance
   changes, statement approvals, investment quantity changes or acquisition lots.
+
+## INT2 — accepted M2 + FI2.3.2 integration (local)
+
+- Integration combined the locally accepted M2 (`edb1787`) and FI2.3.2 (`6a04b60`) branches onto baseline
+  `251559f` with disjoint file sets; no conflicts, no contract redesign. Migration `018` remains M2-owned.
+- Existing FI2 review-kind restrictions still apply and must be addressed in FI2.4: statement review from
+  Gmail staging requires a statement-kind rule association, while investment review accepts any owned staged
+  attachment; classification reports this eligibility rather than changing it.
+- Classification remains computed on demand and bounded per message (≤8 attachments × ≤4 MiB); a persistent
+  classification cache is deferred until justified. Protected and ambiguous documents keep using the
+  existing review flows.
+- `scripts/check-docs-references.mjs` no longer lets stale untracked embedded checkouts (hidden
+  directories, e.g. `.vercel/*`, and the known embedded integration worktree) satisfy active-doc
+  references; git-ignored `out/` build outputs remain valid historical evidence references. Stale
+  `drive-backup-panel.tsx` path citations in `docs/10-implementation-roadmap.md` and
+  `docs/18-cl10-preferences-backup-inventory.md` now use explicit historical-removal notation.

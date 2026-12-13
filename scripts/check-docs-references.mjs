@@ -76,7 +76,7 @@ const PKG_PREFIXES = [
   "tailwind-merge",
 ];
 const ARTIFACTS = new Set(["panam_backup.json", "manifest.webmanifest", "next-env.d.ts"]);
-const IGNORED_ARTIFACT_PREFIXES = [".vercel/"];
+const IGNORED_ARTIFACT_PREFIXES = [".vercel/", "out/"];
 const FORBID_ROOTS = [
   "migration-docs",
   "web-app",
@@ -90,7 +90,16 @@ const FORBID_ROOTS = [
 
 function walk(dir, acc = []) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
-    if (["node_modules", ".git", "out", ".next"].includes(e.name)) continue;
+    // Hidden directories (.git, .next, .vercel embedded deployment checkouts)
+    // and the known embedded integration worktree are stale untracked copies;
+    // they must never satisfy an active-doc reference.
+    if (
+      e.name.startsWith(".") ||
+      e.name === "node_modules" ||
+      e.name === "out" ||
+      e.name === "cl11-m02-integration-worktree"
+    )
+      continue;
     const p = join(dir, e.name);
     if (e.isDirectory()) walk(p, acc);
     else acc.push(p);
@@ -183,7 +192,14 @@ function isIgnoredArtifactReference(target) {
   if (!IGNORED_ARTIFACT_PREFIXES.some((prefix) => target.startsWith(prefix))) return false;
   const normalized = resolve(ROOT, target);
   const rel = relative(ROOT, normalized);
-  return rel === ".vercel" || rel.startsWith(".vercel/");
+  // Git-ignored build/deployment outputs are evidence references, not tracked
+  // deliverables; documentation validity must not depend on a prior build.
+  return (
+    rel === ".vercel" ||
+    rel.startsWith(".vercel/") ||
+    rel === "out" ||
+    rel.startsWith("out/")
+  );
 }
 
 function resolveTarget(fromFile, raw) {

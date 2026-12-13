@@ -630,7 +630,7 @@ migration architecture, no new backup format, no schema migration.
 - Ordinary web Google Drive backup upload: `uploadDriveBackup` removed from
   `src/integrations/google-api.ts`.
 - Ordinary web Drive backup history and associated UI: `DriveBackupPanel`
-  (`src/components/google/drive-backup-panel.tsx`) deleted and its `/backup` mount
+  (`drive-backup-panel.tsx`, removed in CL10.3) and its `/backup` mount
   removed (`src/app/(app)/backup/page.tsx`).
 - Obsolete backup status indicators/claims tied to the Drive panel.
 
@@ -727,3 +727,41 @@ CL3–CL11 implement the flows; CL12 owns hosted acceptance and cutover gates un
 
 CR1 is documentation-only and establishes the baseline at `0df27372a0096c2bf7c0b487812da9c1a541eabc` on `reliability-cr1-baseline`; S1.2 (`6160bf1`) is an ancestor. The 424 functional checklist entries are unchanged. Targeted checks used Node 24.15.0, a Webpack static export and synthetic browser profiles. The standard Turbopack build still fails before compilation because its worker cannot bind a port, including an elevated rerun; this matches the existing environment limitation. The Webpack export completed all 64 routes. Relevant local tests passed: 11 frontend tests across `app-init`, storage and restore concurrency; 10 local backend tests across sync, workspace, quota and maintenance, with four hosted/database-gated cases skipped. The eight-case offline/theme E2E selection failed because of stale selectors and service-worker activation/cache issues; details and the hydration probe are in `docs/14-known-issues.md#fp-12-pwa--offline--not-complete-stopped-per-priority-change`. No product behavior is marked verified by this baseline alone.
 
+
+## 17. INT2 — accepted M2 + FI2.3.2 integration (accepted locally)
+
+Integrated the two locally accepted feature branches onto the approved baseline `251559f` on a temporary
+integration branch, then fast-forwarded `main`. Verified ancestry first: M2 `edb1787` and FI2.3.2 `6a04b60`
+both descend directly from the baseline; their diffs touch disjoint files (verified with `git diff
+--name-only` + `comm`, not assumed), so the integration fast-forwarded M2 (`edb1787`) and merged FI2.3.2
+(merge commit `5995847`) with no conflicts and no ours/theirs resolutions. Migration `018_investment_
+acquisition.sql` belongs to M2; FI2.3.2 introduced no migration or shared schema change.
+
+**Integrated status (local acceptance only; nothing is hosted-verified):**
+
+- **M2 exact investment quantities + acquisition lot foundations — locally complete.** Canonical decimal
+  strings (15 whole + 12 fractional digits), exact BigInt arithmetic, single round-half-up conversion to
+  integer paise, safe-integer monetary overflow rejection, embedded acquisition lots with stable acquisition
+  date + immutable lot ID ordering, independent quantity/cost completeness, unknown legacy history preserved
+  as unknown, no fabricated lots, source gross mismatch rejection, Migration `018` + nullable acquisition
+  JSONB, existing IndexedDB schema version, V1/V2 backup compatibility, real loopback-PostgreSQL validation
+  and persistence tests, explicit financial conflict review, explicit acquisition clearing, and no ledger
+  postings or financial side effects from lot writes. M1 identifier clearing and account-scoped matching
+  unchanged; investment imports remain valuation-only.
+- **M2.1 independent review — accepted; read-only and produced no additional commit.**
+- **FI2.3.2 independent Gmail content and attachment classification — locally complete.** Read-only
+  classification service (`backend/financial-classification.ts`) + `GET
+  /api/financial-imports/classification/:messageId`; independent content and per-attachment classification
+  from already-staged evidence only; stable source/attachment identities and existing rule associations;
+  protected documents claim no unsupported type; ambiguous (`alsoStatementLike`) and unknown documents stay
+  reviewable; review eligibility reported from the existing entry-point contracts; no classification
+  persistence; owner isolation; vault, proofs and authorization unchanged; retrieval deduplication and retry
+  behavior unchanged.
+- **Pending:** FI2.4 unified workflow; M3 historical valuations next; M4–M9 pending. FI2.16 remains
+  dependent on investment accounting completion (M2–M9). Hosted security and deployment acceptance remain
+  blocked (S1.2/CR6 + AL1 deployment hold).
+- **Carried forward:** explicit authoritative source-gross reconciliation in M4; partial-disposal cost
+  allocation and residual handling in M5; no older-app compatibility claim for new M2 V2 backups; existing
+  FI2 review-kind restrictions to address in FI2.4; classification is on demand and bounded per message;
+  persistent classification cache deferred until justified; protected and ambiguous documents use the
+  existing review flows.

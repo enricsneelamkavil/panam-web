@@ -89,7 +89,7 @@ There is no profile name/email/picture field anywhere (`docs/14-known-issues.md`
 
 ### 4.2 Google Drive backup — **backup-specific; CL10.3 removal candidate**
 
-- UI: `DriveBackupPanel` (`src/components/google/drive-backup-panel.tsx`) **removed in CL10.3**; `/backup` keeps `BackupScreen` and, in cloud mode, `CloudWorkspacePanel`. Ordinary web Drive backup creation/upload/download-history UI removed. The narrow legacy iOS Google Drive discovery capability (`discoverMobileDriveBackups`, read-only `panam_backup.json` finder) is retained in `src/integrations/google-api.ts` and is now exposed through a user-accessible legacy-migration entry ("Import from legacy iOS app", `src/components/backup/legacy-ios-migration-panel.tsx`) added in CL10.3.1 — no new migration architecture. No external Drive files deleted. ✓
+- UI: `DriveBackupPanel` (`drive-backup-panel.tsx`, **removed in CL10.3**); `/backup` keeps `BackupScreen` and, in cloud mode, `CloudWorkspacePanel`. Ordinary web Drive backup creation/upload/download-history UI removed. The narrow legacy iOS Google Drive discovery capability (`discoverMobileDriveBackups`, read-only `panam_backup.json` finder) is retained in `src/integrations/google-api.ts` and is now exposed through a user-accessible legacy-migration entry ("Import from legacy iOS app", `src/components/backup/legacy-ios-migration-panel.tsx`) added in CL10.3.1 — no new migration architecture. No external Drive files deleted. ✓
 - Integration: `src/integrations/google-api.ts` (Drive `appdata` REST over the GIS token); scope `GOOGLE_DRIVE_SCOPE` (`google.ts`); `uploadDriveBackup` removed in CL10.3; `GoogleConnectionPanel` no longer defaults to `GOOGLE_DRIVE_SCOPE` (Gmail screens pass `GOOGLE_GMAIL_SCOPE` explicitly; scope set unchanged, no token churn). Legacy migration uses `GoogleConnectionPanel` with `GOOGLE_DRIVE_SCOPE` for authorization.
 - No file deletion anywhere — code and UI never delete Drive files. ✓ ("Never automatically delete existing external backup files" is already true.)
 
@@ -184,7 +184,7 @@ Removal is code-only; **no external file deletion of any kind** (no Drive delete
 may be added). All items complete on `cloud-cl10-preferences-backup`:
 
 1. `/backup/page.tsx`: `DriveBackupPanel` mount removed; the page keeps `BackupScreen` and, in cloud mode, `CloudWorkspacePanel`. ✓
-2. `src/components/google/drive-backup-panel.tsx` deleted (no tests existed for it). ✓
+2. `DriveBackupPanel` (`drive-backup-panel.tsx`) deleted in CL10.3 (no tests existed for it). ✓
 3. `uploadDriveBackup` deleted from `src/integrations/google-api.ts`; `listDriveBackups` web-history listing removed from use (retained only as the legacy finder's underlying Drive lister); `discoverMobileDriveBackups` (read-only `panam_backup.json` finder) and `downloadDriveBackup` retained per UD-3 as the narrow legacy iOS discovery/import path, behind no new entry point and no new migration architecture. ✓
 4. `GoogleConnectionPanel`: no longer defaults to `GOOGLE_DRIVE_SCOPE` (defaults to `GOOGLE_GMAIL_SCOPE`; Gmail screens pass the Gmail scope explicitly). Scope set unchanged; no token churn. ✓
 5. `settings-screen.tsx` Automation card: "Enable automatic backup checks" / "Auto backup hour" removed (autopay + daily reminder + autoEmailFetch kept). ✓

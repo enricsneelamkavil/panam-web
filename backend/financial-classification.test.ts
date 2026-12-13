@@ -209,9 +209,9 @@ it.skipIf(!process.env.PANAM_B1_TEST_DATABASE)(
         ruleKinds: ["transaction", "statement"],
       });
 
-      const before = await sideEffectCounts(operator);
+      const before = await sideEffectCounts(operator, owner);
       const result = await financialClassification(app).message(owner, staged.messageId);
-      const after = await sideEffectCounts(operator);
+      const after = await sideEffectCounts(operator, owner);
 
       // Transaction content classified independently of the attachments.
       expect(result.content.kind).toBe("transaction");
@@ -382,18 +382,32 @@ async function stageMessage(
   return { messageId, attachmentIds };
 }
 
-async function sideEffectCounts(operator: ReturnType<typeof pool>) {
+async function sideEffectCounts(operator: ReturnType<typeof pool>, owner: string) {
   const one = async (sql: string) =>
-    Number((await operator.query<{ n: string }>(sql)).rows[0]!.n);
+    Number((await operator.query<{ n: string }>(sql, [owner])).rows[0]!.n);
+  // Owner-scoped: the shared serial suite legitimately creates rows for other
+  // owners; classification must create none for this owner.
   return {
-    transactions: await one("SELECT count(*) AS n FROM panam.transactions"),
-    transactionEmailReviews: await one("SELECT count(*) AS n FROM panam.transaction_email_reviews"),
-    statementImports: await one("SELECT count(*) AS n FROM panam.statement_imports"),
-    statementReviewLines: await one("SELECT count(*) AS n FROM panam.statement_review_lines"),
-    investmentImports: await one("SELECT count(*) AS n FROM panam.investment_imports"),
-    investmentReviewLines: await one("SELECT count(*) AS n FROM panam.investment_review_lines"),
-    messages: await one("SELECT count(*) AS n FROM panam.email_import_messages"),
-    attachments: await one("SELECT count(*) AS n FROM panam.email_import_attachments"),
-    matches: await one("SELECT count(*) AS n FROM panam.email_import_matches"),
+    transactions: await one("SELECT count(*) AS n FROM panam.transactions WHERE owner_id=$1"),
+    transactionEmailReviews: await one(
+      "SELECT count(*) AS n FROM panam.transaction_email_reviews WHERE owner_id=$1",
+    ),
+    statementImports: await one(
+      "SELECT count(*) AS n FROM panam.statement_imports WHERE owner_id=$1",
+    ),
+    statementReviewLines: await one(
+      "SELECT count(*) AS n FROM panam.statement_review_lines WHERE owner_id=$1",
+    ),
+    investmentImports: await one(
+      "SELECT count(*) AS n FROM panam.investment_imports WHERE owner_id=$1",
+    ),
+    investmentReviewLines: await one(
+      "SELECT count(*) AS n FROM panam.investment_review_lines WHERE owner_id=$1",
+    ),
+    messages: await one("SELECT count(*) AS n FROM panam.email_import_messages WHERE owner_id=$1"),
+    attachments: await one(
+      "SELECT count(*) AS n FROM panam.email_import_attachments WHERE owner_id=$1",
+    ),
+    matches: await one("SELECT count(*) AS n FROM panam.email_import_matches WHERE owner_id=$1"),
   };
 }
