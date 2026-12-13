@@ -1225,12 +1225,15 @@ Webpack production export succeeded on Node 24.15.0 and generated the expected *
 - Unsupported or ambiguous evidence: sender, merchant, amount, transaction date, generic payment
   labels (UPI/debit-card/wallet terminology alone), and institution-only or last-four-only
   evidence. These may support a suggestion but never create a reusable mapping.
-- Limitation: Gmail-staged transaction extraction provides instrument type + masked last-four
-  digits but no reliable institution, so a mapping key cannot be derived from extraction alone.
-  Automatic preselection from Gmail transaction extraction is therefore not available in FI2.7.
-  A mapping can be explicitly confirmed during Gmail-staged transaction review when a compatible
-  bank/credit-card account with masked digits is selected (the account's name/type/lastFour supply
-  the institution). Local-only workflows do not require Google login.
+- Limitation: Gmail-staged transaction extraction provides a reliable institution only when the
+  sender matches a known statement parser (`parser` is `hdfc`/`icici`/`sbi`, not `"general"`) together
+  with instrument type (`bank` | `creditCard`) + masked last-four digits. When that evidence is present,
+  a mapping key can be derived from extraction alone and automatic preselection of an unambiguous
+  remembered target is available in FI2.7. When extraction reports `"general"`, a `"card"`-kind
+  identifier, or no usable identifier, source identity is insufficient and explicit account selection is
+  required (no misleading mapping is saved). A mapping can always be explicitly confirmed during
+  Gmail-staged transaction review when a compatible bank/credit-card account with masked digits is
+  selected. Local-only workflows do not require Google login.
 - Migration `024_settings_payment_mappings.sql` adds `payment_mappings jsonb` to `panam.settings`.
   Migrations `001`–`022` are unchanged; `023` remains reserved for M5. No separate mapping table or
   API is created.

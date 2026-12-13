@@ -757,7 +757,9 @@ acquisition.sql` belongs to M2; FI2.3.2 introduced no migration or shared schema
   reviewable; review eligibility reported from the existing entry-point contracts; no classification
   persistence; owner isolation; vault, proofs and authorization unchanged; retrieval deduplication and retry
   behavior unchanged.
-- **Pending:** M5–M9; FI2.7 onward. FI2.16 remains dependent on investment accounting completion (M2–M9).
+- **Pending:** M6–M9; FI2.8 onward. M5 investment disposals and FI2.7 payment-method mappings are
+  integrated locally on branch `int5-integration` (see §20). FI2.16 remains dependent on investment
+  accounting completion (M2–M9).
   Hosted security and deployment acceptance remain blocked (S1.2/CR6 + AL1 deployment hold).
 - **Carried forward:** explicit authoritative source-gross reconciliation in M4; partial-disposal cost
   allocation and residual handling in M5; no older-app compatibility claim for new M2 V2 backups; existing
@@ -882,5 +884,108 @@ intentionally rejected by the AL1 deployment-hold guard (deployment guard unmodi
 no PG-specific account-mappings persistence test added (the mapping contract is covered by 22 focused
 IndexedDB unit tests plus the backend PG suite); purchase reversal/disposal not implemented; V1 purchase
 export is not lossless (documented above). M5–M9 and FI2.7 onward are not marked complete.
+
+No push or remote change occurred.
+
+## 20. INT5 — integrate investment disposals and payment-method mappings (accepted locally)
+
+Integrated the accepted M5 branch (`investment-m5-disposals`, commit `f356eb2`) and the conditionally
+accepted FI2.7 branch (`fi2-payment-mapping`, commit `c0aa124`) onto the approved baseline `678c019`
+on integration branch `int5-integration`. `main` is NOT advanced; pending separate owner approval for a
+fast-forward.
+
+Accepted commits preserved in order (no squash or rewrite):
+
+- M5: `f356eb2` (fast-forward from `678c019`; `M5: implement FIFO investment disposals and realized returns`).
+- FI2.7: `c0aa124` (normal merge into the M5 state; branches touch overlapping files, merged with the ort
+  strategy, no textual conflict).
+
+Merge commit `e8ce47b` on `int5-integration`, parents M5 `f356eb2` and FI2.7 `c0aa124`. Both feature commits
+are ancestors of the integration HEAD.
+
+Actual changed-file overlap:
+
+- `backend/sync.ts` — M5 disposal assertion/relationships and FI2.7 `payment_mappings` settings authorization
+  (`assertSettingsMappingsAuthorized`) coexist; auto-merged cleanly, both features' validation present.
+- `backend/sync-pg.test.ts` — M5 disposal PG tests and FI2.7 payment-mapping PG authorization tests; both
+  describe blocks present, auto-merged cleanly.
+- `src/data/backup/v2.ts` — M5 `disposals` + `investmentDisposal` codec fields and FI2.7 `paymentMappings`
+  settings field; both present, auto-merged cleanly.
+
+No textual conflict established semantic correctness by itself; the overlap was reviewed feature by feature:
+
+- M5 disposal invariants preserved: FIFO ordering, exact cost conservation, unknown-cost handling, all three
+  proceeds modes, atomic rollback and exact replay, protection of confirmed disposal evidence.
+- FI2.6 account-mapping protections preserved: `accountMappings` and `paymentMappings` are distinct settings
+  groups; statement-source identity and transaction payment identity are never conflated.
+
+Migrations:
+
+- `023_investment_disposals.sql` (M5): adds nullable `disposals` JSONB column (array CHECK) to
+  `panam.investments` and nullable `investment_disposal` JSONB (object CHECK) to `panam.transactions`.
+- `024_settings_payment_mappings.sql` (FI2.7): adds `payment_mappings jsonb NOT NULL DEFAULT '[]'` to
+  `panam.settings`. No separate mapping table, no competing writable store, no destructive migration.
+- Migrations `001`–`022` unchanged. Applied `001`–`024` against a disposable loopback PostgreSQL cluster via
+  `verify:backend`; migrations apply cleanly in order.
+
+FI2.7 source-identity contract (closes the payment-identity gap):
+
+- Transaction extraction independently establishes source payment identity from incoming evidence:
+  `parser` (normalised institution: `hdfc`/`icici`/`sbi`, never `"general"`) plus `identifiers`
+  (`{kind: "bank"|"creditCard", lastFour}` masked digits). The review form no longer constructs source
+  identity from the selected target account (that was the gap).
+- `hasEvidence` requires a reliable institution AND valid masked last-four digits; institution-only,
+  last-four-only, sender-only or display-name-only evidence never creates a reusable mapping.
+- Reliable source identity → mapping lookup (`findCandidates`) and safe reuse are wired into the existing
+  review caller: first reliably identified source is explicitly remembered; subsequent equivalent source
+  reuses the remembered mapping; an unambiguous remembered target may be preselected; ambiguous same-type
+  accounts require explicit selection; missing source identity cannot create a mapping from target metadata
+  alone; deleted/incompatible targets are not silently remapped; temporary selection never persists.
+- Confirm/correct/remove are explicit actions through the existing review workflow; remembered mappings
+  never authorize financial posting and cause no ledger transactions, balance changes, or financial events.
+
+**Integrated status (local acceptance only; nothing is hosted-verified):**
+
+- **M5 investment disposal accounting — preserved and verified.** Original acquisition evidence, FIFO
+  ordering and exact cost conservation, unknown-cost handling, all three proceeds modes, atomic rollback
+  and exact replay, protection of confirmed disposal evidence, realized/unrealized return separation,
+  MD15 valuation conflict handling, account-based net worth, V1 export safeguards (V1 export is guarded
+  against unsupported confirmed disposal evidence), real PG publication/hydration/pull, concurrent
+  overselling rejection.
+- **FI2.7 payment-method mappings — persistence foundation complete; caller reuse wired for reliably
+  identified sources.** Owner-confirmed mappings live on the single `settings` row (`paymentMappings`),
+  riding existing settings persistence, V2 backup/restore, and the settings sync boundary. No separate
+  mapping table or API. Full eligible-caller reuse is established when extraction provides a reliable
+  institution + masked last-four digits on a bank/credit-card identifier; sources with only `"general"`
+  parser, `"card"`-kind identifiers, or missing identifiers cannot establish reliable source identity and
+  require explicit account selection (no misleading mapping is saved). FI2.7 is complete as a persistence
+  foundation with conditional caller reuse, not as universal automatic payment recognition.
+
+**Migration verification:** applied `001`–`024` against a disposable loopback PostgreSQL cluster via
+`verify:backend`; migrations apply cleanly in order.
+
+**Combined V2 backup regression:** a single V2 backup preserves confirmed purchase evidence, confirmed
+disposal evidence and FIFO allocations, linked financial transactions, historical valuations and
+resolution evidence, confirmed account mappings, confirmed payment mappings, and unrelated owner settings;
+restored into a fresh synthetic workspace with balances, remaining quantities, cost basis, realized
+returns and mapping relationships correct; no duplicate ledger effects. V1 remains guarded against
+unsupported investment evidence.
+
+**Verification (Node 24.15.0, disposable loopback PostgreSQL):** `typecheck`, `lint` (0 errors in `src/`),
+`test:coverage` 899 tests passed (incl. new V2 disposal round-trip, payment-mapping repository and PG
+payment tests), coverage Statements 93.13% / Functions 97.13% / Branches 86.07% / Lines 96.03% vs
+85/85/80/85 thresholds; `verify:frontend` coverage passed; Turbopack static-export type check is
+obstructed by the pre-existing untracked `cl11-m02-integration-worktree/` directory duplicating
+`Settings`/`Workspace` types (that directory is preserved per the untracked-files rule and is not part of
+this integration; `src/` itself is type-clean); `verify:backend` 199 passed / 0 failed / 7 environment-gated
+skipped (the seven established skips preserved); `secrets:staged` run at commit; `git diff --check` clean;
+`docs:check` OK. `PANAM_HOSTED_BUILD=1 npm run build` is intentionally rejected by the AL1 deployment-hold
+guard (deployment guard unmodified).
+
+**Remaining limitations / blockers:** hosted verification remains blocked (AL1 deployment hold + S1.2/CR6);
+FI2.7 caller reuse is gated on reliable extraction evidence (`"general"` parser, `"card"`-kind identifiers
+or missing identifiers → explicit selection, no mapping saved); the regular `npm run build` type-check is
+obstructed by the pre-existing untracked `cl11-m02-integration-worktree/` directory (environmental, not
+caused by this integration). M6–M9 and FI2.8 onward are not marked complete.
 
 No push or remote change occurred.

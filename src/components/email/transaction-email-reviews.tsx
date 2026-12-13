@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { z } from "zod";
 
 import { TYPE_LABEL } from "@/components/transactions/type-label";
@@ -19,13 +19,14 @@ import {
   emailReviews,
   reviewResult,
   type EmailDraft,
+  type EmailExtraction,
   type EmailReview,
   type EmailReviews,
   type ReviewInput,
   type ReviewOutcome,
 } from "@/lib/transaction-email-review";
 import { workspaceSyncRequestedEvent } from "@/state/use-workspace-sync";
-import { paymentMappingsRepository, hasEvidence } from "@/data/repositories/account-mappings";
+import { paymentMappingsRepository, hasEvidence, targetIsUnambiguous } from "@/data/repositories/account-mappings";
 import type { AccountMappingSource } from "@/domain/models/supporting";
 import type { FinancialImportsClient } from "./financial-imports";
 
@@ -83,12 +84,38 @@ function Choice({
   );
 }
 
+/**
+ * Derive payment-identity evidence from the extracted transaction evidence,
+ * never from the account the user selects. A reliable source requires a
+ * normalised institution (a detected statement parser, not "general") plus a
+ * usable masked last-four digits on a bank or credit-card identifier.
+ */
+function paymentSourceFromExtraction(
+  extraction: EmailExtraction | null,
+): AccountMappingSource | null {
+  if (!extraction) return null;
+  const institution =
+    extraction.parser && extraction.parser !== "general" ? extraction.parser : null;
+  const identifier = extraction.identifiers.find(
+    (id): id is { kind: "bank" | "creditCard"; lastFour: string } =>
+      id.kind === "bank" || id.kind === "creditCard",
+  );
+  if (!institution || !identifier) return null;
+  return {
+    institution,
+    accountType: identifier.kind,
+    lastFourDigits: identifier.lastFour,
+  };
+}
+
 function ReviewForm({
   review,
   lists,
   busy,
   save,
   confirmPayment,
+  paymentSource,
+  preselectedAccountId,
 }: {
   review: EmailReview;
   lists: EmailReviews;
@@ -96,8 +123,16 @@ function ReviewForm({
   save: (draft: EmailDraft) => void;
   /** Explicitly remembers the selected account as the payment-method target (FI2.7). */
   confirmPayment?: (accountId: string) => void;
+  /** Payment identity established from extraction evidence, not the target account. */
+  paymentSource?: AccountMappingSource | null;
+  /** Unambiguous remembered target to preselect; null requires explicit selection. */
+  preselectedAccountId?: string | null;
 }) {
-  const [draft, setDraft] = useState(review.draft);
+  const [draft, setDraft] = useState(() => {
+    const next = { ...review.draft };
+    if (!next.accountId && preselectedAccountId) next.accountId = preselectedAccountId;
+    return next;
+  });
   const [amount, setAmount] = useState(decimalPaise(draft.amountMinor));
   const [error, setError] = useState("");
   const [rememberPayment, setRememberPayment] = useState(false);
@@ -110,13 +145,19 @@ function ReviewForm({
     extraction?.money?.currency && extraction.money.currency !== "INR"
       ? "Confirmed INR posting amount"
       : "Amount (INR)";
-  /** A bank or credit card account with usable masked identity evidence. */
-  const mappableSelected =
-    selected &&
-    (selected.type === "bank" || selected.type === "creditCard") &&
-    selected.lastFourDigits
-      ? (selected as { id: string; name: string; lastFourDigits: string })
-      : null;
+  const appliedPreselection = useRef(false);
+  // Apply a late-arriving unambiguous preselection only when the user has not
+  // already chosen an account; an explicit choice always wins.
+  useEffect(() => {
+    if (
+      preselectedAccountId &&
+      !draft.accountId &&
+      !appliedPreselection.current
+    ) {
+      appliedPreselection.current = true;
+      setDraft((d) => ({ ...d, accountId: preselectedAccountId }));
+    }
+  }, [preselectedAccountId, draft.accountId]);
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const parsed = amount.trim() ? parseRupees(amount) : null;
@@ -131,8 +172,14 @@ function ReviewForm({
     }
     setError("");
     save(next.data);
-    if (rememberPayment && mappableSelected && confirmPayment) {
-      confirmPayment(mappableSelected.id);
+    if (
+      rememberPayment &&
+      draft.accountId &&
+      confirmPayment &&
+      paymentSource &&
+      hasEvidence(paymentSource)
+    ) {
+      confirmPayment(draft.accountId);
     }
   }
   return (
@@ -234,7 +281,9 @@ function ReviewForm({
             </option>
           ))}
         </Choice>
-        {mappableSelected && confirmPayment && (
+        {paymentSource &&
+          hasEvidence(paymentSource) &&
+          confirmPayment && (
           <label className="flex items-start gap-2 pt-1">
             <input
               type="checkbox"
@@ -243,8 +292,8 @@ function ReviewForm({
               disabled={busy}
             />
             <span>
-              Remember this payment method ({mappableSelected.name} ••••{" "}
-              {mappableSelected.lastFourDigits})
+              Remember this payment method ({paymentSource.institution} ••••{" "}
+              {paymentSource.lastFourDigits})
             </span>
           </label>
         )}
@@ -418,6 +467,8 @@ export function TransactionEmailReviews({
   const [open, setOpen] = useState<EmailReview>();
   const [selected, setSelected] = useState<Record<string, string>>({});
   const [overrides, setOverrides] = useState<Record<string, string>>({});
+  /** Unambiguous remembered payment target preselected for the open review, if any. */
+  const [preselectedAccountId, setPreselectedAccountId] = useState<string | null>(null);
 
   useEffect(() => {
     if (busy) return;
@@ -442,6 +493,46 @@ export function TransactionEmailReviews({
       window.removeEventListener("online", load);
     };
   }, [busy, client, page, reload, lastFetch]);
+
+  // Look up a remembered payment mapping for the open review's extracted payment
+  // identity and preselect it only when it is unambiguous across compatible accounts.
+  useEffect(() => {
+    let alive = true;
+    async function load() {
+      if (!open || !ctx || !data) {
+        setPreselectedAccountId(null);
+        return;
+      }
+      const source = paymentSourceFromExtraction(open.extraction);
+      if (!source || !hasEvidence(source)) {
+        setPreselectedAccountId(null);
+        return;
+      }
+      const candidates = await paymentMappingsRepository(ctx).findCandidates(
+        source.institution,
+        source.lastFourDigits,
+      );
+      if (!alive) return;
+      if (candidates.length === 1) {
+        const mapping = candidates[0]!;
+        const unambiguous = targetIsUnambiguous(
+          mapping,
+          data.accounts.map((a) => ({
+            id: a.id,
+            type: a.type,
+            lastFourDigits: a.lastFourDigits ?? undefined,
+          })),
+        );
+        setPreselectedAccountId(unambiguous ? mapping.targetAccountId : null);
+      } else {
+        setPreselectedAccountId(null);
+      }
+    }
+    void load();
+    return () => {
+      alive = false;
+    };
+  }, [open, ctx, data]);
 
   async function act(input: ReviewInput) {
     setBusy(true);
@@ -652,18 +743,17 @@ export function TransactionEmailReviews({
                       })
                     }
                     // FI2.7: explicitly remember the selected account as a payment-method target.
+                    // Source identity is established from extraction evidence (institution +
+                    // masked last-four digits on a bank/credit-card identifier), never from the
+                    // account the user selects.
+                    paymentSource={paymentSourceFromExtraction(open.extraction)}
+                    preselectedAccountId={preselectedAccountId}
                     confirmPayment={async (accountId: string) => {
                       if (!ctx || !data) return;
                       const account = data.accounts.find((a) => a.id === accountId);
                       if (!account) return;
-                      const source: AccountMappingSource = {
-                        institution: account.name.trim() || null,
-                        accountType: account.type as
-                          | "bank"
-                          | "creditCard",
-                        lastFourDigits: account.lastFourDigits ?? null,
-                      };
-                      if (!hasEvidence(source)) return;
+                      const source = paymentSourceFromExtraction(open.extraction);
+                      if (!source || !hasEvidence(source)) return;
                       try {
                         await paymentMappingsRepository(ctx).confirm(
                           source,

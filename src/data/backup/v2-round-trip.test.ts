@@ -23,6 +23,9 @@ import { exportV2Backup } from "./v2";
 import { createRepoContext } from "@/data/repositories/run";
 import { accountMappingsRepository, paymentMappingsRepository } from "@/data/repositories/account-mappings";
 import { accountsRepository } from "@/data/repositories/accounts";
+import { previewInvestmentDisposal } from "@/domain/services/investment-disposals";
+import { startOfLocalDayInstant } from "@/domain/dates";
+import type { DisposalEvidence, Investment } from "@/domain/models/entities";
 
 const NOW = 1_772_000_000_000;
 const EXPORTED_AT = 1_772_100_000_000;
@@ -369,6 +372,140 @@ describe("v2 export → import full-fidelity round-trip", () => {
         expect(await b.db.accounts.count()).toBe(1);
         expect(await b.db.transactions.count()).toBe(0);
         expect(await b.db.investments.count()).toBe(0);
+      } finally {
+        await b.destroy();
+      }
+    });
+  });
+
+  it("round-trips confirmed investment disposals with FIFO allocations and a linked transaction", async () => {
+    await withTestDatabase(async (db) => {
+      const accountId = "acct-1";
+      const investmentId = "inv-1";
+      const disposalId = "disp-1";
+      // The proceeds credit transaction must carry the disposal identity (FI2.5-style link):
+      // its id equals the disposal id and its occurredAt is the sale date's start.
+      const transactionId = disposalId;
+      const lotId = "lot-1";
+
+      await db.accounts.add({
+        id: accountId,
+        name: "Synthetic account",
+        type: "bank",
+        balanceMinor: 0,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deviceId: "dev",
+      });
+      // Build a holding with a confirmed acquisition, then derive a disposal through
+      // the domain preview so the recorded FIFO allocations are guaranteed consistent.
+      const holding: Investment = {
+        id: investmentId,
+        instrumentType: "stock",
+        name: "Reliance",
+        amountMinor: 1_000_000,
+        date: "2026-01-01",
+        note: "",
+        isRecurring: false,
+        isActive: true,
+        isPaused: false,
+        autopayEnabled: false,
+        priorAmountMinor: 0,
+        accountId,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deviceId: "dev",
+        acquisition: {
+          lots: [
+            {
+              id: lotId,
+              quantity: "10",
+              acquiredOn: "2026-01-01",
+              grossAmountMinor: 800_000,
+              directCharges: { complete: true, items: [] },
+            },
+          ],
+          quantityComplete: true,
+          costComplete: true,
+        },
+        disposals: [],
+      };
+      const evidence: DisposalEvidence = {
+        id: disposalId,
+        investmentId,
+        disposedOn: "2026-06-01",
+        quantity: "10",
+        grossAmountMinor: 1_000_000,
+        directCharges: [],
+        proceeds: { kind: "funded", accountId, transactionId: disposalId },
+      };
+      const planned = previewInvestmentDisposal(holding, evidence);
+      expect(planned.ok).toBe(true);
+      if (!planned.ok) return;
+      const disposal = planned.value;
+      await db.investments.add({
+        ...holding,
+        disposals: [disposal],
+      });
+      await db.transactions.add({
+        id: transactionId,
+        accountId,
+        amountMinor: disposal.netProceedsMinor,
+        occurredAt: startOfLocalDayInstant("2026-06-01"),
+        localDate: "2026-06-01",
+        note: "Sale proceeds",
+        type: "income",
+        isSplit: false,
+        isLendingRepayment: false,
+        isCardPaymentSettlement: false,
+        investmentDisposal: { investmentId, disposalId },
+        createdAt: NOW,
+        updatedAt: NOW,
+        deviceId: "dev",
+      });
+
+      const json = await exportV2Backup(db, { now: EXPORTED_AT, deviceId: "roundtrip" });
+      const payload = JSON.parse(json) as Record<string, unknown>;
+      const inv = (payload.investments as Array<Record<string, unknown>>).find(
+        (row) => row.id === investmentId,
+      );
+      expect(inv).toBeDefined();
+      const disposals = (inv as Record<string, unknown>).disposals as Array<Record<string, unknown>>;
+      expect(disposals).toHaveLength(1);
+      expect(disposals[0]!.quantity).toBe("10");
+      expect(disposals[0]!.realizedGainMinor).toBe(200_000);
+      expect(disposals[0]!.allocations).toHaveLength(1);
+      expect(
+        (disposals[0]!.allocations as unknown as Array<Record<string, unknown>>)[0]!.costMinor,
+      ).toBe(800_000);
+      const exportedTxns = (payload.transactions as Array<Record<string, unknown>>).filter(
+        (row) => row.id === transactionId,
+      );
+      expect(exportedTxns).toHaveLength(1);
+      expect((exportedTxns[0] as Record<string, unknown>).investmentDisposal).toEqual({
+        investmentId,
+        disposalId,
+      });
+
+      const b = await createTestDatabase();
+      try {
+        const result = await importV2Backup(b.db, payload, { now: () => NOW });
+        expect(result.ok).toBe(true);
+        if (!result.ok) return;
+        const restored = await b.db.investments.get(investmentId);
+        expect(restored?.disposals).toHaveLength(1);
+        expect(restored?.disposals?.[0]!.quantity).toBe("10");
+        expect(restored?.disposals?.[0]!.realizedGainMinor).toBe(200_000);
+        expect(restored?.disposals?.[0]!.allocations).toHaveLength(1);
+        const restoredAllocation = (
+          restored?.disposals?.[0]!.allocations as unknown as Array<Record<string, unknown>>
+        )[0]!;
+        expect(restoredAllocation.costMinor).toBe(800_000);
+        const restoredTxn = await b.db.transactions.get(transactionId);
+        expect(restoredTxn?.investmentDisposal).toEqual({ investmentId, disposalId });
+        // No duplicate ledger effects: disposal evidence + one linked transaction only.
+        expect(await b.db.transactions.count()).toBe(1);
+        expect(await b.db.investments.count()).toBe(1);
       } finally {
         await b.destroy();
       }
