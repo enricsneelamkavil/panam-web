@@ -32,10 +32,11 @@ describe("investment values", () => {
   });
 
   it("computes returns only when a valuation exists", () => {
+    const today = "2026-06-30";
     const holding = investment({ amountMinor: 100_000 });
-    expect(investmentReturns(holding, [])).toBeNull();
+    expect(investmentReturns(holding, [], today)).toBeNull();
     const valued = { ...holding, currentValueMinor: 120_000 };
-    expect(investmentReturns(valued, [])).toEqual({
+    expect(investmentReturns(valued, [], today)).toEqual({
       investedMinor: 100_000,
       currentValueMinor: 120_000,
       absoluteReturnMinor: 20_000,
@@ -45,7 +46,36 @@ describe("investment values", () => {
 
   it("returns a null percent for a zero invested value", () => {
     const valued = investment({ amountMinor: 0, currentValueMinor: 10 });
-    expect(investmentReturns(valued, [])?.percent).toBeNull();
+    expect(investmentReturns(valued, [], "2026-06-30")?.percent).toBeNull();
+  });
+
+  it("returns follow the chronological valuation contract, not the stored snapshot alone", () => {
+    const holding = investment({
+      id: "inv-returns",
+      amountMinor: 100_000,
+      currentValueMinor: 110_000,
+      lastValuationDate: "2026-06-01",
+      valuations: [
+        {
+          id: "v-old",
+          valuationDate: "2026-06-01",
+          marketValueMinor: 110_000,
+          confirmed: true,
+        },
+        {
+          id: "v-future",
+          valuationDate: "2026-07-01",
+          marketValueMinor: 150_000,
+          confirmed: true,
+        },
+      ],
+    });
+    // Before the future valuation's date: the previously accepted value drives returns.
+    expect(investmentReturns(holding, [], "2026-06-30")?.currentValueMinor).toBe(110_000);
+    // On/after that date the future entry becomes eligible — same contract as
+    // the displayed current value, so the two can never disagree.
+    expect(investmentReturns(holding, [], "2026-07-01")?.currentValueMinor).toBe(150_000);
+    expect(investmentReturns(holding, [], "2026-07-01")?.absoluteReturnMinor).toBe(50_000);
   });
 });
 

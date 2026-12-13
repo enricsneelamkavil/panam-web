@@ -10,6 +10,8 @@ import { changeSchema, type Change, type Checkpoint } from "../src/data/cloud/sy
 import { PanamDatabase } from "../src/data/db/schema";
 import { captureWorkspace, hydrateWorkspace } from "../src/data/repositories/cloud-workspace";
 import { investmentsRepository } from "../src/data/repositories/investments";
+import { updateInvestmentPreservingPaid } from "../src/data/repositories/investment-commands";
+import { netWorthBreakdown } from "../src/domain/services/aggregation";
 import { createRepoContext } from "../src/data/repositories/run";
 import { cloudDatabaseName } from "../src/data/repositories/sync-outbox";
 import { applyWorkspaceReview, reviewWorkspaceChanges } from "../src/data/repositories/sync-review";
@@ -826,6 +828,175 @@ describe.skipIf(!enabled)("CL11.3 backend sync on disposable loopback PostgreSQL
       ]);
       expect(final.transactions).toEqual([]);
       expect(final.investmentOccurrences).toEqual([]);
+      expect(await cache.events.count()).toBe(0);
+    } finally {
+      await cache.delete();
+      await source.destroy();
+    }
+  });
+
+  it("publishes, hydrates and syncs valuation history; rejects duplicate evidence without checkpoint advancement (M3)", async () => {
+    const m3Owner = randomUUID();
+    await operator.query("INSERT INTO panam.owners(id) VALUES ($1)", [m3Owner]);
+    const source = await createTestDatabase();
+    const cache = new PanamDatabase(cloudDatabaseName(m3Owner));
+    const ctx = createRepoContext(cache);
+    const workspaces = workspaceService(app, storage);
+    const signal = new AbortController().signal;
+    const portfolio = account({ name: "Portfolio M3", balanceMinor: 400_000 });
+    const acquisition: InvestmentAcquisition = {
+      lots: [
+        {
+          id: "lot-1",
+          acquiredOn: "2026-04-02",
+          quantity: "10",
+          unitPriceDecimal: "100",
+          grossAmountMinor: 100_000,
+          directCharges: { complete: true, items: [] },
+        },
+      ],
+      quantityComplete: true,
+      costComplete: true,
+    };
+    const valuations = [
+      { id: "val-1", valuationDate: "2026-05-01", marketValueMinor: 900_000, confirmed: true, createdAt: now },
+      { id: "val-2", valuationDate: "2026-06-01", marketValueMinor: 1_200_000, confirmed: true, createdAt: now },
+    ];
+    const holding = investment({
+      accountId: portfolio.id,
+      amountMinor: 100_000,
+      currentValueMinor: 1_200_000,
+      lastValuationDate: "2026-06-01",
+      valuations,
+      acquisition,
+    });
+    const readValuation = (reader: string) =>
+      withOwner(app, reader, async (client) => {
+        const { rows } = await client.query<{
+          id: string;
+          valuations: typeof valuations | null;
+          current_value_minor: string | null;
+          acquisition: InvestmentAcquisition | null;
+        }>("SELECT id, valuations, current_value_minor, acquisition FROM panam.investments WHERE id = $1", [
+          holding.id,
+        ]);
+        return rows[0];
+      });
+    const transport: typeof fetch = async (path, init) => {
+      const url = new URL(String(path), "http://localhost");
+      switch (url.pathname) {
+        case "/api/sync/push":
+          return Response.json(await sync.push(m3Owner, new Request(url, init)));
+        case "/api/sync/pull":
+          return Response.json(await sync.pull(m3Owner, url));
+        case "/api/workspace":
+          return Response.json(
+            await workspaces.download(m3Owner, Number(url.searchParams.get("after"))),
+          );
+        default:
+          throw new Error("Unexpected workspace request.");
+      }
+    };
+    const syncCache = () => syncWorkspace(ctx, m3Owner, signal, transport);
+    function pushHolding(base: Checkpoint, row: unknown) {
+      const change = changeSchema.parse({ store: "investments", id: holding.id, row });
+      return sync.push(m3Owner, pushRequest(command(randomUUID(), base, [change])));
+    }
+
+    try {
+      await source.db.accounts.bulkAdd([portfolio]);
+      const sourceRepo = investmentsRepository(createRepoContext(source.db));
+      await sourceRepo.put(holding);
+      const published = await workspaces.publish(
+        m3Owner,
+        await captureWorkspace(createRepoContext(source.db)),
+      );
+      // Historical valuation publication: append-only evidence + derived snapshot + M2 lots.
+      const stored = await readValuation(m3Owner);
+      expect(stored?.valuations).toEqual(valuations);
+      expect(Number(stored?.current_value_minor)).toBe(1_200_000);
+      expect(stored?.acquisition).toEqual(acquisition);
+      const snapshot = await workspaces.download(m3Owner);
+      expect(snapshot.digest).toBe(published.digest);
+      await hydrateWorkspace(m3Owner, snapshot.workspace, snapshot.digest, snapshot.checkpoint);
+      expect(await cache.investments.get(holding.id)).toEqual(holding);
+
+      // History update through the real command boundary, then the pulled
+      // workspace carries the updated evidence and derived snapshot.
+      const updated = await updateInvestmentPreservingPaid(
+        ctx,
+        holding.id,
+        { currentValueMinor: 1_300_000, lastValuationDate: "2026-07-01" },
+        "2026-07-01",
+      );
+      expect(updated.ok).toBe(true);
+      expect(await syncCache()).toBe("synced");
+      const after = await readValuation(m3Owner);
+      expect(after?.valuations).toHaveLength(3); // older evidence never overwritten
+      expect(Number(after?.current_value_minor)).toBe(1_300_000);
+      const pulled = (await workspaces.download(m3Owner)).workspace.backup.investments.find(
+        ({ id }) => id === holding.id,
+      );
+      expect(pulled?.valuations).toHaveLength(3);
+      expect(pulled?.currentValueMinor).toBe(1_300_000);
+
+      // Duplicate valuation IDs are rejected before anything is written: no
+      // checkpoint advancement, cloud history unchanged.
+      const base = (await workspaces.download(m3Owner)).checkpoint;
+      const duplicate = {
+        ...holding,
+        valuations: [...valuations, valuations[0]!],
+        updatedAt: holding.updatedAt + 1,
+      };
+      await expect(pushHolding(base, duplicate)).rejects.toMatchObject({
+        status: 400,
+        message: "Invalid sync record.",
+      });
+      expect((await workspaces.download(m3Owner)).checkpoint).toEqual(base);
+      expect((await readValuation(m3Owner))?.valuations).toHaveLength(3);
+
+      // Cross-owner isolation: another owner cannot see this valuation history.
+      expect(await readValuation(owner)).toBeUndefined();
+
+      // Concurrent valuation changes require an explicit review choice: neither
+      // the local nor the cloud intent is applied silently.
+      const localIntent = await updateInvestmentPreservingPaid(
+        ctx,
+        holding.id,
+        { currentValueMinor: 1_050_000, lastValuationDate: "2026-06-20" },
+        "2026-07-01",
+      );
+      expect(localIntent.ok).toBe(true);
+      const remoteRow = {
+        ...holding,
+        valuations: [
+          ...valuations,
+          { id: "val-remote", valuationDate: "2026-06-15", marketValueMinor: 1_100_000, confirmed: true, createdAt: now },
+        ],
+        currentValueMinor: 1_100_000,
+        lastValuationDate: "2026-06-15",
+        updatedAt: holding.updatedAt + 2,
+      };
+      await pushHolding(base, remoteRow);
+      expect(await syncCache()).toBe("conflict");
+      const review = await reviewWorkspaceChanges(ctx, m3Owner, transport, signal);
+      expect(review.groups).toHaveLength(1);
+      const group = review.groups[0]!;
+      expect(group.requiresChoice).toBe(true);
+      expect(group.reason).toBe(
+        "Concurrent financial or relationship changes require a new operation.",
+      );
+      await applyWorkspaceReview(ctx, m3Owner, review, { [group.id]: "cloud" }, signal);
+      const converged = await cache.investments.get(holding.id);
+      expect(converged?.valuations?.some((v) => v.id === "val-remote")).toBe(true);
+
+      // Owner-scoped financial invariants: valuation writes are ledger-silent.
+      const final = (await workspaces.download(m3Owner)).workspace.backup;
+      expect(final.transactions).toEqual([]);
+      expect(final.investmentOccurrences).toEqual([]);
+      expect(final.accounts.map(({ balanceMinor }) => balanceMinor)).toEqual([400_000]);
+      expect(netWorthBreakdown(final.accounts)).toEqual(netWorthBreakdown([portfolio]));
+      expect(final.investments.find(({ id }) => id === holding.id)?.acquisition).toEqual(acquisition);
       expect(await cache.events.count()).toBe(0);
     } finally {
       await cache.delete();

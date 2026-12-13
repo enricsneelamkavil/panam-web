@@ -86,7 +86,7 @@ function Inner() {
   if (status === "error") return <p role="alert">Investment could not be loaded.</p>;
   if (!inv) return <p>Loading…</p>;
   const invested = investedValueMinor(inv, occ);
-  const ret = investmentReturns(inv, occ);
+  const ret = investmentReturns(inv, occ, today);
   const snapshot = valuationSnapshot(inv, today);
   const pending = occ.filter((o) => !o.isContributed && !o.isBounced);
   const contributed = occ.filter((o) => o.isContributed);

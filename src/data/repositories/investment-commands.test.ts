@@ -187,4 +187,65 @@ describe("investment-commands — manual valuation routed through history (MD08)
       expect(stored?.valuations).toBeUndefined();
     });
   });
+
+  it("same-date manual sequence 1200000 → 1300000 → 1200000 keeps both evidence records and the previously accepted value", async () => {
+    await withTestDatabase(async (db) => {
+      const ctx = createRepoContext(db, { now: () => NOW, deviceId: "t" });
+      const id = await seed(ctx);
+
+      await updateInvestmentPreservingPaid(
+        ctx,
+        id,
+        { currentValueMinor: 1_200_000, lastValuationDate: "2026-06-10" },
+        TODAY,
+      );
+      await updateInvestmentPreservingPaid(
+        ctx,
+        id,
+        { currentValueMinor: 1_300_000, lastValuationDate: "2026-06-10" },
+        TODAY,
+      );
+      const afterConflict = await investmentsRepository(ctx).get(id);
+      // Conflicting same-date evidence: previously accepted value preserved, no silent pick.
+      expect(afterConflict?.currentValueMinor).toBe(1_200_000);
+      expect(afterConflict?.valuations).toHaveLength(2);
+
+      // A deliberate re-entry of 1200000 on the same date carries no identity
+      // beyond (confirmed, date, amount, absent source): it is an idempotent
+      // replay of the first entry, not new evidence — and it must NOT resolve
+      // the conflict automatically.
+      await updateInvestmentPreservingPaid(
+        ctx,
+        id,
+        { currentValueMinor: 1_200_000, lastValuationDate: "2026-06-10" },
+        TODAY,
+      );
+      const final = await investmentsRepository(ctx).get(id);
+      expect(final?.valuations).toHaveLength(2); // both records preserved, no fabricated third
+      expect(final?.currentValueMinor).toBe(1_200_000); // previously accepted, not 1300000
+      expect(final?.lastValuationDate).toBe("2026-06-10");
+      expect(final?.valuations?.map((v) => v.marketValueMinor).sort((a, b) => a - b)).toEqual([
+        1_200_000, 1_300_000,
+      ]);
+    });
+  });
+
+  it("unrelated edit resubmitting a legacy prefilled value fabricates no dated evidence", async () => {
+    await withTestDatabase(async (db) => {
+      const ctx = createRepoContext(db, { now: () => NOW, deviceId: "t" });
+      const id = await seed(ctx);
+      // Legacy holding: value without a reliable date and without history.
+      await investmentsRepository(ctx).update(id, { currentValueMinor: 120_000 });
+
+      // The form always submits the prefilled value; a rename-only edit must
+      // not fabricate a dated history entry (no date was entered by the user).
+      await updateInvestmentPreservingPaid(ctx, id, { name: "Renamed" }, TODAY);
+
+      const stored = await investmentsRepository(ctx).get(id);
+      expect(stored?.name).toBe("Renamed");
+      expect(stored?.currentValueMinor).toBe(120_000);
+      expect(stored?.lastValuationDate).toBeUndefined(); // never fabricated
+      expect(stored?.valuations).toBeUndefined(); // no fabricated evidence
+    });
+  });
 });

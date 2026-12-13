@@ -265,6 +265,20 @@ function applyManualValuation(
     };
   }
 
+  // Unchanged valuation input (a prefilled form resubmission on an unrelated
+  // edit) is not a valuation operation: never fabricate a dated history entry
+  // — in particular not for a legacy value that has no reliable date.
+  if (
+    currentValueMinor === investment.currentValueMinor &&
+    (lastValuationDate ?? undefined) === (investment.lastValuationDate ?? undefined)
+  ) {
+    return {
+      currentValueMinor: investment.currentValueMinor,
+      lastValuationDate: investment.lastValuationDate,
+      valuations: investment.valuations,
+    };
+  }
+
   const validated = validateValuation({
     marketValueMinor: currentValueMinor,
     valuationDate: lastValuationDate ?? today,

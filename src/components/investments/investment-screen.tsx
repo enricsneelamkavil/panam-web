@@ -90,7 +90,7 @@ export function InvestmentScreen() {
         )),
     0,
   );
-  const unvalued = investments.filter((i) => i.currentValueMinor === undefined).length;
+  const unvalued = investments.filter((i) => valuationSnapshot(i, today).currentValueMinor === undefined).length;
   const allocation = investments
     .map((i) => ({ id: i.id, name: i.name, value: currentValueOf(i) }))
     .filter((g) => g.value !== 0)
@@ -184,7 +184,7 @@ export function InvestmentScreen() {
                   const schedule = occ.filter((o) => o.parentId === i.id);
                   const invested = investedValueMinor(i, schedule);
                   const current = currentValueOf(i);
-                  const returns = investmentReturns(i, schedule);
+                  const returns = investmentReturns(i, schedule, today);
                   const returnsText = returns
                     ? `${formatPaise(returns.absoluteReturnMinor)}${returns.percent === null ? "" : ` (${returns.percent.toFixed(2)}%)`}`
                     : "—";

@@ -702,7 +702,7 @@ it("end-to-end demat CAS: upload -> unlock -> parse -> extract -> approve valuat
     currentValueMinor: 2_500_000,
   };
   expect(investedValueMinor(invShape, [])).toBe(100_000); // invested contribution history untouched
-  expect(investmentReturns(invShape, [])).toMatchObject({
+  expect(investmentReturns(invShape, [], "2026-07-01")).toMatchObject({
     investedMinor: 100_000,
     currentValueMinor: 2_500_000,
     absoluteReturnMinor: 2_400_000,

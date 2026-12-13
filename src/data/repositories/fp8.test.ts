@@ -104,11 +104,11 @@ describe("FP-8 investments", () => {
       // invested uses app records + contributions; current not invested; no fake returns; manual valuation
       const current = await occRepo.listByParent(id);
       expect(investedValueMinor(inv!, current)).toBe(5_000);
-      expect(investmentReturns(inv!, current)).toBeNull();
+      expect(investmentReturns(inv!, current, today)).toBeNull();
       await invRepo.update(id, { currentValueMinor: 9_000, lastValuationDate: today });
       const valued = await invRepo.get(id);
       expect(
-        investmentReturns(valued!, await occRepo.listByParent(id))?.absoluteReturnMinor,
+        investmentReturns(valued!, await occRepo.listByParent(id), today)?.absoluteReturnMinor,
       ).toBeGreaterThan(0);
       // pause removes future uncontributed; history kept; no double
       await recordInvestmentContribution(ctx, {

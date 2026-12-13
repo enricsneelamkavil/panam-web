@@ -79,7 +79,7 @@ describe("investment acquisition persistence and backup", () => {
       const accounts = await source.accounts.toArray();
       expect(occurrences.some((row) => row.isContributed && row.linkedTransactionId)).toBe(true);
       expect(occurrences.some((row) => !row.isContributed)).toBe(true);
-      const returns = investmentReturns(legacy!, occurrences);
+      const returns = investmentReturns(legacy!, occurrences, "2026-06-30");
       expect(returns).not.toBeNull();
 
       await repo.update(legacy!.id, { acquisition });
@@ -93,7 +93,7 @@ describe("investment acquisition persistence and backup", () => {
       const afterAccounts = await source.accounts.toArray();
       expect(afterAccounts).toEqual(accounts);
       expect(netWorthBreakdown(afterAccounts)).toEqual(netWorthBreakdown(accounts));
-      expect(investmentReturns(saved, occurrences)).toEqual(returns);
+      expect(investmentReturns(saved, occurrences, "2026-06-30")).toEqual(returns);
       expect(summarizeInvestmentAcquisition(saved.acquisition)).toEqual({
         ok: true,
         value: {

@@ -8,6 +8,7 @@
 import { err, ok, validationError, type Result } from "@/lib/result";
 
 import { addMonths, startOfLocalDayInstant, type LocalDate } from "../dates";
+import { valuationSnapshot } from "./investment-valuation";
 import type {
   Draft,
   Instant,
@@ -47,17 +48,24 @@ export type InvestmentReturns = {
   readonly percent: number | null;
 };
 
-/** Returns are shown only once a valuation exists. */
+/**
+ * Returns are shown only once an eligible valuation exists. The current value
+ * comes from the same chronological contract as every other valuation reader
+ * (`valuationSnapshot`): a future-dated entry becomes the effective value only
+ * on its date, so returns can never disagree with the displayed current value.
+ */
 export function investmentReturns(
   investment: Investment,
   occurrences: readonly InvestmentOccurrence[],
+  today: LocalDate,
 ): InvestmentReturns | null {
-  if (investment.currentValueMinor === undefined) return null;
+  const current = valuationSnapshot(investment, today).currentValueMinor;
+  if (current === undefined) return null;
   const investedMinor = investedValueMinor(investment, occurrences);
-  const absoluteReturnMinor = investment.currentValueMinor - investedMinor;
+  const absoluteReturnMinor = current - investedMinor;
   return {
     investedMinor,
-    currentValueMinor: investment.currentValueMinor,
+    currentValueMinor: current,
     absoluteReturnMinor,
     percent: investedMinor === 0 ? null : (absoluteReturnMinor / investedMinor) * 100,
   };
