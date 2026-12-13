@@ -6,11 +6,15 @@ import { z } from "zod";
 
 import { isLocalDate } from "@/domain/dates";
 import type { Account, PaymentMethod, Transaction } from "@/domain/models/entities";
+import type { AccountMapping, AccountMappingSource } from "@/domain/models/supporting";
+import type { RepoContext } from "@/data/repositories/run";
+import { hasEvidence, sourceKey } from "@/data/repositories/account-mappings";
 import { parseStatementDocument, type StatementFacts } from "@/domain/import/statementDocument";
 import { isStatementLineMatched } from "@/domain/import/statementReconciler";
 import { formatPaise, parseRupees } from "@/domain/money";
 import { PAYMENT_METHOD_LABEL, isPaymentMethodCompatible } from "@/domain/services/payment-method";
 import { accountsRepository } from "@/data/repositories/accounts";
+import { accountMappingsRepository } from "@/data/repositories/account-mappings";
 import { categoriesRepository } from "@/data/repositories/categories";
 import { transactionsRepository } from "@/data/repositories/transactions";
 import { isDownloadedWorkspace } from "@/data/repositories/cloud-workspace";
@@ -317,6 +321,7 @@ function StatementCard({
   categories,
   transactions,
   localAccounts,
+  ctx,
   busy,
   ruleId,
   onChanged,
@@ -332,6 +337,7 @@ function StatementCard({
   categories: CategoryOption[];
   transactions: Transaction[];
   localAccounts: Account[];
+  ctx: RepoContext | null;
   busy: boolean;
   ruleId: string | null;
   onChanged: () => void;
@@ -374,6 +380,13 @@ function StatementCard({
   const [approving, setApproving] = useState(false);
   const [matchReview, setMatchReview] = useState<StatementMatchReview>();
 
+  // FI2.6: owner-confirmed account mapping for this statement source.
+  const [rememberedMapping, setRememberedMapping] = useState<AccountMapping | null>(null);
+  const [rememberMapping, setRememberMapping] = useState(false);
+  const [mappingMessage, setMappingMessage] = useState("");
+  const [mappingBusy, setMappingBusy] = useState(false);
+  const [mappingConflict, setMappingConflict] = useState(false);
+
   const sourceAvailable = !statement.sourceDeletedAt;
   const importedCount = statement.lines.filter((line) => line.decision === "imported").length;
   const linkedCount = statement.lines.filter((line) => line.linkedExisting).length;
@@ -385,7 +398,7 @@ function StatementCard({
 
   useEffect(() => {
     // Re-sync local editable state when the persisted statement changes (callback form).
-    void Promise.resolve().then(() => {
+    void Promise.resolve().then(async () => {
       setFacts(persistedFacts);
       setFactTexts({});
       setConfirmedFields([]);
@@ -393,9 +406,38 @@ function StatementCard({
       setAccountId((prev) => prev ?? suggested);
       setLines(persistedLines.map((line) => lineFromStored(line, suggested)));
       setSelected({});
+
+      // FI2.6: load the remembered account mapping for this statement source (advisory only).
+      // Automatic remembered reuse requires reliable evidence: a normalised institution plus valid
+      // masked last-four digits. Weak evidence (institution only or digits only) never silently
+      // identifies a financial account.
+      const hasSourceEvidence = hasEvidence({
+        institution: persistedFacts.institution ?? null,
+        accountType: "bank",
+        lastFourDigits: persistedFacts.accountLastFour ?? null,
+      });
+      if (ctx && hasSourceEvidence) {
+        try {
+          const candidates = await accountMappingsRepository(ctx).findCandidates(
+            persistedFacts.institution ?? null,
+            persistedFacts.accountLastFour ?? null,
+          );
+          const valid = candidates.filter((m) => accounts.some((a) => a.id === m.targetAccountId));
+          const [remembered] = valid;
+          if (valid.length === 1 && remembered) {
+            setRememberedMapping(remembered);
+            setAccountId(remembered.targetAccountId);
+          } else if (valid.length > 1) {
+            // Same source evidence matches several remembered accounts: require explicit selection.
+            setRememberedMapping(null);
+          }
+        } catch {
+          // Mapping lookup is advisory; a failure must not block statement review.
+        }
+      }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [statement]);
+  }, [statement, accounts, ctx]);
 
   const status = statementStatus(statement, {
     unlocked: sessionUnlocked && !passwordRequired && !malformed,
@@ -686,6 +728,7 @@ function StatementCard({
         lines: drafts,
       });
       onChanged();
+      await persistRememberedMapping();
     } catch (error) {
       onError(error instanceof Error ? error.message : "Could not save statement corrections.");
     } finally {
@@ -713,10 +756,78 @@ function StatementCard({
       if (result.outcomes.some((outcome) => outcome.status === "imported"))
         window.dispatchEvent(new Event(workspaceSyncRequestedEvent));
       onChanged();
+      await persistRememberedMapping();
     } catch (error) {
       onError(error instanceof Error ? error.message : "Could not approve.");
     } finally {
       setApproving(false);
+    }
+  }
+
+  /** FI2.6: persist an explicitly confirmed account mapping (never automatic). */
+  async function persistRememberedMapping(): Promise<void> {
+    if (!ctx || !rememberMapping || !accountId) return;
+    const account = accounts.find((a) => a.id === accountId);
+    if (!account) return;
+    const source: AccountMappingSource = {
+      institution: facts.institution ?? null,
+      accountType: account.type as "bank" | "creditCard",
+      lastFourDigits: facts.accountLastFour ?? null,
+    };
+    if (!hasEvidence(source)) return;
+    setMappingBusy(true);
+    setMappingMessage("");
+    setMappingConflict(false);
+    try {
+      const key = sourceKey(source);
+      const existing = await accountMappingsRepository(ctx).findBySource(key);
+      if (existing && existing.targetAccountId !== accountId) {
+        // An established mapping conflicts: require explicit correction, never silent overwrite.
+        setMappingConflict(true);
+        setMappingMessage(
+          `A different account is already remembered for this source. Confirm the change to replace it.`,
+        );
+        return;
+      }
+      const result = await accountMappingsRepository(ctx).confirm(source, accountId, ctx.now());
+      if (result.ok) {
+        setRememberedMapping(result.value);
+        setMappingMessage("Account mapping remembered.");
+      } else {
+        setMappingMessage(result.error.message);
+      }
+    } catch {
+      setMappingMessage("Could not remember the account mapping.");
+    } finally {
+      setMappingBusy(false);
+    }
+  }
+
+  /** Explicitly replace a conflicting remembered mapping (user-initiated correction). */
+  async function replaceRememberedMapping(): Promise<void> {
+    if (!ctx || !rememberMapping || !accountId) return;
+    const account = accounts.find((a) => a.id === accountId);
+    if (!account) return;
+    const source: AccountMappingSource = {
+      institution: facts.institution ?? null,
+      accountType: account.type as "bank" | "creditCard",
+      lastFourDigits: facts.accountLastFour ?? null,
+    };
+    setMappingBusy(true);
+    setMappingMessage("");
+    setMappingConflict(false);
+    try {
+      const result = await accountMappingsRepository(ctx).correct(source, accountId, ctx.now());
+      if (result.ok) {
+        setRememberedMapping(result.value);
+        setMappingMessage("Account mapping updated.");
+      } else {
+        setMappingMessage(result.error.message);
+      }
+    } catch {
+      setMappingMessage("Could not update the account mapping.");
+    } finally {
+      setMappingBusy(false);
     }
   }
 
@@ -1097,10 +1208,40 @@ function StatementCard({
       {/* Account mapping */}
       {!locked && (
         <div>
+          {rememberedMapping && (
+            <p className="text-sm text-muted-foreground">
+              Remembered account:{" "}
+              <span className="font-medium">
+                {accountLabel(accounts, rememberedMapping.targetAccountId)}
+              </span>{" "}
+              for{" "}
+              {rememberedMapping.institution
+                ? rememberedMapping.lastFourDigits
+                  ? `•••• ${rememberedMapping.lastFourDigits}`
+                  : rememberedMapping.institution
+                : UNKNOWN_LABEL}.{" "}
+              {(accounts.some((a) => a.id === rememberedMapping.targetAccountId)
+                ? ""
+                : "This remembered account is no longer available; please select below.")}
+            </p>
+          )}
           <Choice
             title="Account for this statement"
             value={accountId ?? ""}
-            change={(value) => setAccountId(value || null)}
+            change={(value) => {
+              const next = value || null;
+              setAccountId(next);
+              // Explicitly overriding the remembered account clears the remembered mapping;
+              // it can be re-confirmed with the checkbox below.
+              if (
+                rememberedMapping &&
+                next !== null &&
+                next !== rememberedMapping.targetAccountId
+              ) {
+                setRememberedMapping(null);
+                setRememberMapping(false);
+              }
+            }}
             disabled={busy}
           >
             {accounts.map((account) => (
@@ -1110,6 +1251,38 @@ function StatementCard({
               </option>
             ))}
           </Choice>
+          {ctx &&
+            hasEvidence({
+              institution: facts.institution ?? null,
+              accountType: "bank",
+              lastFourDigits: facts.accountLastFour ?? null,
+            }) && (
+            <label className="flex items-center gap-2 mt-2">
+              <input
+                type="checkbox"
+                checked={rememberMapping}
+                disabled={busy || !accountId}
+                onChange={(event) => setRememberMapping(event.target.checked)}
+              />
+              Remember this account mapping for future statements from this source
+            </label>
+          )}
+          {mappingMessage && (
+            <p className={mappingMessage.startsWith("Error") || mappingMessage.startsWith("This") ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>
+              {mappingMessage}
+            </p>
+          )}
+          {mappingConflict && accountId && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={mappingBusy || busy}
+              onClick={() => void replaceRememberedMapping()}
+            >
+              {mappingBusy ? "Updating…" : "Replace remembered mapping"}
+            </Button>
+          )}
           {!accounts.length && (
             <p className="text-sm text-muted-foreground">
               No bank or card accounts.{" "}
@@ -1993,6 +2166,7 @@ export function StatementReviews({
               categories={categories}
               transactions={transactions}
               localAccounts={localAccounts}
+              ctx={ctx}
               busy={busy}
               ruleId={ruleId}
               onChanged={reloadStatements}

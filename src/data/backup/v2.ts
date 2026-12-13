@@ -433,6 +433,16 @@ const loanInstallmentSchema = z.strictObject({
   linkedTransactionId: id.optional(),
 });
 
+const accountMappingSchema = z.strictObject({
+  id: id,
+  sourceKey: z.string().min(1),
+  institution: z.string(),
+  accountType: z.enum(["bank", "creditCard"]),
+  lastFourDigits: z.string().length(4).nullable(),
+  targetAccountId: id,
+  confirmedAt: instant,
+});
+
 const settingsSchema = z.strictObject({
   id: z.literal("app"),
   salaryDay: z.number().int(),
@@ -462,6 +472,8 @@ const settingsSchema = z.strictObject({
   aiProvider: z.enum(["none", "server", "byok"]),
   // FP-1.1; optional for backwards-compatible v2 parsing of pre-onboarding exports.
   onboardingCompleted: flag.default(false),
+  // FI2.6; owner-confirmed statement source-account mappings.
+  accountMappings: z.array(accountMappingSchema).default([]),
   updatedAt: instant,
 });
 

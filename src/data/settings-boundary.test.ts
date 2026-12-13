@@ -37,9 +37,9 @@ describe("settings boundaries", () => {
   it("classifies all 28 model and V2 fields exactly once", () => {
     expectTypeOf<UnclassifiedSetting>().toEqualTypeOf<never>();
     const fields = Object.values(settingsFields).flat();
-    expect(Object.values(settingsFields).map((group) => group.length)).toEqual([20, 4, 2, 2]);
-    expect(fields).toHaveLength(28);
-    expect(new Set(fields).size).toBe(28);
+    expect(Object.values(settingsFields).map((group) => group.length)).toEqual([21, 4, 2, 2]);
+    expect(fields).toHaveLength(29);
+    expect(new Set(fields).size).toBe(29);
     expect([...fields].sort()).toEqual(Object.keys(payloadSchema.shape.settings.shape).sort());
     expect([...fields].sort()).toEqual([...Object.keys(defaultSettings(0)), "upiLogos"].sort());
     expect(

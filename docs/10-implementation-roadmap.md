@@ -757,9 +757,8 @@ acquisition.sql` belongs to M2; FI2.3.2 introduced no migration or shared schema
   reviewable; review eligibility reported from the existing entry-point contracts; no classification
   persistence; owner isolation; vault, proofs and authorization unchanged; retrieval deduplication and retry
   behavior unchanged.
-- **Pending:** FI2.4 unified workflow; M3 historical valuations next; M4–M9 pending. FI2.16 remains
-  dependent on investment accounting completion (M2–M9). Hosted security and deployment acceptance remain
-  blocked (S1.2/CR6 + AL1 deployment hold).
+- **Pending:** M5–M9; FI2.7 onward. FI2.16 remains dependent on investment accounting completion (M2–M9).
+  Hosted security and deployment acceptance remain blocked (S1.2/CR6 + AL1 deployment hold).
 - **Carried forward:** explicit authoritative source-gross reconciliation in M4; partial-disposal cost
   allocation and residual handling in M5; no older-app compatibility claim for new M2 V2 backups; existing
   FI2 review-kind restrictions to address in FI2.4; classification is on demand and bounded per message;
@@ -801,8 +800,87 @@ command and UI tests; coverage Statements 93.02% / Functions 97% / Branches 85.4
 `git diff --check` all pass. Static-export + precache generated successfully.
 
 **Milestone numbering M1–M9 (`docs/investment-model-integration-plan.md` §9) and all 424 functional checklist
-entries are unchanged.** M4–M9 and FI2.6 onward are not marked complete. `AL1.4c` and the separate
-integration approval gate deployment remain pending; the AL1 deployment hold remains active
+entries are unchanged.** M5–M9 and FI2.7 onward are not marked complete. M4 and FI2.6.1 are integrated
+locally on branch `int4-integration` (merge commit `a21cca2`, parents M4 `680da6d` and FI2.6 `4555aaa`);
+main is not advanced pending separate owner approval. `AL1.4c` and the separate integration approval gate
+deployment remain pending; the AL1 deployment hold remains active
 (`next.config.ts` hosted-build guard + `vercel.json` `PANAM_HOSTED_BUILD=1`).
+
+No push or remote change occurred.
+
+----
+
+## 19. INT4 — integrate investment purchases and confirmed account mappings (accepted locally)
+
+Integrated the accepted M4 branch (`investment-m4-purchases`) and the conditionally accepted FI2.6.1 branch
+(`fi2-account-mapping`) onto the approved baseline `5d75df1` on a temporary integration branch
+(`int4-integration`). `main` is NOT advanced; pending separate owner approval for a fast-forward.
+
+Accepted commits preserved in order (no squash or rewrite):
+
+- M4: `680da6d` (fast-forward from `5d75df1`; single commit `M4: implement exact investment purchase accounting`).
+- FI2.6: `30e1b70` → `4555aaa` (normal merge; merged into the M4 state).
+
+Merge commit `a21cca2` on `int4-integration`, parents M4 `680da6d` and FI2.6 `4555aaa`. Ancestry preserved.
+Actual changed-file overlap: `src/data/backup/v2.ts` (M4 purchase-links import + FI2.6 `accountMappings`
+settings schema). Git auto-merged it cleanly — no textual conflict; both features' serialization/validation
+are present (M4 `investmentPurchaseLinksError`, FI2.6 `accountMappings: z.array(accountMappingSchema).default([])`).
+
+Migrations:
+
+- `021_investment_purchase.sql` (M4): additive; adds nullable `investment_purchase` JSONB column with a
+  `jsonb_typeof = 'object'` CHECK constraint to `panam.transactions`. `001`–`020` unchanged.
+- `022_settings_account_mappings.sql` (FI2.6.1): adds `account_mappings jsonb NOT NULL DEFAULT '[]'` to
+  `panam.settings`. The original broken `022_account_mappings.sql` was removed; only the corrected
+  `022_settings_account_mappings.sql` exists. No separate mapping table or competing writable store.
+
+**Integrated status (local acceptance only; nothing is hosted-verified):**
+
+- **M4 investment purchase accounting — preserved.** Exact decimal arithmetic and one-time gross rounding,
+  explicit source gross reconciliation, direct acquisition charges, historical acquisitions without new cash
+  movement, atomic funded purchases, existing-payment linkage without duplicate debit, stable purchase
+  operation identity, explicit transaction-ID collision rejection, purchase debit exclusion from consumption,
+  invested value without duplicate contribution accounting, purchase evidence and linked-transaction
+  protection, existing recurring schedules and paid occurrences. M1 identity, M2 lots, M3 valuation history
+  and MD15 resolution unchanged. Purchase reversal and disposal are NOT implemented (outside M4/INT4).
+- **FI2.6 confirmed account mappings — preserved.** Owner-confirmed mappings live on the single `settings`
+  row (`accountMappings`), riding existing settings persistence, V2 backup/restore, and the settings sync
+  boundary. No separate mapping table or API. Mapping identity requires normalized institution + valid
+  masked last-four digits + compatible account type; institution-only, last-four-only, sender-only and
+  display-name-only evidence never silently identifies an account. Masked digits are not globally unique.
+  `findCandidates` returns all compatible remembered mappings; two indistinguishable compatible targets
+  require explicit selection (a remembered mapping never overrides ambiguity). Confirm/correct/remove are
+  explicit actions; temporary selection never replaces persistent mappings. Deleted targets leave the
+  mapping row but fail validation (no silent remap).
+
+**Migration verification:** applied `001`–`022` against a disposable loopback PostgreSQL cluster via
+`verify:backend`; migrations apply cleanly in order.
+
+**V1 export limitation (verified):** a V1 export of a funded purchase writes the funding debit (transaction)
+and the investment with `linkedTransactionID`, so balances and legacy contribution records stay consistent,
+but purchase-specific evidence (`investment_purchase` provenance, gross reconciliation, direct charges) is
+not representable in the legacy format and is lost on V1 round-trip. V1 is not lossless for purchases; no
+silent financial corruption. V2 remains the authoritative full-fidelity backup format.
+
+**Mapping identity/conflict behavior:** `accountMappings` is an atomic owner-settings group
+(`ownerSettingsGroups`). `mergeOwnerSettings` treats it as one group: independent owner-settings changes
+remain mergeable; concurrent incompatible corrections to the same mapping set `overlaps` (explicit review,
+no last-write-wins); unrelated owner settings are preserved; pending/parked operations unchanged. Mapping
+changes cause no ledger transactions, financial events, balance changes, investment acquisitions, valuation,
+contribution or occurrence changes. Cross-owner target references are rejected at validation (target must
+exist in the same workspace and match the mapping's account type).
+
+**Verification (Node 24.15.0, disposable loopback PostgreSQL):** `typecheck`, `lint` (0 errors), `test:coverage`
+858 tests passed (incl. new V2 `accountMappings` round-trip test), coverage Statements 93.11% / Functions
+97.01% / Branches 85.67% / Lines 96.19% vs 85/85/80/85 thresholds; `verify:frontend` Webpack-free Turbopack
+static export completed, `sw-precache.json` generated, precache shell manifest 144 entries;
+`verify:backend` 167 passed / 0 failed / 7 environment-gated skipped; `secrets:staged` clean;
+`git diff --check` clean; `docs:check` OK (37 documents). `PANAM_HOSTED_BUILD=1 npm run build` is
+intentionally rejected by the AL1 deployment-hold guard (deployment guard unmodified).
+
+**Remaining limitations / blockers:** hosted verification remains blocked (AL1 deployment hold + S1.2/CR6);
+no PG-specific account-mappings persistence test added (the mapping contract is covered by 22 focused
+IndexedDB unit tests plus the backend PG suite); purchase reversal/disposal not implemented; V1 purchase
+export is not lossless (documented above). M5–M9 and FI2.7 onward are not marked complete.
 
 No push or remote change occurred.
