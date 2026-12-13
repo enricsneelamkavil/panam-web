@@ -1,14 +1,26 @@
 /**
- * Account mapping repository — FI2.6.
+ * Confirmed mapping repository — FI2.6 / FI2.7.
  *
- * Owner-confirmed mappings from a statement source account (masked evidence only) to an existing
- * Panam account. Mappings live on the single `settings` row (`accountMappings`), so they ride the
- * existing settings persistence, v2 backup, restore (`applyOwner`), and cloud settings sync paths.
- * No new Dexie store or backend migration is required for the local baseline.
+ * Owner-confirmed mappings from masked payment-identity evidence to an existing
+ * Panam account. Mappings live on a single settings row, so they ride the
+ * existing settings persistence, v2 backup/restore (`applyOwner`), and the
+ * cloud settings sync paths. No new Dexie store or backend migration is
+ * required for the local baseline.
  *
- * A mapping is created or replaced only through explicit user confirmation. It is never learned
- * from an unconfirmed suggestion, an unsuccessful extraction, an ambiguous match, or a sender
- * default. Full account/card numbers are never stored; masked last-four digits are sufficient.
+ * A mapping is created or replaced only through explicit user confirmation. It
+ * is never learned from an unconfirmed suggestion, an unsuccessful extraction,
+ * an ambiguous match, or a sender default. Full account/card numbers are never
+ * stored; masked last-four digits are sufficient.
+ *
+ * Two settings groups share this implementation without conflating identity
+ * domains:
+ *
+ * - `accountMappings` (FI2.6): statement-source account → Panam account.
+ * - `paymentMappings` (FI2.7): transaction payment-method → Panam account.
+ *
+ * Statement-source identity and transaction payment identity are distinct
+ * domains, so they are stored under separate settings keys even though the
+ * repository logic and the `AccountMapping` shape are shared.
  */
 
 import type { Account, AccountType, Instant, UUID } from "@/domain/models/entities";
@@ -20,7 +32,7 @@ import type { RepoContext } from "./run";
 import { accountsRepository } from "./accounts";
 import { settingsRepository } from "./settings";
 
-/** Accounts a statement may be mapped to. */
+/** Accounts a statement or payment may be mapped to. */
 type MappableAccountType = Extract<AccountType, "bank" | "creditCard">;
 
 /** Error codes surfaced to the UI. Safe to display; never contains financial data. */
@@ -43,9 +55,9 @@ function validLastFour(digits: string | null): digits is string {
 }
 
 /**
- * Stable source-account key from masked evidence only. Never a full account or card number.
- * Callers must establish `hasEvidence` before deriving a key; a source without reliable
- * masked evidence has no stable, reusable identity.
+ * Stable source-key from masked evidence only. Never a full account or card
+ * number. Callers must establish `hasEvidence` before deriving a key; a source
+ * without reliable masked evidence has no stable, reusable identity.
  */
 export function sourceKey(source: AccountMappingSource): string {
   return `${normalise(source.institution)}|${source.accountType}|${source.lastFourDigits ?? ""}`;
@@ -54,9 +66,10 @@ export function sourceKey(source: AccountMappingSource): string {
 /**
  * Reliable evidence sufficient to remember or persistently reuse a mapping.
  *
- * Weak evidence -- institution only, last-four only, sender only, or display name only -- may
- * support a suggestion but must never create a reusable mapping or silently identify a financial
- * account. Masked digits are not globally unique; the key is scoped to this owner's settings row.
+ * Weak evidence -- institution only, last-four only, sender only, or display
+ * name only -- may support a suggestion but must never create a reusable
+ * mapping or silently identify a financial account. Masked digits are not
+ * globally unique; the key is scoped to this owner's settings row.
  */
 export function hasEvidence(source: AccountMappingSource): boolean {
   return Boolean(source.institution?.trim()) && validLastFour(source.lastFourDigits);
@@ -82,16 +95,17 @@ function makeMapping(
   };
 }
 
-export type AccountMappingRepository = {
+export type MappingRepository = {
   list(): Promise<AccountMapping[]>;
   get(id: UUID): Promise<AccountMapping | null>;
   findBySource(sourceKey: string): Promise<AccountMapping | null>;
-  /** Candidate remembered mappings for a statement source (institution + masked last four). */
+  /** Candidate remembered mappings for a source (institution + masked last four). */
   findCandidates(institution: string | null, lastFourDigits: string | null): Promise<AccountMapping[]>;
   /**
-   * Explicitly confirm a new mapping. Fails when evidence is insufficient, the target is missing or
-   * incompatible, or an existing confirmed mapping for the same source points to a different target
-   * (conflict — requires explicit correction, never silent overwrite).
+   * Explicitly confirm a new mapping. Fails when evidence is insufficient, the
+   * target is missing or incompatible, or an existing confirmed mapping for the
+   * same source points to a different target (conflict — requires explicit
+   * correction, never silent overwrite).
    */
   confirm(
     source: AccountMappingSource,
@@ -99,8 +113,9 @@ export type AccountMappingRepository = {
     confirmedAt: Instant,
   ): Promise<Result<AccountMapping, AppError>>;
   /**
-   * Explicitly correct an existing mapping (user actively chose a different account). Overwrites any
-   * mapping for the same source after validating the target.
+   * Explicitly correct an existing mapping (user actively chose a different
+   * account). Overwrites any mapping for the same source after validating the
+   * target.
    */
   correct(
     source: AccountMappingSource,
@@ -115,16 +130,17 @@ export type AccountMappingRepository = {
   ): Promise<Result<Account, AppError>>;
 };
 
-export function accountMappingsRepository(ctx: RepoContext): AccountMappingRepository {
+/** Builds a mapping repository over a given settings key (`accountMappings` or `paymentMappings`). */
+export function makeMappingsRepository(settingsKey: "accountMappings" | "paymentMappings", ctx: RepoContext): MappingRepository {
   const settings = settingsRepository(ctx);
   const accounts = accountsRepository(ctx);
 
   async function currentMappings(): Promise<AccountMapping[]> {
-    return (await settings.get()).accountMappings;
+    return (await settings.get())[settingsKey];
   }
 
   async function persist(next: AccountMapping[]): Promise<void> {
-    await settings.update({ accountMappings: next });
+    await settings.update({ [settingsKey]: next });
   }
 
   return {
@@ -142,11 +158,12 @@ export function accountMappingsRepository(ctx: RepoContext): AccountMappingRepos
       return mappings.find((m) => m.sourceKey === key) ?? null;
     },
     /**
-     * Candidate remembered mappings for a statement source. Matched by normalised institution and
-     * masked last-four digits. Institution alone is weak evidence and yields no candidates; a
-     * remembered mapping is only suggested when both reliable evidence components are present.
-     * The caller resolves ambiguity when more than one candidate is compatible; a single
-     * candidate is a remembered suggestion, not an authorization.
+     * Candidate remembered mappings for a source. Matched by normalised
+     * institution and masked last-four digits. Institution alone is weak
+     * evidence and yields no candidates; a remembered mapping is only suggested
+     * when both reliable evidence components are present. The caller resolves
+     * ambiguity when more than one candidate is compatible; a single candidate
+     * is a remembered suggestion, not an authorization.
      */
     async findCandidates(institution: string | null, lastFourDigits: string | null) {
       const mappings = await currentMappings();
@@ -213,6 +230,16 @@ export function accountMappingsRepository(ctx: RepoContext): AccountMappingRepos
       return true;
     },
   };
+}
+
+/** Owner-confirmed statement source-account → Panam account mappings (FI2.6). */
+export function accountMappingsRepository(ctx: RepoContext): MappingRepository {
+  return makeMappingsRepository("accountMappings", ctx);
+}
+
+/** Owner-confirmed payment-method → Panam account mappings (FI2.7). */
+export function paymentMappingsRepository(ctx: RepoContext): MappingRepository {
+  return makeMappingsRepository("paymentMappings", ctx);
 }
 
 /**

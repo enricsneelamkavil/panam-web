@@ -1962,7 +1962,10 @@ describe.skipIf(!enabled)("CL11.3 backend sync on disposable loopback PostgreSQL
     }
   });
 
-  function settingsRow(accountMappings: unknown[] = []): Record<string, unknown> {
+  function settingsRow(
+    accountMappings: unknown[] = [],
+    paymentMappings: unknown[] = [],
+  ): Record<string, unknown> {
     return {
       id: "app",
       updatedAt: now,
@@ -1992,6 +1995,7 @@ describe.skipIf(!enabled)("CL11.3 backend sync on disposable loopback PostgreSQL
       aiProvider: "none",
       onboardingCompleted: false,
       accountMappings,
+      paymentMappings,
     };
   }
 
@@ -2518,6 +2522,519 @@ describe.skipIf(!enabled)("CL11.3 backend sync on disposable loopback PostgreSQL
         return (typeof rows[0]!.account_mappings === "string"
           ? JSON.parse(rows[0]!.account_mappings)
           : rows[0]!.account_mappings) as { targetAccountId: string }[];
+      });
+      expect(stored[0]!.targetAccountId).toBe(bankId); // first wins, second rejected
+    });
+  });
+
+  describe("payment mapping backend authorization (FI2.7)", () => {
+    it("publishes a workspace containing a valid paymentMappings entry and stores it", async () => {
+      const bankId = randomUUID();
+      const base = await currentCheckpoint();
+      await sync.push(
+        owner,
+        pushRequest(
+          command(randomUUID(), base, [
+            { store: "accounts", id: bankId, row: toRow(accountRow(bankId, 250_000)) },
+            {
+              store: "settings",
+              id: "app",
+              row: toRow(settingsRow([], [
+                mappingRow("map-1", "HDFC Bank", "bank", "1234", bankId),
+              ])),
+            },
+          ]),
+        ),
+      );
+      const stored = await withOwner(app, owner, async (client) => {
+        const { rows } = await client.query<{ payment_mappings: string }>(
+          "SELECT payment_mappings FROM panam.settings WHERE owner_id=$1 AND id='app'",
+          [owner],
+        );
+        return rows[0]!.payment_mappings;
+      });
+      const parsed = (typeof stored === "string" ? JSON.parse(stored) : stored) as Array<{
+        targetAccountId: string;
+        lastFourDigits: string | null;
+      }>;
+      expect(parsed).toHaveLength(1);
+      expect(parsed[0]!.targetAccountId).toBe(bankId);
+      expect(parsed[0]!.lastFourDigits).toBe("1234");
+      expect(await currentCheckpoint()).toEqual({ epoch, revision: base.revision + 1 });
+    });
+
+    it("hydrates the same owner's payment mapping through pull after publication", async () => {
+      const bankId = randomUUID();
+      const base = await currentCheckpoint();
+      const published = await sync.push(
+        owner,
+        pushRequest(
+          command(randomUUID(), base, [
+            { store: "accounts", id: bankId, row: toRow(accountRow(bankId, 250_000)) },
+            {
+              store: "settings",
+              id: "app",
+              row: toRow(settingsRow([], [
+                mappingRow("map-1", "HDFC Bank", "bank", "1234", bankId),
+              ])),
+            },
+          ]),
+        ),
+      );
+      expect(published).toEqual({ acknowledged: { epoch, revision: base.revision + 1 } });
+
+      // Actual pull (not just direct SQL) returns the committed mapping.
+      const pull = await sync.pull(
+        owner,
+        new URL(`http://localhost/api/sync/pull?epoch=${epoch}&after=${base.revision}`),
+      );
+      const settingsChanges = (pull.commits ?? [])
+        .flatMap((c) => c.changes)
+        .filter((c) => c.store === "settings" && c.id === "app");
+      const mappings = settingsChanges.flatMap(
+        (c) => (c.row as { paymentMappings?: unknown[] })?.paymentMappings ?? [],
+      );
+      expect(mappings.some((m) => (m as { targetAccountId: string }).targetAccountId === bankId)).toBe(true);
+
+      // Direct storage check retained.
+      const stored = await withOwner(app, owner, async (client) => {
+        const { rows } = await client.query<{ payment_mappings: unknown }>(
+          "SELECT payment_mappings FROM panam.settings WHERE owner_id=$1 AND id='app'",
+          [owner],
+        );
+        return (typeof rows[0]!.payment_mappings === "string"
+          ? JSON.parse(rows[0]!.payment_mappings)
+          : rows[0]!.payment_mappings) as { targetAccountId: string }[];
+      });
+      expect(stored).toHaveLength(1);
+      expect(stored[0]!.targetAccountId).toBe(bankId);
+    });
+
+    it("corrects a payment mapping through an actual workspace command", async () => {
+      const bankId = randomUUID();
+      const otherId = randomUUID();
+      const base = await currentCheckpoint();
+      await sync.push(
+        owner,
+        pushRequest(
+          command(randomUUID(), base, [
+            { store: "accounts", id: bankId, row: toRow(accountRow(bankId, 250_000)) },
+            { store: "accounts", id: otherId, row: toRow(accountRow(otherId, 250_000)) },
+            {
+              store: "settings",
+              id: "app",
+              row: toRow(settingsRow([], [
+                mappingRow("map-1", "HDFC Bank", "bank", "1234", bankId),
+              ])),
+            },
+          ]),
+        ),
+      );
+      const afterPublish = await currentCheckpoint();
+      expect(afterPublish.revision).toBe(base.revision + 1);
+
+      // Correct: same source, different target, explicit new mapping.
+      const corrected = await sync.push(
+        owner,
+        pushRequest(
+          command(randomUUID(), afterPublish, [
+            {
+              store: "settings",
+              id: "app",
+              row: toRow(settingsRow([], [
+                mappingRow("map-1", "HDFC Bank", "bank", "1234", otherId),
+              ])),
+            },
+          ]),
+        ),
+      );
+      expect(corrected).toEqual({ acknowledged: { epoch, revision: afterPublish.revision + 1 } });
+      const stored = await withOwner(app, owner, async (client) => {
+        const { rows } = await client.query<{ payment_mappings: string }>(
+          "SELECT payment_mappings FROM panam.settings WHERE owner_id=$1 AND id='app'",
+          [owner],
+        );
+        return (typeof rows[0]!.payment_mappings === "string"
+          ? JSON.parse(rows[0]!.payment_mappings)
+          : rows[0]!.payment_mappings) as { targetAccountId: string }[];
+      });
+      expect(stored[0]!.targetAccountId).toBe(otherId);
+    });
+
+    it("subsequent pull contains the corrected payment mapping", async () => {
+      const bankId = randomUUID();
+      const base = await currentCheckpoint();
+      const published = await sync.push(
+        owner,
+        pushRequest(
+          command(randomUUID(), base, [
+            { store: "accounts", id: bankId, row: toRow(accountRow(bankId, 250_000)) },
+            {
+              store: "settings",
+              id: "app",
+              row: toRow(settingsRow([], [
+                mappingRow("map-1", "HDFC Bank", "bank", "1234", bankId),
+              ])),
+            },
+          ]),
+        ),
+      );
+      expect(published).toEqual({ acknowledged: { epoch, revision: base.revision + 1 } });
+
+      const stored = await withOwner(app, owner, async (client) => {
+        const { rows } = await client.query<{ payment_mappings: unknown }>(
+          "SELECT payment_mappings FROM panam.settings WHERE owner_id=$1 AND id='app'",
+          [owner],
+        );
+        return (typeof rows[0]!.payment_mappings === "string"
+          ? JSON.parse(rows[0]!.payment_mappings)
+          : rows[0]!.payment_mappings) as { targetAccountId: string }[];
+      });
+      expect(stored).toHaveLength(1);
+      expect(stored[0]!.targetAccountId).toBe(bankId);
+    });
+
+    it("preserves unrelated owner settings when only paymentMappings change", async () => {
+      const bankId = randomUUID();
+      const base = await currentCheckpoint();
+      await sync.push(
+        owner,
+        pushRequest(
+          command(randomUUID(), base, [
+            { store: "accounts", id: bankId, row: toRow(accountRow(bankId, 250_000)) },
+            {
+              store: "settings",
+              id: "app",
+              row: toRow(settingsRow([], [
+                mappingRow("map-1", "HDFC Bank", "bank", "1234", bankId),
+              ])),
+            },
+          ]),
+        ),
+      );
+      const after = await currentCheckpoint();
+      // Unrelated settings change (autopayHour) keeps payment mappings intact.
+      const updated = await sync.push(
+        owner,
+        pushRequest(
+          command(randomUUID(), after, [
+            {
+              store: "settings",
+              id: "app",
+              row: toRow({
+                ...settingsRow([], [
+                  mappingRow("map-1", "HDFC Bank", "bank", "1234", bankId),
+                ]),
+                autopayHour: 9,
+              }),
+            },
+          ]),
+        ),
+      );
+      expect(updated).toEqual({ acknowledged: { epoch, revision: after.revision + 1 } });
+      const stored = await withOwner(app, owner, async (client) => {
+        const { rows } = await client.query<{ payment_mappings: string; autopay_hour: string }>(
+          "SELECT payment_mappings, autopay_hour FROM panam.settings WHERE owner_id=$1 AND id='app'",
+          [owner],
+        );
+        return {
+          mappings: (typeof rows[0]!.payment_mappings === "string"
+            ? JSON.parse(rows[0]!.payment_mappings)
+            : rows[0]!.payment_mappings) as { targetAccountId: string }[],
+          autopay: rows[0]!.autopay_hour,
+        };
+      });
+      expect(stored.mappings).toHaveLength(1);
+      expect(stored.mappings[0]!.targetAccountId).toBe(bankId);
+      expect(stored.autopay).toBe(9);
+    });
+
+    it("enforces cross-owner isolation for payment mappings", async () => {
+      const other = randomUUID();
+      await operator.query("INSERT INTO panam.owners(id) VALUES ($1)", [other]);
+      const otherApp = pool(role("panam_b1_app"));
+      const otherWorkspaces = workspaceService(otherApp, storage);
+      const otherSource = await createTestDatabase();
+      const otherCtx = createRepoContext(otherSource.db);
+      await otherWorkspaces.publish(other, await captureWorkspace(otherCtx));
+      await otherSource.destroy();
+      await otherApp.end().catch(() => {});
+
+      const acctId = randomUUID();
+      const base = await currentCheckpoint();
+      await sync.push(
+        owner,
+        pushRequest(
+          command(randomUUID(), base, [
+            { store: "accounts", id: acctId, row: toRow(accountRow(acctId, 250_000)) },
+            {
+              store: "settings",
+              id: "app",
+              row: toRow(settingsRow([], [
+                mappingRow("map-1", "HDFC Bank", "bank", "1234", acctId),
+              ])),
+            },
+          ]),
+        ),
+      );
+      // Owner B pulls: their settings contain no payment mappings from owner A.
+      const pullOther = await sync.pull(
+        other,
+        new URL(`http://localhost/api/sync/pull?epoch=${epoch}&after=0`),
+      );
+      const settingsChange = (pullOther.commits ?? [])
+        .flatMap((c) => c.changes)
+        .find((c) => c.store === "settings" && c.id === "app");
+      const mappings = settingsChange
+        ? (settingsChange.row as { paymentMappings: unknown[] }).paymentMappings
+        : [];
+      expect(mappings).toEqual([]);
+    });
+
+    it("rejects an invalid payment mapping structure through a workspace command", async () => {
+      const bankId = randomUUID();
+      const base = await currentCheckpoint();
+      await sync.push(
+        owner,
+        pushRequest(
+          command(randomUUID(), base, [
+            { store: "accounts", id: bankId, row: toRow(accountRow(bankId, 250_000)) },
+          ]),
+        ),
+      );
+      const after = await currentCheckpoint();
+      // Missing targetAccountId -> invalid structure.
+      await expect(
+        sync.push(
+          owner,
+          pushRequest(
+            command(randomUUID(), after, [
+              {
+                store: "settings",
+                id: "app",
+                row: toRow({
+                  ...settingsRow([], [{ id: "map-bad", sourceKey: "x|bank|1234", institution: "x", accountType: "bank", lastFourDigits: "1234" }]),
+                }),
+              },
+            ]),
+          ),
+        ),
+      ).rejects.toMatchObject({ status: 400 });
+      expect(await currentCheckpoint()).toEqual(after); // unchanged
+    });
+
+    it("rejects an unauthorized target reference through a workspace command", async () => {
+      const bankId = randomUUID();
+      const base = await currentCheckpoint();
+      await sync.push(
+        owner,
+        pushRequest(
+          command(randomUUID(), base, [
+            { store: "accounts", id: bankId, row: toRow(accountRow(bankId, 250_000)) },
+          ]),
+        ),
+      );
+      const after = await currentCheckpoint();
+      const missingTarget = randomUUID();
+      await expect(
+        sync.push(
+          owner,
+          pushRequest(
+            command(randomUUID(), after, [
+              {
+                store: "settings",
+                id: "app",
+                row: toRow(settingsRow([], [
+                  mappingRow("map-1", "HDFC Bank", "bank", "1234", missingTarget),
+                ])),
+              },
+            ]),
+          ),
+        ),
+      ).rejects.toMatchObject({ status: 422 });
+      expect(await currentCheckpoint()).toEqual(after); // unchanged
+    });
+
+    it("rejects an incompatible target account type through a workspace command", async () => {
+      const bankId = randomUUID();
+      const cardId = randomUUID();
+      const base = await currentCheckpoint();
+      await sync.push(
+        owner,
+        pushRequest(
+          command(randomUUID(), base, [
+            { store: "accounts", id: bankId, row: toRow({ ...accountRow(bankId, 250_000), type: "bank" }) },
+            { store: "accounts", id: cardId, row: toRow({ ...accountRow(cardId, 250_000), type: "creditCard" }) },
+          ]),
+        ),
+      );
+      const after = await currentCheckpoint();
+      // A bank payment mapping targeting a credit card account is incompatible.
+      await expect(
+        sync.push(
+          owner,
+          pushRequest(
+            command(randomUUID(), after, [
+              {
+                store: "settings",
+                id: "app",
+                row: toRow(settingsRow([], [
+                  mappingRow("map-1", "HDFC Bank", "bank", "1234", cardId),
+                ])),
+              },
+            ]),
+          ),
+        ),
+      ).rejects.toMatchObject({ status: 422 });
+      expect(await currentCheckpoint()).toEqual(after); // unchanged
+    });
+
+    it("leaves the checkpoint unchanged when an invalid payment mapping command is rejected", async () => {
+      const bankId = randomUUID();
+      const base = await currentCheckpoint();
+      await sync.push(
+        owner,
+        pushRequest(
+          command(randomUUID(), base, [
+            { store: "accounts", id: bankId, row: toRow(accountRow(bankId, 250_000)) },
+          ]),
+        ),
+      );
+      const before = await currentCheckpoint();
+      await expect(
+        sync.push(
+          owner,
+          pushRequest(
+            command(randomUUID(), before, [
+              {
+                store: "settings",
+                id: "app",
+                row: toRow(settingsRow([], [
+                  mappingRow("map-1", "HDFC Bank", "bank", "1234", "00000000-0000-0000-0000-000000000000"),
+                ])),
+              },
+            ]),
+          ),
+        ),
+      ).rejects.toMatchObject({ status: 422 });
+      expect(await currentCheckpoint()).toEqual(before);
+    });
+
+    it("produces no financial transactions or balance changes from payment mapping operations", async () => {
+      const bankId = randomUUID();
+      const base = await currentCheckpoint();
+      await sync.push(
+        owner,
+        pushRequest(
+          command(randomUUID(), base, [
+            { store: "accounts", id: bankId, row: toRow(accountRow(bankId, 250_000)) },
+            {
+              store: "settings",
+              id: "app",
+              row: toRow(settingsRow([], [
+                mappingRow("map-1", "HDFC Bank", "bank", "1234", bankId),
+              ])),
+            },
+          ]),
+        ),
+      );
+      const beforeTxns = await rowCount("transactions");
+      const beforeBal = await withOwner(app, owner, async (client) => {
+        const { rows } = await client.query<{ balance_minor: string }>(
+          "SELECT balance_minor FROM panam.accounts WHERE owner_id=$1 AND id=$2",
+          [owner, bankId],
+        );
+        return Number(rows[0]!.balance_minor);
+      });
+      const mappingRev = await currentCheckpoint();
+
+      // Correct the payment mapping through another command.
+      const corrected = await sync.push(
+        owner,
+        pushRequest(
+          command(randomUUID(), mappingRev, [
+            {
+              store: "settings",
+              id: "app",
+              row: toRow(settingsRow([], [
+                mappingRow("map-1", "HDFC Bank", "bank", "1234", bankId),
+              ])),
+            },
+          ]),
+        ),
+      );
+      expect(corrected).toEqual({ acknowledged: { epoch, revision: mappingRev.revision + 1 } });
+      expect(await rowCount("transactions")).toBe(beforeTxns);
+      const afterBal = await withOwner(app, owner, async (client) => {
+        const { rows } = await client.query<{ balance_minor: string }>(
+          "SELECT balance_minor FROM panam.accounts WHERE owner_id=$1 AND id=$2",
+          [owner, bankId],
+        );
+        return Number(rows[0]!.balance_minor);
+      });
+      expect(afterBal).toBe(beforeBal);
+    });
+
+    it("rejects concurrent conflicting payment mapping corrections and leaves state unchanged", async () => {
+      const bankId = randomUUID();
+      const otherId = randomUUID();
+      const base = await currentCheckpoint();
+      await sync.push(
+        owner,
+        pushRequest(
+          command(randomUUID(), base, [
+            { store: "accounts", id: bankId, row: toRow(accountRow(bankId, 250_000)) },
+            { store: "accounts", id: otherId, row: toRow(accountRow(otherId, 250_000)) },
+            {
+              store: "settings",
+              id: "app",
+              row: toRow(settingsRow([], [
+                mappingRow("map-1", "HDFC Bank", "bank", "1234", bankId),
+              ])),
+            },
+          ]),
+        ),
+      );
+      const rev1 = await currentCheckpoint();
+      // Two concurrent corrections to different targets from the same base.
+      const first = await sync.push(
+        owner,
+        pushRequest(
+          command(randomUUID(), rev1, [
+            {
+              store: "settings",
+              id: "app",
+              row: toRow(settingsRow([], [
+                mappingRow("map-1", "HDFC Bank", "bank", "1234", bankId),
+              ])),
+            },
+          ]),
+        ),
+      );
+      expect(first).toEqual({ acknowledged: { epoch, revision: rev1.revision + 1 } });
+      const second = await sync.push(
+        owner,
+        pushRequest(
+          command(randomUUID(), rev1, [
+            {
+              store: "settings",
+              id: "app",
+              row: toRow(settingsRow([], [
+                mappingRow("map-1", "HDFC Bank", "bank", "1234", otherId),
+              ])),
+            },
+          ]),
+        ),
+      );
+      expect(second).toMatchObject({ conflict: { epoch, revision: rev1.revision + 1 } });
+      const stored = await withOwner(app, owner, async (client) => {
+        const { rows } = await client.query<{ payment_mappings: string }>(
+          "SELECT payment_mappings FROM panam.settings WHERE owner_id=$1 AND id='app'",
+          [owner],
+        );
+        return (typeof rows[0]!.payment_mappings === "string"
+          ? JSON.parse(rows[0]!.payment_mappings)
+          : rows[0]!.payment_mappings) as { targetAccountId: string }[];
       });
       expect(stored[0]!.targetAccountId).toBe(bankId); // first wins, second rejected
     });

@@ -21,7 +21,7 @@ import { importV1Backup, importV2Backup } from "./restore";
 import { exportV2Backup } from "./v2";
 
 import { createRepoContext } from "@/data/repositories/run";
-import { accountMappingsRepository } from "@/data/repositories/account-mappings";
+import { accountMappingsRepository, paymentMappingsRepository } from "@/data/repositories/account-mappings";
 import { accountsRepository } from "@/data/repositories/accounts";
 
 const NOW = 1_772_000_000_000;
@@ -305,6 +305,65 @@ describe("v2 export → import full-fidelity round-trip", () => {
         expect(settingsB).toBeDefined();
         expect(settingsB!.currency).toBe("INR");
         expect(settingsB!.timezone).toBe("Asia/Kolkata");
+
+        // no financial posting caused by mapping data
+        expect(await b.db.accounts.count()).toBe(1);
+        expect(await b.db.transactions.count()).toBe(0);
+        expect(await b.db.investments.count()).toBe(0);
+      } finally {
+        await b.destroy();
+      }
+    });
+  });
+
+  it("round-trips confirmed paymentMappings through v2 export/restore with no financial changes", async () => {
+    await withTestDatabase(async (db) => {
+      const ctx = createRepoContext(db, { now: () => NOW });
+      const accounts = accountsRepository(ctx);
+      const mappings = paymentMappingsRepository(ctx);
+      const bank = await accounts.create({
+        name: "HDFC Bank",
+        type: "bank",
+        balanceMinor: 0,
+        lastFourDigits: "1234",
+      });
+      const confirmed = await mappings.confirm(
+        { institution: "hdfc bank", accountType: "bank", lastFourDigits: "1234" },
+        bank.id,
+        NOW,
+      );
+      expect(confirmed.ok).toBe(true);
+
+      const json = await exportV2Backup(db, { now: EXPORTED_AT, deviceId: "roundtrip" });
+      const payload = JSON.parse(json) as Record<string, unknown>;
+      const exportedMappings = (payload.settings as Record<string, unknown>).paymentMappings as
+        | Array<Record<string, unknown>>
+        | undefined;
+      expect(exportedMappings).toHaveLength(1);
+
+      const b = await createTestDatabase();
+      try {
+        const result = await importV2Backup(b.db, payload, { now: () => NOW });
+        expect(result.ok).toBe(true);
+        if (!result.ok) return;
+        const restored = await paymentMappingsRepository(
+          createRepoContext(b.db, { now: () => NOW }),
+        ).list();
+        expect(restored).toHaveLength(1);
+        expect(restored[0]!.targetAccountId).toBe(bank.id);
+        expect(restored[0]!.sourceKey).toBe("hdfc bank|bank|1234");
+
+        // unrelated owner settings preserved
+        const settingsB = await b.db.settings.get("app");
+        expect(settingsB).toBeDefined();
+        expect(settingsB!.currency).toBe("INR");
+        expect(settingsB!.timezone).toBe("Asia/Kolkata");
+
+        // accountMappings untouched by paymentMappings round-trip
+        const accountMappings = await accountMappingsRepository(
+          createRepoContext(b.db, { now: () => NOW }),
+        ).list();
+        expect(accountMappings).toHaveLength(0);
 
         // no financial posting caused by mapping data
         expect(await b.db.accounts.count()).toBe(1);

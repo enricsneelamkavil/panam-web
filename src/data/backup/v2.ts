@@ -490,6 +490,9 @@ const settingsSchema = z.strictObject({
   onboardingCompleted: flag.default(false),
   // FI2.6; owner-confirmed statement source-account mappings.
   accountMappings: z.array(accountMappingSchema).default([]),
+  // FI2.7; owner-confirmed payment-method mappings. Shares the account-mapping
+  // codec (masked identity only) but is a distinct settings group.
+  paymentMappings: z.array(accountMappingSchema).default([]),
   updatedAt: instant,
 });
 

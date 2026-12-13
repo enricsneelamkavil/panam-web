@@ -25,6 +25,8 @@ import {
   type ReviewOutcome,
 } from "@/lib/transaction-email-review";
 import { workspaceSyncRequestedEvent } from "@/state/use-workspace-sync";
+import { paymentMappingsRepository, hasEvidence } from "@/data/repositories/account-mappings";
+import type { AccountMappingSource } from "@/domain/models/supporting";
 import type { FinancialImportsClient } from "./financial-imports";
 
 const labels: Record<EmailReview["status"], string> = {
@@ -86,15 +88,19 @@ function ReviewForm({
   lists,
   busy,
   save,
+  confirmPayment,
 }: {
   review: EmailReview;
   lists: EmailReviews;
   busy: boolean;
   save: (draft: EmailDraft) => void;
+  /** Explicitly remembers the selected account as the payment-method target (FI2.7). */
+  confirmPayment?: (accountId: string) => void;
 }) {
   const [draft, setDraft] = useState(review.draft);
   const [amount, setAmount] = useState(decimalPaise(draft.amountMinor));
   const [error, setError] = useState("");
+  const [rememberPayment, setRememberPayment] = useState(false);
   const selected = lists.accounts.find((account) => account.id === draft.accountId);
   const methods = selected?.methods ?? [
     ...new Set(lists.accounts.flatMap((account) => account.methods)),
@@ -104,6 +110,13 @@ function ReviewForm({
     extraction?.money?.currency && extraction.money.currency !== "INR"
       ? "Confirmed INR posting amount"
       : "Amount (INR)";
+  /** A bank or credit card account with usable masked identity evidence. */
+  const mappableSelected =
+    selected &&
+    (selected.type === "bank" || selected.type === "creditCard") &&
+    selected.lastFourDigits
+      ? (selected as { id: string; name: string; lastFourDigits: string })
+      : null;
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const parsed = amount.trim() ? parseRupees(amount) : null;
@@ -118,6 +131,9 @@ function ReviewForm({
     }
     setError("");
     save(next.data);
+    if (rememberPayment && mappableSelected && confirmPayment) {
+      confirmPayment(mappableSelected.id);
+    }
   }
   return (
     <form className="space-y-3" onSubmit={submit}>
@@ -218,6 +234,20 @@ function ReviewForm({
             </option>
           ))}
         </Choice>
+        {mappableSelected && confirmPayment && (
+          <label className="flex items-start gap-2 pt-1">
+            <input
+              type="checkbox"
+              checked={rememberPayment}
+              onChange={(event) => setRememberPayment(event.target.checked)}
+              disabled={busy}
+            />
+            <span>
+              Remember this payment method ({mappableSelected.name} ••••{" "}
+              {mappableSelected.lastFourDigits})
+            </span>
+          </label>
+        )}
         <Choice
           title="Category"
           value={draft.categoryId ?? ""}
@@ -621,6 +651,29 @@ export function TransactionEmailReviews({
                         draft,
                       })
                     }
+                    // FI2.7: explicitly remember the selected account as a payment-method target.
+                    confirmPayment={async (accountId: string) => {
+                      if (!ctx || !data) return;
+                      const account = data.accounts.find((a) => a.id === accountId);
+                      if (!account) return;
+                      const source: AccountMappingSource = {
+                        institution: account.name.trim() || null,
+                        accountType: account.type as
+                          | "bank"
+                          | "creditCard",
+                        lastFourDigits: account.lastFourDigits ?? null,
+                      };
+                      if (!hasEvidence(source)) return;
+                      try {
+                        await paymentMappingsRepository(ctx).confirm(
+                          source,
+                          accountId,
+                          Date.now(),
+                        );
+                      } catch {
+                        // Remembering a payment mapping is advisory; it must not block the review.
+                      }
+                    }}
                   />
                 )}
                 {outcome?.status === "failed" && (

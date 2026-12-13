@@ -19,7 +19,11 @@
 
 import type { RepoContext, RepoOptions } from "./run";
 import { createRepoContext, write } from "./run";
-import { accountMappingsRepository, type AccountMappingRepository } from "./account-mappings";
+import {
+  accountMappingsRepository,
+  paymentMappingsRepository,
+  type MappingRepository,
+} from "./account-mappings";
 import { accountsRepository, type AccountsRepository } from "./accounts";
 import { categoriesRepository, type CategoriesRepository } from "./categories";
 import { transactionsRepository, type TransactionsRepository } from "./transactions";
@@ -75,7 +79,8 @@ export type UnitOfWork = {
   loanInstallments: LoanInstallmentsRepository;
   cardPayments: CardPaymentsRepository;
   settings: SettingsRepository;
-  accountMappings: AccountMappingRepository;
+  accountMappings: MappingRepository;
+  paymentMappings: MappingRepository;
   /** Full projection regeneration (`D-01`), inside the current transaction. */
   rebuildEvents(): Promise<{ inserted: number }>;
 };
@@ -101,6 +106,7 @@ export function createUnitOfWork(ctx: RepoContext): UnitOfWork {
     cardPayments: cardPaymentsRepository(ctx),
     settings: settingsRepository(ctx),
     accountMappings: accountMappingsRepository(ctx),
+    paymentMappings: paymentMappingsRepository(ctx),
     rebuildEvents: () => rebuildEvents(ctx),
   };
 }
