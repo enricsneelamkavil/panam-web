@@ -24,6 +24,7 @@
 import { z } from "zod";
 
 import type { Instant } from "@/domain/models/entities";
+import { isLocalDate } from "@/domain/dates";
 import { defaultSettings, type Settings } from "@/domain/models/supporting";
 import { portableSettings } from "../settings-boundary";
 import { err, ok, type AppError, type Result } from "@/lib/result";
@@ -235,12 +236,39 @@ const investmentSchema = z
   })
   // Persistence validation: valuation history entries carry stable ids; a
   // duplicate id would silently overwrite evidence on restore, so reject it
-  // before anything is written (v2 is strict, never repairs).
+  // before anything is written (v2 is strict, never repairs). Valuation
+  // amounts must be safe integers and valuation dates must be real calendar
+  // dates — nested entries are not reached by the generic top-level date scan
+  // on the backend workspace-command path.
   .superRefine((inv, ctx) => {
+    if (inv.lastValuationDate !== undefined && !isLocalDate(inv.lastValuationDate))
+      ctx.addIssue({
+        code: "custom",
+        path: ["lastValuationDate"],
+        message: `Invalid calendar date in investment ${inv.id}: ${inv.lastValuationDate}.`,
+      });
+    if (inv.currentValueMinor !== undefined && !Number.isSafeInteger(inv.currentValueMinor))
+      ctx.addIssue({
+        code: "custom",
+        path: ["currentValueMinor"],
+        message: `Unsafe valuation amount in investment ${inv.id}: ${inv.currentValueMinor}.`,
+      });
     const vals = inv.valuations;
     if (!vals) return;
     const seen = new Set<string>();
     for (const v of vals) {
+      if (!Number.isSafeInteger(v.marketValueMinor))
+        ctx.addIssue({
+          code: "custom",
+          path: ["valuations"],
+          message: `Unsafe valuation amount in investment ${inv.id}: ${v.marketValueMinor}.`,
+        });
+      if (!isLocalDate(v.valuationDate))
+        ctx.addIssue({
+          code: "custom",
+          path: ["valuations"],
+          message: `Invalid valuation calendar date in investment ${inv.id}: ${v.valuationDate}.`,
+        });
       if (seen.has(v.id)) {
         ctx.addIssue({
           code: "custom",

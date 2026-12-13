@@ -729,7 +729,15 @@ it("repeated + concurrent approvals are idempotent; no duplicate valuation comma
   const cand = extraction.candidates.find((c) => c.kind === "holding-snapshot")!;
   await one.request(
     `${INV}/extract`,
-    post({ id, revision: id, candidates: extraction.candidates }),
+    post({
+      id,
+      revision: id,
+      candidates: extraction.candidates,
+      // The real extraction flow (parseAndStore) always posts the document
+      // valuation date; without it the undated evidence cannot be applied to a
+      // holding that already carries dated confirmed valuations.
+      metadata: { institution: extraction.institution, valuationDate: extraction.valuationDate },
+    }),
   );
   const lineId = (
     (await (await one.request(INV)).json()) as {
@@ -774,6 +782,131 @@ it("repeated + concurrent approvals are idempotent; no duplicate valuation comma
   );
   expect(links.rows[0].n).toBe(1);
   void cand;
+});
+
+/** Dedicated holding row with a chosen valuation state (owner-isolated). */
+async function seedValuationHolding(row: {
+  currentValueMinor?: number;
+  lastValuationDate?: string;
+  valuations?: unknown;
+}) {
+  const { one, operator } = ctx;
+  const id = randomUUID();
+  await operator.query(
+    `INSERT INTO panam.investments(owner_id,id,created_at_ms,updated_at_ms,device_id,instrument_type,name,amount_minor,date,note,is_recurring,is_active,is_paused,autopay_enabled,prior_amount_minor,current_value_minor,last_valuation_date,valuations)
+     VALUES ($1,$2,0,0,'t','stock','RELIANCE INDUSTRIES',100000,'2026-01-01','',false,true,false,false,0,$3,$4,$5)`,
+    [
+      one.ownerId,
+      id,
+      row.currentValueMinor ?? null,
+      row.lastValuationDate ?? null,
+      row.valuations === undefined ? null : JSON.stringify(row.valuations),
+    ],
+  );
+  return id;
+}
+
+async function approveCandidate(candidate: Record<string, unknown>, investmentId: string) {
+  const { one } = ctx;
+  const { id } = await uploadAndUnlock(one.request, investmentPdf([...CDSL_LINES, randomUUID()]));
+  expect(
+    (await one.request(`${INV}/extract`, post({ id, revision: id, candidates: [candidate] }))).status,
+  ).toBe(200);
+  const review = await investmentReview(id);
+  expect(review.lines).toHaveLength(1);
+  const lineId = review.lines[0]!.id;
+  const decided = await one.request(
+    `${INV}/decide`,
+    post({
+      operation: "approve",
+      id,
+      revision: review.revision,
+      selected: [lineId],
+      confirmed: true,
+      investmentMapping: { [lineId]: investmentId },
+    }),
+  );
+  expect(decided.status).toBe(200);
+  return (await decided.json()) as { outcomes: Array<{ status: string; message?: string }> };
+}
+
+async function valuationRow(id: string) {
+  const { operator } = ctx;
+  const { rows } = await operator.query<{
+    current_value_minor: string | null;
+    last_valuation_date: string | null;
+    valuations: unknown[] | null;
+  }>(
+    "SELECT current_value_minor, last_valuation_date::text AS last_valuation_date, valuations FROM panam.investments WHERE id=$1",
+    [id],
+  );
+  return rows[0]!;
+}
+
+it("undated approval cannot supersede a dated confirmed valuation; no date fabricated", async () => {
+  const { one, operator } = ctx;
+  const holdingId = await seedValuationHolding({
+    currentValueMinor: 1_300_000,
+    lastValuationDate: "2026-07-01",
+    valuations: [
+      { id: "val-seed", valuationDate: "2026-07-01", marketValueMinor: 1_300_000, confirmed: true, createdAt: 0 },
+    ],
+  });
+  const out = await approveCandidate(
+    { kind: "holding-snapshot", securityName: "RELIANCE INDUSTRIES", marketValueMinor: 600_000 },
+    holdingId,
+  );
+  expect(out.outcomes[0]!.status).toBe("failed");
+  expect(out.outcomes[0]!.message).toContain("no reliable valuation date");
+  const row = await valuationRow(holdingId);
+  expect(Number(row.current_value_minor)).toBe(1_300_000); // dated confirmed value preserved
+  expect(row.last_valuation_date).toBe("2026-07-01"); // snapshot pair stays consistent
+  expect(row.valuations).toHaveLength(1); // no history entry, no fabricated date
+  // no ledger side effect from the rejected approval
+  expect(
+    (
+      await operator.query("SELECT count(*)::int n FROM panam.transactions WHERE owner_id=$1", [
+        one.ownerId,
+      ])
+    ).rows[0].n,
+  ).toBe(1);
+});
+
+it("undated approval still applies to a legacy undated holding without fabricating a date or history", async () => {
+  const holdingId = await seedValuationHolding({ currentValueMinor: 500_000 });
+  const out = await approveCandidate(
+    { kind: "holding-snapshot", securityName: "RELIANCE INDUSTRIES", marketValueMinor: 600_000 },
+    holdingId,
+  );
+  expect(out.outcomes[0]!.status).toBe("applied");
+  const row = await valuationRow(holdingId);
+  expect(Number(row.current_value_minor)).toBe(600_000); // legacy direct write preserved
+  expect(row.last_valuation_date).toBeNull(); // never fabricated
+  expect(row.valuations).toBeNull(); // no fabricated evidence
+});
+
+it("older approved valuation never supersedes newer confirmed evidence (chronological precedence)", async () => {
+  const holdingId = await seedValuationHolding({
+    currentValueMinor: 1_300_000,
+    lastValuationDate: "2026-07-01",
+    valuations: [
+      { id: "val-new", valuationDate: "2026-07-01", marketValueMinor: 1_300_000, confirmed: true, createdAt: 0 },
+    ],
+  });
+  const out = await approveCandidate(
+    {
+      kind: "holding-snapshot",
+      securityName: "RELIANCE INDUSTRIES",
+      valuationDate: "2026-05-01",
+      marketValueMinor: 900_000,
+    },
+    holdingId,
+  );
+  expect(out.outcomes[0]!.status).toBe("applied");
+  const row = await valuationRow(holdingId);
+  expect(Number(row.current_value_minor)).toBe(1_300_000); // newer evidence keeps precedence
+  expect(row.last_valuation_date).toBe("2026-07-01");
+  expect(row.valuations).toHaveLength(2); // older evidence preserved as history, never overwritten
 });
 
 it("no silent application: requires explicit confirmation + investment mapping; ambiguous flagged", async () => {
@@ -907,6 +1040,9 @@ it("source deletion preserves applied valuation + dedup evidence; retry-safe; un
       metadata: {
         provenance: extraction.provenance,
         rejected: [{ text: "Raw rejected excerpt", reason: "synthetic" }],
+        // The document valuation date is part of the real extraction contract
+        // (parseAndStore); undated evidence cannot supersede dated valuations.
+        valuationDate: extraction.valuationDate,
       },
     }),
   );

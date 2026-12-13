@@ -955,6 +955,77 @@ describe.skipIf(!enabled)("CL11.3 backend sync on disposable loopback PostgreSQL
       expect((await workspaces.download(m3Owner)).checkpoint).toEqual(base);
       expect((await readValuation(m3Owner))?.valuations).toHaveLength(3);
 
+      // Valuation-specific schema boundaries on the backend workspace-command
+      // path: impossible calendar dates, unsafe/negative amounts, invalid
+      // confirmation states and malformed histories are each rejected before
+      // anything is written, without advancing the checkpoint.
+      const invalidValuationRows: Array<[string, unknown]> = [
+        [
+          "impossible valuation calendar date",
+          {
+            ...holding,
+            valuations: [
+              ...valuations,
+              { id: "val-bad-date", valuationDate: "2026-02-30", marketValueMinor: 500_000, confirmed: true, createdAt: now },
+            ],
+            updatedAt: holding.updatedAt + 3,
+          },
+        ],
+        [
+          "unsafe valuation amount",
+          {
+            ...holding,
+            valuations: [
+              ...valuations,
+              { id: "val-unsafe", valuationDate: "2026-06-02", marketValueMinor: 2 ** 53, confirmed: true, createdAt: now },
+            ],
+            updatedAt: holding.updatedAt + 4,
+          },
+        ],
+        [
+          "negative valuation amount",
+          {
+            ...holding,
+            valuations: [
+              ...valuations,
+              { id: "val-negative", valuationDate: "2026-06-03", marketValueMinor: -1, confirmed: true, createdAt: now },
+            ],
+            updatedAt: holding.updatedAt + 5,
+          },
+        ],
+        [
+          "invalid confirmation state",
+          {
+            ...holding,
+            valuations: [
+              ...valuations,
+              { id: "val-flag", valuationDate: "2026-06-04", marketValueMinor: 500_000, confirmed: "yes", createdAt: now },
+            ],
+            updatedAt: holding.updatedAt + 6,
+          },
+        ],
+        [
+          "malformed history (not an array)",
+          { ...holding, valuations: { id: "val-not-array" }, updatedAt: holding.updatedAt + 7 },
+        ],
+        [
+          "malformed history entry (missing required fields)",
+          {
+            ...holding,
+            valuations: [...valuations, { id: "val-malformed", valuationDate: "2026-06-05" }],
+            updatedAt: holding.updatedAt + 8,
+          },
+        ],
+      ];
+      for (const [label, row] of invalidValuationRows) {
+        await expect(pushHolding(base, row)).rejects.toMatchObject({
+          status: 400,
+          message: "Invalid sync record.",
+        });
+      }
+      expect((await workspaces.download(m3Owner)).checkpoint).toEqual(base);
+      expect((await readValuation(m3Owner))?.valuations).toHaveLength(3);
+
       // Cross-owner isolation: another owner cannot see this valuation history.
       expect(await readValuation(owner)).toBeUndefined();
 

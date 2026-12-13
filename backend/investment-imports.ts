@@ -688,7 +688,20 @@ async function approveLine(
     };
   } else {
     // No reliable valuation date: preserve legacy direct-write behavior rather
-    // than fabricate a date (no dated history entry can be created).
+    // than fabricate a date (no dated history entry can be created). Undated
+    // evidence must never silently supersede a known dated confirmed valuation,
+    // so a holding whose value is dated (snapshot date or confirmed history)
+    // rejects the approval until the review carries a reliable date; a purely
+    // legacy undated holding keeps the existing direct-write behavior.
+    const holding = investment.data as Investment;
+    const hasDatedValuation =
+      holding.lastValuationDate !== undefined ||
+      (holding.valuations ?? []).some((v) => v.confirmed);
+    if (hasDatedValuation)
+      throw new HttpError(
+        422,
+        "This candidate has no reliable valuation date; correct the valuation date in review before approving — undated evidence cannot supersede a dated confirmed valuation.",
+      );
     updatedInput = { ...investment.data, currentValueMinor: marketValue };
   }
   const updated = payloadSchema.shape.investments.element.parse(updatedInput);
