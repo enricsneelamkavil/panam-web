@@ -191,6 +191,73 @@ describe("v2 export → import full-fidelity round-trip", () => {
       }
     });
   });
+
+  it("preserves valuation history through a v2 round trip", async () => {
+    await withTestDatabase(async (db) => {
+      await db.investments.add({
+        id: "inv-1",
+        instrumentType: "stock",
+        name: "Reliance",
+        amountMinor: 100_000,
+        date: "2026-01-01",
+        note: "",
+        isRecurring: false,
+        isActive: true,
+        isPaused: false,
+        autopayEnabled: false,
+        priorAmountMinor: 0,
+        currentValueMinor: 150_000,
+        lastValuationDate: "2026-04-01",
+        createdAt: NOW,
+        updatedAt: NOW,
+        deviceId: "dev",
+        valuations: [
+          {
+            id: "v-1",
+            source: "demat",
+            valuationDate: "2026-01-15",
+            marketValueMinor: 120_000,
+            confirmed: true,
+            createdAt: NOW,
+          },
+          {
+            id: "v-2",
+            source: "manual",
+            valuationDate: "2026-04-01",
+            marketValueMinor: 150_000,
+            confirmed: true,
+            createdAt: NOW,
+          },
+        ],
+      });
+      const json = await exportV2Backup(db, { now: EXPORTED_AT, deviceId: "roundtrip" });
+      const payload = JSON.parse(json) as Record<string, unknown>;
+      const inv1 = (payload.investments as Array<Record<string, unknown>>).find(
+        (row) => row.id === "inv-1",
+      );
+      expect(inv1).toBeDefined();
+      const vals = (inv1 as Record<string, unknown>).valuations as Array<Record<string, unknown>>;
+      expect(vals).toHaveLength(2);
+      expect(vals[0]!.marketValueMinor).toBe(120_000);
+      expect(vals[1]!.marketValueMinor).toBe(150_000);
+
+      const b = await createTestDatabase();
+      try {
+        const result = await importV2Backup(b.db, payload, { now: () => NOW });
+        expect(result.ok).toBe(true);
+        if (!result.ok) return;
+        const restored = await b.db.investments.get("inv-1");
+        expect(restored?.currentValueMinor).toBe(150_000);
+        expect(restored?.lastValuationDate).toBe("2026-04-01");
+        expect(restored?.valuations).toHaveLength(2);
+        expect(
+          (restored?.valuations as unknown as Array<Record<string, unknown>>)[1]!.marketValueMinor,
+        ).toBe(150_000);
+      } finally {
+        await b.destroy();
+      }
+    });
+  });
 });
 
 describe("v2 strictness — corrupted backups rejected before any write", () => {

@@ -247,7 +247,11 @@ export interface Investment extends BaseEntity {
   autopayEnabled: boolean;
   /** Amount invested before tracking began (recurring only). */
   priorAmountMinor: Paise;
+  /** Derived current value: latest eligible confirmed valuation (MD08). Legacy
+   *  holdings may carry a value without a reliable date; that snapshot is
+   *  preserved and is not treated as historical evidence. */
   currentValueMinor?: Paise;
+  /** Valuation date behind `currentValueMinor`, when reliably known. */
   lastValuationDate?: LocalDate;
   upstoxHoldingName?: string;
   /** Optional reliable security identifier (ISIN). Not owner-unique. */
@@ -256,6 +260,28 @@ export interface Investment extends BaseEntity {
   symbol?: string;
   /** Absent when no acquisition history has been confirmed. */
   acquisition?: InvestmentAcquisition;
+  /** Append-only confirmed valuation evidence. Stable identity per entry; the
+   *  latest eligible confirmed entry derives `currentValueMinor` (MD08). */
+  valuations?: readonly InvestmentValuation[];
+}
+
+/** One confirmed historical market-value observation for a holding.
+ *
+ *  Append-only evidence: entries are never silently overwritten or merged.
+ *  `marketValueMinor` is a nonnegative safe integer in paise; a confirmed zero
+ *  is a real, distinct valuation (not "unknown"). `valuationDate` uses the
+ *  established LocalDate convention (Asia/Kolkata). Future-dated entries are
+ *  evidence but are not eligible to derive the current value until their date.
+ */
+export interface InvestmentValuation {
+  readonly id: UUID;
+  /** Provenance reference when reliably available (e.g. demat statement,
+   *  manual entry). Absent for legacy snapshots; never fabricated. */
+  readonly source?: string;
+  readonly valuationDate: LocalDate;
+  readonly marketValueMinor: Paise;
+  readonly confirmed: boolean;
+  readonly createdAt?: Instant;
 }
 
 export interface InvestmentOccurrence extends BaseEntity {

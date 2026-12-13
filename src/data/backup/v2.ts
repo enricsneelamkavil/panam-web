@@ -81,6 +81,15 @@ const instrumentType = z.enum([
   "other",
 ]);
 const lendingKind = z.enum(["lent", "repaymentReceived", "borrowed", "repaymentMade"]);
+
+const investmentValuationSchema = z.strictObject({
+  id,
+  source: z.string().optional(),
+  valuationDate: localDate,
+  marketValueMinor: paiseNonNeg,
+  confirmed: flag,
+  createdAt: instant.optional(),
+});
 const cardPaymentType = z.enum(["billPayment", "cashAdvance"]);
 
 const base = {
@@ -221,6 +230,7 @@ const investmentSchema = z.strictObject({
   isin: z.string().optional(),
   symbol: z.string().optional(),
   acquisition: investmentAcquisitionSchema.optional(),
+  valuations: z.array(investmentValuationSchema).optional(),
 });
 
 const investmentOccurrenceSchema = z.strictObject({
