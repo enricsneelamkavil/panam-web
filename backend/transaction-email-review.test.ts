@@ -321,7 +321,10 @@ it.skipIf(!process.env.PANAM_B41_TEST_URL)(
       const initial = await list(one.request);
       const byId = (reviews: EmailReview[], id: string) =>
         reviews.find((review) => review.id === id)!;
-      expect(initial).toHaveLength(Object.keys(ids).length);
+      // FI2.4: transaction content is reviewable independently of the original rule
+      // kind, so the statement-kind message staged at line 314 now appears too
+      // (14 `ids` messages + 1 statement message).
+      expect(initial).toHaveLength(Object.keys(ids).length + 1);
       expect(await list(two)).toEqual(initial);
       expect(await list(other.request)).toEqual([]);
       expect((await transport()(path)).status).toBe(401);

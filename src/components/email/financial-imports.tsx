@@ -292,7 +292,6 @@ function Results({
                 </Button>
               ))}
               {stagedReviews
-                .filter(({ kind }) => source.associations.some((match) => match.kind === kind))
                 .flatMap(({ kind, event, label }) =>
                   source.attachments.map((file) => (
                     <Button
