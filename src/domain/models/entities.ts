@@ -263,6 +263,17 @@ export interface Investment extends BaseEntity {
   /** Append-only confirmed valuation evidence. Stable identity per entry; the
    *  latest eligible confirmed entry derives `currentValueMinor` (MD08). */
   valuations?: readonly InvestmentValuation[];
+  /** Same-date valuation conflict and its explicit resolution (MD15). Present
+   *  only when confirmed evidence disagrees on a single date; `resolved`
+   *  records a deliberate manual confirmation. Unambiguous history and legacy
+   *  snapshots leave it absent. */
+  readonly valuationConflict?: {
+    readonly valuationDate: LocalDate;
+    readonly resolved: boolean;
+    readonly resolvedValuationId?: UUID;
+    readonly resolvedMarketValueMinor?: Paise;
+    readonly conflictingAmounts: readonly Paise[];
+  };
 }
 
 /** One confirmed historical market-value observation for a holding.

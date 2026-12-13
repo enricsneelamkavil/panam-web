@@ -4,9 +4,11 @@ import { withTestDatabase } from "@/data/testing/harness";
 import { createRepoContext, type RepoContext } from "./run";
 import {
   createInvestmentWithSchedule,
+  resolveInvestmentValuationConflict,
   updateInvestmentPreservingPaid,
 } from "./investment-commands";
 import { investmentsRepository } from "./investments";
+import { currentValuation, valuationSnapshot } from "../../domain/services/investment-valuation";
 
 import { investment } from "../../domain/testing/factories";
 
@@ -246,6 +248,214 @@ describe("investment-commands — manual valuation routed through history (MD08)
       expect(stored?.currentValueMinor).toBe(120_000);
       expect(stored?.lastValuationDate).toBeUndefined(); // never fabricated
       expect(stored?.valuations).toBeUndefined(); // no fabricated evidence
+    });
+  });
+});
+
+describe("resolveInvestmentValuationConflict — MD15 deliberate resolution", () => {
+  const TODAY = "2026-06-15";
+
+  async function seedConflict(ctx: RepoContext, id: string) {
+    await updateInvestmentPreservingPaid(
+      ctx,
+      id,
+      { currentValueMinor: 1_200_000, lastValuationDate: "2026-06-10" },
+      TODAY,
+    );
+    await updateInvestmentPreservingPaid(
+      ctx,
+      id,
+      { currentValueMinor: 1_300_000, lastValuationDate: "2026-06-10" },
+      TODAY,
+    );
+    const stored = await investmentsRepository(ctx).get(id);
+    return stored!.valuations!.map((v) => ({ id: v.id, amount: v.marketValueMinor }));
+  }
+
+  async function currentOf(ctx: RepoContext, id: string) {
+    const stored = await investmentsRepository(ctx).get(id);
+    return currentValuation(stored!, "2026-06-15")?.marketValueMinor;
+  }
+
+  it("explicitly resolves a same-date conflict by selecting existing evidence", async () => {
+    await withTestDatabase(async (db) => {
+      const ctx = createRepoContext(db, { now: () => NOW, deviceId: "t" });
+      const id = await seed(ctx);
+      const entries = await seedConflict(ctx, id);
+      const before = await investmentsRepository(ctx).get(id);
+
+      // Unresolved conflict: no silent pick, previously accepted value kept.
+      expect(currentValuation(before!, "2026-06-15")).toBeNull();
+      expect(valuationSnapshot(before!, "2026-06-15").currentValueMinor).toBe(1_200_000);
+
+      const result = await resolveInvestmentValuationConflict(
+        ctx,
+        {
+          investmentId: id,
+          valuationDate: "2026-06-10",
+          resolvedValuationId: entries[0]!.id,
+          resolvedMarketValueMinor: entries[0]!.amount,
+        },
+      );
+      expect(result.ok).toBe(true);
+
+      const stored = await investmentsRepository(ctx).get(id);
+      const conflict = stored!.valuationConflict;
+      expect(conflict?.resolved).toBe(true);
+      expect(conflict?.resolvedValuationId).toBe(entries[0]!.id);
+      expect(conflict?.conflictingAmounts).toEqual([1_200_000, 1_300_000]);
+      expect(await currentOf(ctx, id)).toBe(1_200_000);
+      expect(stored!.valuations).toHaveLength(2);
+    });
+  });
+
+  it("replaying the same resolution is idempotent", async () => {
+    await withTestDatabase(async (db) => {
+      const ctx = createRepoContext(db, { now: () => NOW, deviceId: "t" });
+      const id = await seed(ctx);
+      const entries = await seedConflict(ctx, id);
+
+      const first = await resolveInvestmentValuationConflict(
+        ctx,
+        {
+          investmentId: id,
+          valuationDate: "2026-06-10",
+          resolvedValuationId: entries[0]!.id,
+          resolvedMarketValueMinor: entries[0]!.amount,
+        },
+      );
+      expect(first.ok).toBe(true);
+      const before = await investmentsRepository(ctx).get(id);
+
+      const second = await resolveInvestmentValuationConflict(
+        ctx,
+        {
+          investmentId: id,
+          valuationDate: "2026-06-10",
+          resolvedValuationId: entries[0]!.id,
+          resolvedMarketValueMinor: entries[0]!.amount,
+        },
+      );
+      expect(second.ok).toBe(true);
+      const after = await investmentsRepository(ctx).get(id);
+      expect(after!.valuationConflict).toEqual(before!.valuationConflict);
+    });
+  });
+
+  it("an explicit resolution can select the previously accepted amount", async () => {
+    await withTestDatabase(async (db) => {
+      const ctx = createRepoContext(db, { now: () => NOW, deviceId: "t" });
+      const id = await seed(ctx);
+      await seedConflict(ctx, id);
+
+      const result = await resolveInvestmentValuationConflict(
+        ctx,
+        {
+          investmentId: id,
+          valuationDate: "2026-06-10",
+          resolvedMarketValueMinor: 1_200_000,
+        },
+      );
+      expect(result.ok).toBe(true);
+      expect(await currentOf(ctx, id)).toBe(1_200_000);
+    });
+  });
+
+  it("new conflicting evidence re-opens the conflict instead of inheriting the resolution", async () => {
+    await withTestDatabase(async (db) => {
+      const ctx = createRepoContext(db, { now: () => NOW, deviceId: "t" });
+      const id = await seed(ctx);
+      const entries = await seedConflict(ctx, id);
+
+      await resolveInvestmentValuationConflict(
+        ctx,
+        {
+          investmentId: id,
+          valuationDate: "2026-06-10",
+          resolvedValuationId: entries[0]!.id,
+          resolvedMarketValueMinor: entries[0]!.amount,
+        },
+      );
+      await updateInvestmentPreservingPaid(
+        ctx,
+        id,
+        { currentValueMinor: 1_400_000, lastValuationDate: "2026-06-10" },
+        TODAY,
+      );
+
+      const stored = await investmentsRepository(ctx).get(id);
+      expect(stored!.valuations).toHaveLength(3);
+      expect(await currentOf(ctx, id)).toBeUndefined();
+    });
+  });
+
+  it("an older conflict resolution cannot supersede a newer eligible valuation", async () => {
+    await withTestDatabase(async (db) => {
+      const ctx = createRepoContext(db, { now: () => NOW, deviceId: "t" });
+      const id = await seed(ctx);
+      const entries = await seedConflict(ctx, id);
+
+      await resolveInvestmentValuationConflict(
+        ctx,
+        {
+          investmentId: id,
+          valuationDate: "2026-06-10",
+          resolvedValuationId: entries[0]!.id,
+          resolvedMarketValueMinor: entries[0]!.amount,
+        },
+      );
+      await updateInvestmentPreservingPaid(
+        ctx,
+        id,
+        { currentValueMinor: 999_000, lastValuationDate: "2026-06-11" },
+        TODAY,
+      );
+      expect(await currentOf(ctx, id)).toBe(999_000);
+    });
+  });
+
+  it("rejects invalid resolution references", async () => {
+    await withTestDatabase(async (db) => {
+      const ctx = createRepoContext(db, { now: () => NOW, deviceId: "t" });
+      const id = await seed(ctx);
+      await seedConflict(ctx, id);
+
+      const badId = await resolveInvestmentValuationConflict(
+        ctx,
+        {
+          investmentId: id,
+          valuationDate: "2026-06-10",
+          resolvedValuationId: "nonexistent-id",
+          resolvedMarketValueMinor: 1_200_000,
+        },
+      );
+      expect(badId.ok).toBe(false);
+
+      const badAmount = await resolveInvestmentValuationConflict(
+        ctx,
+        {
+          investmentId: id,
+          valuationDate: "2026-06-10",
+          resolvedMarketValueMinor: -500,
+        },
+      );
+      expect(badAmount.ok).toBe(false);
+
+      const noConflict = await resolveInvestmentValuationConflict(
+        ctx,
+        {
+          investmentId: id,
+          valuationDate: "2026-01-01",
+          resolvedMarketValueMinor: 1_200_000,
+        },
+      );
+      expect(noConflict.ok).toBe(false);
+
+      const missing = await resolveInvestmentValuationConflict(
+        ctx,
+        { investmentId: "nonexistent", valuationDate: "2026-06-10", resolvedMarketValueMinor: 1_200_000 },
+      );
+      expect(missing.ok).toBe(false);
     });
   });
 });

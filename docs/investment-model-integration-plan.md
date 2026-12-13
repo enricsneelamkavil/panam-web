@@ -137,9 +137,9 @@ Rather than force contributions into `InvestmentOccurrence`, add **`InvestmentTr
 
 ---
 
-## 5. Ratified investment accounting policies (MD01–MD13)
+## 5. Ratified investment accounting policies (MD01–MD15)
 
-The product owner has explicitly approved investment accounting policies MD01–MD12. These are **application accounting conventions, not a statutory tax-compliance guarantee**. They bind any later implementation of the investment model; nothing in this section is applied to code or schema by this document.
+The product owner has explicitly approved investment accounting policies MD01–MD12. MD13–MD15 are additional owner-approved policies (MD13 is the simplicity constraint; MD14 undated valuation precedence; MD15 same-date valuation conflicts). These are **application accounting conventions, not a statutory tax-compliance guarantee**. They bind any later implementation of the investment model; nothing in this section is applied to code or schema by this document.
 
 | ID | Policy |
 |----|--------|
@@ -173,11 +173,27 @@ The product owner has explicitly approved investment accounting policies MD01–
 
 MD13 is a cross-cutting constraint applied to MD01–MD12 and to the §6 integrity rules; it is not itself an accounting policy and does not relax any safeguard.
 
+### MD14 — Undated valuation precedence (owner-approved)
+
+- Preserve existing undated legacy valuations.
+- New undated evidence cannot supersede an established dated confirmed valuation.
+- Where no dated confirmed valuation exists, an explicitly approved undated value may be retained as an undated snapshot.
+- Never fabricate valuation dates.
+
+### MD15 — Same-date valuation conflicts (owner-approved)
+
+- Preserve conflicting evidence records.
+- Retain the previously accepted value while the conflict is unresolved.
+- Explicitly distinguish a conflicted valuation from an unambiguous valuation.
+- Do not select a winner using import order or arbitrary source priority.
+- Allow deliberate manual confirmation to resolve the conflict without deleting historical evidence.
+- Do not introduce a separate history-management interface.
+
 ---
 
-## 6. Financial integrity rules (implements MD01–MD13)
+## 6. Financial integrity rules (implements MD01–MD15)
 
-These rules operationalize the ratified policies MD01–MD13. None relaxes a financial-integrity, security, precision, migration, backup or synchronization safeguard.
+These rules operationalize the ratified policies MD01–MD15. None relaxes a financial-integrity, security, precision, migration, backup or synchronization safeguard.
 
 - **Integer money** `Paise`; **fractional units separate** exact `UnitDecimal`; no floats; `Math.round(x*100)` only at import boundary.
 - **Source entities authoritative; `events` derived**, rebuilt transactionally; **one aggregation engine**; valuation not event.

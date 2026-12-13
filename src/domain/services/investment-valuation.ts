@@ -13,6 +13,20 @@ import { compareLocalDates, isLocalDate, type LocalDate } from "@/domain/dates";
 
 import type { Investment, InvestmentValuation, Paise, UUID } from "../models/entities";
 
+export type ValuationConflictState =
+  | { readonly kind: "none" }
+  | {
+      readonly kind: "unresolved";
+      readonly valuationDate: LocalDate;
+      readonly conflictingAmounts: readonly Paise[];
+    }
+  | {
+      readonly kind: "resolved";
+      readonly valuationDate: LocalDate;
+      readonly resolvedMarketValueMinor: Paise;
+      readonly resolvedValuationId?: UUID;
+    };
+
 export type ValuationSnapshot = {
   readonly currentValueMinor: Paise | undefined;
   readonly lastValuationDate: LocalDate | undefined;
@@ -80,12 +94,115 @@ export function currentValuation(
 
   const atMax = candidates.filter((c) => c.valuationDate === maxDate);
   const amounts = new Set(atMax.map((c) => c.marketValueMinor));
-  if (amounts.size !== 1) {
-    // Same-date conflicting evidence: no arbitrary source-priority ranking.
-    // Leave the existing current snapshot untouched; explicit review required.
-    return null;
+  if (amounts.size === 1) return atMax[0]!;
+
+  // Same-date conflicting evidence: no arbitrary source-priority ranking.
+  // A deliberate, valid resolution may select a value; otherwise the existing
+  // current snapshot is left untouched and explicit review is required.
+  const conflict = investment.valuationConflict;
+  if (
+    conflict &&
+    conflict.resolved &&
+    conflict.valuationDate === maxDate &&
+    isResolutionValid(conflict, atMax)
+  ) {
+    if (conflict.resolvedValuationId) {
+      const selected = atMax.find((v) => v.id === conflict.resolvedValuationId);
+      if (selected) return selected;
+    }
+    if (conflict.resolvedMarketValueMinor !== undefined) {
+      // Explicitly confirmed manual value: not historical evidence, a stable
+      // derived marker for display only.
+      return {
+        id: `resolution-${conflict.valuationDate}`,
+        valuationDate: conflict.valuationDate,
+        marketValueMinor: conflict.resolvedMarketValueMinor,
+        confirmed: true,
+      };
+    }
   }
-  return atMax[0]!;
+  return null;
+}
+
+/**
+ * True when a recorded resolution still governs the evidence currently on the
+ * conflict date: the selected evidence (if any) is still present, and no
+ * materially different amount has been introduced since the resolution. A new
+ * conflicting amount re-opens the conflict rather than silently extending an
+ * old resolution.
+ */
+function isResolutionValid(
+  conflict: NonNullable<Investment["valuationConflict"]>,
+  atMax: readonly InvestmentValuation[],
+): boolean {
+  const currentAmounts = new Set(atMax.map((v) => v.marketValueMinor));
+  if (
+    currentAmounts.size !== conflict.conflictingAmounts.length ||
+    [...currentAmounts].some((amount) => !conflict.conflictingAmounts.includes(amount))
+  ) {
+    return false;
+  }
+  if (conflict.resolvedValuationId) {
+    const selected = atMax.find((v) => v.id === conflict.resolvedValuationId);
+    if (!selected || selected.marketValueMinor !== conflict.resolvedMarketValueMinor) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Explicit conflict representation for the UI and callers: distinguishes an
+ * unambiguous valuation from an unresolved same-date conflict and from an
+ * explicitly resolved same-date conflict (MD15).
+ */
+export function valuationConflictState(
+  investment: Investment,
+  today: LocalDate,
+): ValuationConflictState {
+  const candidates = (investment.valuations ?? []).filter(
+    (v) => v.confirmed && v.valuationDate <= today,
+  );
+  if (candidates.length === 0) return { kind: "none" };
+
+  let maxDate: LocalDate | null = null;
+  for (const c of candidates) {
+    if (maxDate === null || compareLocalDates(c.valuationDate, maxDate) > 0) {
+      maxDate = c.valuationDate;
+    }
+  }
+  if (maxDate === null) return { kind: "none" };
+
+  const atMax = candidates.filter((c) => c.valuationDate === maxDate);
+  const amounts = new Set(atMax.map((c) => c.marketValueMinor));
+  if (amounts.size === 1) return { kind: "none" };
+
+  const conflict = investment.valuationConflict;
+  if (
+    conflict &&
+    conflict.resolved &&
+    conflict.valuationDate === maxDate &&
+    isResolutionValid(conflict, atMax)
+  ) {
+    if (conflict.resolvedValuationId !== undefined) {
+      return {
+        kind: "resolved",
+        valuationDate: maxDate,
+        resolvedMarketValueMinor: conflict.resolvedMarketValueMinor!,
+        resolvedValuationId: conflict.resolvedValuationId,
+      };
+    }
+    return {
+      kind: "resolved",
+      valuationDate: maxDate,
+      resolvedMarketValueMinor: conflict.resolvedMarketValueMinor!,
+    };
+  }
+  return {
+    kind: "unresolved",
+    valuationDate: maxDate,
+    conflictingAmounts: [...amounts].sort((a, b) => a - b),
+  };
 }
 
 /**

@@ -8,7 +8,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { EditButton, DeleteButton } from "@/components/ui/icon-action-button";
-import type { Investment, InvestmentOccurrence } from "@/domain/models/entities";
+import type { Investment, InvestmentOccurrence, UUID } from "@/domain/models/entities";
 import { formatPaise, parseRupees } from "@/domain/money";
 import { startOfLocalDayInstant, toLocalDate } from "@/domain/dates";
 import {
@@ -19,13 +19,18 @@ import {
   recordInvestmentContribution,
   reverseInvestmentContribution,
 } from "@/data/repositories/linked-payments";
-import { deleteInvestment, setPaused } from "@/data/repositories/investment-commands";
 import {
   investedValueMinor,
   investmentReturns,
   totalContributedMinor,
 } from "@/domain/services/investment";
-import { valuationSnapshot } from "@/domain/services/investment-valuation";
+import { valuationConflictState, valuationSnapshot } from "@/domain/services/investment-valuation";
+import {
+  deleteInvestment,
+  resolveInvestmentValuationConflict,
+  setPaused,
+  type ResolveInvestmentValuationInput,
+} from "@/data/repositories/investment-commands";
 import { parseRouteReference } from "@/lib/route-reference";
 import { useRepoContext } from "@/state/use-repo-context";
 
@@ -51,6 +56,12 @@ function Inner() {
   const [reloadKey, setReloadKey] = useState(0);
   const [today, setToday] = useState("");
   const [actual, setActual] = useState<Record<string, string>>({});
+  const [resolving, setResolving] = useState(false);
+  const [resolution, setResolution] = useState<{
+    kind: "evidence" | "manual";
+    valuationId?: UUID;
+    amount?: number;
+  }>({ kind: "manual" });
   const [contributedOn, setContributedOn] = useState<Record<string, string>>({});
   const [noTx, setNoTx] = useState<Record<string, boolean>>({});
   const [confirm, setConfirm] = useState<string | null>(null);
@@ -88,6 +99,13 @@ function Inner() {
   const invested = investedValueMinor(inv, occ);
   const ret = investmentReturns(inv, occ, today);
   const snapshot = valuationSnapshot(inv, today);
+  const conflictState = valuationConflictState(inv, today);
+  const conflictEntries =
+    conflictState.kind !== "none"
+      ? (inv.valuations ?? []).filter(
+          (v) => v.confirmed && v.valuationDate === conflictState.valuationDate,
+        )
+      : [];
   const pending = occ.filter((o) => !o.isContributed && !o.isBounced);
   const contributed = occ.filter((o) => o.isContributed);
   async function mark(o: InvestmentOccurrence) {
@@ -115,6 +133,39 @@ function Inner() {
     if (!ctx) return;
     const r = await reverseInvestmentContribution(ctx, o.id);
     setMessage(r.ok ? `Uncontributed (${r.value.status}).` : r.error.message);
+    setReloadKey((k) => k + 1);
+  }
+
+  async function resolveConflict() {
+    if (!ctx || !inv || conflictState.kind !== "unresolved") return;
+    let resolvedValuationId: UUID | undefined;
+    let resolvedMarketValueMinor: number | undefined;
+    if (resolution.kind === "evidence" && resolution.valuationId) {
+      resolvedValuationId = resolution.valuationId;
+      const entry = conflictEntries.find((v) => v.id === resolution.valuationId);
+      resolvedMarketValueMinor = entry?.marketValueMinor;
+    } else {
+      resolvedMarketValueMinor = resolution.amount;
+    }
+    if (resolvedMarketValueMinor === undefined) {
+      setMessage("Choose a value to resolve the conflict.");
+      return;
+    }
+    const input: ResolveInvestmentValuationInput = {
+      investmentId: inv.id,
+      valuationDate: conflictState.valuationDate,
+      resolvedMarketValueMinor,
+      ...(resolvedValuationId !== undefined ? { resolvedValuationId } : {}),
+    };
+    setResolving(true);
+    const r = await resolveInvestmentValuationConflict(ctx, input);
+    setResolving(false);
+    if (!r.ok) {
+      setMessage(r.error.message);
+      return;
+    }
+    setMessage("Valuation conflict resolved.");
+    setResolution({ kind: "manual" });
     setReloadKey((k) => k + 1);
   }
   return (
@@ -165,6 +216,69 @@ function Inner() {
           }
         />
       </BalanceBand>
+      {conflictState.kind === "unresolved" && (
+        <section className="rounded border border-amber-200 bg-amber-50 p-4 space-y-3">
+          <p className="text-sm font-medium">
+            Valuation conflict on {conflictState.valuationDate}: multiple
+            confirmed values ({conflictState.conflictingAmounts
+              .map((a) => formatPaise(a))
+              .join(", ")}).
+          </p>
+          <p className="text-sm text-muted-foreground">
+            Displaying the previously accepted value{" "}
+            {snapshot.currentValueMinor === undefined ? "—" : formatPaise(snapshot.currentValueMinor)}.
+          </p>
+          <div className="space-y-2">
+            <label className="text-xs font-medium">Resolve to</label>
+            <div className="flex flex-wrap gap-2">
+              {conflictEntries.map((entry) => (
+                <Button
+                  key={entry.id}
+                  size="sm"
+                  variant={
+                    resolution.kind === "evidence" &&
+                    resolution.valuationId === entry.id
+                      ? "default"
+                      : "outline"
+                  }
+                  onClick={() => setResolution({ kind: "evidence", valuationId: entry.id })}
+                >
+                  {formatPaise(entry.marketValueMinor)}
+                </Button>
+              ))}
+              <div className="flex items-end gap-2">
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  className="rounded border px-2 py-1 text-sm w-24"
+                  placeholder="Manual amount (₹)"
+                  value={
+                    resolution.kind === "manual" && resolution.amount !== undefined
+                      ? (resolution.amount / 100).toString()
+                      : ""
+                  }
+                  onChange={(e) => {
+                    const parsed = parseRupees(e.target.value, { allowZero: true });
+                    const next: { kind: "manual"; amount?: number } = { kind: "manual" };
+                    if (parsed.ok) next.amount = parsed.value;
+                    setResolution(next);
+                  }}
+                />
+                <Button
+                  size="sm"
+                  disabled={
+                    resolving ||
+                    (resolution.kind === "evidence" ? !resolution.valuationId : resolution.amount === undefined)
+                  }
+                  onClick={resolveConflict}
+                >
+                  Confirm resolution
+                </Button>
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
       <p className="text-sm text-muted-foreground">
         {inv.isActive ? "Active" : "Inactive"}
         {inv.isPaused ? " · Paused" : ""} · Autopay {inv.autopayEnabled ? "on" : "off"}

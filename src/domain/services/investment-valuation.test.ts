@@ -5,6 +5,7 @@ import {
   appendValuation,
   currentValuation,
   makeValuation,
+  valuationConflictState,
   valuationSnapshot,
   validateValuation,
 } from "./investment-valuation";
@@ -194,5 +195,149 @@ describe("appendValuation identity", () => {
     const { investment: again, duplicate } = appendValuation(inv, distinct);
     expect(duplicate).toBe(false);
     expect(again.valuations).toHaveLength(2);
+  });
+});
+
+describe("valuationConflictState — MD15 explicit conflict representation", () => {
+  const today = "2026-06-15";
+
+  function holdingWith(
+    valuations: readonly InvestmentValuation[],
+    conflict: NonNullable<Investment["valuationConflict"]> | undefined,
+  ): Investment {
+    return {
+      ...investment({ id: "inv-1" }),
+      valuations,
+      ...(conflict ? { valuationConflict: conflict } : {}),
+    };
+  }
+
+  const conflict = {
+    valuationDate: "2026-06-10",
+    resolved: true,
+    resolvedValuationId: "v1",
+    resolvedMarketValueMinor: 1_200_000,
+    conflictingAmounts: [1_200_000, 1_300_000] as const,
+  };
+
+  it("unambiguous single amount is not a conflict", () => {
+    const inv = holdingWith(
+      [valuation({ id: "v1", valuationDate: "2026-06-10", marketValueMinor: 1_200_000 })],
+      undefined,
+    );
+    expect(valuationConflictState(inv, today)).toEqual({ kind: "none" });
+    expect(currentValuation(inv, today)?.marketValueMinor).toBe(1_200_000);
+  });
+
+  it("unresolved same-date conflict is explicitly represented", () => {
+    const inv = holdingWith(
+      [
+        valuation({ id: "v1", valuationDate: "2026-06-10", marketValueMinor: 1_200_000 }),
+        valuation({ id: "v2", valuationDate: "2026-06-10", marketValueMinor: 1_300_000 }),
+      ],
+      { valuationDate: "2026-06-10", resolved: false, conflictingAmounts: [1_200_000, 1_300_000] },
+    );
+    const state = valuationConflictState(inv, today);
+    expect(state.kind).toBe("unresolved");
+    if (state.kind === "unresolved") {
+      expect(state.valuationDate).toBe("2026-06-10");
+      expect(state.conflictingAmounts).toEqual([1_200_000, 1_300_000]);
+    }
+    expect(currentValuation(inv, today)).toBeNull();
+  });
+
+  it("previously accepted value remains available during an unresolved conflict", () => {
+    const inv = {
+      ...investment({ id: "inv-1", currentValueMinor: 1_200_000, lastValuationDate: "2026-06-01" }),
+      valuations: [
+        valuation({ id: "v1", valuationDate: "2026-06-10", marketValueMinor: 1_200_000 }),
+        valuation({ id: "v2", valuationDate: "2026-06-10", marketValueMinor: 1_300_000 }),
+      ],
+    };
+    const snap = valuationSnapshot(inv, today);
+    expect(snap.currentValueMinor).toBe(1_200_000);
+    expect(snap.lastValuationDate).toBe("2026-06-01");
+    expect(valuationConflictState(inv, today).kind).toBe("unresolved");
+  });
+
+  it("a valid explicit resolution selects the chosen evidence", () => {
+    const inv = holdingWith(
+      [
+        valuation({ id: "v1", valuationDate: "2026-06-10", marketValueMinor: 1_200_000 }),
+        valuation({ id: "v2", valuationDate: "2026-06-10", marketValueMinor: 1_300_000 }),
+      ],
+      conflict,
+    );
+    const state = valuationConflictState(inv, today);
+    expect(state.kind).toBe("resolved");
+    const current = currentValuation(inv, today);
+    expect(current?.marketValueMinor).toBe(1_200_000);
+    expect(current?.id).toBe("v1");
+    expect(inv.valuations).toHaveLength(2);
+  });
+
+  it("an explicit resolution can select the previously accepted amount", () => {
+    const inv = holdingWith(
+      [
+        valuation({ id: "v1", valuationDate: "2026-06-10", marketValueMinor: 1_200_000 }),
+        valuation({ id: "v2", valuationDate: "2026-06-10", marketValueMinor: 1_300_000 }),
+      ],
+      { ...conflict, resolvedMarketValueMinor: 1_200_000 },
+    );
+    expect(currentValuation(inv, today)?.marketValueMinor).toBe(1_200_000);
+  });
+
+  it("replaying the same resolution is idempotent", () => {
+    const inv = holdingWith(
+      [
+        valuation({ id: "v1", valuationDate: "2026-06-10", marketValueMinor: 1_200_000 }),
+        valuation({ id: "v2", valuationDate: "2026-06-10", marketValueMinor: 1_300_000 }),
+      ],
+      conflict,
+    );
+    const first = currentValuation(inv, today);
+    const second = currentValuation(inv, today);
+    expect(first).toEqual(second);
+    expect(inv.valuations).toHaveLength(2);
+  });
+
+  it("new conflicting evidence does not silently inherit an earlier resolution", () => {
+    const stale = {
+      ...conflict,
+      conflictingAmounts: [1_200_000, 1_300_000],
+    };
+    const inv = holdingWith(
+      [
+        valuation({ id: "v1", valuationDate: "2026-06-10", marketValueMinor: 1_200_000 }),
+        valuation({ id: "v2", valuationDate: "2026-06-10", marketValueMinor: 1_300_000 }),
+        valuation({ id: "v3", valuationDate: "2026-06-10", marketValueMinor: 1_400_000 }),
+      ],
+      stale,
+    );
+    expect(valuationConflictState(inv, today).kind).toBe("unresolved");
+    expect(currentValuation(inv, today)).toBeNull();
+    expect(inv.valuations).toHaveLength(3);
+  });
+
+  it("an older conflict resolution cannot supersede a newer eligible valuation", () => {
+    const inv = holdingWith(
+      [
+        valuation({ id: "v1", valuationDate: "2026-06-10", marketValueMinor: 1_200_000 }),
+        valuation({ id: "v2", valuationDate: "2026-06-10", marketValueMinor: 1_300_000 }),
+        valuation({ id: "v3", valuationDate: "2026-06-11", marketValueMinor: 999_000 }),
+      ],
+      conflict,
+    );
+    expect(currentValuation(inv, today)?.marketValueMinor).toBe(999_000);
+    expect(currentValuation(inv, today)?.id).toBe("v3");
+  });
+
+  it("future-date eligibility remains correct", () => {
+    const inv = holdingWith(
+      [valuation({ id: "v1", valuationDate: "2026-07-01", marketValueMinor: 999_000 })],
+      undefined,
+    );
+    expect(currentValuation(inv, "2026-06-15")).toBeNull();
+    expect(currentValuation(inv, "2026-07-01")?.marketValueMinor).toBe(999_000);
   });
 });

@@ -221,6 +221,74 @@ export async function updateInvestmentPreservingPaid(
   }
 }
 
+export type ResolveInvestmentValuationInput = {
+  readonly investmentId: UUID;
+  /** The conflicting valuation date. */
+  readonly valuationDate: LocalDate;
+  /** Existing confirmed evidence to select, when selecting an existing record. */
+  readonly resolvedValuationId?: UUID;
+  /** Explicitly confirmed manual value, when not selecting existing evidence. */
+  readonly resolvedMarketValueMinor: Paise;
+};
+
+/**
+ * Deliberately resolve a same-date valuation conflict (MD15). The resolution:
+ * identifies the holding and conflict date, selects the existing evidence or
+ * an explicitly confirmed manual value, preserves every historical evidence
+ * record and stable id, and is idempotent when the same identified operation
+ * is replayed. It never silently resolves unrelated conflicts and never
+ * overwrites newer eligible confirmed valuation evidence.
+ */
+export async function resolveInvestmentValuationConflict(
+  ctx: RepoContext,
+  input: ResolveInvestmentValuationInput,
+): Promise<Result<{ id: UUID }>> {
+  try {
+    return await runUnitOfWork(ctx, async (uow) => {
+      const existing = await uow.investments.get(input.investmentId);
+      if (!existing) throw new Error("Investment not found.");
+
+      const vals = existing.valuations ?? [];
+      const atDate = vals.filter(
+        (v) => v.confirmed && v.valuationDate === input.valuationDate,
+      );
+      if (atDate.length < 2) throw new Error("No same-date valuation conflict to resolve.");
+      const amounts = new Set(atDate.map((v) => v.marketValueMinor));
+      if (amounts.size < 2) throw new Error("No conflicting amounts on this date.");
+
+      const validated = validateValuation({
+        marketValueMinor: input.resolvedMarketValueMinor,
+        valuationDate: input.valuationDate,
+      });
+      if (!validated.ok) throw new Error(validated.reason);
+
+      if (input.resolvedValuationId !== undefined) {
+        const selected = atDate.find((v) => v.id === input.resolvedValuationId);
+        if (!selected || selected.marketValueMinor !== validated.marketValueMinor) {
+          throw new Error(
+            "Selected evidence does not exist on this date or does not match the resolved amount.",
+          );
+        }
+      }
+
+      const conflict: Investment["valuationConflict"] = {
+        valuationDate: input.valuationDate,
+        resolved: true,
+        ...(input.resolvedValuationId
+          ? { resolvedValuationId: input.resolvedValuationId }
+          : {}),
+        resolvedMarketValueMinor: validated.marketValueMinor,
+        conflictingAmounts: [...amounts].sort((a, b) => a - b),
+      };
+      await uow.investments.update(input.investmentId, { valuationConflict: conflict });
+      await uow.rebuildEvents();
+      return ok({ id: input.investmentId });
+    });
+  } catch (thrown) {
+    return err(appErr(thrown, "Valuation conflict could not be resolved."));
+  }
+}
+
 export async function deleteInvestment(ctx: RepoContext, id: UUID): Promise<Result<{ id: UUID }>> {
   try {
     await runUnitOfWork(ctx, (uow) => uow.investments.remove(id));

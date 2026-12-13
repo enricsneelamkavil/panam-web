@@ -233,6 +233,15 @@ const investmentSchema = z
     symbol: z.string().optional(),
     acquisition: investmentAcquisitionSchema.optional(),
     valuations: z.array(investmentValuationSchema).optional(),
+    valuationConflict: z
+      .strictObject({
+        valuationDate: localDate,
+        resolved: flag,
+        resolvedValuationId: id.optional(),
+        resolvedMarketValueMinor: paiseNonNeg.optional(),
+        conflictingAmounts: z.array(paiseNonNeg).nonempty(),
+      })
+      .optional(),
   })
   // Persistence validation: valuation history entries carry stable ids; a
   // duplicate id would silently overwrite evidence on restore, so reject it
@@ -253,6 +262,40 @@ const investmentSchema = z
         path: ["currentValueMinor"],
         message: `Unsafe valuation amount in investment ${inv.id}: ${inv.currentValueMinor}.`,
       });
+    const conflict = inv.valuationConflict;
+    if (conflict) {
+      if (!isLocalDate(conflict.valuationDate))
+        ctx.addIssue({
+          code: "custom",
+          path: ["valuationConflict", "valuationDate"],
+          message: `Invalid valuation conflict date in investment ${inv.id}: ${conflict.valuationDate}.`,
+        });
+      if (conflict.resolved && conflict.resolvedMarketValueMinor === undefined)
+        ctx.addIssue({
+          code: "custom",
+          path: ["valuationConflict", "resolvedMarketValueMinor"],
+          message: `Resolved valuation conflict in investment ${inv.id} requires a resolved amount.`,
+        });
+      if (conflict.resolvedValuationId !== undefined && !conflict.resolved)
+        ctx.addIssue({
+          code: "custom",
+          path: ["valuationConflict", "resolvedValuationId"],
+          message: `Valuation conflict evidence selection in investment ${inv.id} requires an explicit resolution.`,
+        });
+      if (!Array.isArray(conflict.conflictingAmounts) || conflict.conflictingAmounts.length === 0)
+        ctx.addIssue({
+          code: "custom",
+          path: ["valuationConflict", "conflictingAmounts"],
+          message: `Valuation conflict in investment ${inv.id} must list its conflicting amounts.`,
+        });
+      for (const amount of conflict.conflictingAmounts ?? [])
+        if (!Number.isSafeInteger(amount) || amount < 0)
+          ctx.addIssue({
+            code: "custom",
+            path: ["valuationConflict", "conflictingAmounts"],
+            message: `Unsafe conflicting amount in investment ${inv.id}: ${amount}.`,
+          });
+    }
     const vals = inv.valuations;
     if (!vals) return;
     const seen = new Set<string>();

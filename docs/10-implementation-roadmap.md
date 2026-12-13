@@ -765,3 +765,44 @@ acquisition.sql` belongs to M2; FI2.3.2 introduced no migration or shared schema
   FI2 review-kind restrictions to address in FI2.4; classification is on demand and bounded per message;
   persistent classification cache deferred until justified; protected and ambiguous documents use the
   existing review flows.
+
+----
+
+## 18. INT3 — integrate historical valuations and unified import workflows (accepted locally)
+
+Integrated the accepted M3 branch (`investment-m3-valuations`) and the accepted FI2.4 branch
+(`fi2-unified-workflow`) onto the approved baseline `0e42075` on a temporary integration branch
+(`int3-integration`), then fast-forwarded `main`. Accepted commits preserved in order:
+
+- M3: `bca48d9` → `a212dda` → `8621689` → `13d3da5` (fast-forward through `13d3da5`, ancestry preserved).
+- FI2.4: `c0f8833` (normal merge; branches touch disjoint files so the merge was conflict-free).
+
+Migration `019_investment_valuations.sql` belongs to M3 and was preserved unchanged; FI2.4 introduces no
+migration or shared schema change; migrations `001`–`018` unchanged. A genuine new migration `020` was added
+only because the existing V2 valuation aggregate cannot represent MD15's conflict-resolution metadata
+(backups/hydration would silently discard it); `001`–`019` remain unchanged.
+
+**Integrated status (local acceptance only; nothing is hosted-verified):**
+
+- **M3 historical valuations — locally complete.** Append-only confirmed valuation evidence (`Investment.valuations`), chronological precedence (`currentValuation`/`valuationSnapshot` returns `null` on same-date conflict, never import-order), MD08 legacy snapshot preservation, `applyConfirmedDematValuation` appends and re-derives without overwriting history, create/edit-time manual valuation routed through the same contract, V1 loose / V2 strict / PG `019` compatibility, `backend/investment-imports.ts` and `investment-imports.test.ts` extended, real loopback-PostgreSQL validation.
+- **MD14 undated valuation precedence — locally complete.** Undated legacy holdings supported; undated approval cannot overwrite dated confirmed evidence; amount/date pairs cannot become inconsistent (future-date eligibility, unconfirmed evidence excluded, undated precedence via `valuationSnapshot` fallback); no dates fabricated; provenance and explicit approval preserved. Verified by existing regression tests (`investment-valuation.test.ts`, `investment-commands.test.ts` manual-sequence case).
+- **MD15 same-date valuation conflicts — locally complete.** Smallest persistent representation: `Investment.valuationConflict` (conflict date, resolved flag, selected evidence id, resolved manual amount, conflicting amounts) distinguishes unambiguous / legacy / unresolved same-date conflict / explicitly resolved conflict. Conflict metadata survives IndexedDB reload, V2 backup export/restore, PostgreSQL publication + hydration + pull, workspace commands, and sync; invalid references/malformed records/impossible dates rejected at command boundary; resolution metadata not silently discarded on serialization (V2 validation). Resolution is idempotent on replay, never silently resolves unrelated conflicts, never overwrites newer eligible confirmed evidence; new conflicting evidence re-opens rather than inheriting an old resolution. Minimal UI wiring in `investment-detail.tsx`: unresolved-conflict indicator, "previously accepted value" display, explicit evidence/manual resolution buttons; ordinary editing unchanged when no conflict.
+- **FI2.4 unified workflow — locally complete (review of 3 qualifications, no confirmed defect to fix):**
+  - **Password scope:** rule-kind routing restrictions removed without weakening owner isolation (withOwner/RLS), staged-source integrity, digest checks, explicit save consent or document-specific unlock proofs; four saved candidates / five total attempts preserved; no cross-owner or cross-mode access.
+  - **Review eligibility vs availability:** classification is advisory; statement/investment/transactionContent entry points are ownership-based for any owned staged attachment regardless of rule kind; missing/purged content stays accurately recoverable-stated (never presented as extracted); protected documents claim no statement/investment type.
+  - **Target-account restrictions:** target-account validation/suggestions unchanged; original rule's configured account never silently defaults; explicit confirmation preserved; no invented account mappings.
+  - Sender-once behavior, independent content/attachment review, stable review identity, original rule associations, source hashes, retry behavior and explicit approval preserved; local-only manual import, existing OCR and mode boundaries preserved; no automatic financial posting; FI2.6/FI2.7 not implemented.
+
+**Combined verification (Node 24.15.0, disposable loopback PostgreSQL):** `verify:fast` (typecheck, lint,
+docs:check, secrets:tracked), `verify:frontend` (`test:coverage` passed 829 tests incl. new MD15 domain,
+command and UI tests; coverage Statements 93.02% / Functions 97% / Branches 85.47% / Lines 96.25% vs
+85/85/80/85 thresholds; Webpack-free static export completed and `sw-precache.json` generated),
+`verify:backend` (environment-gated suites stayed skipped; no new failures), `secrets:staged`, and
+`git diff --check` all pass. Static-export + precache generated successfully.
+
+**Milestone numbering M1–M9 (`docs/investment-model-integration-plan.md` §9) and all 424 functional checklist
+entries are unchanged.** M4–M9 and FI2.6 onward are not marked complete. `AL1.4c` and the separate
+integration approval gate deployment remain pending; the AL1 deployment hold remains active
+(`next.config.ts` hosted-build guard + `vercel.json` `PANAM_HOSTED_BUILD=1`).
+
+No push or remote change occurred.
