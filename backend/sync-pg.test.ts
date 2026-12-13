@@ -10,14 +10,21 @@ import { changeSchema, type Change, type Checkpoint } from "../src/data/cloud/sy
 import { PanamDatabase } from "../src/data/db/schema";
 import { captureWorkspace, hydrateWorkspace } from "../src/data/repositories/cloud-workspace";
 import { investmentsRepository } from "../src/data/repositories/investments";
-import { updateInvestmentPreservingPaid } from "../src/data/repositories/investment-commands";
-import { netWorthBreakdown } from "../src/domain/services/aggregation";
+import { resolveInvestmentValuationConflict, updateInvestmentPreservingPaid } from "../src/data/repositories/investment-commands";
+import { flowTotals, netWorthBreakdown } from "../src/domain/services/aggregation";
+import { acquisitionCostMinor } from "../src/domain/services/investment-lots";
+import { investedValueMinor } from "../src/domain/services/investment";
+import { valuationConflictState } from "../src/domain/services/investment-valuation";
+import { recordInvestmentPurchase, type PurchaseInput } from "../src/data/repositories/investment-purchases";
+import { importV2Backup } from "../src/data/backup/restore";
+import { startOfLocalDayInstant } from "../src/domain/dates";
+import { transactionsRepository } from "../src/data/repositories/transactions";
 import { createRepoContext } from "../src/data/repositories/run";
 import { cloudDatabaseName } from "../src/data/repositories/sync-outbox";
 import { applyWorkspaceReview, reviewWorkspaceChanges } from "../src/data/repositories/sync-review";
 import { syncWorkspace } from "../src/data/repositories/workspace-sync";
 import { account, investment } from "../src/domain/testing/factories";
-import type { InvestmentAcquisition } from "../src/domain/models/entities";
+import type { Investment, InvestmentAcquisition, InvestmentLot } from "../src/domain/models/entities";
 import { createTestDatabase } from "../src/data/testing/harness";
 
 const now = 1_772_000_000_000;
@@ -1072,6 +1079,329 @@ describe.skipIf(!enabled)("CL11.3 backend sync on disposable loopback PostgreSQL
     } finally {
       await cache.delete();
       await source.destroy();
+    }
+  });
+
+  it("persists MD15 resolution metadata through publication, hydration and pull, and rejects invalid selections", async () => {
+    const md15Owner = randomUUID();
+    await operator.query("INSERT INTO panam.owners(id) VALUES ($1)", [md15Owner]);
+    const source = await createTestDatabase();
+    const cache = new PanamDatabase(cloudDatabaseName(md15Owner));
+    const workspaces = workspaceService(app, storage);
+    const ctx = createRepoContext(cache);
+    const signal = new AbortController().signal;
+    const valuationDate = "2026-05-01";
+    const valuations = [
+      { id: "accepted", valuationDate, marketValueMinor: 1200, confirmed: true },
+      { id: "other", valuationDate, marketValueMinor: 1300, confirmed: true },
+    ];
+    const unresolved: NonNullable<Investment["valuationConflict"]> = {
+      valuationDate, conflictingAmounts: [1200, 1300], resolved: false,
+    };
+    const holding = investment({ valuations, valuationConflict: unresolved,
+      currentValueMinor: 1200, lastValuationDate: valuationDate });
+    const pull = (base: Checkpoint) => sync.pull(md15Owner, new URL(
+      `http://localhost/api/sync/pull?epoch=${base.epoch}&after=${base.revision}`,
+    ));
+    const transport: typeof fetch = async (path, init) => {
+      const url = new URL(String(path), "http://localhost");
+      return Response.json(url.pathname.endsWith("/push")
+        ? await sync.push(md15Owner, new Request(url, init))
+        : url.pathname.endsWith("/pull") ? await sync.pull(md15Owner, url)
+          : await workspaces.download(md15Owner, Number(url.searchParams.get("after"))));
+    };
+    try {
+      const resolved = { ...unresolved, resolved: true, resolvedValuationId: "accepted",
+        resolvedMarketValueMinor: 1200 };
+      await source.db.investments.put({ ...holding, valuationConflict: resolved });
+      await workspaces.publish(md15Owner, await captureWorkspace(createRepoContext(source.db)));
+      const snapshot = await workspaces.download(md15Owner);
+      expect(snapshot.workspace.backup.investments[0]?.valuationConflict).toEqual(resolved);
+      await hydrateWorkspace(md15Owner, snapshot.workspace, snapshot.digest, snapshot.checkpoint);
+      expect((await cache.investments.get(holding.id))?.valuationConflict).toEqual(resolved);
+
+      expect((await resolveInvestmentValuationConflict(ctx, {
+        investmentId: holding.id, valuationDate, resolvedValuationId: "other",
+        resolvedMarketValueMinor: 1300,
+      })).ok).toBe(true);
+      expect(await syncWorkspace(ctx, md15Owner, signal, transport)).toBe("synced");
+      const updated = { ...resolved, resolvedValuationId: "other", resolvedMarketValueMinor: 1300 };
+      expect(await pull(snapshot.checkpoint)).toMatchObject({ commits: [{ changes: [{
+        store: "investments", id: holding.id, row: { valuations, valuationConflict: updated },
+      }] }] });
+      const base = (await workspaces.download(md15Owner)).checkpoint;
+      for (const bad of [
+        { ...updated, resolvedValuationId: "missing" },
+        { ...updated, resolvedMarketValueMinor: 1200 },
+        { ...updated, conflictingAmounts: [1200, 1400] },
+      ]) {
+        const change = changeSchema.parse({ store: "investments", id: holding.id,
+          row: { ...holding, valuationConflict: bad } });
+        await expect(sync.push(md15Owner, pushRequest(command(randomUUID(), base, [change]))))
+          .rejects.toMatchObject({ status: 400, message: "Invalid sync record." });
+      }
+      const after = await workspaces.download(md15Owner);
+      expect(after.checkpoint).toEqual(base);
+      expect(after.workspace.backup.investments[0]?.valuationConflict).toEqual(updated);
+      expect(after.workspace.backup.transactions).toEqual([]);
+
+      expect((await resolveInvestmentValuationConflict(ctx, {
+        investmentId: holding.id, valuationDate, resolvedMarketValueMinor: 1400,
+      })).ok).toBe(true);
+      const remote = changeSchema.parse({
+        store: "investments", id: holding.id, row: {
+          ...after.workspace.backup.investments[0], valuationConflict: resolved,
+        },
+      });
+      await sync.push(md15Owner, pushRequest(command(randomUUID(), base, [remote])));
+      expect(await syncWorkspace(ctx, md15Owner, signal, transport)).toBe("conflict");
+      const review = await reviewWorkspaceChanges(ctx, md15Owner, transport, signal);
+      expect(review.groups).toHaveLength(1);
+      expect(review.groups[0]?.requiresChoice).toBe(true);
+      await applyWorkspaceReview(ctx, md15Owner, review, { [review.groups[0]!.id]: "cloud" }, signal);
+      const converged = (await cache.investments.get(holding.id))!;
+      expect(converged.valuationConflict).toEqual(resolved);
+      expect(valuationConflictState(converged, valuationDate)).toMatchObject({
+        kind: "resolved", resolvedValuationId: "accepted",
+      });
+      expect(converged.valuations).toEqual(valuations);
+    } finally {
+      await cache.delete();
+      await source.destroy();
+    }
+  });
+
+  it("publishes and hydrates M4 purchases, syncs exact debits once and reviews conflicting funded purchases", async () => {
+    const purchaseOwner = randomUUID();
+    await operator.query("INSERT INTO panam.owners(id) VALUES ($1)", [purchaseOwner]);
+    const source = await createTestDatabase();
+    const remote = await createTestDatabase();
+    const cache = new PanamDatabase(cloudDatabaseName(purchaseOwner));
+    const ctx = createRepoContext(cache);
+    const workspaces = workspaceService(app, storage);
+    const signal = new AbortController().signal;
+    const bank = account({ balanceMinor: 550_000, name: "Synthetic M4 funding" });
+    const holding = investment({ amountMinor: 12_345, accountId: bank.id, symbol: "M4" });
+    const acquiredOn = "2026-06-01";
+    const total = 100_250;
+    const purchase = (): PurchaseInput => ({
+      id: randomUUID(), investmentId: holding.id, acquiredOn,
+      quantity: "10.123", unitPriceDecimal: "98.76",
+      grossAmountMinor: 100_000, confirmedGrossAmountMinor: 100_000,
+      sourceEvidence: "Synthetic evidence: gross 1,000.00",
+      directCharges: { complete: true, items: [
+        { description: "Brokerage", amountMinor: 200 },
+        { description: "Exchange charge", amountMinor: 50 },
+      ] },
+      payment: { kind: "funded", accountId: bank.id },
+    });
+    let lastPush: unknown;
+    const transport: typeof fetch = async (path, init) => {
+      const url = new URL(String(path), "http://localhost");
+      if (url.pathname.endsWith("/push")) {
+        const request = new Request(url, init);
+        lastPush = await request.clone().json();
+        return Response.json(await sync.push(purchaseOwner, request));
+      }
+      if (url.pathname.endsWith("/pull")) return Response.json(await sync.pull(purchaseOwner, url));
+      return Response.json(await workspaces.download(purchaseOwner, Number(url.searchParams.get("after"))));
+    };
+    const readCloud = () => workspaces.download(purchaseOwner);
+    const push = (base: Checkpoint, changes: Change[]) =>
+      sync.push(purchaseOwner, pushRequest(command(randomUUID(), base, changes)));
+    const change = (store: Change["store"], id: string, row: unknown) =>
+      changeSchema.parse({ store, id, row });
+
+    try {
+      await source.db.accounts.add(bank);
+      await source.db.investments.add(holding);
+      const publishedInput = purchase();
+      const initial = await recordInvestmentPurchase(createRepoContext(source.db), publishedInput);
+      if (!initial.ok) throw Error(initial.error.message);
+      await workspaces.publish(purchaseOwner, await captureWorkspace(createRepoContext(source.db)));
+      const snapshot = await readCloud();
+      expect(snapshot.workspace.backup.investments[0]?.acquisition?.lots).toEqual([initial.value]);
+      expect(snapshot.workspace.backup.transactions[0]?.investmentPurchase)
+        .toEqual({ investmentId: holding.id, lotId: initial.value.id });
+      expect(snapshot.workspace.backup.accounts[0]?.balanceMinor).toBe(550_000 - total);
+      await hydrateWorkspace(purchaseOwner, snapshot.workspace, snapshot.digest, snapshot.checkpoint);
+      expect((await cache.investments.get(holding.id))?.acquisition?.lots[0]).toEqual(initial.value);
+      expect(await cache.events.toArray()).toEqual([expect.objectContaining({
+        type: "investment", sourceId: initial.value.id, amountMinor: total,
+      })]);
+
+      const accepted = await recordInvestmentPurchase(ctx, purchase());
+      if (!accepted.ok) throw Error(accepted.error.message);
+      expect(await syncWorkspace(ctx, purchaseOwner, signal, transport)).toBe("synced");
+      const posted = await readCloud();
+      expect(posted.checkpoint.revision).toBe(snapshot.checkpoint.revision + 1);
+      expect(await sync.push(purchaseOwner, pushRequest(lastPush))).toEqual({ acknowledged: posted.checkpoint });
+      expect((await readCloud()).checkpoint).toEqual(posted.checkpoint);
+      const pulled = await sync.pull(purchaseOwner, new URL(
+        `http://localhost/api/sync/pull?epoch=${snapshot.checkpoint.epoch}&after=${snapshot.checkpoint.revision}`,
+      ));
+      expect(pulled).toMatchObject({ commits: [{ revision: posted.checkpoint.revision, changes: expect.arrayContaining([
+        expect.objectContaining({ store: "accounts", id: bank.id, row: expect.objectContaining({ balanceMinor: 550_000 - 2 * total }) }),
+        expect.objectContaining({ store: "transactions", id: accepted.value.id, row: expect.objectContaining({
+          amountMinor: total, investmentPurchase: { investmentId: holding.id, lotId: accepted.value.id },
+        }) }),
+        expect.objectContaining({ store: "investments", id: holding.id, row: expect.objectContaining({
+          acquisition: expect.objectContaining({ lots: [initial.value, accepted.value] }),
+        }) }),
+      ]) }] });
+      expect(posted.workspace.backup.transactions).toHaveLength(2);
+      expect(flowTotals(posted.workspace.backup.transactions).netExpenseMinor).toBe(0);
+      expect(netWorthBreakdown(posted.workspace.backup.accounts).netWorthMinor).toBe(550_000 - 2 * total);
+      for (const reader of [purchaseOwner, owner]) {
+        await withOwner(app, reader, async (client) => {
+          const result = await client.query("SELECT id FROM panam.transactions WHERE owner_id=$1 AND id=$2",
+            [purchaseOwner, accepted.value.id]);
+          expect(result.rowCount).toBe(reader === purchaseOwner ? 1 : 0);
+        });
+      }
+
+      const cloudHolding = posted.workspace.backup.investments[0]!;
+      const cloudAccount = posted.workspace.backup.accounts[0]!;
+      const invalidInput = purchase();
+      const newLot: InvestmentLot = {
+        id: invalidInput.id, acquiredOn: invalidInput.acquiredOn,
+        quantity: invalidInput.quantity, unitPriceDecimal: invalidInput.unitPriceDecimal,
+        grossAmountMinor: invalidInput.grossAmountMinor!,
+        confirmedGrossAmountMinor: invalidInput.confirmedGrossAmountMinor!,
+        directCharges: invalidInput.directCharges!,
+        purchase: { kind: "funded", transactionId: invalidInput.id },
+      };
+      const newHolding = { ...cloudHolding, acquisition: { ...cloudHolding.acquisition,
+        lots: [...cloudHolding.acquisition!.lots, newLot] } };
+      const tx = { ...transactionRow(newLot.id, bank.id, total), localDate: acquiredOn,
+        occurredAt: startOfLocalDayInstant(acquiredOn),
+        investmentPurchase: { investmentId: holding.id, lotId: newLot.id } };
+      const invalidBase = posted.checkpoint;
+      await expect(push(invalidBase, [
+        change("investments", holding.id, newHolding), change("transactions", newLot.id, tx),
+        change("accounts", bank.id, cloudAccount),
+      ])).rejects.toMatchObject({ status: 422, message: "The funding balance does not match the purchase debit." });
+      await expect(push(invalidBase, [
+        change("investments", holding.id, newHolding),
+        change("transactions", newLot.id, { ...tx, amountMinor: total - 1 }),
+        change("accounts", bank.id, { ...cloudAccount, balanceMinor: cloudAccount.balanceMinor - total + 1 }),
+      ])).rejects.toMatchObject({ status: 422, message: "Purchase payment must be a unique recorded debit for the confirmed acquisition cost." });
+      const unconfirmed = { ...newLot };
+      delete unconfirmed.confirmedGrossAmountMinor;
+      await expect(push(invalidBase, [change("investments", holding.id, {
+        ...newHolding, acquisition: { ...newHolding.acquisition, lots: [...cloudHolding.acquisition!.lots, unconfirmed] },
+      })])).rejects.toMatchObject({ status: 400, message: "Invalid sync record." });
+      const afterInvalid = await readCloud();
+      expect(afterInvalid.checkpoint).toEqual(invalidBase);
+      expect(afterInvalid.workspace.backup).toEqual(posted.workspace.backup);
+
+      const local = await recordInvestmentPurchase(ctx, purchase());
+      if (!local.ok) throw Error(local.error.message);
+      expect((await importV2Backup(remote.db, {
+        ...posted.workspace.backup, schemaVersion: 2, exportedAt: now, deviceId,
+      })).ok).toBe(true);
+      const remoteResult = await recordInvestmentPurchase(createRepoContext(remote.db), purchase());
+      if (!remoteResult.ok) throw Error(remoteResult.error.message);
+      await push(invalidBase, [
+        change("investments", holding.id, await remote.db.investments.get(holding.id)),
+        change("transactions", remoteResult.value.id, await remote.db.transactions.get(remoteResult.value.id)),
+        change("accounts", bank.id, await remote.db.accounts.get(bank.id)),
+      ]);
+      expect(await syncWorkspace(ctx, purchaseOwner, signal, transport)).toBe("conflict");
+      const review = await reviewWorkspaceChanges(ctx, purchaseOwner, transport, signal);
+      expect(review.groups).toHaveLength(1);
+      expect(review.groups[0]).toMatchObject({
+        requiresChoice: true,
+        reason: "Concurrent financial or relationship changes require a new operation.",
+      });
+      await applyWorkspaceReview(ctx, purchaseOwner, review, { [review.groups[0]!.id]: "cloud" }, signal);
+      const converged = (await cache.investments.get(holding.id))!;
+      expect(converged.acquisition?.lots).toEqual([initial.value, accepted.value, remoteResult.value]);
+      expect(acquisitionCostMinor(converged.acquisition!.lots[2]!)).toEqual({ ok: true, value: total });
+      expect(investedValueMinor(converged, [])).toBe(12_345 + 3 * total);
+      expect(await cache.transactions.get(local.value.id)).toBeUndefined();
+      expect((await cache.accounts.get(bank.id))?.balanceMinor).toBe(550_000 - 3 * total);
+      expect((await cache.events.toArray()).map(({ type, amountMinor }) => [type, amountMinor]))
+        .toEqual([["investment", total], ["investment", total], ["investment", total]]);
+      expect(await cache.investmentOccurrences.count()).toBe(0);
+    } finally {
+      await cache.delete();
+      await source.destroy();
+      await remote.destroy();
+    }
+  });
+
+  it("links a recorded investment payment in PostgreSQL and rejects payment references owned by another workspace", async () => {
+    const localOwner = randomUUID();
+    const foreignOwner = randomUUID();
+    await operator.query("INSERT INTO panam.owners(id) VALUES ($1), ($2)", [localOwner, foreignOwner]);
+    const source = await createTestDatabase();
+    const foreign = await createTestDatabase();
+    const cache = new PanamDatabase(cloudDatabaseName(localOwner));
+    const workspaces = workspaceService(app, storage);
+    const ctx = createRepoContext(cache);
+    const signal = new AbortController().signal;
+    const acquiredOn = "2026-06-01";
+    const amountMinor = 99_975;
+
+    async function seed(db: PanamDatabase, ownerId: string) {
+      const funding = account({ balanceMinor: 350_000 });
+      await db.accounts.add(funding);
+      const ctx = createRepoContext(db);
+      const transaction = await transactionsRepository(ctx).create({
+        accountId: funding.id, amountMinor, localDate: acquiredOn,
+        occurredAt: startOfLocalDayInstant(acquiredOn), type: "expense", note: "Recorded investment",
+        isLendingRepayment: false, isCardPaymentSettlement: false, isSplit: false,
+      });
+      const holding = investment({ accountId: funding.id, amountMinor, linkedTransactionId: transaction.id });
+      await db.investments.add(holding);
+      await workspaces.publish(ownerId, await captureWorkspace(ctx));
+      return { holding, transaction };
+    }
+    const transport: typeof fetch = async (path, init) => {
+      const url = new URL(String(path), "http://localhost");
+      return Response.json(url.pathname.endsWith("/push")
+        ? await sync.push(localOwner, new Request(url, init))
+        : await sync.pull(localOwner, url));
+    };
+    try {
+      const { holding, transaction } = await seed(source.db, localOwner);
+      const { transaction: foreignPayment } = await seed(foreign.db, foreignOwner);
+      const snapshot = await workspaces.download(localOwner);
+      await hydrateWorkspace(localOwner, snapshot.workspace, snapshot.digest, snapshot.checkpoint);
+      const linked = await recordInvestmentPurchase(ctx, {
+        id: randomUUID(), investmentId: holding.id, acquiredOn,
+        quantity: "10.123", unitPriceDecimal: "98.76",
+        directCharges: { complete: true, items: [] },
+        payment: { kind: "linked", transactionId: transaction.id },
+      });
+      if (!linked.ok) throw Error(linked.error.message);
+      expect(await syncWorkspace(ctx, localOwner, signal, transport)).toBe("synced");
+      const after = await workspaces.download(localOwner);
+      const stored = after.workspace.backup.investments[0]!;
+      expect(after.workspace.backup.transactions).toEqual([transaction]);
+      expect(after.workspace.backup.accounts).toEqual(snapshot.workspace.backup.accounts);
+      expect(after.workspace.backup.accounts[0]?.balanceMinor).toBe(350_000 - amountMinor);
+      expect(stored.linkedTransactionId).toBe(transaction.id);
+      expect(stored.acquisition?.lots).toEqual([linked.value]);
+      expect(await cache.events.count()).toBe(1);
+      expect(investedValueMinor(stored, [])).toBe(amountMinor);
+
+      const proposed = { ...linked.value, id: randomUUID(),
+        purchase: { kind: "linked", transactionId: foreignPayment.id } };
+      const change = changeSchema.parse({ store: "investments", id: holding.id, row: {
+        ...stored, acquisition: { ...stored.acquisition, lots: [linked.value, proposed] },
+      } });
+      await expect(sync.push(localOwner, pushRequest(command(randomUUID(), after.checkpoint, [change]))))
+        .rejects.toMatchObject({ status: 422 });
+      const final = await workspaces.download(localOwner);
+      expect(final.checkpoint).toEqual(after.checkpoint);
+      expect(final.workspace.backup).toEqual(after.workspace.backup);
+      expect((await workspaces.download(foreignOwner)).workspace.backup.transactions).toEqual([foreignPayment]);
+    } finally {
+      await cache.delete();
+      await source.destroy();
+      await foreign.destroy();
     }
   });
 });

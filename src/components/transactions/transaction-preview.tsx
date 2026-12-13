@@ -13,7 +13,7 @@ import { useRepoContext } from "@/state/use-repo-context";
 import { CategoryIcon } from "@/components/master-data/category-icon";
 import { PaymentIdentity } from "@/components/ui/payment-identity";
 import { useDisplayAmount } from "@/components/ui/use-display-amount";
-import { TYPE_LABEL } from "./type-label";
+import { transactionTypeLabel } from "./type-label";
 
 function formatLocalDate(date: string): string {
   return new Intl.DateTimeFormat("en-IN", { dateStyle: "long", timeZone: "UTC" }).format(
@@ -109,8 +109,8 @@ export function TransactionPreview({
   }
 
   const category = categories.find((c) => c.id === transaction.categoryId);
-  const title = transaction.merchantName || transaction.note || TYPE_LABEL[transaction.type];
-  const typeLabel = TYPE_LABEL[transaction.type] ?? "Transaction";
+  const title = transaction.merchantName || transaction.note || transactionTypeLabel(transaction);
+  const typeLabel = transactionTypeLabel(transaction);
 
   return (
     <section className="min-w-0 space-y-5" aria-label="Transaction preview">

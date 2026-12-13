@@ -32,6 +32,7 @@ import { err, ok, type AppError, type Result } from "@/lib/result";
 import type { PanamDatabase } from "../db/schema";
 import { findDuplicateKeys } from "../repositories/integrity";
 import { investmentAcquisitionSchema } from "../investment-acquisition";
+import { investmentPurchaseLinksError } from "../investment-purchase-links";
 import { sortedStringify } from "./json";
 import type { ParsedV1Backup } from "./v1-codec";
 
@@ -162,6 +163,7 @@ const transactionSchema = z
     isLendingRepayment: flag,
     isCardPaymentSettlement: flag,
     refundedTransactionId: id.optional(),
+    investmentPurchase: z.strictObject({ investmentId: id, lotId: id }).optional(),
   })
   // strict monetary validation (Checkpoint 2B.1 Task 2): integer safe paise;
   // ONLY `adjustment` may carry a signed amount; every other type non-negative.
@@ -276,25 +278,37 @@ const investmentSchema = z
           path: ["valuationConflict", "resolvedMarketValueMinor"],
           message: `Resolved valuation conflict in investment ${inv.id} requires a resolved amount.`,
         });
-      if (conflict.resolvedValuationId !== undefined && !conflict.resolved)
+      if (!conflict.resolved && (conflict.resolvedValuationId !== undefined ||
+          conflict.resolvedMarketValueMinor !== undefined))
         ctx.addIssue({
           code: "custom",
-          path: ["valuationConflict", "resolvedValuationId"],
-          message: `Valuation conflict evidence selection in investment ${inv.id} requires an explicit resolution.`,
+          path: ["valuationConflict"],
+          message: "Resolution values require explicit confirmation.",
         });
-      if (!Array.isArray(conflict.conflictingAmounts) || conflict.conflictingAmounts.length === 0)
+
+      const evidence = (inv.valuations ?? []).filter(
+        (entry) => entry.confirmed && entry.valuationDate === conflict.valuationDate,
+      );
+      const amounts = new Set(evidence.map((entry) => entry.marketValueMinor));
+      const recorded = new Set(conflict.conflictingAmounts);
+      // New evidence can re-open a resolved conflict. The original amounts
+      // and any selected entry must still be backed by the preserved history.
+      if (recorded.size < 2 || recorded.size !== conflict.conflictingAmounts.length ||
+          [...recorded].some((amount) => !amounts.has(amount)))
         ctx.addIssue({
           code: "custom",
           path: ["valuationConflict", "conflictingAmounts"],
-          message: `Valuation conflict in investment ${inv.id} must list its conflicting amounts.`,
+          message: "Valuation conflict amounts must refer to distinct confirmed evidence on this date.",
         });
-      for (const amount of conflict.conflictingAmounts ?? [])
-        if (!Number.isSafeInteger(amount) || amount < 0)
-          ctx.addIssue({
-            code: "custom",
-            path: ["valuationConflict", "conflictingAmounts"],
-            message: `Unsafe conflicting amount in investment ${inv.id}: ${amount}.`,
-          });
+      if (conflict.resolvedValuationId !== undefined && !evidence.some(
+        (entry) => entry.id === conflict.resolvedValuationId &&
+          entry.marketValueMinor === conflict.resolvedMarketValueMinor,
+      ))
+        ctx.addIssue({
+          code: "custom",
+          path: ["valuationConflict", "resolvedValuationId"],
+          message: "Selected valuation must match the confirmed evidence on the conflict date.",
+        });
     }
     const vals = inv.valuations;
     if (!vals) return;
@@ -640,6 +654,11 @@ export function parseV2Backup(json: unknown): Result<ParsedV2Backup> {
     }),
   ) as unknown as BackupEntities;
 
+  if (entities.investments.some(({ acquisition }) => acquisition?.lots.some(({ purchase }) => purchase)) ||
+      entities.transactions.some(({ investmentPurchase }) => investmentPurchase)) {
+    const error = investmentPurchaseLinksError(entities);
+    if (error) return err(invalidBackup([{ path: "investments.acquisition", message: error }]));
+  }
   return ok({ entities, settings: payload.settings as Settings });
 }
 

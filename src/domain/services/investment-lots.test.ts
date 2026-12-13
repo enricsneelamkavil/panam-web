@@ -237,3 +237,63 @@ describe("investment acquisition lots", () => {
     }
   });
 });
+
+describe("purchase gross reconciliation", () => {
+  const fractional = {
+    ...lot,
+    quantity: "10.123",
+    unitPriceDecimal: "98.76",
+    directCharges: {
+      complete: true,
+      items: [
+        { description: "Brokerage", amountMinor: 200 },
+        { description: "Exchange charge", amountMinor: 50 },
+      ],
+    },
+  };
+  it("rounds 10.123 times 98.76 once, agrees with matching gross and adds itemized charges", () => {
+    expect(acquisitionGrossMinor(fractional.quantity, fractional.unitPriceDecimal)).toEqual({
+      ok: true,
+      value: 99_975,
+    });
+    expect(acquisitionCostMinor(fractional)).toEqual({ ok: true, value: 100_225 });
+    expect(acquisitionCostMinor({ ...fractional, grossAmountMinor: 99_975 })).toEqual({
+      ok: true,
+      value: 100_225,
+    });
+  });
+
+  it("requires a choice between differing gross values and charges the chosen gross", () => {
+    const reported = { ...fractional, grossAmountMinor: 100_000 };
+    expect(acquisitionCostMinor(reported)).toMatchObject({
+      ok: false,
+      error: { code: "investment.gross-mismatch" },
+    });
+    expect(acquisitionCostMinor({ ...reported, confirmedGrossAmountMinor: 100_000 })).toEqual({
+      ok: true,
+      value: 100_250,
+    });
+    expect(acquisitionCostMinor({ ...reported, confirmedGrossAmountMinor: 99_975 })).toEqual({
+      ok: true,
+      value: 100_225,
+    });
+    for (const amount of [-1, 99_990, 99_975.5, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(acquisitionCostMinor({ ...reported, confirmedGrossAmountMinor: amount }).ok).toBe(
+        false,
+      );
+    }
+    expect(acquisitionCostMinor({ ...fractional, confirmedGrossAmountMinor: 99_975 }).ok).toBe(
+      false,
+    );
+  });
+
+  it("rejects overflow after adding charges to a confirmed source gross", () => {
+    expect(
+      acquisitionCostMinor({
+        ...fractional,
+        grossAmountMinor: Number.MAX_SAFE_INTEGER,
+        confirmedGrossAmountMinor: Number.MAX_SAFE_INTEGER,
+      }),
+    ).toMatchObject({ ok: false, error: { code: "investment.cost-overflow" } });
+  });
+});

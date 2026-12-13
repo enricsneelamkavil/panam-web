@@ -12,7 +12,7 @@ import type { Transaction } from "@/domain/models/entities";
 import { isIncomeLike, isTransferLike, isExpenseLike } from "@/domain/models/enums";
 import { paymentMethodLabel } from "@/domain/services/payment-method";
 import { useDisplayAmount } from "../ui/use-display-amount";
-import { TYPE_LABEL } from "./type-label";
+import { transactionTypeLabel } from "./type-label";
 
 const activityRowClass = "flex min-w-0 items-center gap-3 py-3 hover:bg-muted/60 sm:px-2";
 
@@ -146,12 +146,12 @@ export function TransactionRow({
   // Preserve existing amount formatting + sign exactly; no financial change.
   const incoming = isIncomeLike(t.type);
   const sign = incoming ? "+" : isExpenseLike(t.type) ? "−" : "";
-  const title = t.merchantName || t.note || TYPE_LABEL[t.type];
+  const title = t.merchantName || t.note || transactionTypeLabel(t);
   const amountText = hidden ? "••••" : sign + displayAmount(amount);
   const amountColor =
     direction === "debit" ? "text-destructive" : direction === "credit" ? "text-primary" : "";
   const method = paymentMethodText(t);
-  const expenseType = TYPE_LABEL[t.type] ?? "—";
+  const expenseType = transactionTypeLabel(t);
   const href = `/flow/detail/?id=${encodeURIComponent(t.id)}`;
 
   return (

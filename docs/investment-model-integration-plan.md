@@ -258,12 +258,20 @@ MD01–MD12 resolve the owner-level accounting policies above. The following det
 - **M1 Security identity (no financial change).** Add optional `Investment.isin/symbol`, `matchDematInvestment` ISIN match, V1/V2 + Dexie + PG additive + sync + round-trip. Tests: old data valid; ambiguous; no behavior change.
 - **M2 Unit precision + cost-basis fields (optional; no auto use).** `UnitDecimal`, `quantity?`, `costBasisMinor?`. Tests fractional; missing; migration; no fabrication.
 - **M3 Valuation history.** `InvestmentValuation`, append-only, latest-confirmed derive, keep `applyConfirmedDematValuation`. Tests no income/expense; no silent overwrite; concurrency.
-- **M4 InvestmentTransaction purchase.** minimal `kind=purchase`, reuse existing expense `Transaction` once; `linkedTransactionId`; idempotent + convergence. Tests no double count.
+- **M4 Purchase accounting.** Extend the holding's acquisition lots. Keep reported gross and exact units and price, and require an explicit choice between calculated and reported gross when they disagree. Add itemized direct charges after rounding gross once. Historical evidence leaves cash and contribution totals alone. A new funded purchase adds one linked debit classified as investment. An existing payment can be linked only through confirmed provenance on the same holding, with no additional debit or contribution. Use lot identity and existing workspace receipts for retries. Preserve the V1 format and store purchase evidence and links in V2. See [M2 acquisition arithmetic](investment-m2-acquisition.md) for the established bounds and completeness rules.
 - **M5 Sale + realized returns** (after MD01–MD12 ratified; §5). partial sales; cost-basis method; charges/taxes (MD01, MD04, MD09).
 - **M6 Dividends/distributions/charges/taxes** (MD04–MD06).
 - **M7 Transfers between investment accounts** (MD07).
 - **M8 B4.3 approval expansion** to purchase/sale using M4–M7 + reuse unlock/single-use.
 - **M9 Net-worth decision** (investments inclusion).
+
+### M4 purchase persistence
+
+The holding keeps the lot, the reported gross, the selected authoritative gross for a discrepancy, and each recorded direct charge. The exact decimal inputs reproduce the calculated gross. A historical purchase can retain unknown total cost when charges are incomplete. A payment-backed purchase requires a confirmed positive total and a complete charge list. Recording a purchase does not attest that the holding’s entire acquisition history is known.
+
+A funded purchase uses the lot ID as the debit ID. The debit projects one investment event and contributes once to invested value. Historical purchases leave the original invested amount alone. An existing purchase link requires an exact amount match and a single established payment relationship on the holding. Its original payment, event and contribution history retain their existing meaning.
+
+Migration `021_investment_purchase.sql` adds transaction provenance. The lot evidence uses the existing acquisition JSON and IndexedDB record. V2 retains the evidence and the link. V1 remains a legacy-format export. Ordinary edits that would invalidate confirmed purchase evidence or a linked debit are blocked. Purchase reversal and editing recorded purchase evidence are outside M4.
 
 ### Required tests per milestone
 

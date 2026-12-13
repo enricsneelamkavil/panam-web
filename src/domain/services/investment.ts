@@ -9,6 +9,7 @@ import { err, ok, validationError, type Result } from "@/lib/result";
 
 import { addMonths, startOfLocalDayInstant, type LocalDate } from "../dates";
 import { valuationSnapshot } from "./investment-valuation";
+import { acquisitionCostMinor } from "./investment-lots";
 import type {
   Draft,
   Instant,
@@ -31,14 +32,20 @@ export function totalContributedMinor(occurrences: readonly InvestmentOccurrence
     );
 }
 
-/** Lumpsum `amount`, or `priorAmount + contributed` for recurring holdings. */
+/** Legacy contributions plus each newly funded purchase exactly once. */
 export function investedValueMinor(
   investment: Investment,
   occurrences: readonly InvestmentOccurrence[],
 ): number {
-  return investment.isRecurring
+  let invested = investment.isRecurring
     ? investment.priorAmountMinor + totalContributedMinor(occurrences)
     : investment.amountMinor;
+  for (const lot of investment.acquisition?.lots ?? []) {
+    if (lot.purchase?.kind !== "funded") continue;
+    const cost = acquisitionCostMinor(lot);
+    if (cost.ok && cost.value !== undefined) invested += cost.value;
+  }
+  return invested;
 }
 
 export type InvestmentReturns = {

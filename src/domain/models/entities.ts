@@ -132,6 +132,8 @@ export interface Transaction extends BaseEntity {
   isLendingRepayment: boolean;
   isCardPaymentSettlement: boolean;
   refundedTransactionId?: UUID;
+  /** Present on a new debit posted by a confirmed investment purchase. */
+  investmentPurchase?: { readonly investmentId: UUID; readonly lotId: UUID };
 }
 
 export interface AdditionalPaymentMethod {
@@ -212,8 +214,15 @@ export interface InvestmentLot {
   readonly acquiredOn: LocalDate;
   readonly quantity?: UnitDecimal;
   readonly unitPriceDecimal?: UnitDecimal;
-  /** Confirmed source gross before charges, if explicitly supplied. */
+  /** Source-reported gross before charges, if supplied. */
   readonly grossAmountMinor?: Paise;
+  /** Explicit selection of the reported or calculated gross when they differ. */
+  readonly confirmedGrossAmountMinor?: Paise;
+  /** Original evidence supplied with the purchase, when available. */
+  readonly sourceEvidence?: string;
+  readonly purchase?:
+    | { readonly kind: "historical" }
+    | { readonly kind: "funded" | "linked"; readonly transactionId: UUID };
   readonly directCharges?: {
     readonly complete: boolean;
     readonly items: readonly {

@@ -18,6 +18,7 @@ import {
 import { support, WORKSPACE_LIMIT, workspaceTables } from "../src/data/cloud/workspace";
 import { HttpError } from "./auth";
 import { withOwner } from "./db";
+import { assertPurchaseCommand, assertPurchaseLotsPreserved, assertPurchaseRelationships } from "./investment-purchases";
 import {
   digest,
   encode,
@@ -163,6 +164,7 @@ async function applyChange(client: PoolClient, owner: string, revision: number, 
     key,
   );
   const previous = existing.rows[0]?.old;
+  if (store === "investments" && previous) assertPurchaseLotsPreserved(previous, row);
   if (row) {
     const tombstone = await client.query(
       "SELECT 1 FROM panam.sync_tombstones WHERE owner_id=$1 AND store=$2 AND id=$3",
@@ -258,12 +260,14 @@ export async function commitWorkspaceCommand(
   changes: Change[],
   bytes: number,
 ) {
+  const checkPurchases = await assertPurchaseCommand(client, owner, changes);
   const next = { ...current, revision: current.revision + 1 };
   for (const change of [...changes].sort(
     (a, b) => Number(a.store === "accounts") - Number(b.store === "accounts"),
   ))
     await applyChange(client, owner, next.revision, change);
   await client.query("SET CONSTRAINTS ALL IMMEDIATE");
+  if (checkPurchases) await assertPurchaseRelationships(client, owner);
   await client.query(
     `INSERT INTO panam.owner_sync_state (owner_id,epoch,sequence) VALUES ($1,$2,$3)
      ON CONFLICT (owner_id) DO UPDATE SET sequence=EXCLUDED.sequence`,

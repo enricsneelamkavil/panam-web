@@ -19,6 +19,8 @@ import type {
 import { projectInvestmentOccurrence } from "@/domain/events/projector";
 
 import { investmentAcquisitionSchema } from "../investment-acquisition";
+import { lotPaymentId, preservesPurchaseEvidence } from "../investment-purchase-links";
+import { validationError } from "@/lib/result";
 import type { RepoContext } from "./run";
 import { touched, withIdentity, write } from "./run";
 import { removeEventsFor, syncEvent } from "./events";
@@ -55,6 +57,10 @@ export function investmentsRepository(ctx: RepoContext): InvestmentsRepository {
   async function putInvestment(investment: Investment) {
     if (investment.acquisition !== undefined) {
       investmentAcquisitionSchema.parse(investment.acquisition);
+    }
+    const previous = await db.investments.get(investment.id);
+    if (previous && !preservesPurchaseEvidence(previous, investment)) {
+      throw validationError("investment.purchase-edit", "This change would alter a confirmed purchase or payment link.");
     }
     await db.investments.put(investment);
   }
@@ -96,6 +102,9 @@ export function investmentsRepository(ctx: RepoContext): InvestmentsRepository {
       return write(ctx, async () => {
         const investment = await db.investments.get(id);
         if (!investment) return { deleted: false, occurrencesRemoved: 0 };
+        if (investment.acquisition?.lots.some(lotPaymentId)) {
+          throw validationError("investment.purchase-delete", "This holding has confirmed purchases linked to payments.");
+        }
 
         const occurrences = await db.investmentOccurrences.where("parentId").equals(id).toArray();
         if (occurrences.length > 0) {
@@ -135,6 +144,19 @@ export function investmentOccurrencesRepository(ctx: RepoContext): InvestmentOcc
     }
   }
 
+  async function assertPurchasePaymentPreserved(before: InvestmentOccurrence, after?: InvestmentOccurrence) {
+    if (!before.linkedTransactionId || !before.parentId) return;
+    const holding = await db.investments.get(before.parentId);
+    const isLinked = holding?.acquisition?.lots.some((lot) =>
+      lot.purchase?.kind === "linked" && lot.purchase.transactionId === before.linkedTransactionId);
+    if (isLinked && (!after?.isContributed || after.parentId !== before.parentId ||
+        after.linkedTransactionId !== before.linkedTransactionId ||
+        (after.actualAmountMinor ?? after.expectedAmountMinor) !==
+        (before.actualAmountMinor ?? before.expectedAmountMinor))) {
+      throw validationError("investment.purchase-payment", "This contribution is linked to a confirmed investment purchase.");
+    }
+  }
+
   return {
     async get(id) {
       return (await db.investmentOccurrences.get(id)) ?? null;
@@ -163,6 +185,7 @@ export function investmentOccurrencesRepository(ctx: RepoContext): InvestmentOcc
         const existing = await db.investmentOccurrences.get(id);
         if (!existing) return null;
         const next = touched(ctx, { ...existing, ...patch, id });
+        await assertPurchasePaymentPreserved(existing, next);
         await assertValidPaymentRefs(next);
         await db.investmentOccurrences.put(next);
         await syncOccurrenceEvent(ctx, next);
@@ -174,6 +197,7 @@ export function investmentOccurrencesRepository(ctx: RepoContext): InvestmentOcc
       return write(ctx, async () => {
         const occurrence = await db.investmentOccurrences.get(id);
         if (!occurrence) return false;
+        await assertPurchasePaymentPreserved(occurrence);
         await removeEventsFor(ctx, [id]);
         await db.investmentOccurrences.delete(id);
         return true;

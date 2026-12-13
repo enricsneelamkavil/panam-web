@@ -32,31 +32,46 @@ export function directAcquisitionChargesMinor(
   return ok(total);
 }
 
-export function acquisitionCostMinor(lot: InvestmentLot): Result<Paise | undefined> {
-  let gross = lot.grossAmountMinor;
-  if (gross !== undefined && (!Number.isSafeInteger(gross) || gross < 0)) {
+export function authoritativeAcquisitionGrossMinor(lot: InvestmentLot): Result<Paise | undefined> {
+  const reported = lot.grossAmountMinor;
+  if (reported !== undefined && (!Number.isSafeInteger(reported) || reported < 0)) {
     return err(
       validationError("investment.gross", "Use a nonnegative integer-paise gross amount."),
     );
   }
+  const confirmed = lot.confirmedGrossAmountMinor;
   if (lot.quantity !== undefined && lot.unitPriceDecimal !== undefined) {
     const calculated = acquisitionGrossMinor(lot.quantity, lot.unitPriceDecimal);
     if (!calculated.ok) return calculated;
-    if (gross !== undefined && gross !== calculated.value) {
+    if (reported !== undefined && reported !== calculated.value) {
+      if (confirmed === reported || confirmed === calculated.value) return ok(confirmed);
       return err(
         validationError(
           "investment.gross-mismatch",
-          "Confirmed gross differs from units times price.",
+          "Confirm either the source gross or the calculated gross.",
         ),
       );
     }
-    gross ??= calculated.value;
+    if (confirmed === undefined) return ok(calculated.value);
+  } else if (confirmed === undefined) {
+    return ok(reported);
   }
+  return err(
+    validationError(
+      "investment.gross-confirmation",
+      "Gross confirmation requires differing reported and calculated amounts.",
+    ),
+  );
+}
+
+export function acquisitionCostMinor(lot: InvestmentLot): Result<Paise | undefined> {
+  const gross = authoritativeAcquisitionGrossMinor(lot);
+  if (!gross.ok) return gross;
   if (lot.directCharges === undefined) return ok(undefined);
   const charges = directAcquisitionChargesMinor(lot.directCharges.items);
   if (!charges.ok) return charges;
-  if (gross === undefined) return ok(undefined);
-  const total = addAcquisitionAmounts(gross, charges.value);
+  if (gross.value === undefined) return ok(undefined);
+  const total = addAcquisitionAmounts(gross.value, charges.value);
   if (!total.ok) return total;
   return lot.directCharges.complete ? total : ok(undefined);
 }
@@ -93,6 +108,7 @@ export function summarizeInvestmentAcquisition(
   let quantitiesKnown = 0;
   let costsKnown = 0;
   const lotIds = new Set<string>();
+  const paymentIds = new Set<string>();
   for (const lot of acquisition?.lots ?? []) {
     if (lotIds.has(lot.id)) {
       return err(
@@ -119,6 +135,32 @@ export function summarizeInvestmentAcquisition(
     }
     const cost = acquisitionCostMinor(lot);
     if (!cost.ok) return cost;
+    if (lot.purchase) {
+      if (lot.quantity === undefined || lot.unitPriceDecimal === undefined) {
+        return err(
+          validationError("investment.purchase-evidence", "Enter confirmed units and unit price."),
+        );
+      }
+      if (lot.purchase.kind !== "historical") {
+        if (cost.value === undefined || cost.value <= 0) {
+          return err(
+            validationError(
+              "investment.purchase-cost",
+              "A funded or linked purchase requires a positive total and confirmed charges.",
+            ),
+          );
+        }
+        if (paymentIds.has(lot.purchase.transactionId)) {
+          return err(
+            validationError(
+              "investment.purchase-link",
+              "This payment already belongs to a purchase.",
+            ),
+          );
+        }
+        paymentIds.add(lot.purchase.transactionId);
+      }
+    }
     if (cost.value !== undefined) {
       const next = addAcquisitionAmounts(costBasisMinor, cost.value);
       if (!next.ok) return next;

@@ -1,4 +1,4 @@
-import type { TransactionType } from "@/domain/models/entities";
+import type { Transaction, TransactionType } from "@/domain/models/entities";
 export const TYPE_LABEL: Record<TransactionType, string> = {
   income: "Income",
   expense: "Expense",
@@ -10,3 +10,7 @@ export const TYPE_LABEL: Record<TransactionType, string> = {
   taxAndFee: "Tax and fee",
   adjustment: "Adjustment",
 };
+
+export function transactionTypeLabel(transaction: Transaction): string {
+  return transaction.investmentPurchase ? "Investment purchase" : TYPE_LABEL[transaction.type];
+}

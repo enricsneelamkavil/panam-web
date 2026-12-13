@@ -15,6 +15,7 @@
 
 import type { Account, AccountType, Draft, UUID } from "@/domain/models/entities";
 import { validationError } from "@/lib/result";
+import { lotPaymentId } from "../investment-purchase-links";
 
 import type { RepoContext } from "./run";
 import { touched, withIdentity, write } from "./run";
@@ -79,6 +80,14 @@ export function accountsRepository(ctx: RepoContext): AccountsRepository {
       return write(ctx, async () => {
         const account = await db.accounts.get(id);
         if (!account) return false;
+        const purchases = await db.investments.filter(({ acquisition }) =>
+          acquisition?.lots.some(({ purchase }) => purchase !== undefined) ?? false).toArray();
+        const paymentIds = new Set(purchases.flatMap(({ acquisition }) =>
+          acquisition?.lots.map(lotPaymentId) ?? []));
+        if (purchases.some(({ accountId }) => accountId === id) ||
+            await db.transactions.where("accountId").equals(id).filter((tx) => paymentIds.has(tx.id)).first()) {
+          throw validationError("investment.purchase-account", "This account is linked to a confirmed investment purchase.");
+        }
 
         await db.transactions
           .where("accountId")

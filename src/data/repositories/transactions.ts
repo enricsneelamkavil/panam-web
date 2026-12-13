@@ -33,6 +33,8 @@ import {
 } from "@/domain/services/balance";
 import { projectTransaction } from "@/domain/events/projector";
 
+import { isInvestmentPurchaseDebit, lotPaymentId, samePurchaseDebit } from "../investment-purchase-links";
+import { validationError } from "@/lib/result";
 import type { RepoContext } from "./run";
 import { touched, withIdentity, write } from "./run";
 import { removeEventsFor, syncEvent } from "./events";
@@ -44,7 +46,7 @@ export type TransactionsRepository = {
   listByDateRange(start: string, endExclusive: string): Promise<Transaction[]>;
   listByAccount(accountId: UUID): Promise<Transaction[]>;
   /** Creates the row, applies its balance effect, projects its event. */
-  create(draft: Draft<Transaction>): Promise<Transaction>;
+  create(draft: Draft<Transaction>, id?: UUID): Promise<Transaction>;
   /** Raw insert/replace for import and restore (no balance effect). */
   put(entity: Transaction): Promise<void>;
   /** Reverses the old effect, applies the new one, re-projects the event. */
@@ -150,6 +152,17 @@ export function transactionsRepository(ctx: RepoContext): TransactionsRepository
     }
   }
 
+  async function belongsToPurchase(tx: Transaction): Promise<boolean> {
+    return tx.investmentPurchase !== undefined || (isInvestmentPurchaseDebit(tx) && (await db.investments
+      .filter(({ acquisition }) => acquisition?.lots.some((lot) => lotPaymentId(lot) === tx.id) ?? false)
+      .first()) !== undefined);
+  }
+
+  const settledPurchase = () => validationError(
+    "investment.purchase-payment",
+    "This payment is linked to a confirmed investment purchase.",
+  );
+
   return {
     async get(id) {
       return (await db.transactions.get(id)) ?? null;
@@ -167,9 +180,15 @@ export function transactionsRepository(ctx: RepoContext): TransactionsRepository
       return db.transactions.where("accountId").equals(accountId).toArray();
     },
 
-    async create(draft) {
-      const transaction = withIdentity<Transaction>(ctx, draft);
+    async create(draft, id) {
+      const transaction = { ...withIdentity<Transaction>(ctx, draft), ...(id && { id }) };
       await write(ctx, async () => {
+        if (transaction.investmentPurchase && transaction.investmentPurchase.lotId !== id) {
+          throw settledPurchase();
+        }
+        if (id && (await db.transactions.get(id))) {
+          throw new Error("Transaction ID already exists.");
+        }
         assertValidTransactionAmount(transaction);
         await assertValidTransactionRefs(transaction);
         await applyBalance(transaction, 1);
@@ -188,6 +207,10 @@ export function transactionsRepository(ctx: RepoContext): TransactionsRepository
         const existing = await db.transactions.get(id);
         if (!existing) return null;
         const next = touched(ctx, { ...existing, ...patch, id });
+        if (!samePurchaseDebit(existing, next) && await belongsToPurchase(existing)) {
+          throw settledPurchase();
+        }
+        if (!existing.investmentPurchase && next.investmentPurchase) throw settledPurchase();
         assertValidTransactionAmount(next);
         await assertValidTransactionRefs(next);
         await applyBalance(existing, -1);
@@ -202,6 +225,7 @@ export function transactionsRepository(ctx: RepoContext): TransactionsRepository
       return write(ctx, async () => {
         const transaction = await db.transactions.get(id);
         if (!transaction) return false;
+        if (await belongsToPurchase(transaction)) throw settledPurchase();
 
         // 1. Reverse the balance effect before anything disappears.
         await applyBalance(transaction, -1);

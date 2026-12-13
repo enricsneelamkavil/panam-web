@@ -20,7 +20,7 @@ import { transactionsRepository } from "@/data/repositories/transactions";
 import { runUnitOfWork } from "@/data/repositories/unit-of-work";
 import { parseRouteReference } from "@/lib/route-reference";
 import { useRepoContext } from "@/state/use-repo-context";
-import { TYPE_LABEL } from "./type-label";
+import { transactionTypeLabel } from "./type-label";
 import { TransactionForm } from "./transaction-form";
 
 const FIELDS = [{ key: "id", kind: "uuid", label: "transaction ID" }] as const;
@@ -147,7 +147,7 @@ export function TransactionInspector({
           </Link>
         )}
         <p className="mt-3 text-sm text-muted-foreground">
-          {TYPE_LABEL[transaction.type]} ·{" "}
+          {transactionTypeLabel(transaction)} ·{" "}
           {new Intl.DateTimeFormat("en-IN", { dateStyle: "long", timeZone: "UTC" }).format(
             new Date(`${transaction.localDate}T00:00:00Z`),
           )}
@@ -158,7 +158,7 @@ export function TransactionInspector({
             {...(category ? { colorIndex: category.colorIndex } : {})}
             className="size-6"
           />
-          {transaction.merchantName || transaction.note || TYPE_LABEL[transaction.type]}
+          {transaction.merchantName || transaction.note || transactionTypeLabel(transaction)}
         </h1>
         <p className="money py-2 text-3xl">{displayAmount(transaction.amountMinor)}</p>
         {transaction.note && transaction.merchantName && <p>{transaction.note}</p>}

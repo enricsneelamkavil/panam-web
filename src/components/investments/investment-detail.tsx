@@ -2,6 +2,9 @@
 import { BalanceBand, FormPanel, listClass } from "../ui/workspace";
 import { PageHeader, FinancialMetric } from "../ui/finance";
 import { InvestmentForm } from "./investment-form";
+import { InvestmentPurchaseForm } from "./investment-purchase-form";
+import { acquisitionCostMinor } from "@/domain/services/investment-lots";
+import { lotPaymentId } from "@/data/investment-purchase-links";
 import { instrumentLabel } from "./instrument-label";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -292,6 +295,31 @@ function Inner() {
           {message}
         </p>
       ) : null}
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="font-semibold">Purchases</h2>
+        {ctx && (
+          <FormPanel secondary label="Record purchase" onChange={() => setReloadKey((key) => key + 1)}>
+            {(actions) => <InvestmentPurchaseForm investment={inv} occurrences={occ} today={today} {...actions} />}
+          </FormPanel>
+        )}
+      </div>
+      <ul className={listClass}>
+        {inv.acquisition?.lots.filter(({ purchase }) => purchase).map((lot) => {
+          const cost = acquisitionCostMinor(lot);
+          const paymentId = lotPaymentId(lot);
+          return (
+            <li key={lot.id} className="p-4 text-sm">
+              <p>{lot.acquiredOn} · {lot.quantity} units · {cost.ok && cost.value !== undefined
+                ? formatPaise(cost.value) : "Acquisition cost unknown"}</p>
+              {paymentId ? (
+                <Link className="text-xs underline" href={`/flow/detail/?id=${encodeURIComponent(paymentId)}`}>
+                  {lot.purchase?.kind === "funded" ? "Funding debit" : "Recorded payment"}
+                </Link>
+              ) : <p className="text-xs text-muted-foreground">Historical acquisition</p>}
+            </li>
+          );
+        })}
+      </ul>
       <h2 className="font-semibold">Contribution history & schedule</h2>
       <p className="text-xs text-muted-foreground">
         {contributed.length} recorded · {formatPaise(totalContributedMinor(occ))} contributed on

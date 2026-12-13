@@ -120,7 +120,8 @@ export function FlowScreen({
       list = list.filter((t) =>
         `${t.note} ${t.merchantName ?? ""} ${t.upiApp ?? ""}`.toLowerCase().includes(q),
       );
-    if (typeFilter !== "all") list = list.filter((t) => t.type === typeFilter);
+    if (typeFilter !== "all")
+      list = list.filter((t) => t.type === typeFilter && !t.investmentPurchase);
     if (accountFilter !== "all")
       list = list.filter(
         (t) =>
