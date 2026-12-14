@@ -12,7 +12,6 @@ import { savedPasswordsSchema, type SavedPassword } from "@/lib/statement-review
 import {
   ASSET_LABEL,
   KIND_LABEL,
-  REVIEW_ONLY_EXPLANATION,
   TRANSACTION_KIND_LABEL,
   UNKNOWN,
   canApproveValuation,
@@ -497,6 +496,32 @@ function InvestmentCard({
     }
   }
 
+  async function approveTransaction(lineId: string) {
+    setApproving(true);
+    setOutcomes([]);
+    try {
+      const investmentMapping: Record<string, string> = {};
+      if (mapping[lineId]) investmentMapping[lineId] = mapping[lineId]!;
+      const result = await client.json(investmentApproveResultSchema, `${ENDPOINT}/decide`, {
+        operation: "approve",
+        id: imp.id,
+        revision: imp.revision,
+        selected: [lineId],
+        confirmed: true,
+        investmentMapping,
+      });
+      setOutcomes(result.outcomes);
+      if (result.outcomes.some((o) => o.status === "applied")) {
+        window.dispatchEvent(new Event(workspaceSyncRequestedEvent));
+        onChanged();
+      }
+    } catch (e) {
+      onError(e instanceof Error ? e.message : "Could not approve.");
+    } finally {
+      setApproving(false);
+    }
+  }
+
   return (
     <article className="space-y-3 rounded-md border p-3" aria-label={imp.sourceName}>
       <header className="flex flex-wrap items-center justify-between gap-2">
@@ -629,17 +654,29 @@ function InvestmentCard({
             ))}
           </section>
 
-          {/* Review-only investment transactions + cash-flow */}
+          {/* Approvable investment transactions + cash-flow */}
           <section className="space-y-2" aria-label="Investment transactions">
             <h3 className="text-sm font-semibold">
               Purchases, sales, dividends, charges & taxes ({transactions.length})
             </h3>
-            <p className="text-sm text-muted-foreground">{REVIEW_ONLY_EXPLANATION}</p>
+            <p className="text-sm text-muted-foreground">
+              Confirm an existing investment mapping (and funding/proceeds account where the source
+              states a cash movement) before approving. Each approval posts through the validated
+              investment command; incomplete evidence stays unposted.
+            </p>
             {transactions.length === 0 && (
               <p className="text-sm text-muted-foreground">None extracted.</p>
             )}
             {transactions.map((l) => (
-              <TransactionLine key={l.id} line={l} />
+              <TransactionLine
+                key={l.id}
+                line={l}
+                investments={investments}
+                mapping={mapping}
+                setMapping={setMapping}
+                onApprove={approveTransaction}
+                busy={approving}
+              />
             ))}
           </section>
 
@@ -814,18 +851,37 @@ function HoldingLine({
   );
 }
 
-function TransactionLine({ line }: { line: InvestmentLine }) {
+function TransactionLine({
+  line,
+  investments,
+  mapping,
+  setMapping,
+  onApprove,
+  busy,
+}: {
+  line: InvestmentLine;
+  investments: Investment[];
+  mapping: Record<string, string>;
+  setMapping: (fn: (m: Record<string, string>) => Record<string, string>) => void;
+  onApprove: (lineId: string) => void;
+  busy: boolean;
+}) {
   const c = (line.confirmed ?? line.extracted) as InvestmentCandidateView;
   const tk = c.transactionKind
     ? (TRANSACTION_KIND_LABEL[c.transactionKind] ?? c.transactionKind)
     : UNKNOWN;
   const amt = c.amountMinor ?? c.cashFlowMinor ?? null;
+  const match = matchInvestments(c, investments);
+  const chosen = mapping[line.id] ?? match.investment?.id ?? "";
+  const decided = line.decision === "applied" || line.decision === "ignored";
   return (
     <article className="space-y-1 rounded-md border p-2 text-sm">
       <div className="flex flex-wrap items-center gap-1">
         <Badge tone="muted">{KIND_LABEL[line.kind]}</Badge>
         <Badge tone="amber">{tk}</Badge>
-        {line.decision === "ignored" && <Badge tone="muted">Ignored</Badge>}
+        {decided && <Badge tone={line.decision === "applied" ? "info" : "muted"}>
+          {line.decision === "applied" ? "Applied" : "Ignored"}
+        </Badge>}
         <strong>{c.securityName ?? UNKNOWN}</strong>
         {c.isin && <Badge tone="muted">ISIN {c.isin}</Badge>}
       </div>
@@ -836,14 +892,47 @@ function TransactionLine({ line }: { line: InvestmentLine }) {
         {field("Source line", `line ${c.sourceLine}`)}
       </div>
       <p className="text-xs text-muted-foreground">
-        Review only · not applied. Source: {c.sourceText}
+        Source: {c.sourceText}
       </p>
-      {(c.possibleDuplicate || c.quantityDiscrepancy || c.ambiguousMatch) && (
+      {(c.possibleDuplicate || c.quantityDiscrepancy || c.ambiguousMatch || !match.investment) && (
         <div className="flex flex-wrap gap-1">
           {c.ambiguousMatch && <Badge tone="amber">Ambiguous identifier</Badge>}
           {c.quantityDiscrepancy && <Badge tone="amber">Quantity discrepancy</Badge>}
           {c.possibleDuplicate && <Badge tone="amber">Possible duplicate</Badge>}
+          {!match.investment && <Badge tone="amber">No automatic match</Badge>}
         </div>
+      )}
+      {!decided && (
+        <label className="block">
+          Confirm investment mapping
+          <select
+            className={controlClass}
+            value={chosen}
+            disabled={decided}
+            onChange={(e) => setMapping((m) => ({ ...m, [line.id]: e.target.value }))}
+          >
+            <option value="">Choose an existing investment…</option>
+            {investments.map((inv) => (
+              <option key={inv.id} value={inv.id}>
+                {inv.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {!decided && chosen && (
+        <Button
+          size="sm"
+          disabled={busy}
+          onClick={() => void onApprove(line.id)}
+        >
+          Approve &rarr; {c.transactionKind}
+        </Button>
+      )}
+      {decided && chosen && (
+        <p className="text-xs text-muted-foreground">
+          Mapped to {investments.find((i) => i.id === chosen)?.name ?? UNKNOWN}.
+        </p>
       )}
     </article>
   );

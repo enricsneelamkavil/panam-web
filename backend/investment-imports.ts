@@ -55,6 +55,7 @@ import {
   valuationSnapshot,
 } from "../src/domain/services/investment-valuation";
 import { newId } from "../src/lib/ids";
+import { applyInvestmentOperation } from "./investment-approval";
 import { extractStatementPdf } from "./pdf-text";
 
 const uuid = z.uuid();
@@ -611,18 +612,6 @@ async function approveLine(
   const cand = (row.confirmed ?? row.extracted) as InvestmentCandidate & Record<string, unknown>;
   const kind = row.kind;
 
-  // Only valuation updates / holding snapshots with explicit market value apply in B4.3a.
-  // Investment transactions (purchase/sale) + cash-flow events are reviewable + flagged,
-  // NOT silently applied to ledger; no inferred purchase history; no false cash flow.
-  const marketValue = pickMoney(cand.marketValueMinor) ?? pickMoney(cand.amountMinor);
-  if (kind === "investment-transaction" || kind === "cash-flow-event")
-    throw new HttpError(
-      422,
-      "This candidate requires the existing contribution / cash-flow workflow; B4.3a does not auto-apply it.",
-    );
-  if (marketValue === null)
-    throw new HttpError(422, "No explicit market value to apply; cannot fabricate valuation.");
-
   const investmentId =
     mappedInvestmentId ?? row.investment_id ?? (await reliableMatch(client, cand));
   if (!investmentId)
@@ -633,6 +622,19 @@ async function approveLine(
       409,
       "Ambiguous security match; confirm an existing investment explicitly.",
     );
+
+  // M8: route confirmed purchase / sale / distribution / transfer through the
+  // existing M1-M7 investment commands (atomic, validated, idempotent). Only
+  // valuation updates / holding snapshots apply market value directly below.
+  if (kind === "investment-transaction" || kind === "cash-flow-event")
+    return applyInvestmentOperation({ client, owner, importId, lineId, cand, investmentId });
+
+  // Only valuation updates / holding snapshots with explicit market value apply in B4.3a.
+  // Investment transactions + cash-flow events are handled above; nothing here
+  // infers a purchase history or fabricates cash flow.
+  const marketValue = pickMoney(cand.marketValueMinor) ?? pickMoney(cand.amountMinor);
+  if (marketValue === null)
+    throw new HttpError(422, "No explicit market value to apply; cannot fabricate valuation.");
 
   const investmentRow = (
     await client.query<{ row: Record<string, unknown> }>(
