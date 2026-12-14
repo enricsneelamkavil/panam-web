@@ -1,15 +1,16 @@
 import { createHash, randomUUID } from "node:crypto";
 import { expect, it, vi } from "vitest";
 
+const fixtureText = vi.hoisted(() => "HDFC Bank\nAccount ending 1234\n05/11/2026 Cafe 100.00 DR");
 const pdfAttempts = vi.hoisted(() => [] as (string | undefined)[]);
 const pdfIsUnencrypted = vi.hoisted(() => ({ value: false }));
 vi.mock("./pdf-text", () => ({
   extractStatementPdf: vi.fn(async (_bytes: Uint8Array, password?: string) => {
     pdfAttempts.push(password);
     if (pdfIsUnencrypted.value && !password)
-      return { status: "ok", text: "Unencrypted statement", pageCount: 1 };
+      return { status: "ok", text: fixtureText, pageCount: 1 };
     return password === "saved" || password === "first" || password === "replacement"
-      ? { status: "ok", text: "Synthetic HDFC statement", pageCount: 1 }
+      ? { status: "ok", text: fixtureText, pageCount: 1 }
       : { status: password ? "incorrect-password" : "password-required" };
   }),
 }));
@@ -35,6 +36,7 @@ type Source = {
   attachmentId: string | null;
   sourceBytes: Buffer | null;
   deleted: boolean;
+  sectionReview?: unknown;
 };
 type Attachment = { id: string; owner: string; bytes: Buffer };
 type ReviewLine = {
@@ -182,6 +184,24 @@ class FakeStatementDatabase {
             ]
           : [],
       );
+    }
+    if (sql.startsWith("SELECT section_review,source_deleted_at FROM panam.statement_imports")) {
+      const row = this.sources.find((source) => source.id === p[0] && source.owner === this.owner);
+      return this.result(
+        row
+          ? [
+              {
+                section_review: row.sectionReview ?? null,
+                source_deleted_at: row.deleted ? new Date() : null,
+              },
+            ]
+          : [],
+      );
+    }
+    if (sql.startsWith("UPDATE panam.statement_imports SET section_review=")) {
+      const row = this.sources.find((source) => source.id === p[0] && source.owner === this.owner);
+      if (row) row.sectionReview = p[1];
+      return this.result();
     }
     if (sql.startsWith("SELECT bytes FROM panam.email_import_attachments"))
       return this.result([{ bytes: Buffer.from("%PDF-synthetic") }]);
@@ -403,7 +423,7 @@ it("replaces a remembered credential, requires explicit unlock consent, and dele
       }),
     }),
   );
-  expect(firstUnlock).toMatchObject({ status: "unlocked", text: "Synthetic HDFC statement" });
+  expect(firstUnlock).toMatchObject({ status: "unlocked", text: fixtureText });
   expect("password" in firstUnlock).toBe(false);
   if (firstUnlock.status !== "unlocked") throw new Error("Synthetic PDF did not unlock.");
   await service.passwords(ownerA, passwordRequest("first", firstUnlock.unlockToken!));

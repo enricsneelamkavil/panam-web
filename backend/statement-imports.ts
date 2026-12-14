@@ -8,6 +8,7 @@ import { isPaise } from "../src/domain/money";
 import { applyTransaction } from "../src/domain/services/balance";
 import { isPaymentMethodCompatible, PAYMENT_METHODS } from "../src/domain/services/payment-method";
 import { payloadSchema } from "../src/data/backup/v2";
+import type { UnlockResult } from "../src/lib/statement-review";
 import type { Change } from "../src/data/cloud/sync";
 import { sortedStringify } from "../src/data/backup/json";
 import {
@@ -50,10 +51,17 @@ import {
   workspaceCheckpoint,
 } from "./workspace";
 import { extractStatementPdf } from "./pdf-text";
+import {
+  maxReviewLines,
+  persistStatementClassification,
+  readSourceReview,
+  readStatementSource,
+  requireLegacyStatement,
+  writeSourceReview,
+} from "./statement-sections";
 
 const uuid = z.uuid();
 const maxPdfBytes = 4 * 1024 * 1024;
-const maxReviewLines = 2000;
 const statementFacts = z
   .object({
     institution: z.string().nullable(),
@@ -103,6 +111,43 @@ const statementDraft = statementLine.extend({
   paymentMethod: z.enum(PAYMENT_METHODS).nullable(),
 });
 const reviewLineInput = statementLine.extend({ sourceLineId: uuid.optional() });
+const sectionReviewKey = {
+  id: uuid,
+  sectionId: z
+    .string()
+    .regex(/^section-[1-9]\d*$/)
+    .max(20),
+  revision: uuid,
+  targetAccountId: z.string().min(1).max(512),
+};
+const sectionRowDraft = statementDraft
+  .pick({ type: true, categoryId: true, paymentMethod: true })
+  .extend({ lineId: uuid })
+  .strict();
+const sectionInput = z.discriminatedUnion("operation", [
+  z.strictObject({
+    operation: z.literal("section-save"),
+    ...sectionReviewKey,
+    rows: z.array(sectionRowDraft).max(maxReviewLines),
+  }),
+  z.strictObject({
+    operation: z.literal("section-matches"),
+    ...sectionReviewKey,
+    lineId: uuid,
+  }),
+  z.strictObject({
+    operation: z.literal("section-ignore"),
+    ...sectionReviewKey,
+    selected: z.array(uuid).min(1).max(maxReviewLines),
+  }),
+  z.strictObject({
+    operation: z.literal("section-approve"),
+    ...sectionReviewKey,
+    selected: z.array(uuid).min(1).max(maxReviewLines),
+    duplicateDecisions: z.record(uuid, duplicateDecisionSchema).optional(),
+  }),
+]);
+
 const reviewInput = z.discriminatedUnion("operation", [
   z.object({
     operation: z.literal("save"),
@@ -592,7 +637,7 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
         return { id: stored.rows[0].id, duplicate: false, filename: name };
       });
     },
-    async unlock(owner: string, request: Request) {
+    async unlock(owner: string, request: Request): Promise<UnlockResult> {
       const parsed = z
         .object({
           id: uuid,
@@ -604,34 +649,17 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
         .safeParse(await request.json().catch(() => null));
       if (!parsed.success) throw new HttpError(400, "Check the statement unlock request.");
       const { id, password, accountId, ruleId, institution } = parsed.data;
-      const source = await withOwner(db, owner, async (client) => {
-        const row = (
-          await client.query<{
-            source_bytes: Buffer | null;
-            attachment_id: string | null;
-            source_deleted_at: Date | null;
-            sha256: string;
-          }>(
-            "SELECT source_bytes,attachment_id,source_deleted_at,encode(sha256,'hex') sha256 FROM panam.statement_imports WHERE id=$1",
-            [id],
-          )
-        ).rows[0];
-        if (!row || row.source_deleted_at) throw new HttpError(404, "Statement source not found.");
-        const bytes =
-          row.source_bytes ??
-          (row.attachment_id
-            ? (
-                await client.query<{ bytes: Buffer }>(
-                  "SELECT bytes FROM panam.email_import_attachments WHERE id=$1",
-                  [row.attachment_id],
-                )
-              ).rows[0]?.bytes
-            : null);
-        if (!bytes) throw new HttpError(404, "Statement source file is unavailable.");
-        if (digest(bytes) !== row.sha256)
-          throw new HttpError(503, "Statement attachment integrity check failed.");
-        return bytes;
-      });
+      const source = await withOwner(db, owner, (client) => readStatementSource(client, id));
+      async function classify(text: string) {
+        return withOwner(db, owner, async (client) => {
+          await lockWorkspace(client, owner);
+          const review = await persistStatementClassification(client, owner, id, text);
+          return {
+            sectioned: review.mode === "sections",
+            sourceIdentity: review.mode === "single" ? review.identity : null,
+          };
+        });
+      }
       const saved = await withOwner(
         db,
         owner,
@@ -648,6 +676,7 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
         return {
           status: "unlocked" as const,
           text: unencrypted.text,
+          ...(await classify(unencrypted.text)),
           pageCount: unencrypted.pageCount,
           rememberedPasswordId: null,
           canRemember: false,
@@ -675,6 +704,7 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
           return {
             status: "unlocked" as const,
             text: result.text,
+            ...(await classify(result.text)),
             pageCount: result.pageCount,
             rememberedPasswordId: attempt.id,
             canRemember: true,
@@ -718,6 +748,7 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
         const statement = await readDocumentReview(client, "statement_imports", id);
         if (statement.source_deleted_at) throw new HttpError(404, "Statement source not found.");
         checkReviewRevision(statement.revision, revision, "Statement");
+        await requireLegacyStatement(client, owner, id);
         await rewriteReviewLines(client, owner, id, lines, false);
         const previousProvenance = fieldProvenance.parse(statement.metadata.fieldProvenance ?? {});
         const userConfirmed = Object.entries(previousProvenance).filter(
@@ -742,29 +773,50 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
     },
     async list(owner: string, offset: number) {
       return withOwner(db, owner, async (client) => {
-        const imports = await client.query(
-          "SELECT id,source_name AS \"sourceName\",encode(sha256,'hex') AS sha256,metadata-'reviewRevision' AS metadata,coalesce(metadata->>'reviewRevision',id::text) AS revision,source_deleted_at AS \"sourceDeletedAt\",created_at AS \"createdAt\" FROM panam.statement_imports ORDER BY created_at DESC LIMIT 20 OFFSET $1",
+        const imports = await client.query<{
+          id: string;
+          section_review: Awaited<ReturnType<typeof readSourceReview>>["section_review"];
+        }>(
+          `SELECT s.id,source_name AS "sourceName",encode(sha256,'hex') AS sha256,
+             metadata-'reviewRevision' AS metadata,coalesce(metadata->>'reviewRevision',s.id::text) AS revision,
+             source_deleted_at AS "sourceDeletedAt",created_at AS "createdAt",section_review,
+             (SELECT CASE WHEN count(DISTINCT r.id)=1 THEN min(r.id::text) END
+              FROM panam.email_import_matches m
+              JOIN panam.email_import_rules r ON r.owner_id=m.owner_id AND r.id=m.rule_id
+              WHERE m.owner_id=s.owner_id AND m.message_id=s.message_id) AS "sourceRuleId",
+             coalesce((SELECT jsonb_agg(jsonb_build_object(
+               'id',l.id,'statementId',l.statement_id,'sectionId',l.section_id,'fingerprint',l.fingerprint,
+               'extracted',l.extracted,'confirmed',l.confirmed,'transactionId',l.transaction_id,
+               'linkedExisting',l.linked_existing,'decision',l.decision
+             ) ORDER BY l.ordinal) FROM panam.statement_review_lines l
+               WHERE l.owner_id=s.owner_id AND l.statement_id=s.id), '[]'::jsonb) AS lines
+           FROM panam.statement_imports s ORDER BY created_at DESC, s.id LIMIT 20 OFFSET $1`,
           [offset],
         );
-        const ids = imports.rows.map((row) => row.id);
-        const rows = ids.length
-          ? (
-              await client.query(
-                'SELECT id,statement_id AS "statementId",fingerprint,extracted,confirmed,transaction_id AS "transactionId",linked_existing AS "linkedExisting",decision FROM panam.statement_review_lines WHERE statement_id=ANY($1::uuid[]) ORDER BY ordinal',
-                [ids],
-              )
-            ).rows
-          : [];
         return {
-          statements: imports.rows.map((item) => ({
+          statements: imports.rows.map(({ section_review, ...item }) => ({
             ...item,
-            lines: rows.filter((line) => line.statementId === item.id),
+            sourceIdentity: section_review?.mode === "single" ? section_review.identity : null,
+            sectionReview:
+              section_review?.mode === "sections"
+                ? {
+                    ...section_review,
+                    sections: section_review.sections.map(({ approvalHash, ...section }) => {
+                      void approvalHash;
+                      return section;
+                    }),
+                  }
+                : null,
           })),
         };
       });
     },
     async decide(owner: string, request: Request) {
-      const parsed = reviewInput.safeParse(await request.json().catch(() => null));
+      const body = await request.json().catch(() => null);
+      const section = sectionInput.safeParse(body);
+      if (section.success)
+        return withOwner(db, owner, (client) => decideSection(client, owner, section.data));
+      const parsed = reviewInput.safeParse(body);
       if (!parsed.success) throw new HttpError(400, "Check statement review changes.");
       const input = parsed.data;
       if (containsCredentialField(input))
@@ -809,6 +861,7 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
       if (input.operation === "matches")
         return withOwner(db, owner, async (client) => {
           await lockWorkspace(client, owner);
+          await requireLegacyStatement(client, owner, input.id);
           const row = await readStatementLine(client, input.id, input.lineId);
           const draft = await approvalDraft(client, input.id, input.revision, row);
           return statementMatches(client, input.lineId, input.revision, draft);
@@ -817,6 +870,7 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
         await lockWorkspace(client, owner);
         const statement = await readDocumentReview(client, "statement_imports", input.id);
         checkReviewRevision(statement.revision, input.revision, "Statement");
+        await requireLegacyStatement(client, owner, input.id);
         if (input.operation === "ignore") {
           const selected = [...new Set(input.selected)];
           const owned = await client.query(
@@ -917,10 +971,9 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
           // FI2.4: the rule kind is a routing hint, not an authorization gate.
           // Owner isolation is enforced by RLS (the rule belongs to the caller's owner);
           // any owned import rule can scope a statement-password credential.
-          const found = await client.query(
-            "SELECT 1 FROM panam.email_import_rules WHERE id=$1",
-            [input.ruleId],
-          );
+          const found = await client.query("SELECT 1 FROM panam.email_import_rules WHERE id=$1", [
+            input.ruleId,
+          ]);
           if (!found.rowCount) throw new HttpError(400, "Choose an existing import rule.");
         }
         await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
@@ -1074,7 +1127,11 @@ async function approvalDraft(
   if (row.decision) throw new HttpError(409, "This statement line already has a decision.");
   const statement = await readDocumentReview(client, "statement_imports", statementId);
   checkReviewRevision(statement.revision, revision, "Statement");
-  const candidate = statementDraft.safeParse(row.confirmed);
+  return validateApprovalDraft(row.confirmed);
+}
+
+function validateApprovalDraft(value: unknown) {
+  const candidate = statementDraft.safeParse(value);
   if (!candidate.success)
     throw new HttpError(
       422,
@@ -1099,6 +1156,7 @@ async function statementMatches(
   lineId: string,
   revision: string,
   draft: z.infer<typeof statementDraft>,
+  sectionStatementId?: string,
 ) {
   const posting = {
     accountId: draft.accountId,
@@ -1119,12 +1177,23 @@ async function statementMatches(
         ]),
       )
     : null;
+  const alreadyLinked =
+    sectionStatementId && rows.length
+      ? new Set(
+          (
+            await client.query<{ transaction_id: string }>(
+              "SELECT transaction_id FROM panam.statement_review_lines WHERE statement_id=$1 AND transaction_id=ANY($2::text[])",
+              [sectionStatementId, rows.map((row) => row.id)],
+            )
+          ).rows.map((row) => row.transaction_id),
+        )
+      : new Set<string>();
   const matches = rows.map((row) => ({
     id: row.id,
     amountMinor: Number(row.amount_minor),
     localDate: row.local_date,
     name: row.name.slice(0, 150),
-    linkable: ledgerMatchLinkable(posting, row),
+    linkable: ledgerMatchLinkable(posting, row) && !alreadyLinked.has(row.id),
   }));
   return { duplicateToken, matches };
 }
@@ -1139,6 +1208,9 @@ async function approveLine(
 ) {
   await lockWorkspace(client, owner);
   const row = await readStatementLine(client, statementId, lineId);
+  const source = await readSourceReview(client, statementId);
+  if (source.section_review?.mode === "sections")
+    throw new HttpError(409, "Review this statement by its source account sections.");
   if (row.decision === "imported" && row.transaction_id) {
     checkApprovalRetry(row.transaction_id, row.linked_existing, decision?.linkTransactionId);
     return {
@@ -1148,21 +1220,61 @@ async function approveLine(
       linkedExisting: row.linked_existing,
     };
   }
+  await requireLegacyStatement(client, owner, statementId);
   const draft = await approvalDraft(client, statementId, revision, row);
+  const account = await requireStatementAccount(client, draft.accountId);
+  return postStatementLine(client, owner, statementId, lineId, revision, draft, account, decision);
+}
+
+async function requireStatementAccount(
+  client: PoolClient,
+  accountId: string,
+  instrument?: "bank" | "creditCard" | null,
+) {
   const accountRow = (
     await client.query<{ row: Record<string, unknown> }>(
       "SELECT to_jsonb(a) AS row FROM panam.accounts a WHERE a.id=$1 AND a.deleted_at_ms IS NULL AND a.type IN ('bank','creditCard')",
-      [draft.accountId],
+      [accountId],
     )
   ).rows[0];
   const account = accountRow
     ? payloadSchema.shape.accounts.element.safeParse(decode(accountRow.row))
     : null;
-  if (!account?.success)
-    throw new HttpError(422, "Choose an existing bank or credit card account.");
-  const review = await statementMatches(client, lineId, revision, draft);
+  if (!account?.success || (instrument && account.data.type !== instrument))
+    throw new HttpError(
+      422,
+      "Choose an existing bank or credit card account compatible with the statement.",
+    );
+  return account.data as unknown as Account;
+}
+
+async function postStatementLine(
+  client: PoolClient,
+  owner: string,
+  statementId: string,
+  lineId: string,
+  revision: string,
+  draft: z.infer<typeof statementDraft>,
+  account: Account,
+  decision?: DuplicateDecision,
+  sectionMatches?: Awaited<ReturnType<typeof statementMatches>>,
+) {
+  const review = sectionMatches ?? (await statementMatches(client, lineId, revision, draft));
   const target = resolveDuplicateDecision(review.duplicateToken, review.matches, decision);
   if (target) {
+    if (
+      sectionMatches &&
+      (
+        await client.query(
+          "SELECT 1 FROM panam.statement_review_lines WHERE statement_id=$1 AND transaction_id=$2 LIMIT 1",
+          [statementId, target],
+        )
+      ).rowCount
+    )
+      throw new HttpError(
+        409,
+        "This transaction is already linked to another row in this document.",
+      );
     await recordStatementLink(client, statementId, lineId, target, true);
     return { id: lineId, status: "imported" as const, transactionId: target, linkedExisting: true };
   }
@@ -1171,10 +1283,7 @@ async function approveLine(
     [draft.categoryId],
   );
   if (!category.rowCount) throw new HttpError(422, "Choose an existing category.");
-  if (
-    draft.paymentMethod &&
-    !isPaymentMethodCompatible(draft.paymentMethod, account.data as unknown as Account)
-  )
+  if (draft.paymentMethod && !isPaymentMethodCompatible(draft.paymentMethod, account))
     throw new HttpError(422, "Choose a payment method compatible with this account.");
   const initial = await receipt(client);
   if (!initial) throw new HttpError(409, "Set up the cloud workspace before approving imports.");
@@ -1199,11 +1308,7 @@ async function approveLine(
     isLendingRepayment: false,
     isCardPaymentSettlement: false,
   } satisfies Transaction;
-  const updatedAccount = applyTransaction(
-    account.data as unknown as Account,
-    transaction.amountMinor,
-    transaction.type,
-  );
+  const updatedAccount = applyTransaction(account, transaction.amountMinor, transaction.type);
   if (!isPaise(updatedAccount.balanceMinor))
     throw new HttpError(422, "The resulting balance exceeds the supported range.");
   payloadSchema.shape.transactions.element.parse(transaction);
@@ -1235,4 +1340,168 @@ async function recordStatementLink(
     "UPDATE panam.statement_review_lines SET decision='imported',transaction_id=$3,linked_existing=$4 WHERE statement_id=$1 AND id=$2",
     [statementId, lineId, transactionId, linkedExisting],
   );
+}
+
+async function decideSection(
+  client: PoolClient,
+  owner: string,
+  input: z.infer<typeof sectionInput>,
+) {
+  const { id, sectionId, revision, targetAccountId } = input;
+  await lockWorkspace(client, owner);
+  const source = await readSourceReview(client, id);
+  const review = source.section_review;
+  const section =
+    review?.mode === "sections"
+      ? review.sections.find((item) => item.sectionId === sectionId)
+      : undefined;
+  if (!section || review?.mode !== "sections")
+    throw new HttpError(404, "Statement section not found.");
+
+  const { rows } = await client.query<{
+    id: string;
+    extracted: unknown;
+    confirmed: unknown;
+    decision: "imported" | "ignored" | null;
+    transaction_id: string | null;
+    linked_existing: boolean;
+  }>(
+    "SELECT id,extracted,confirmed,decision,transaction_id,linked_existing FROM panam.statement_review_lines WHERE statement_id=$1 AND section_id=$2 ORDER BY ordinal",
+    [id, sectionId],
+  );
+  const approvalHash =
+    input.operation === "section-approve" ? digest(sortedStringify(input)) : null;
+  if (section.state === "approved" && approvalHash && section.approvalHash === approvalHash) {
+    return {
+      outcomes: rows
+        .filter((row) => row.decision === "imported")
+        .map((row) => ({
+          id: row.id,
+          status: "imported" as const,
+          transactionId: row.transaction_id!,
+          linkedExisting: row.linked_existing,
+        })),
+    };
+  }
+  if (source.source_deleted_at)
+    throw new HttpError(409, "Restore the source before reviewing this section.");
+  checkReviewRevision(section.revision, revision, "Statement");
+  if (section.state !== "pending" && section.state !== "failed")
+    throw new HttpError(409, "This statement section is closed or unresolved.");
+
+  const pending = new Map(rows.filter((row) => !row.decision).map((row) => [row.id, row]));
+  const selected =
+    input.operation === "section-save"
+      ? input.rows.map((row) => row.lineId)
+      : input.operation === "section-matches"
+        ? [input.lineId]
+        : input.selected;
+  if (new Set(selected).size !== selected.length || selected.some((lineId) => !pending.has(lineId)))
+    throw new HttpError(409, "Choose pending rows from this statement section.");
+  const account = await requireStatementAccount(client, targetAccountId, section.instrument);
+  if (input.operation === "section-save") {
+    await client.query(
+      "UPDATE panam.statement_review_lines SET confirmed=NULL WHERE statement_id=$1 AND section_id=$2 AND decision IS NULL",
+      [id, sectionId],
+    );
+    for (const { lineId, ...choices } of input.rows) {
+      const evidence = statementLine.parse(pending.get(lineId)!.extracted);
+      const draft = validateApprovalDraft({ ...evidence, ...choices, accountId: targetAccountId });
+      if (draft.paymentMethod && !isPaymentMethodCompatible(draft.paymentMethod, account))
+        throw new HttpError(422, "Choose a payment method compatible with this account.");
+      await client.query("UPDATE panam.statement_review_lines SET confirmed=$2 WHERE id=$1", [
+        lineId,
+        draft,
+      ]);
+    }
+    section.targetAccountId = targetAccountId;
+    section.state = "pending";
+    section.failure = null;
+    section.revision = randomUUID();
+    await writeSourceReview(client, id, review);
+    return { saved: true, revision: section.revision };
+  }
+  if (section.targetAccountId !== targetAccountId)
+    throw new HttpError(409, "Save the selected target account before reviewing this section.");
+  if (input.operation === "section-ignore") {
+    await client.query(
+      "UPDATE panam.statement_review_lines SET decision='ignored' WHERE statement_id=$1 AND section_id=$2 AND id=ANY($3::uuid[])",
+      [id, sectionId, selected],
+    );
+    section.state = selected.length === pending.size ? "ignored" : "pending";
+    section.failure = null;
+    section.revision = randomUUID();
+    await writeSourceReview(client, id, review);
+    return { ignored: selected.length, revision: section.revision };
+  }
+  function readDraft(lineId: string) {
+    const draft = validateApprovalDraft(pending.get(lineId)!.confirmed);
+    if (draft.accountId !== targetAccountId)
+      throw new HttpError(409, "Reconfirm this row for the section's selected account.");
+    return draft;
+  }
+  if (input.operation === "section-matches")
+    return statementMatches(client, input.lineId, revision, readDraft(input.lineId), id);
+
+  if (
+    selected.length !== pending.size ||
+    Object.keys(input.duplicateDecisions ?? {}).some((lineId) => !pending.has(lineId))
+  )
+    throw new HttpError(
+      409,
+      "Approve all remaining rows in this section together or explicitly ignore rows first.",
+    );
+
+  // Keep a failed review state while rolling back every ledger, balance, revision
+  // and provenance write made by this attempt. The owner lock spans both steps.
+  await client.query("SAVEPOINT statement_section_approval");
+  const outcomes: Awaited<ReturnType<typeof postStatementLine>>[] = [];
+  let activeLine = selected[0]!;
+  try {
+    const posting = [];
+    // Use the ledger as it stood before this section's atomic approval. Distinct
+    // printed occurrences can have identical dates and amounts.
+    for (const lineId of pending.keys()) {
+      activeLine = lineId;
+      const draft = readDraft(lineId);
+      const matches = await statementMatches(client, lineId, revision, draft, id);
+      posting.push({ lineId, draft, matches });
+    }
+    for (const { lineId, draft, matches } of posting) {
+      activeLine = lineId;
+      // Each preceding posting can change this same account's running balance.
+      const currentAccount = await requireStatementAccount(
+        client,
+        targetAccountId,
+        section.instrument,
+      );
+      outcomes.push(
+        await postStatementLine(
+          client,
+          owner,
+          id,
+          lineId,
+          revision,
+          draft,
+          currentAccount,
+          input.duplicateDecisions?.[lineId],
+          matches,
+        ),
+      );
+    }
+  } catch (error) {
+    await client.query("ROLLBACK TO SAVEPOINT statement_section_approval");
+    section.state = "failed";
+    section.failure =
+      error instanceof HttpError
+        ? error.message
+        : "Could not approve the statement section. Review its ledger links and retry.";
+    await writeSourceReview(client, id, review);
+    return { outcomes: [{ id: activeLine, status: "failed" as const, message: section.failure }] };
+  }
+  section.state = "approved";
+  section.failure = null;
+  section.approvalHash = approvalHash!;
+  await writeSourceReview(client, id, review);
+  return { outcomes };
 }

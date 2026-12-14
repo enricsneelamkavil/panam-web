@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 
+import { parseStatementDocument } from "@/domain/import/statementDocument";
 import { parseStatementText } from "@/domain/import/statementParser";
 import { withTestDatabase } from "@/data/testing/harness";
 import { deleteDatabase, openDatabase } from "../db/open";
@@ -12,7 +13,7 @@ import {
 } from "./import-apply";
 import { importCandidatesRepository } from "./import-candidates";
 import { createRepoContext } from "./run";
-import { prepareStatementCandidates } from "./statement-candidates";
+import { prepareLocalStatementSection, prepareStatementCandidates } from "./statement-candidates";
 import { cloudDatabaseName, initialDigestKey, queuePrefix } from "./sync-outbox";
 import { createUnitOfWork } from "./unit-of-work";
 
@@ -218,9 +219,9 @@ it("keeps possible matches and source evidence in the queue and allows an explic
     await applyConfirmedCandidate(ctx, candidate);
     const rawText = "Account 1234 CAFE 2026-12-01 123.45 DR";
     const { lines } = parseStatementText(`${rawText}\n${rawText}`, [], []);
-    await expect(prepareStatementCandidates(ctx, lines, "statement")).resolves.toEqual({
-      possibleMatches: 2,
-    });
+    const prepared = await prepareStatementCandidates(ctx, lines, "statement");
+    expect(prepared.possibleMatches).toBe(2);
+    expect(prepared.created).toHaveLength(2);
     const entries = (await repo.list()).filter((entry) => entry.status === "pending");
     expect(entries).toHaveLength(2);
     expect(entries.map((entry) => entry.payload)).toEqual(
@@ -241,6 +242,105 @@ it("keeps possible matches and source evidence in the queue and allows an explic
     await applyConfirmedCandidate(ctx, entries[0]!, patch, { confirmSeparateStatementEntry: true });
     expect(await db.transactions.count()).toBe(2);
     expect(await repo.get(entries[1]!.id)).toMatchObject({ status: "pending" });
+  });
+});
+
+it("posts each section candidate only to its section's selected account", async () => {
+  await withTestDatabase(async (db) => {
+    const { ctx, repo, account: targetA } = await setup(db, "statement");
+    const uow = createUnitOfWork(ctx);
+    const targetB = await uow.accounts.create({
+      name: "Other",
+      type: "bank",
+      balanceMinor: 0,
+      lastFourDigits: "9999",
+    });
+    const category = await uow.categories.create({
+      name: "Food",
+      icon: "utensils",
+      isPreset: false,
+      colorIndex: 0,
+    });
+
+    const lines = [
+      {
+        amountMinor: 5000,
+        isCredit: false,
+        localDate: "2026-12-01",
+        description: "CAFE",
+        lastFourDigits: "1111",
+        sourceText: "CAFE 2026-12-01 INR 50.00 DR",
+        sourceLine: 1,
+      },
+    ];
+    await prepareStatementCandidates(ctx, lines, "statement");
+    const entries = (await repo.list()).filter((entry) => entry.status === "pending");
+    const mine = entries.filter(
+      (entry) =>
+        entry.payload &&
+        typeof entry.payload === "object" &&
+        (entry.payload as { amountMinor?: number }).amountMinor === 5000,
+    );
+    expect(mine).toHaveLength(1);
+
+    // Posting boundary: candidate posts to section-1's selected account (targetA), never to targetB.
+    const result = await applyConfirmedCandidate(ctx, mine[0]!, {
+      accountId: targetA.id,
+      categoryId: category.id,
+    });
+    expect(result.transaction.accountId).toBe(targetA.id);
+    expect(await db.transactions.count()).toBe(1);
+    const onB = await db.transactions.where("accountId").equals(targetB.id).toArray();
+    expect(onB).toEqual([]);
+  });
+});
+
+it("routes to the explicitly confirmed account on same-last-four collision", async () => {
+  await withTestDatabase(async (db) => {
+    const { ctx, repo } = await setup(db, "statement");
+    const uow = createUnitOfWork(ctx);
+    const category = await uow.categories.create({
+      name: "Food",
+      icon: "utensils",
+      isPreset: false,
+      colorIndex: 0,
+    });
+    // Same institution/type and identical masked last four: targetB is created first, so a
+    // last-four lookup would resolve to targetB (the wrong account).
+    const targetB = await uow.accounts.create({
+      name: "Wrong Bank",
+      type: "bank",
+      balanceMinor: 0,
+      lastFourDigits: "1111",
+    });
+    const targetA = await uow.accounts.create({
+      name: "Right Bank",
+      type: "bank",
+      balanceMinor: 0,
+      lastFourDigits: "1111",
+    });
+    const lines = [
+      {
+        amountMinor: 5000,
+        isCredit: false,
+        localDate: "2026-12-01",
+        description: "CAFE",
+        lastFourDigits: "1111",
+        sourceText: "CAFE 2026-12-01 INR 50.00 DR",
+        sourceLine: 1,
+      },
+    ];
+    await prepareStatementCandidates(ctx, lines, "statement");
+    const entry = (await repo.list()).filter((entry) => entry.status === "pending")[0];
+    // Explicitly confirmed account routes to targetA even though last four collide with targetB.
+    const result = await applyConfirmedCandidate(ctx, entry!, {
+      accountId: targetA.id,
+      categoryId: category.id,
+    });
+    expect(result.transaction.accountId).toBe(targetA.id);
+    expect(await db.transactions.count()).toBe(1);
+    const onB = await db.transactions.where("accountId").equals(targetB.id).toArray();
+    expect(onB).toEqual([]);
   });
 });
 
@@ -292,5 +392,96 @@ it("loads the saved draft and limits a possible statement match to the selected 
       transaction: { accountId: draft.payload.accountId },
     });
     expect(await db.transactions.count()).toBe(2);
+  });
+});
+
+it("queues only the confirmed local section and retains routing and approval across reload", async () => {
+  await withTestDatabase(async (db) => {
+    const ctx = createRepoContext(db);
+    const uow = createUnitOfWork(ctx);
+    const bank = await uow.accounts.create({
+      name: "First",
+      type: "bank",
+      balanceMinor: 10000,
+      lastFourDigits: "1234",
+    });
+    const target = await uow.accounts.create({
+      name: "Second",
+      type: "bank",
+      balanceMinor: 10000,
+      lastFourDigits: "1234",
+    });
+    const category = await uow.categories.create({
+      name: "Food",
+      icon: "utensils",
+      isPreset: false,
+      colorIndex: 0,
+    });
+    const document = parseStatementDocument(
+      [
+        "Unallocated 2026-12-01 INR 25.00 DR",
+        "HDFC Bank",
+        "Account ending 1234",
+        "Cafe 2026-12-02 INR 10.00 DR",
+        "HDFC Bank",
+        "Account ending 1234",
+        "Market 2026-12-03 INR 20.00 DR",
+      ].join("\n"),
+      [],
+      [],
+    );
+    expect(document.unattributed).toHaveLength(1);
+    const prepared = await prepareLocalStatementSection(
+      ctx,
+      document,
+      "section-1",
+      "fixture",
+      "a".repeat(64),
+      target.id,
+    );
+    expect(prepared.created).toHaveLength(1);
+    const reopened = new PanamDatabase(db.name);
+    await reopened.open();
+    try {
+      const fresh = createRepoContext(reopened);
+      const repo = importCandidatesRepository(fresh);
+      const candidate = { id: prepared.created[0]! };
+      const queued = await repo.list();
+      expect(queued).toHaveLength(1);
+      expect(queued[0]?.payload).toMatchObject({
+        sectionId: "section-1",
+        sectionTargetAccountId: target.id,
+        merchantName: "Cafe",
+      });
+      await repo.setStatementCategory(candidate.id, category.id);
+      await expect(
+        applyConfirmedCandidate(fresh, candidate, { accountId: bank.id }),
+      ).rejects.toThrow(/different statement section/);
+      await expect(
+        applyConfirmedCandidate(fresh, candidate, { amountMinor: 2500 }),
+      ).rejects.toThrow(/original amount and date/);
+      const first = await applyConfirmedCandidate(fresh, candidate);
+      expect(first.transaction.accountId).toBe(target.id);
+      const retry = await applyConfirmedCandidate(ctx, candidate);
+      expect(retry).toMatchObject({
+        alreadyImported: true,
+        transaction: { id: first.transaction.id },
+      });
+      expect(
+        await prepareLocalStatementSection(
+          fresh,
+          document,
+          "section-1",
+          "fixture",
+          "a".repeat(64),
+          target.id,
+        ),
+      ).toMatchObject({ created: [] });
+      expect(await db.transactions.count()).toBe(1);
+      expect((await db.accounts.get(bank.id))?.balanceMinor).toBe(10000);
+      expect((await db.accounts.get(target.id))?.balanceMinor).toBe(9000);
+    } finally {
+      reopened.close();
+    }
   });
 });

@@ -5,7 +5,13 @@ import { StatementReviews } from "./statement-reviews";
 import type { FinancialImportsClient } from "./financial-imports";
 import { statementSchema, type Statement } from "@/lib/statement-review";
 
-vi.mock("@/state/use-repo-context", () => ({ useRepoContext: () => null }));
+import { withTestDatabase } from "@/data/testing/harness";
+import { createRepoContext, type RepoContext } from "@/data/repositories/run";
+import { accountsRepository } from "@/data/repositories/accounts";
+import { accountMappingsRepository } from "@/data/repositories/account-mappings";
+
+const repoContext = vi.hoisted(() => ({ current: null as RepoContext | null }));
+vi.mock("@/state/use-repo-context", () => ({ useRepoContext: () => repoContext.current }));
 
 const STATEMENT_ID = "11111111-1111-4111-8111-111111111111";
 const LINE_ID = "22222222-2222-4222-8222-222222222222";
@@ -91,7 +97,7 @@ function makeClient(
         return opts.postResult?.(path, body) ?? {};
       }
       if (opts.failStatements) throw new Error("offline");
-      return { statements: opts.statements ?? [] };
+      return { statements: [...(opts.statements ?? [])] };
     }
     return {};
   });
@@ -101,7 +107,10 @@ function makeClient(
   } as unknown as FinancialImportsClient;
 }
 
-afterEach(() => vi.clearAllMocks());
+afterEach(() => {
+  repoContext.current = null;
+  vi.clearAllMocks();
+});
 
 function statementLines(imported: number, ignored: number, pending: number): Statement["lines"] {
   return Array.from({ length: imported + ignored + pending }, (_, index) => ({
@@ -493,5 +502,279 @@ describe("StatementReviews saved passwords", () => {
       />,
     );
     await waitFor(() => expect(screen.getByText(/no saved passwords/i)).toBeInTheDocument());
+  });
+});
+
+it("routes a staged protected PDF through section review and reloads durable partial approval", async () => {
+  const otherAccount = "66666666-6666-4666-8666-666666666666";
+  const sectionRows = statementLines(0, 0, 3).map((row, index) => ({
+    ...row,
+    sectionId: index < 2 ? `section-${index + 1}` : null,
+    extracted: { ...row.extracted, description: ["Cafe A", "Cafe B", "Unresolved charge"][index]! },
+  }));
+  const sections = [1, 2].map((number) => ({
+    sectionId: `section-${number}`,
+    lineRange: { start: number, end: number + 1 },
+    revision: STATEMENT_ID,
+    institution: "HDFC Bank",
+    instrument: "bank" as const,
+    accountLastFour: "1234",
+    periodStart: "2026-01-01",
+    periodEnd: "2026-01-31",
+    openingBalance: 1000,
+    closingBalance: 500,
+    warnings: [],
+    state: "pending" as const,
+    targetAccountId: null,
+    failure: null,
+  }));
+  const staged: Statement[] = [];
+  const posts: Record<string, unknown>[] = [];
+  const client = makeClient({
+    statements: staged,
+    reviewsAccounts: [
+      { id: ACCOUNT_ID, name: "Bank A", type: "bank", lastFourDigits: "1234", methods: ["upi"] },
+      { id: otherAccount, name: "Bank B", type: "bank", lastFourDigits: "1234", methods: ["upi"] },
+    ],
+    postResult: (path, body) => {
+      const input = body as Record<string, unknown>;
+      posts.push(input);
+      if (path.endsWith("/unlock")) {
+        if (!input.password) return { status: "password-required" };
+        staged[0] = syntheticStatement({
+          metadata: {},
+          lines: sectionRows,
+          sectionReview: { mode: "sections", sections, warnings: [] },
+        });
+        return {
+          status: "unlocked",
+          text: "ignored client text",
+          sectioned: true,
+          pageCount: 1,
+          rememberedPasswordId: null,
+          canRemember: true,
+        };
+      }
+      if (input.operation === "section-save") {
+        const current = staged[0]!;
+        staged[0] = {
+          ...current,
+          lines: current.lines.map((row) =>
+            row.sectionId === "section-1"
+              ? {
+                  ...row,
+                  confirmed: {
+                    ...row.extracted,
+                    type: "expense",
+                    accountId: otherAccount,
+                    categoryId: CATEGORY_ID,
+                    paymentMethod: null,
+                  },
+                }
+              : row,
+          ),
+          sectionReview: {
+            ...current.sectionReview!,
+            sections: [
+              { ...sections[0]!, revision: LINE_ID, targetAccountId: otherAccount },
+              sections[1]!,
+            ],
+          },
+        };
+        return { saved: true, revision: LINE_ID };
+      }
+      if (input.operation === "section-approve") {
+        const current = staged[0]!;
+        staged[0] = {
+          ...current,
+          lines: current.lines.map((row) =>
+            row.sectionId === "section-1"
+              ? { ...row, decision: "imported", transactionId: "ledger-a" }
+              : row,
+          ),
+          sectionReview: {
+            ...current.sectionReview!,
+            sections: [
+              { ...current.sectionReview!.sections[0]!, state: "approved" },
+              { ...sections[1]!, state: "failed", failure: "Review the category and retry." },
+            ],
+          },
+        };
+        return {
+          outcomes: [{ id: sectionRows[0]!.id, status: "imported", transactionId: "ledger-a" }],
+        };
+      }
+      return {};
+    },
+  });
+  vi.mocked(client.request).mockImplementation(async (_endpoint, form) => {
+    expect(form).toBeInstanceOf(FormData);
+    expect((form as FormData).get("attachmentId")).toBe(LINE_ID);
+    staged.push(syntheticStatement({ metadata: {}, lines: [] }));
+    return new Response(JSON.stringify({ id: STATEMENT_ID }));
+  });
+  const { unmount } = render(<StatementReviews client={client} ownerId="owner-1" />);
+  window.dispatchEvent(
+    new CustomEvent("panam:add-staged-statement", {
+      detail: { messageId: STATEMENT_ID, attachmentId: LINE_ID },
+    }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Re-read source" }));
+  fireEvent.change(await screen.findByLabelText("PDF password"), { target: { value: "fixture" } });
+  fireEvent.click(screen.getByRole("button", { name: "Unlock" }));
+
+  const first = within(await screen.findByRole("region", { name: "Account section 1" }));
+  const second = within(screen.getByRole("region", { name: "Account section 2" }));
+  expect(first.getByLabelText("Target account")).toHaveTextContent("Select…");
+  expect(second.getByLabelText("Target account")).toHaveTextContent("Select…");
+  fireEvent.click(first.getByLabelText("Target account"));
+  fireEvent.click(first.getByRole("button", { name: /Bank B/ }));
+  fireEvent.click(first.getByLabelText("Category"));
+  fireEvent.click(first.getByRole("button", { name: "Groceries" }));
+  fireEvent.click(first.getByRole("button", { name: "Save section review" }));
+  await waitFor(() =>
+    expect(
+      within(screen.getByRole("region", { name: "Account section 1" })).getByRole("button", {
+        name: "Approve section",
+      }),
+    ).toBeEnabled(),
+  );
+  fireEvent.click(
+    within(screen.getByRole("region", { name: "Account section 1" })).getByRole("button", {
+      name: "Approve section",
+    }),
+  );
+  expect(await screen.findByText("Partially reviewed", { exact: true })).toBeVisible();
+  expect(
+    posts.filter(
+      ({ operation }) => operation === "section-save" || operation === "section-approve",
+    ),
+  ).toMatchObject([
+    {
+      operation: "section-save",
+      sectionId: "section-1",
+      targetAccountId: otherAccount,
+      rows: [{ lineId: sectionRows[0]!.id, categoryId: CATEGORY_ID }],
+    },
+    {
+      operation: "section-approve",
+      sectionId: "section-1",
+      targetAccountId: otherAccount,
+      revision: LINE_ID,
+      selected: [sectionRows[0]!.id],
+    },
+  ]);
+  expect(posts.filter((input) => "password" in input)).toHaveLength(1);
+  unmount();
+  render(<StatementReviews client={client} ownerId="owner-1" />);
+  expect(await screen.findByText("Partially reviewed", { exact: true })).toBeVisible();
+  expect(screen.getByText("Review the category and retry.")).toBeVisible();
+  expect(screen.getByText("Unresolved rows without an account section")).toBeVisible();
+  expect(screen.queryByLabelText("PDF password")).toBeNull();
+});
+
+it("offers independent remembered targets and treats a different section choice as temporary", async () => {
+  await withTestDatabase(async (db) => {
+    const ctx = createRepoContext(db);
+    repoContext.current = ctx;
+    const repo = accountsRepository(ctx);
+    const bank = await repo.create({
+      name: "Remembered Bank",
+      type: "bank",
+      balanceMinor: 0,
+      lastFourDigits: "1234",
+    });
+    const temporary = await repo.create({
+      name: "Temporary Bank",
+      type: "bank",
+      balanceMinor: 0,
+      lastFourDigits: "9999",
+    });
+    const card = await repo.create({
+      name: "Remembered Card",
+      type: "creditCard",
+      balanceMinor: 0,
+      lastFourDigits: "1234",
+    });
+    const mappings = accountMappingsRepository(ctx);
+    await mappings.confirm(
+      { institution: "HDFC Bank", accountType: "bank", lastFourDigits: "1234" },
+      bank.id,
+      ctx.now(),
+    );
+    await mappings.confirm(
+      { institution: "SBI Card", accountType: "creditCard", lastFourDigits: "1234" },
+      card.id,
+      ctx.now(),
+    );
+    const before = await mappings.list();
+    const posts = vi.fn();
+    const statement = syntheticStatement({
+      sectionReview: {
+        mode: "sections",
+        warnings: [],
+        sections: [
+          { sectionId: "section-1", institution: "HDFC Bank", instrument: "bank" },
+          { sectionId: "section-2", institution: "SBI Card", instrument: "creditCard" },
+        ].map((item) => ({
+          ...item,
+          instrument: item.instrument as "bank" | "creditCard",
+          lineRange: { start: 1, end: 2 },
+          revision: STATEMENT_ID,
+          accountLastFour: "1234",
+          periodStart: null,
+          periodEnd: null,
+          openingBalance: null,
+          closingBalance: null,
+          warnings: [],
+          state: "pending",
+          targetAccountId: null,
+          failure: null,
+        })),
+      },
+      lines: statementLines(0, 0, 2).map((line, i) => ({ ...line, sectionId: `section-${i + 1}` })),
+    });
+    const { unmount } = render(
+      <StatementReviews
+        client={makeClient({
+          statements: [statement],
+          onPost: posts,
+          reviewsAccounts: [bank, temporary, card].map((account) => ({ ...account, methods: [] })),
+        })}
+        ownerId="owner-1"
+      />,
+    );
+    try {
+      const first = within(await screen.findByRole("region", { name: "Account section 1" }));
+      const second = within(screen.getByRole("region", { name: "Account section 2" }));
+      expect(
+        await first.findByRole("button", {
+          name: "Use remembered account (Remembered Bank •••• 1234)",
+        }),
+      ).toBeVisible();
+      fireEvent.click(
+        await second.findByRole("button", {
+          name: "Use remembered account (Remembered Card •••• 1234)",
+        }),
+      );
+      expect(second.getByLabelText("Target account")).toHaveTextContent("Remembered Card");
+      expect(first.getByLabelText("Target account")).toHaveTextContent("Select…");
+      fireEvent.click(first.getByLabelText("Target account"));
+      fireEvent.click(first.getByRole("button", { name: /Temporary Bank/ }));
+      fireEvent.click(first.getByRole("button", { name: "Save section review" }));
+      await waitFor(() =>
+        expect(posts).toHaveBeenCalledWith(
+          "/statements/decide",
+          expect.objectContaining({
+            operation: "section-save",
+            sectionId: "section-1",
+            targetAccountId: temporary.id,
+          }),
+        ),
+      );
+      expect(await mappings.list()).toEqual(before);
+    } finally {
+      unmount();
+    }
   });
 });

@@ -1,3 +1,4 @@
+import type { ParsedStatementDocument, StatementSection } from "@/domain/import/statementDocument";
 import {
   candidateForLine,
   isStatementLineMatched,
@@ -5,43 +6,126 @@ import {
 } from "@/domain/import/statementReconciler";
 
 import { importCandidatesRepository } from "./import-candidates";
+import { newId } from "@/lib/ids";
 import type { RepoContext } from "./run";
 import { runUnitOfWork } from "./unit-of-work";
+
+export async function prepareLocalStatementSection(
+  ctx: RepoContext,
+  document: ParsedStatementDocument,
+  sectionId: string,
+  source: string,
+  documentDigest: string,
+  accountId: string,
+) {
+  const section = document.sections.find((item) => item.sectionId === sectionId);
+  if (
+    !section?.boundaryReliable ||
+    !section.lines.length ||
+    section.lines.some(
+      ({ sourceLine }) =>
+        sourceLine === undefined ||
+        sourceLine < section.lineRange.start ||
+        sourceLine >= section.lineRange.end,
+    )
+  )
+    throw new Error("Only rows attributed to this account section can be prepared.");
+  return prepareStatementCandidates(ctx, section.lines, source, {
+    sectionId: section.sectionId,
+    documentDigest,
+    accountId,
+    instrument: section.instrument,
+  });
+}
 
 export async function prepareStatementCandidates(
   ctx: RepoContext,
   lines: readonly StatementLineItem[],
   source: string,
-) {
+  section?: {
+    sectionId: string;
+    documentDigest: string;
+    accountId: string;
+    instrument: StatementSection["instrument"];
+  },
+): Promise<{ possibleMatches: number; created: string[] }> {
   return runUnitOfWork(ctx, async (uow) => {
     const repo = importCandidatesRepository(uow.ctx);
     const [accounts, transactions] = await Promise.all([
       uow.accounts.list(),
       uow.transactions.list(),
     ]);
-    const batch = await repo.createBatch({
-      kind: "statement",
-      status: "review",
-      createdAt: ctx.now(),
-      sourceLabel: source,
-    });
+    if (
+      section &&
+      !accounts.some(
+        (account) =>
+          account.id === section.accountId &&
+          account.deletedAt == null &&
+          (account.type === "bank" || account.type === "creditCard") &&
+          (!section.instrument || account.type === section.instrument),
+      )
+    )
+      throw new Error("Choose an existing account compatible with this section.");
+    const fingerprintPrefix = section
+      ? `statement-section:${section.documentDigest}:${section.sectionId}:`
+      : null;
+    const existing = fingerprintPrefix
+      ? new Map(
+          (await repo.listByFingerprintPrefix(fingerprintPrefix)).map((item) => [
+            item.fingerprint,
+            item,
+          ]),
+        )
+      : new Map();
+    if (
+      [...existing.values()].some(
+        (item) =>
+          !item.payload ||
+          typeof item.payload !== "object" ||
+          !("sectionTargetAccountId" in item.payload) ||
+          item.payload.sectionTargetAccountId !== section?.accountId,
+      )
+    )
+      throw new Error("This section is already assigned to another account in the review queue.");
+    const created: string[] = [];
     let possibleMatches = 0;
+    let batch: Awaited<ReturnType<typeof repo.createBatch>> | undefined;
+    const sourceAccount = section
+      ? accounts.filter((item) => item.id === section.accountId)
+      : accounts;
+    const ledger = section
+      ? transactions.filter(
+          (item) => item.accountId === section.accountId || item.toAccountId === section.accountId,
+        )
+      : transactions;
     for (const [index, line] of lines.entries()) {
+      const fingerprint = fingerprintPrefix
+        ? `${fingerprintPrefix}${index}`
+        : `${source}|${line.localDate}|${line.amountMinor}|${line.isCredit}|${line.description}|${index}`;
+      if (existing.has(fingerprint)) continue;
+      batch ??= await repo.createBatch({
+        kind: "statement",
+        status: "review",
+        createdAt: ctx.now(),
+        sourceLabel: source,
+      });
       const confidenceNotes: string[] = [];
       if (line.sourceLine !== undefined) confidenceNotes.push(`Source line ${line.sourceLine}`);
-      if (isStatementLineMatched(line, transactions, accounts)) {
+      if (isStatementLineMatched(line, ledger, sourceAccount)) {
         possibleMatches += 1;
         confidenceNotes.push("Possible match in the ledger. Review the source before posting.");
       }
-      const account = accounts.find(
-        (row) => line.lastFourDigits && row.lastFourDigits === line.lastFourDigits,
-      );
-      const { parsed, matchedRefundTransactionId } = candidateForLine(line, transactions);
+      const account = section
+        ? undefined
+        : accounts.find((row) => line.lastFourDigits && row.lastFourDigits === line.lastFourDigits);
+      const { parsed, matchedRefundTransactionId } = candidateForLine(line, ledger);
+      const id = newId();
       await repo.createCandidate({
+        id,
         batchId: batch.id,
         kind: "transaction",
         status: "pending",
-        fingerprint: `${source}|${line.localDate}|${line.amountMinor}|${line.isCredit}|${line.description}|${index}`,
+        fingerprint,
         payload: {
           rawText: line.sourceText ?? line.description,
           confidenceNotes,
@@ -50,13 +134,23 @@ export async function prepareStatementCandidates(
           localDate: line.localDate,
           merchantName: line.description,
           note: line.description,
-          ...(account ? { accountId: account.id } : {}),
+          ...(section
+            ? {
+                accountId: section.accountId,
+                sectionId: section.sectionId,
+                sectionTargetAccountId: section.accountId,
+                ...(section.instrument ? { sectionInstrument: section.instrument } : {}),
+              }
+            : account
+              ? { accountId: account.id }
+              : {}),
           ...(matchedRefundTransactionId
             ? { refundedTransactionId: matchedRefundTransactionId }
             : {}),
         },
       });
+      created.push(id);
     }
-    return { possibleMatches };
+    return { possibleMatches, created };
   });
 }

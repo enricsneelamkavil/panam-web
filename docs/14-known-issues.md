@@ -58,6 +58,25 @@ records staging time. Legacy attachments receive a full grace period from migrat
 times are unknown. Cleanup requires an attachment to be strictly older than the cutoff and unreferenced at deletion
 time. Explicit deletion can release a source immediately while protecting any shared attachment.
 
+## FI2.8 — multiple accounts within a single financial document
+
+- FI2.8.3 is implemented for bank and credit-card statements with reliably separated account
+  sections. The original PDF and digest are shared by its reviews. Browser reload restores section
+  targets and pending, failed, approved or unresolved state from the backend.
+- Ambiguous and unsupported layouts, including consolidated PDFs whose account boundaries
+  cannot be established, stay unresolved. Cloud statement approval requires readable PDF text.
+  The existing local PDF/OCR path remains available for manual intake. OCR and advanced demat
+  support are outside this checkpoint.
+- Section review accepts categories, transaction types and payment methods. Amounts, dates and
+  descriptions in sectioned cloud review remain tied to the extracted rows. Specialized rows
+  require their existing workflow and can be explicitly ignored in statement review.
+- Earlier document-wide posted decisions are retained when a re-read reveals multiple sections.
+  Further posting for that document is blocked because those historical decisions lack trusted
+  section attribution. Earlier unposted corrections stay visible as unresolved rows. Local
+  checkpoint candidates without a persisted confirmed target require preparation again. A prepared local section retains its chosen target on exact re-import.
+- The database review limit is 2,000 parsed rows and 100 account sections for a sectioned document.
+  Hosted verification and release remain gated by S1.2/CR6 and the AL1 deployment hold.
+
 ## FIR10 local acceptance and open gates
 
 - Cross-source linking requires the cloud review. Byte-identical PDFs share one owner-scoped document identity within

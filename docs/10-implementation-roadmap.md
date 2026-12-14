@@ -986,6 +986,30 @@ guard (deployment guard unmodified).
 FI2.7 caller reuse is gated on reliable extraction evidence (`"general"` parser, `"card"`-kind identifiers
 or missing identifiers → explicit selection, no mapping saved); the regular `npm run build` type-check is
 obstructed by the pre-existing untracked `cl11-m02-integration-worktree/` directory (environmental, not
-caused by this integration). M6–M9 and FI2.8 onward are not marked complete.
+caused by this integration). M6–M9 and FI2.9 onward are not marked complete.
 
-No push or remote change occurred.
+## 20a. FI2.8 — multiple accounts within a single financial document
+
+FI2.8.3 completes the bank and credit-card statement workflow on
+`fi2-multi-account-documents`, based on `461cf7b` and checkpoint `fa046a5`.
+
+- The existing statement import retains one owner-scoped source and SHA-256 digest. One successful
+  FI2.5 PDF unlock runs section extraction for the entire original. Migration
+  `backend/migrations/026_statement_account_sections.sql` adds document section state and
+  section membership on the existing review rows. Migrations 001–024 remain intact and 025 is
+  reserved for M6.
+- The backend persists source identity, balances, period, warnings, attributed rows, review revision,
+  selected account and outcome independently per section. Legacy review requires server
+  classification of the original as single-account. Unattributed rows remain unresolved.
+- The existing Gmail-staged statement card exposes section review, explicit target selection and
+  approval. FI2.6 mappings are optional and scoped by source identity. Sections sharing one
+  institution, instrument and masked identifier require separate explicit choices.
+- The workspace lock serializes approvals. Each section posts atomically through the existing
+  ledger and reconciliation path. An exact replay returns the retained outcome. A failed section
+  keeps its review and rolls back its ledger writes while previously approved sections stay closed.
+- Local preparation queues each selected section independently and persists its confirmed target
+  and category. The posting boundary enforces that target and repeated preparation of the same
+  section preserves its review and approval records.
+
+See [known issues](14-known-issues.md) for layout limits and release gates. Hosted acceptance
+remains pending under S1.2/CR6 and the AL1 deployment hold.

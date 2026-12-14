@@ -25,6 +25,7 @@ import { createTestDatabase } from "../src/data/testing/harness";
 import { parseStatementDocument } from "../src/domain/import/statementDocument";
 import { flowTotals } from "../src/domain/services/aggregation";
 import { emailReviews, reviewResult } from "../src/lib/transaction-email-review";
+import { statementSchema } from "../src/lib/statement-review";
 import type { Checkpoint } from "../src/data/cloud/sync";
 import { pool } from "./db";
 import { backendEnvironment } from "./env";
@@ -70,7 +71,7 @@ function syntheticStatementPdf(lines: string[], password?: string) {
   const body = lines
     .map((line, index) => `${index === 0 ? "" : "0 -20 Td "}(${pdfEscape(line)}) Tj`)
     .join(" ");
-  let content = Buffer.from(`BT /F1 12 Tf 20 250 Td ${body} ET`);
+  let content = Buffer.from(`BT /F1 12 Tf 20 350 Td ${body} ET`);
   let encryption = "";
   if (password) {
     const pad = (value: string) =>
@@ -419,6 +420,7 @@ async function unlock(
     text?: string;
     unlockToken?: string;
     rememberedPasswordId?: string | null;
+    sectioned?: boolean;
     canRemember?: boolean;
   };
 }
@@ -2382,12 +2384,18 @@ async function stagedStatementAttachment(
   owner: string,
   shared = false,
   bytes = bankStatement(),
+  liveRule = false,
 ) {
   const sha = createHash("sha256").update(bytes).digest("hex");
   const run = randomUUID(),
     rule = randomUUID(),
     messageId = randomUUID(),
     attachmentId = randomUUID();
+  if (liveRule)
+    await operator.query(
+      "INSERT INTO panam.email_import_rules(owner_id,id,sender,subject_contains,kind,enabled) VALUES($1,$2,'alerts@hdfcbank.com','','statement',true)",
+      [owner, rule],
+    );
   await operator.query(
     `INSERT INTO panam.email_import_runs (id,owner_id,google_subject,status,finished_at) VALUES ($1,$2,$3,'complete',now())`,
     [run, owner, randomUUID()],
@@ -2415,7 +2423,7 @@ async function stagedStatementAttachment(
     `INSERT INTO panam.email_import_matches (owner_id,run_id,rule_id,message_id,newly_staged) VALUES ($1,$2,$3,$4,true)`,
     [owner, run, rule, messageId],
   );
-  return { bytes, sha, messageId, attachmentId };
+  return { bytes, sha, messageId, attachmentId, rule };
 }
 
 it("staged Gmail attachment: integrity from staging through download; cross-owner denial", async () => {
@@ -2959,4 +2967,435 @@ it("synchronize: statement approvals converge on a second authenticated device (
     if (expected) expect(transactions).toEqual(expected);
     expected = transactions;
   }
+});
+
+it("approves original Gmail PDF sections independently and atomically on PostgreSQL", async () => {
+  const { one, two, other, operator, categoryId } = ctx;
+  const accountA = await freshAccount(operator, one.ownerId, "bank", "4242", 100_000);
+  const accountB = await freshAccount(operator, one.ownerId, "bank", "4242", 200_000);
+  const incompatible = await freshAccount(operator, one.ownerId, "creditCard", "4242", 0);
+  const foreignAccount = await freshAccount(operator, other.ownerId, "bank", "4242", 0);
+  const marker = randomUUID().slice(0, 8);
+  const pdf = syntheticStatementPdf(
+    [
+      `01/11/2026 UNATTRIBUTED ${marker} 99.00 DR`,
+      "HDFC Bank",
+      "Account ending 4242",
+      "Statement Period: 01/11/2026 to 30/11/2026",
+      "Opening Balance: INR 1,000.00",
+      "Closing Balance: INR 970.00",
+      `05/11/2026 CAFE ${marker} 10.00 DR`,
+      `06/11/2026 MARKET ${marker} 20.00 DR`,
+      "HDFC Bank",
+      "Account ending 4242",
+      "Statement Period: 01/12/2026 to 31/12/2026",
+      "Opening Balance: INR 2,000.00",
+      "Closing Balance: INR 1,930.00",
+      `05/12/2026 TICKET ${marker} 30.00 DR`,
+      `06/12/2026 HOTEL ${marker} 40.00 DR`,
+    ],
+    BANK_PASSWORD,
+  );
+  const staged = await stagedStatementAttachment(operator, one.ownerId, false, pdf, true);
+  const form = new FormData();
+  form.set("messageId", staged.messageId);
+  form.set("attachmentId", staged.attachmentId);
+  const created = await one.request(`${STATEMENTS}/source`, { method: "POST", body: form });
+  expect(created.status).toBe(200);
+  const { id } = (await created.json()) as { id: string };
+  const read = async (request = one.request) => {
+    const response = await request(STATEMENTS);
+    const { statements: items } = (await response.json()) as { statements: { id: string }[] };
+    return statementSchema.parse(items.find((item) => item.id === id));
+  };
+  const requestDecision = (request: typeof fetch, body: Record<string, unknown>) =>
+    request(`${STATEMENTS}/decide`, post({ id, ...body }));
+  const rowReview = (lineId: string, category = categoryId) => ({
+    lineId,
+    categoryId: category,
+    type: "expense",
+    paymentMethod: null,
+  });
+
+  // Even before unlock, a client cannot seed a document-wide confirmed row.
+  const beforeUnlock = await read();
+  expect(
+    (
+      await requestDecision(one.request, {
+        operation: "save",
+        revision: beforeUnlock.revision,
+        facts: {},
+        lines: [],
+      })
+    ).status,
+  ).toBe(400); // existing schema still validates the client payload first
+  const forgedFacts = parseStatementDocument("HDFC Bank", [], []).facts;
+  expect(
+    (
+      await requestDecision(one.request, {
+        operation: "save",
+        revision: beforeUnlock.revision,
+        facts: forgedFacts,
+        lines: [
+          {
+            amountMinor: 9900,
+            isCredit: false,
+            localDate: "2026-11-01",
+            description: "unattributed",
+            type: "expense",
+            accountId: accountA,
+            categoryId,
+            paymentMethod: null,
+          },
+        ],
+      })
+    ).status,
+  ).toBe(409);
+  expect(beforeUnlock.sourceRuleId).toBe(staged.rule);
+  expect(
+    (await unlock(one.request, id, { ruleId: beforeUnlock.sourceRuleId ?? null })).status,
+  ).toBe("password-required");
+  const unlocked = await unlock(one.request, id, {
+    password: BANK_PASSWORD,
+    ruleId: beforeUnlock.sourceRuleId ?? null,
+  });
+  expect(unlocked).toMatchObject({ status: "unlocked", sectioned: true, canRemember: true });
+  const savedPassword = await one.request(
+    `${STATEMENTS}/passwords`,
+    post({
+      operation: "save",
+      statementId: id,
+      unlockToken: unlocked.unlockToken,
+      confirmedUnlocked: true,
+      accountId: null,
+      ruleId: staged.rule,
+      institutionKey: null,
+      password: BANK_PASSWORD,
+    }),
+  );
+  expect(savedPassword.status).toBe(200);
+  const { credential } = (await savedPassword.json()) as { credential: { id: string } };
+  const loaded = await read(two);
+  const [first, second] = loaded.sectionReview!.sections;
+  expect(loaded.sectionReview!.sections).toHaveLength(2);
+  expect(first).toMatchObject({
+    sectionId: "section-1",
+    institution: "HDFC Bank",
+    instrument: "bank",
+    accountLastFour: "4242",
+    openingBalance: 100_000,
+    closingBalance: 97_000,
+    periodStart: "2026-11-01",
+    state: "pending",
+  });
+  expect(second).toMatchObject({
+    sectionId: "section-2",
+    institution: "HDFC Bank",
+    instrument: "bank",
+    accountLastFour: "4242",
+    openingBalance: 200_000,
+    closingBalance: 193_000,
+    periodStart: "2026-12-01",
+    state: "pending",
+  });
+  const firstIds = loaded.lines
+    .filter((line) => line.sectionId === first!.sectionId)
+    .map((line) => line.id);
+  const secondIds = loaded.lines
+    .filter((line) => line.sectionId === second!.sectionId)
+    .map((line) => line.id);
+  const unattributed = loaded.lines.find((line) => line.sectionId === null)!;
+  expect(firstIds).toHaveLength(2);
+  expect(secondIds).toHaveLength(2);
+  expect(unattributed.extracted.description).toContain("UNATTRIBUTED");
+  const saveFirst = {
+    operation: "section-save",
+    sectionId: first!.sectionId,
+    revision: first!.revision,
+    targetAccountId: accountA,
+    rows: firstIds.map((lineId) => rowReview(lineId)),
+  };
+  expect((await requestDecision(other.request, saveFirst)).status).toBe(404);
+  expect(
+    (await requestDecision(one.request, { ...saveFirst, sectionId: "section-999" })).status,
+  ).toBe(404);
+  expect(
+    (await requestDecision(one.request, { ...saveFirst, targetAccountId: incompatible })).status,
+  ).toBe(422);
+  expect(
+    (await requestDecision(one.request, { ...saveFirst, targetAccountId: foreignAccount })).status,
+  ).toBe(422);
+  expect(
+    (await requestDecision(one.request, { ...saveFirst, rows: [rowReview(secondIds[0]!)] })).status,
+  ).toBe(409);
+  expect(
+    (await requestDecision(one.request, { ...saveFirst, rows: [rowReview(unattributed.id)] }))
+      .status,
+  ).toBe(409);
+  expect(
+    (
+      await requestDecision(one.request, {
+        ...saveFirst,
+        rows: [{ ...rowReview(firstIds[0]!), amountMinor: 9900 }],
+      })
+    ).status,
+  ).toBe(400);
+  expect(
+    (
+      await requestDecision(one.request, {
+        operation: "save",
+        revision: loaded.revision,
+        facts: forgedFacts,
+        lines: [],
+      })
+    ).status,
+  ).toBe(409);
+  expect(
+    (
+      await one.request(
+        `${STATEMENTS}/extract`,
+        post({
+          id,
+          revision: loaded.revision,
+          facts: forgedFacts,
+          lines: [],
+        }),
+      )
+    ).status,
+  ).toBe(409);
+  expect(
+    (await approve(one.request, id, [firstIds[0]!, unattributed.id])).outcomes.every(
+      (outcome) => outcome.status === "failed",
+    ),
+  ).toBe(true);
+
+  const saved = await requestDecision(one.request, saveFirst);
+  expect(saved.status).toBe(200);
+  const { revision } = (await saved.json()) as { revision: string };
+  const approveFirst = {
+    operation: "section-approve",
+    sectionId: first!.sectionId,
+    revision,
+    targetAccountId: accountA,
+    selected: firstIds,
+  };
+  expect(
+    (await requestDecision(one.request, { ...approveFirst, selected: secondIds })).status,
+  ).toBe(409);
+  expect(
+    (await requestDecision(one.request, { ...approveFirst, targetAccountId: accountB })).status,
+  ).toBe(409);
+  const results = await Promise.all(
+    [one.request, two].map(async (request) => {
+      const result = await requestDecision(request, approveFirst);
+      expect(result.status).toBe(200);
+      return result.json();
+    }),
+  );
+  expect(results[0]).toEqual(results[1]);
+  expect(results[0].outcomes).toHaveLength(2);
+  expect(results[0].outcomes.every((row: { status: string }) => row.status === "imported")).toBe(
+    true,
+  );
+  expect(await (await requestDecision(two, approveFirst)).json()).toEqual(results[0]);
+  const partial = await read(two);
+  expect(partial.sectionReview!.sections).toMatchObject([
+    { state: "approved", targetAccountId: accountA },
+    { state: "pending", targetAccountId: null, revision: second!.revision },
+  ]);
+  expect(partial.lines.filter((row) => row.decision === "imported")).toHaveLength(2);
+
+  const balances = async () =>
+    (
+      await operator.query(
+        "SELECT id,balance_minor::int FROM panam.accounts WHERE id=ANY($1::text[]) ORDER BY id",
+        [[accountA, accountB]],
+      )
+    ).rows;
+  const afterFirst = await balances();
+  expect(afterFirst).toEqual(
+    expect.arrayContaining([
+      { id: accountA, balance_minor: 97_000 },
+      { id: accountB, balance_minor: 200_000 },
+    ]),
+  );
+
+  const saveSecond = {
+    operation: "section-save",
+    sectionId: second!.sectionId,
+    revision: second!.revision,
+    targetAccountId: accountB,
+    rows: [rowReview(secondIds[0]!), rowReview(secondIds[1]!, randomUUID())],
+  };
+  const failingSave = await requestDecision(two, saveSecond);
+  expect(failingSave.status).toBe(200);
+  const approveSecond = {
+    operation: "section-approve",
+    sectionId: second!.sectionId,
+    targetAccountId: accountB,
+    selected: secondIds,
+    revision: (await failingSave.json()).revision,
+  };
+  const ledgerBeforeFailure = await statementLedger(accountB);
+  const failed = await requestDecision(two, approveSecond);
+  expect(failed.status).toBe(200);
+  expect(await failed.json()).toMatchObject({
+    outcomes: [{ id: secondIds[1], status: "failed", message: "Choose an existing category." }],
+  });
+  expect(await balances()).toEqual(afterFirst);
+  expect(await statementLedger(accountB)).toEqual(ledgerBeforeFailure);
+  const afterFailure = await read();
+  expect(afterFailure.sectionReview!.sections).toMatchObject([
+    { state: "approved", targetAccountId: accountA },
+    { state: "failed", targetAccountId: accountB, failure: "Choose an existing category." },
+  ]);
+  expect(afterFailure.lines.filter((row) => row.decision === "imported")).toEqual(
+    partial.lines.filter((row) => row.decision === "imported"),
+  );
+  const corrected = await requestDecision(one.request, {
+    ...saveSecond,
+    revision: approveSecond.revision,
+    rows: secondIds.map((lineId) => rowReview(lineId)),
+  });
+  expect(corrected.status).toBe(200);
+  const finalResult = await requestDecision(one.request, {
+    ...approveSecond,
+    revision: (await corrected.json()).revision,
+  });
+  expect(finalResult.status).toBe(200);
+  expect(
+    (await finalResult.json()).outcomes.every(
+      (row: { status: string }) => row.status === "imported",
+    ),
+  ).toBe(true);
+  const final = await read(two);
+  expect(final.sha256).toBe(staged.sha);
+  expect(final.sectionReview!.sections.map((section) => section.state)).toEqual([
+    "approved",
+    "approved",
+  ]);
+  expect(final.lines.find((line) => line.id === unattributed.id)).toEqual(unattributed);
+  expect(final.lines.filter((line) => line.decision === "imported")).toHaveLength(4);
+  expect(
+    final.lines.map(({ id: lineId, extracted, fingerprint }) => ({
+      lineId,
+      extracted,
+      fingerprint,
+    })),
+  ).toEqual(
+    loaded.lines.map(({ id: lineId, extracted, fingerprint }) => ({
+      lineId,
+      extracted,
+      fingerprint,
+    })),
+  );
+  expect(await balances()).toEqual(
+    expect.arrayContaining([
+      { id: accountA, balance_minor: 97_000 },
+      { id: accountB, balance_minor: 193_000 },
+    ]),
+  );
+  expect(
+    (
+      await operator.query(
+        "SELECT id,message_id,attachment_id,source_bytes FROM panam.statement_imports WHERE owner_id=$1 AND sha256=decode($2,'hex')",
+        [one.ownerId, staged.sha],
+      )
+    ).rows,
+  ).toEqual([
+    { id, attachment_id: staged.attachmentId, message_id: staged.messageId, source_bytes: null },
+  ]);
+  expect(await uploadStatement(one.request, pdf, "same-original.pdf")).toMatchObject({
+    id,
+    duplicate: true,
+  });
+  expect(await unlock(two, id, { ruleId: staged.rule })).toMatchObject({
+    status: "unlocked",
+    sectioned: true,
+    rememberedPasswordId: credential.id,
+  });
+  expect(await read(two)).toEqual(final);
+});
+
+it("blocks legacy posting for an original PDF with an ambiguous combined account heading", async () => {
+  const { one, operator, categoryId } = ctx;
+  const accountId = await freshAccount(operator, one.ownerId, "bank", "4242", 100_000);
+  const source = await uploadStatement(
+    one.request,
+    syntheticStatementPdf([
+      "Consolidated statement",
+      "HDFC Bank",
+      "Account ending 4242 / Account ending 9898",
+      "05/11/2026 CAFE 15.00 DR",
+    ]),
+    "ambiguous-combined-statement.pdf",
+  );
+  const facts = parseStatementDocument("HDFC Bank", [], []).facts;
+  const original = await statementLedger(accountId);
+  const legacySave = await one.request(
+    `${STATEMENTS}/decide`,
+    post({
+      id: source.id,
+      operation: "save",
+      revision: source.id,
+      facts,
+      lines: [
+        {
+          amountMinor: 1500,
+          isCredit: false,
+          localDate: "2026-11-05",
+          description: "CAFE",
+          type: "expense",
+          accountId,
+          categoryId,
+          paymentMethod: null,
+        },
+      ],
+    }),
+  );
+  expect(legacySave.status).toBe(409);
+  // Simulate a corrected draft from before server classification was introduced.
+  const old = {
+    amountMinor: 1500,
+    isCredit: false,
+    localDate: "2026-11-05",
+    description: "Earlier correction",
+    type: "expense",
+    accountId,
+    categoryId,
+    paymentMethod: null,
+  };
+  const oldId = randomUUID();
+  await operator.query(
+    `INSERT INTO panam.statement_review_lines(owner_id,id,statement_id,ordinal,fingerprint,extracted,confirmed)
+     VALUES($1,$2,$3,0,$4,$5,$5)`,
+    [one.ownerId, oldId, source.id, "b".repeat(64), old],
+  );
+  expect(await unlock(one.request, source.id)).toMatchObject({
+    status: "unlocked",
+    sectioned: true,
+  });
+  const raw = await reviewSnapshot(source.id);
+  const review = statementSchema.parse(raw);
+  expect(review.sectionReview?.sections).toMatchObject([{ state: "unresolved" }]);
+  expect(review.lines).toMatchObject([
+    { id: oldId, sectionId: null, decision: null, confirmed: old },
+    { sectionId: null, decision: null, confirmed: null },
+  ]);
+  expect(
+    (
+      await approve(
+        one.request,
+        source.id,
+        review.lines.map((line) => line.id),
+      )
+    ).outcomes,
+  ).toEqual(
+    review.lines.map((line) => ({
+      id: line.id,
+      status: "failed",
+      message: "Review this statement by its source account sections.",
+    })),
+  );
+  expect(await statementLedger(accountId)).toEqual(original);
 });
