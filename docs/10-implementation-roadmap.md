@@ -757,7 +757,7 @@ acquisition.sql` belongs to M2; FI2.3.2 introduced no migration or shared schema
   reviewable; review eligibility reported from the existing entry-point contracts; no classification
   persistence; owner isolation; vault, proofs and authorization unchanged; retrieval deduplication and retry
   behavior unchanged.
-- **Pending:** M7–M9; FI2.9 onward. M6 investment distributions and FI2.8 multi-account document
+- **Pending:** M8–M9 and FI2.9 onward. M7 is implemented on its feature branch (see §21). M6 investment distributions and FI2.8 multi-account document
   approval are integrated locally on branch `int6-integration` (see §20b). M5 investment disposals and
   FI2.7 payment-method mappings are integrated locally on branch `int5-integration` (see §20).
   FI2.16 remains dependent on investment accounting completion (M2–M9).
@@ -1043,3 +1043,30 @@ M6 completes investment distribution accounting on `investment-m6-distributions`
 - Verified locally on Node 24.15.0 with disposable loopback PostgreSQL (M6 sync-pg suite) and the
   frontend/domain suite. Hosted verification and release remain gated by S1.2/CR6 and the AL1
   deployment hold; this is **not** a production-readiness claim.
+
+## 21. M7 — same-owner investment transfers
+
+MD07 transfers use the existing holding aggregate and FIFO position. Each confirmed operation links
+two holdings with the same validated ISIN and instrument type. It records exact source allocations
+and derives destination lots with the original acquisition dates. The holding ID identifies a position.
+If both positions have account links, they must differ. Incoming units can be recorded against an
+incomplete destination history while its total quantity and basis stay unknown. The transfer form
+offers explicit zero-unit confirmation for a new destination with no exposure evidence.
+
+Source lots, disposals and reinvestment records remain intact. Splits use cumulative proportional
+paise rounding so the allocated gross and every direct charge conserve their residuals, with the
+existing disposal basis rounding preserved. Current valuation requires confirmed evidence dated
+after the latest eligible transfer or sale. Historical observations and conflicts are retained.
+
+- Both holding postimages commit in one IndexedDB transaction and one owner-scoped PostgreSQL
+  revision. Exact replay is idempotent. Competing changes require review through the existing sync
+  workflow. PostgreSQL migration 027 adds the optional transfer journal to investments. The IndexedDB
+  schema version stays the same.
+- V2 backup preserves and validates paired transfer evidence. V1 export directs owners with confirmed
+  transfers to V2. The transfer workflow is available on investment details with destination, units,
+  date, FIFO basis preview, confirmation and linked history.
+- Local verification exercised 942 frontend tests and 210 backend tests against disposable
+  PostgreSQL, with the seven established environment gates skipped. The Webpack diagnostic static
+  export generated 64 routes. The canonical Turbopack build is blocked by an `EPERM` binding its
+  PostCSS worker port. The negative hosted build reached the intended AL1 rejection. The functional
+  checklist retains 424 entries.

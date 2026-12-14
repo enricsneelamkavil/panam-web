@@ -241,9 +241,9 @@ export interface InvestmentLot {
 
 export interface InvestmentAcquisition {
   readonly lots: readonly InvestmentLot[];
-  /** Explicit attestation that the lots account for all acquired units, including units later sold. */
+  /** Attestation that native acquisitions are complete. Incoming transfers are derived separately. */
   readonly quantityComplete: boolean;
-  /** Explicit attestation that the lots account for the entire holding cost basis. */
+  /** Attestation that native acquisition costs are confirmed, including charges. */
   readonly costComplete: boolean;
 }
 
@@ -310,6 +310,31 @@ export interface InvestmentDisposal extends DisposalEvidence {
   readonly realizedGainMinor?: Paise;
 }
 
+export interface InvestmentTransferEvidence {
+  readonly id: UUID;
+  readonly sourceId: UUID;
+  readonly destinationId: UUID;
+  readonly transferredOn: LocalDate;
+  readonly quantity: UnitDecimal;
+  /** Owner confirms that a destination with no exposure evidence starts with zero units. */
+  readonly destinationStartsEmpty?: true;
+}
+
+export interface TransferAllocation {
+  readonly lotId: UUID;
+  readonly acquiredOn: LocalDate;
+  readonly quantity: UnitDecimal;
+  readonly grossAmountMinor?: Paise;
+  readonly directCharges?: NonNullable<InvestmentLot["directCharges"]>;
+}
+
+export interface InvestmentTransfer extends InvestmentTransferEvidence {
+  /** Disposal prefixes fix the order of unit movements even on the same calendar day. */
+  readonly sourceDisposalCount: number;
+  readonly destinationDisposalCount: number;
+  readonly allocations: readonly TransferAllocation[];
+}
+
 export interface Investment extends BaseEntity {
   instrumentType: InstrumentType;
   name: string;
@@ -341,6 +366,8 @@ export interface Investment extends BaseEntity {
   acquisition?: InvestmentAcquisition;
   /** Confirmed sales in append order, with frozen FIFO allocations. */
   disposals?: readonly InvestmentDisposal[];
+  /** Confirmed incoming and outgoing transfers in append order. */
+  transfers?: readonly InvestmentTransfer[];
   /** Confirmed distributions (dividends, fees, taxes) in append order. */
   distributions?: readonly InvestmentDistribution[];
   /** Append-only confirmed valuation evidence. Stable identity per entry; the

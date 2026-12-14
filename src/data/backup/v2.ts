@@ -33,6 +33,7 @@ import type { PanamDatabase } from "../db/schema";
 import { findDuplicateKeys } from "../repositories/integrity";
 import { investmentAcquisitionSchema } from "../investment-acquisition";
 import { investmentPurchaseLinksError } from "../investment-purchase-links";
+import { investmentTransferLinksError, investmentTransfersSchema } from "../investment-transfers";
 import {
   disposalProvenanceSchema,
   investmentDisposalLinksError,
@@ -248,6 +249,7 @@ const investmentSchema = z
     symbol: z.string().optional(),
     acquisition: investmentAcquisitionSchema.optional(),
     disposals: investmentDisposalsSchema.exactOptional(),
+    transfers: investmentTransfersSchema.exactOptional(),
     distributions: z.optional(investmentDistributionsSchema),
     valuations: z.array(investmentValuationSchema).optional(),
     valuationConflict: z
@@ -267,14 +269,19 @@ const investmentSchema = z
   // dates — nested entries are not reached by the generic top-level date scan
   // on the backend workspace-command path.
   .superRefine((inv, ctx) => {
-    const disposals = validateInvestmentDisposals({
+    const movements = validateInvestmentDisposals({
       id: inv.id,
       ...(inv.acquisition === undefined ? {} : { acquisition: inv.acquisition }),
       ...(inv.disposals === undefined ? {} : { disposals: inv.disposals }),
+      ...(inv.transfers === undefined ? {} : { transfers: inv.transfers }),
       ...(inv.deletedAt === undefined ? {} : { deletedAt: inv.deletedAt }),
     });
-    if (!disposals.ok)
-      ctx.addIssue({ code: "custom", path: ["disposals"], message: disposals.error.message });
+    if (!movements.ok)
+      ctx.addIssue({
+        code: "custom",
+        path: [movements.error.code.startsWith("investment.transfer-") ? "transfers" : "disposals"],
+        message: movements.error.message,
+      });
     const distributions = replayDistributions({
       id: inv.id,
       ...(inv.distributions === undefined
@@ -719,6 +726,10 @@ export function parseV2Backup(json: unknown): Result<ParsedV2Backup> {
   ) {
     const error = distributionLinksError(entities);
     if (error) return err(invalidBackup([{ path: "investments.distributions", message: error }]));
+  }
+  if (entities.investments.some(({ transfers }) => transfers?.length)) {
+    const error = investmentTransferLinksError(entities.investments, entities.accounts);
+    if (error) return err(invalidBackup([{ path: "investments.transfers", message: error }]));
   }
   return ok({ entities, settings: payload.settings as Settings });
 }

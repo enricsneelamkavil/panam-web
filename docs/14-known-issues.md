@@ -1281,3 +1281,20 @@ Webpack production export succeeded on Node 24.15.0 and generated the expected *
   financial events. Remembered mappings never authorize financial posting.
 - Legacy V1 backup format is unaltered; `paymentMappings` is a v2-only owner settings group and is
   not carried by V1 (documented legacy backup limitation).
+
+## M7 — investment transfer scope
+
+- Manual transfers require a shared, valid ISIN and distinct holdings in one workspace. Positions
+  with incomplete acquisition quantities can receive units. Outgoing FIFO and remaining-position
+  totals require complete acquisition quantities. An eligible confirmed valuation strictly after the
+  change in units is required for a current valuation on a confirmed remaining position.
+- Confirmed unit movements are append-only and must follow the latest recorded sale or transfer date
+  on both holdings. Backdated corrections that would reorder confirmed movements require a future
+  correction workflow.
+- The M6 distribution command in the integrated baseline records dividend reinvestment metadata but
+  does not materialize its acquisition lot. M7 preserves the provenance and basis of reinvestment
+  lots already present. A distribution that only has reinvestment metadata remains insufficient
+  evidence of available units.
+- Hosted acceptance remains subject to the existing deployment gates. M8 and M9 remain pending.
+- The canonical Turbopack static export remains unverified for M7. Its PostCSS worker port
+  received `EPERM` during both standard and elevated runs. The Webpack diagnostic static export passed.

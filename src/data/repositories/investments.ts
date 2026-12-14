@@ -16,10 +16,14 @@ import type {
   DisposalEvidence,
   InvestmentDisposal,
   InvestmentOccurrence,
+  InvestmentTransfer,
+  InvestmentTransferEvidence,
   UUID,
 } from "@/domain/models/entities";
 import {
   previewInvestmentDisposal,
+  previewInvestmentTransfer,
+  transferSourceEvidence,
   validateInvestmentDisposals,
 } from "@/domain/services/investment-disposals";
 import {
@@ -36,7 +40,15 @@ import { projectInvestmentOccurrence } from "@/domain/events/projector";
 
 import { investmentAcquisitionSchema } from "../investment-acquisition";
 import { lotPaymentId, preservesPurchaseEvidence } from "../investment-purchase-links";
-import { validationError } from "@/lib/result";
+import { err, ok, toAppError, validationError, type Result } from "@/lib/result";
+import { toLocalDate } from "@/domain/dates";
+import { sortedStringify } from "../backup/json";
+import {
+  investmentTransferLinksError,
+  investmentTransfersSchema,
+  normalizeTransferEvidence,
+  preservesTransferEvidence,
+} from "../investment-transfers";
 import type { RepoContext } from "./run";
 import { touched, withIdentity, write } from "./run";
 import { removeEventsFor, syncEvent } from "./events";
@@ -65,6 +77,10 @@ export type InvestmentsRepository = {
   put(entity: Investment): Promise<void>;
   update(id: UUID, patch: EntityPatch<Investment>): Promise<Investment | null>;
   appendDisposal(evidence: DisposalEvidence): Promise<InvestmentDisposal>;
+  recordTransfer(
+    evidence: InvestmentTransferEvidence,
+    preview: InvestmentTransfer,
+  ): Promise<Result<InvestmentTransfer>>;
   appendDistribution(evidence: InvestmentDistribution): Promise<InvestmentDistribution>;
   remove(id: UUID): Promise<{ deleted: boolean; occurrencesRemoved: number }>;
 };
@@ -72,7 +88,7 @@ export type InvestmentsRepository = {
 export function investmentsRepository(ctx: RepoContext): InvestmentsRepository {
   const { db } = ctx;
 
-  async function putInvestment(investment: Investment, appendingDisposal = false) {
+  async function putInvestment(investment: Investment, movement?: "disposal" | "transfer") {
     if (investment.acquisition !== undefined) {
       investmentAcquisitionSchema.parse(investment.acquisition);
     }
@@ -91,7 +107,7 @@ export function investmentsRepository(ctx: RepoContext): InvestmentsRepository {
     }
     if (
       (previous && !preservesDisposalEvidence(previous, investment)) ||
-      (!appendingDisposal &&
+      (movement !== "disposal" &&
         (investment.disposals?.length ?? 0) !== (previous?.disposals?.length ?? 0))
     ) {
       throw validationError(
@@ -108,8 +124,15 @@ export function investmentsRepository(ctx: RepoContext): InvestmentsRepository {
         "This change would alter confirmed distribution evidence.",
       );
     }
-    if (investment.disposals !== undefined) {
-      investmentDisposalsSchema.parse(investment.disposals);
+    if (
+      (previous && !preservesTransferEvidence(previous, investment)) ||
+      (movement !== "transfer" &&
+        (investment.transfers?.length ?? 0) !== (previous?.transfers?.length ?? 0))
+    )
+      throw validationError("investment.transfer-edit", "This change would alter confirmed transfer evidence.");
+    if (investment.disposals !== undefined) investmentDisposalsSchema.parse(investment.disposals);
+    if (investment.transfers !== undefined) investmentTransfersSchema.parse(investment.transfers);
+    if (investment.disposals !== undefined || investment.transfers !== undefined) {
       const valid = validateInvestmentDisposals(investment);
       if (!valid.ok) throw valid.error;
     }
@@ -162,9 +185,71 @@ export function investmentsRepository(ctx: RepoContext): InvestmentsRepository {
         const result = previewInvestmentDisposal(holding, evidence);
         if (!result.ok) throw result.error;
         const disposals = [...(holding.disposals ?? []), result.value];
-        await putInvestment(touched(ctx, { ...holding, disposals }), true);
+        await putInvestment(touched(ctx, { ...holding, disposals }), "disposal");
         return result.value;
       });
+    },
+
+    async recordTransfer(input, confirmedPreview) {
+      const normalized = normalizeTransferEvidence(input);
+      if (!normalized.ok) return normalized;
+      const evidence = normalized.value;
+      try {
+        // One all-store UnitOfWork, including the paired sync outbox postimages.
+        return await write(ctx, async () => {
+          const holdings = await db.investments.toArray();
+          const existing = holdings
+            .flatMap(({ transfers }) => transfers ?? [])
+            .find(({ id }) => id === evidence.id);
+          if (existing) {
+            if (
+              sortedStringify(transferSourceEvidence(existing)) === sortedStringify(evidence) &&
+              sortedStringify(existing) === sortedStringify(confirmedPreview)
+            )
+              return ok(existing);
+            throw validationError("investment.transfer-replay", "This transfer ID is already in use.");
+          }
+          const source = holdings.find(({ id }) => id === evidence.sourceId);
+          const destination = holdings.find(({ id }) => id === evidence.destinationId);
+          if (!source || !destination || evidence.transferredOn > toLocalDate(ctx.now()))
+            throw validationError(
+              "investment.transfer-target",
+              "Choose valid holdings and a transfer date on or before today.",
+            );
+          if (
+            evidence.destinationStartsEmpty &&
+            await db.investmentOccurrences
+              .where("parentId")
+              .equals(destination.id)
+              .filter(({ isContributed }) => isContributed)
+              .first()
+          )
+            throw validationError("investment.transfer-empty", "The destination has recorded contributions.");
+          const result = previewInvestmentTransfer(source, destination, evidence);
+          if (!result.ok) throw result.error;
+          const { transfer, sourceAfter, destinationAfter } = result.value;
+          if (sortedStringify(transfer) !== sortedStringify(confirmedPreview))
+            throw validationError("investment.transfer-preview", "The holdings changed. Review the updated transfer preview.");
+          const error = investmentTransferLinksError(
+            holdings.map((holding) => {
+              if (holding.id === source.id) return sourceAfter;
+              if (holding.id === destination.id) return destinationAfter;
+              return holding;
+            }),
+            await db.accounts.toArray(),
+          );
+          if (error) throw validationError("investment.transfer-link", error);
+          await putInvestment(touched(ctx, sourceAfter), "transfer");
+          await putInvestment(touched(ctx, destinationAfter), "transfer");
+          return ok(transfer);
+        });
+      } catch (error) {
+        return err(toAppError(error, {
+          kind: "storage",
+          code: "investment.transfer-save",
+          message: "The transfer could not be recorded.",
+        }));
+      }
     },
 
     async appendDistribution(evidence) {
@@ -175,7 +260,7 @@ export function investmentsRepository(ctx: RepoContext): InvestmentsRepository {
         const result = previewInvestmentDistribution(holding, evidence);
         if (!result.ok) throw result.error;
         const distributions = [...(holding.distributions ?? []), result.value];
-        await putInvestment(touched(ctx, { ...holding, distributions }), true);
+        await putInvestment(touched(ctx, { ...holding, distributions }));
         return result.value;
       });
     },
@@ -184,6 +269,8 @@ export function investmentsRepository(ctx: RepoContext): InvestmentsRepository {
       return write(ctx, async () => {
         const investment = await db.investments.get(id);
         if (!investment) return { deleted: false, occurrencesRemoved: 0 };
+        if (investment.transfers?.length)
+          throw validationError("investment.transfer-delete", "This holding has confirmed transfers.");
         if (investment.disposals?.length) {
           throw validationError(
             "investment.disposal-delete",

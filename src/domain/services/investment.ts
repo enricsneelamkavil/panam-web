@@ -71,6 +71,7 @@ function remainingValuation(
   if (
     !valuation ||
     (position.latestDisposalDate && valuation.valuationDate <= position.latestDisposalDate) ||
+    (position.latestTransferDate && valuation.valuationDate <= position.latestTransferDate) ||
     (position.latestAcquisitionDate && valuation.valuationDate <= position.latestAcquisitionDate) ||
     (position.quantity === "0" && valuation.marketValueMinor !== 0)
   )
@@ -78,19 +79,22 @@ function remainingValuation(
   return valuation.marketValueMinor;
 }
 
-export function hasEligibleDisposals(investment: Investment, today: LocalDate): boolean {
-  return investment.disposals?.some(({ disposedOn }) => disposedOn <= today) ?? false;
+export function hasEligibleUnitMovements(investment: Investment, today: LocalDate): boolean {
+  return Boolean(
+    investment.disposals?.some(({ disposedOn }) => disposedOn <= today) ||
+    investment.transfers?.some(({ transferredOn }) => transferredOn <= today)
+  );
 }
 
-/** Market value uses MD15 chronology. A sale makes an earlier snapshot historical. */
+/** Market value uses MD15 chronology. A sale or transfer makes an earlier snapshot historical. */
 export function investmentMarketValue(investment: Investment, today: LocalDate): Paise | undefined {
-  if (!hasEligibleDisposals(investment, today))
+  if (!hasEligibleUnitMovements(investment, today))
     return valuationSnapshot(investment, today).currentValueMinor;
   const position = investmentPosition(investment, today);
   return position.ok ? remainingValuation(investment, today, position.value) : undefined;
 }
 
-/** Legacy holdings use contribution history. Confirmed disposals use remaining FIFO basis. */
+/** Legacy holdings use contribution history. Sales and transfers use remaining FIFO basis. */
 export function investmentReturns(
   investment: Investment,
   occurrences: readonly InvestmentOccurrence[],
@@ -98,7 +102,7 @@ export function investmentReturns(
 ): InvestmentReturns | null {
   let current: Paise | undefined;
   let investedMinor: Paise;
-  if (hasEligibleDisposals(investment, today)) {
+  if (hasEligibleUnitMovements(investment, today)) {
     const position = investmentPosition(investment, today);
     if (!position.ok || position.value.remainingCostMinor === undefined) return null;
     investedMinor = position.value.remainingCostMinor;

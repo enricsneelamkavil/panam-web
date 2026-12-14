@@ -18,6 +18,7 @@ import {
 import { support, WORKSPACE_LIMIT, workspaceTables } from "../src/data/cloud/workspace";
 import { HttpError } from "./auth";
 import { withOwner } from "./db";
+import { assertTransferCommand } from "./investment-transfers";
 import { assertDisposalCommand, assertDisposalRelationships } from "./investment-disposals";
 import { assertDistributionCommand, assertDistributionRelationships } from "./investment-distributions";
 import { assertPurchaseCommand, assertPurchaseLotsPreserved, assertPurchaseRelationships } from "./investment-purchases";
@@ -325,6 +326,7 @@ export async function commitWorkspaceCommand(
   changes: Change[],
   bytes: number,
 ) {
+  await assertTransferCommand(client, owner, changes);
   const checkPurchases = await assertPurchaseCommand(client, owner, changes);
   const checkDisposals = await assertDisposalCommand(client, owner, changes);
   const checkDistributions = await assertDistributionCommand(client, owner, changes);

@@ -211,3 +211,49 @@ it("attests existing units, previews FIFO and charges, and posts proceeds only o
     });
   });
 });
+
+it("reviews and confirms a non-cash transfer and shows its history on both holdings", async () => {
+  await withTestDatabase(async (db) => {
+    mocks.context = createRepoContext(db, { now: () => Date.UTC(2026, 6, 1) });
+    const repo = investmentsRepository(mocks.context);
+    const isin = "INE009A01029";
+    const source = await repo.create(investment({
+      name: "Source fund", isin,
+      currentValueMinor: 5000,
+      lastValuationDate: "2026-06-28",
+      acquisition: {
+        quantityComplete: true, costComplete: false,
+        lots: [{ id: "source-lot", acquiredOn: "2026-03-01", quantity: "3" }],
+      },
+    }));
+    const destination = await repo.create(investment({ name: "Destination fund", isin, amountMinor: 0 }));
+    await repo.create(investment({ name: "Unidentified fund", amountMinor: 0 }));
+    mocks.searchParams = new URLSearchParams("id=" + source.id);
+    const view = render(<InvestmentDetail />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Transfer units" }));
+    await screen.findByRole("option", { name: "Destination fund" });
+    expect(screen.queryByRole("option", { name: "Unidentified fund" })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Destination holding"), { target: { value: destination.id } });
+    fireEvent.click(screen.getByText("I confirm the destination held zero units before this transfer"));
+    fireEvent.change(screen.getByLabelText("Units to transfer"), { target: { value: "1.25" } });
+    fireEvent.click(screen.getByRole("button", { name: "Review transfer" }));
+    expect(await screen.findByText(/Acquired 2026-03-01 · 1.25 units · Cost unknown/)).toBeInTheDocument();
+    expect((await repo.get(source.id))?.transfers).toBeUndefined();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm transfer" }));
+    expect(await screen.findByRole("link", { name: "Destination holding" }))
+      .toHaveAttribute("href", `/investments/detail?id=${destination.id}`);
+    expect(await db.transactions.count()).toBe(0);
+    expect((await repo.get(source.id))?.currentValueMinor).toBe(5000);
+    fireEvent.click(screen.getByRole("button", { name: "Edit holding & valuation" }));
+    expect(await screen.findByLabelText(/Current value/)).toHaveValue("");
+    expect(screen.getByLabelText("Last valuation date")).toHaveValue("");
+
+    view.unmount();
+    mocks.searchParams = new URLSearchParams("id=" + destination.id);
+    render(<InvestmentDetail />);
+    expect(await screen.findByRole("link", { name: "Source holding" }))
+      .toHaveAttribute("href", `/investments/detail?id=${source.id}`);
+    expect(screen.getByText(/1.25 units received/)).toBeInTheDocument();
+  });
+});

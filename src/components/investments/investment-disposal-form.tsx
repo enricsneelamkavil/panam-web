@@ -13,7 +13,7 @@ import type {
   InvestmentLot,
   Transaction,
 } from "@/domain/models/entities";
-import { previewInvestmentDisposal } from "@/domain/services/investment-disposals";
+import { incomingTransferLots, previewInvestmentDisposal } from "@/domain/services/investment-disposals";
 import { compatibleDisposalCredit, eligibleProceedsAccount } from "@/data/investment-disposals";
 import { accountsRepository } from "@/data/repositories/accounts";
 import {
@@ -146,7 +146,10 @@ export function InvestmentDisposalForm({
         plan.value.netProceedsMinor
     )
       return setError("Select the recorded credit that matches the net proceeds.");
-    setReview({ input, plan: plan.value, lots: current.acquisition?.lots ?? [] });
+    const incoming = (current.transfers ?? [])
+      .filter(({ destinationId }) => destinationId === current.id)
+      .flatMap(incomingTransferLots);
+    setReview({ input, plan: plan.value, lots: [...(current.acquisition?.lots ?? []), ...incoming] });
   }
 
   async function confirm() {

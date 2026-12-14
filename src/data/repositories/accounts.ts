@@ -38,6 +38,9 @@ export function accountsRepository(ctx: RepoContext): AccountsRepository {
 
   async function assertDisposalAccountPreserved(before: Account, next: Account | null) {
     if (next && next.type === before.type && next.deletedAt === undefined) return;
+    if ((!next || next.deletedAt !== undefined) && await db.investments
+      .filter(({ accountId, transfers }) => accountId === before.id && !!transfers?.length).first())
+      throw validationError("investment.transfer-account", "This account is linked to a confirmed investment transfer.");
     const credit = await db.transactions
       .where("accountId")
       .equals(before.id)

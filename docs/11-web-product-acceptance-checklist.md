@@ -89,6 +89,10 @@ A feature is not acceptable until all are true (see `10-implementation-roadmap.m
 
 ---
 
+M7 verification for W-17 covers paired same-owner transfers, acquisition basis and date conservation,
+valuation eligibility, atomic rollback, V2 round-trip and owner-scoped sync. See
+[the M7 roadmap entry](10-implementation-roadmap.md#21-m7--same-owner-investment-transfers).
+
 ## Persistence sign-off (Checkpoint 2D) — classification
 
 Each persistence acceptance criterion classified **Verified** / **Verified with limitations** / **Deferred to a named

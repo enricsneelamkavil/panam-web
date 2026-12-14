@@ -12,7 +12,7 @@ import {
   investmentOccurrencesRepository,
 } from "@/data/repositories/investments";
 import {
-  hasEligibleDisposals,
+  hasEligibleUnitMovements,
   investedValueMinor,
   investmentMarketValue,
   investmentReturns,
@@ -79,13 +79,13 @@ export function InvestmentScreen() {
     0,
   );
   let unvalued = 0;
-  let missingAfterSale = 0;
+  let missingAfterMovement = 0;
   const values = new Map(
     investments.map((holding) => {
       const observed = investmentMarketValue(holding, today);
       if (observed !== undefined) return [holding.id, observed];
-      if (hasEligibleDisposals(holding, today)) {
-        missingAfterSale++;
+      if (hasEligibleUnitMovements(holding, today)) {
+        missingAfterMovement++;
         return [holding.id, undefined];
       }
       unvalued++;
@@ -126,14 +126,14 @@ export function InvestmentScreen() {
             <FinancialMetric large label="Total invested" value={formatPaise(totalInvested)} />
             <FinancialMetric
               label={
-                missingAfterSale
+                missingAfterMovement
                   ? "Portfolio value · some holdings await valuation"
                   : unvalued
                     ? "Recorded value · holdings without valuations use cost"
                     : "Portfolio value"
               }
               value={
-                investments.length > 0 && missingAfterSale === investments.length
+                investments.length > 0 && missingAfterMovement === investments.length
                   ? "Unavailable"
                   : formatPaise(totalCurrent)
               }
@@ -235,7 +235,7 @@ export function InvestmentScreen() {
                           </div>
                           <div className="min-w-0 text-right">
                             <dt className="text-xs font-medium text-muted-foreground">
-                              {hasEligibleDisposals(i, today) ? "Unrealized return" : "Returns"}
+                              {hasEligibleUnitMovements(i, today) ? "Unrealized return" : "Returns"}
                             </dt>
                             <dd
                               className={`mt-1 text-sm font-semibold break-words tabular-nums ${

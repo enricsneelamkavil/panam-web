@@ -3,6 +3,7 @@ import { BalanceBand, FormPanel, listClass } from "../ui/workspace";
 import { PageHeader, FinancialMetric } from "../ui/finance";
 import { InvestmentForm } from "./investment-form";
 import { InvestmentDisposalForm } from "./investment-disposal-form";
+import { InvestmentTransferForm } from "./investment-transfer-form";
 import { InvestmentDistributionForm } from "./investment-distribution-form";
 import { confirmInvestmentUnits } from "@/data/repositories/investment-disposals";
 import { investmentPosition } from "@/domain/services/investment-disposals";
@@ -27,7 +28,9 @@ import {
   reverseInvestmentContribution,
 } from "@/data/repositories/linked-payments";
 import {
+  hasEligibleUnitMovements,
   investedValueMinor,
+  investmentMarketValue,
   investmentReturns,
   totalContributedMinor,
 } from "@/domain/services/investment";
@@ -111,12 +114,15 @@ function Inner() {
   const ret = investmentReturns(inv, occ, today);
   const position = investmentPosition(inv, today);
   const hasDisposals = !!inv.disposals?.length;
+  const hasTransfers = !!inv.transfers?.length;
+  const afterMovement = hasEligibleUnitMovements(inv, today);
   const lots = inv.acquisition?.lots ?? [];
   const canReviewUnits =
     !inv.acquisition?.quantityComplete &&
     lots.length > 0 &&
     lots.every(({ quantity }) => quantity !== undefined);
   const snapshot = valuationSnapshot(inv, today);
+  const currentValue = hasTransfers ? investmentMarketValue(inv, today) : snapshot.currentValueMinor;
   const conflictState = valuationConflictState(inv, today);
   const conflictEntries =
     conflictState.kind !== "none"
@@ -221,14 +227,14 @@ function Inner() {
         <FinancialMetric large label="Invested" value={formatPaise(invested)} />
         <FinancialMetric
           label={
-            snapshot.lastValuationDate
-              ? `${hasDisposals ? "Recorded valuation" : "Valuation"} · ${snapshot.lastValuationDate}`
+            currentValue !== undefined && snapshot.lastValuationDate
+              ? `${hasDisposals && !hasTransfers ? "Recorded valuation" : "Valuation"} · ${snapshot.lastValuationDate}`
               : "Recorded valuation"
           }
-          value={snapshot.currentValueMinor === undefined ? "—" : formatPaise(snapshot.currentValueMinor)}
+          value={currentValue === undefined ? "Unavailable" : formatPaise(currentValue)}
         />
         <FinancialMetric
-          label={hasDisposals ? "Unrealized return" : "Valuation return"}
+          label={afterMovement ? "Unrealized return" : "Valuation return"}
           value={
             ret
               ? `${formatPaise(ret.absoluteReturnMinor)}${ret.percent === null ? "" : ` (${ret.percent.toFixed(2)}%)`}`
@@ -447,6 +453,34 @@ function Inner() {
           </ul>
         )}
       </section>
+      {(hasTransfers || (ctx && inv.isin && position.ok && position.value.quantity !== "0")) && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="font-semibold">Transfers</h2>
+            {ctx && inv.isin && position.ok && position.value.quantity !== "0" && (
+              <FormPanel secondary label="Transfer units" onChange={() => setReloadKey((key) => key + 1)}>
+                {(actions) => <InvestmentTransferForm investment={inv} today={today} {...actions} />}
+              </FormPanel>
+            )}
+          </div>
+          {hasTransfers && (
+            <ul className={listClass}>
+              {inv.transfers?.map((transfer) => {
+                const incoming = transfer.destinationId === inv.id;
+                const peer = incoming ? transfer.sourceId : transfer.destinationId;
+                return (
+                  <li className="p-4 text-sm" key={transfer.id}>
+                    {transfer.transferredOn} · {transfer.quantity} units {incoming ? "received" : "sent"} ·{" "}
+                    <Link className="underline" href={`/investments/detail/?id=${encodeURIComponent(peer)}`}>
+                      {incoming ? "Source holding" : "Destination holding"}
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+      )}
       {inv.distributions?.length ? (
         <section className="space-y-3">
           <div className="flex flex-wrap gap-x-6 gap-y-2">

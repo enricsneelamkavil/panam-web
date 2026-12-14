@@ -9,6 +9,8 @@ import type { Account, Cadence, InstrumentType, Investment } from "@/domain/mode
 import { normalizeIsin, normalizeSymbol } from "@/domain/import/securityIdentity";
 import { parseRupees } from "@/domain/money";
 import { toLocalDate } from "@/domain/dates";
+import { investmentMarketValue } from "@/domain/services/investment";
+import { valuationSnapshot } from "@/domain/services/investment-valuation";
 import { accountsRepository } from "@/data/repositories/accounts";
 import {
   createInvestmentWithSchedule,
@@ -58,12 +60,19 @@ export function InvestmentForm({
   const [priorAmount, setPriorAmount] = useState(() =>
     investment ? (investment.priorAmountMinor / 100).toString() : "0",
   );
-  const [currentValue, setCurrentValue] = useState(() =>
-    investment?.currentValueMinor !== undefined
-      ? (investment.currentValueMinor / 100).toString()
-      : "",
-  );
-  const [lastValuationDate, setLastValuationDate] = useState(investment?.lastValuationDate ?? "");
+  const [{ currentValue, lastValuationDate }, setValuation] = useState(() => {
+    let value = investment?.currentValueMinor;
+    let date = investment?.lastValuationDate;
+    if (investment?.transfers?.length) {
+      const today = toLocalDate(ctx?.now() ?? Date.now());
+      value = investmentMarketValue(investment, today);
+      date = value === undefined ? undefined : valuationSnapshot(investment, today).lastValuationDate;
+    }
+    return {
+      currentValue: value === undefined ? "" : (value / 100).toString(),
+      lastValuationDate: date ?? "",
+    };
+  });
   const [upstoxHoldingName, setUpstoxHoldingName] = useState(investment?.upstoxHoldingName ?? "");
   const [isin, setIsin] = useState(investment?.isin ?? "");
   const [symbol, setSymbol] = useState(investment?.symbol ?? "");
@@ -297,7 +306,7 @@ export function InvestmentForm({
             className={inputClass}
             inputMode="decimal"
             value={currentValue}
-            onChange={(e) => setCurrentValue(e.target.value)}
+            onChange={(e) => setValuation({ currentValue: e.target.value, lastValuationDate })}
           />
         </Field>
         <Field label="Last valuation date">
@@ -305,7 +314,7 @@ export function InvestmentForm({
             type="date"
             className={inputClass}
             value={lastValuationDate}
-            onChange={(e) => setLastValuationDate(e.target.value)}
+            onChange={(e) => setValuation({ currentValue, lastValuationDate: e.target.value })}
           />
         </Field>
         <Field label="Holding name for statement matching">
