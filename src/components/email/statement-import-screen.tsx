@@ -239,11 +239,14 @@ export function StatementImportScreen({
     await runReviewAction(async () => {
       let possibleMatches = 0;
       // Prepare each section independently; unattributed rows are never queued for posting.
+      // Each candidate carries its sectionId in the payload so approval routes to its own
+      // section's confirmed account rather than last-four matching alone.
       for (const section of sections) {
         const { possibleMatches: matches } = await prepareStatementCandidates(
           ctx,
           section.lines,
           source,
+          section.sectionId,
         );
         possibleMatches += matches;
       }
@@ -258,11 +261,18 @@ export function StatementImportScreen({
     if (!ctx) return;
     await runReviewAction(async () => {
       try {
-        // Posting boundary: each candidate posts to the account carried in its own payload
-        // (resolved from that line's last-four digits within its section). A multi-account
-        // document never falls back to a single document-wide account or the most-recent
-        // account, and unattributed rows are never queued, so they cannot be posted here.
-        const result = await applyConfirmedCandidate(ctx, candidate, {}, {
+        // Posting boundary: route to this candidate's own section's explicitly confirmed
+        // target account, never to last-four matching alone nor to a document-wide account.
+        const payload = candidate.payload;
+        const sectionId =
+          payload && typeof payload === "object" && "sectionId" in payload
+            ? (payload as { sectionId?: string }).sectionId ?? null
+            : null;
+        const confirmedAccount =
+          sectionId && sectionAccountIds[sectionId] !== undefined
+            ? sectionAccountIds[sectionId]!
+            : null;
+        const result = await applyConfirmedCandidate(ctx, candidate, confirmedAccount ? { accountId: confirmedAccount } : {}, {
           confirmSeparateStatementEntry: confirmedSeparate === candidate.id,
         });
         setConfirmedSeparate(null);
@@ -271,11 +281,9 @@ export function StatementImportScreen({
         setMessage(result.alreadyImported ? "Entry was already imported." : "Entry imported.");
         // FI2.6: optionally persist the account mapping after a confirmed import.
         if (rememberMapping) {
-          const payload = candidate.payload;
-          const accountId =
-            payload && typeof payload === "object" && "accountId" in payload
-              ? (payload as { accountId?: string }).accountId
-              : undefined;
+          const accountId = confirmedAccount ?? (payload && typeof payload === "object" && "accountId" in payload
+            ? (payload as { accountId?: string }).accountId
+            : undefined);
           if (accountId) {
             await persistImportMapping(accountId);
             setRememberMapping(false);

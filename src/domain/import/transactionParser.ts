@@ -332,6 +332,8 @@ const suggestionSchema = z.strictObject({
   refundedTransactionId: z.string().optional(),
   rawText: z.string(),
   confidenceNotes: z.array(z.string()),
+  /** Section membership for multi-account statements; not used to build the transaction. */
+  sectionId: z.string().optional(),
 });
 /** Validate persisted/AI-shaped unknown output before prefill; never writes. */
 export function parseSmartSuggestion(payload: unknown): SmartTransactionSuggestion | null {

@@ -218,9 +218,9 @@ it("keeps possible matches and source evidence in the queue and allows an explic
     await applyConfirmedCandidate(ctx, candidate);
     const rawText = "Account 1234 CAFE 2026-12-01 123.45 DR";
     const { lines } = parseStatementText(`${rawText}\n${rawText}`, [], []);
-    await expect(prepareStatementCandidates(ctx, lines, "statement")).resolves.toEqual({
-      possibleMatches: 2,
-    });
+    const prepared = await prepareStatementCandidates(ctx, lines, "statement");
+    expect(prepared.possibleMatches).toBe(2);
+    expect(prepared.created).toHaveLength(2);
     const entries = (await repo.list()).filter((entry) => entry.status === "pending");
     expect(entries).toHaveLength(2);
     expect(entries.map((entry) => entry.payload)).toEqual(
@@ -282,6 +282,55 @@ it("posts each section candidate only to its section's selected account", async 
 
     // Posting boundary: candidate posts to section-1's selected account (targetA), never to targetB.
     const result = await applyConfirmedCandidate(ctx, mine[0]!, {
+      accountId: targetA.id,
+      categoryId: category.id,
+    });
+    expect(result.transaction.accountId).toBe(targetA.id);
+    expect(await db.transactions.count()).toBe(1);
+    const onB = await db.transactions.where("accountId").equals(targetB.id).toArray();
+    expect(onB).toEqual([]);
+  });
+});
+
+it("routes to the explicitly confirmed account on same-last-four collision", async () => {
+  await withTestDatabase(async (db) => {
+    const { ctx, repo } = await setup(db, "statement");
+    const uow = createUnitOfWork(ctx);
+    const category = await uow.categories.create({
+      name: "Food",
+      icon: "utensils",
+      isPreset: false,
+      colorIndex: 0,
+    });
+    // Same institution/type and identical masked last four: targetB is created first, so a
+    // last-four lookup would resolve to targetB (the wrong account).
+    const targetB = await uow.accounts.create({
+      name: "Wrong Bank",
+      type: "bank",
+      balanceMinor: 0,
+      lastFourDigits: "1111",
+    });
+    const targetA = await uow.accounts.create({
+      name: "Right Bank",
+      type: "bank",
+      balanceMinor: 0,
+      lastFourDigits: "1111",
+    });
+    const lines = [
+      {
+        amountMinor: 5000,
+        isCredit: false,
+        localDate: "2026-12-01",
+        description: "CAFE",
+        lastFourDigits: "1111",
+        sourceText: "CAFE 2026-12-01 INR 50.00 DR",
+        sourceLine: 1,
+      },
+    ];
+    await prepareStatementCandidates(ctx, lines, "statement");
+    const entry = (await repo.list()).filter((entry) => entry.status === "pending")[0];
+    // Explicitly confirmed account routes to targetA even though last four collide with targetB.
+    const result = await applyConfirmedCandidate(ctx, entry, {
       accountId: targetA.id,
       categoryId: category.id,
     });

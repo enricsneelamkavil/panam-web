@@ -5,6 +5,7 @@ import {
 } from "@/domain/import/statementReconciler";
 
 import { importCandidatesRepository } from "./import-candidates";
+import { newId } from "@/lib/ids";
 import type { RepoContext } from "./run";
 import { runUnitOfWork } from "./unit-of-work";
 
@@ -12,7 +13,8 @@ export async function prepareStatementCandidates(
   ctx: RepoContext,
   lines: readonly StatementLineItem[],
   source: string,
-) {
+  sectionId: string | null = null,
+): Promise<{ possibleMatches: number; created: string[] }> {
   return runUnitOfWork(ctx, async (uow) => {
     const repo = importCandidatesRepository(uow.ctx);
     const [accounts, transactions] = await Promise.all([
@@ -26,6 +28,7 @@ export async function prepareStatementCandidates(
       sourceLabel: source,
     });
     let possibleMatches = 0;
+    const created: string[] = [];
     for (const [index, line] of lines.entries()) {
       const confidenceNotes: string[] = [];
       if (line.sourceLine !== undefined) confidenceNotes.push(`Source line ${line.sourceLine}`);
@@ -37,7 +40,9 @@ export async function prepareStatementCandidates(
         (row) => line.lastFourDigits && row.lastFourDigits === line.lastFourDigits,
       );
       const { parsed, matchedRefundTransactionId } = candidateForLine(line, transactions);
+      const id = newId();
       await repo.createCandidate({
+        id,
         batchId: batch.id,
         kind: "transaction",
         status: "pending",
@@ -51,12 +56,14 @@ export async function prepareStatementCandidates(
           merchantName: line.description,
           note: line.description,
           ...(account ? { accountId: account.id } : {}),
+          ...(sectionId ? { sectionId } : {}),
           ...(matchedRefundTransactionId
             ? { refundedTransactionId: matchedRefundTransactionId }
             : {}),
         },
       });
+      created.push(id);
     }
-    return { possibleMatches };
+    return { possibleMatches, created };
   });
 }

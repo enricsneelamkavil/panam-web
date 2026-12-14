@@ -1005,24 +1005,27 @@ from lockfile (no dependency/lockfile changes).
 - `StatementImportScreen` (local/manual caller): uses `parseStatementDocument`, renders each section
   independently with identity/period/balances/row count/warnings and a per-section account selector,
   shows unattributed rows as blocked/unresolved (excluded from review/posting), and gates multi-account
-  preparation on per-section account selection. Posting routes each candidate to its own
-  `payload.accountId` (resolved from that line's last-four digits within its section) — no silent
-  cross-account or document-wide fallback.
-- `import-apply.test.ts`: new posting-boundary test (candidate posts only to caller-selected account;
-  cross-account rejected).
+  preparation on per-section account selection. Each candidate carries its `sectionId` in the payload
+  and `accept` posts to the section's explicitly confirmed target account (`patch.accountId`), never to
+  last-four matching alone nor to a document-wide account — closing the same-last-four collision risk.
+- `import-apply.test.ts`: posting-boundary tests (candidate posts only to caller-selected account;
+  cross-account and same-last-four collision rejected).
 - Regression: 10 domain multi-account tests (stable IDs, partition/no-duplication, distinct masked
-  identifiers, single-account compatibility, unattributed rows) plus existing 3; full suite 907 tests
+  identifiers, single-account compatibility, unattributed rows) plus existing 3; full suite 908 tests
   pass; coverage 93.26%/86.3%/97.21%/96.16% vs 85/80/85/85; typecheck, lint, docs:check,
   secrets:tracked/staged clean; `PANAM_HOSTED_BUILD=1 npm run build` intentionally AL1-rejected.
 
-**Remaining (FI2.8 not complete):**
-- Gmail-staged statement caller (`src/app/(app)/email/statements`, backend `statement-imports.ts`)
-  not yet section-aware; protected-PDF single-unlock multi-section extraction not wired;
-- per-section durable review/approval status and per-section mapping state not persisted;
-- backend posting-boundary validation (section identity, target compatibility, ownership) not added
-  beyond the local caller; no migration used (025 reserved for M6; 026 not required);
+**Remaining (FI2.8 not complete — backend/Gmail blocker for FI2.8-FIN):**
+- Backend `statement-imports.ts` is not section-aware: no durable per-section persistence (section IDs,
+  per-section review status, attributed rows, balances) and no migration (026 reserved if needed;
+  001–024 unchanged, 025 reserved for M6). Backend posting-boundary validation (section identity,
+  authorized source, row membership, target ownership/compatibility, existing section approval state,
+  atomic rollback of failed section without invalidating approved sections) is not implemented.
+- Gmail-staged statement caller not section-aware; protected-PDF single-unlock multi-section extraction
+  not wired; per-section durable mapping state not persisted.
 - `verify:backend` (PostgreSQL) and regular Turbopack `npm run build` not run — regular build is
   obstructed by a pre-existing environment worker-port limitation, not by this change.
 
 No push or remote change occurred.
+
 

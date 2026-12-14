@@ -69,16 +69,16 @@ time. Explicit deletion can release a source immediately while protecting any sh
   unresolved. `ParsedStatementDocument` stays single-account compatible.
 - **Local caller wired (verified):** `StatementImportScreen` renders sections independently with
   per-section account selection, shows unattributed rows as blocked/unresolved (excluded from posting),
-  and gates multi-account preparation on per-section account selection. Posting routes each candidate to
-  its own `payload.accountId` (last-four match within its section) — no silent cross-account or
-  document-wide fallback.
-- **Not complete:** Gmail-staged statement caller and backend `statement-imports.ts` not section-aware;
-  protected-PDF single-unlock multi-section extraction not wired; per-section durable review/approval
-  status and per-section mapping state not persisted; backend posting-boundary validation not added;
-  no migration used (025 reserved for M6; 026 not required). `verify:backend` (PostgreSQL) and the
-  regular Turbopack `npm run build` were not run — the regular build is obstructed by a pre-existing
-  environment worker-port limitation, not by this change. `PANAM_HOSTED_BUILD=1 npm run build` is
-  intentionally AL1-rejected (deployment guard unmodified).
+  and gates multi-account preparation on per-section account selection. Each candidate carries its
+  `sectionId` and posting routes to the section's explicitly confirmed target account (`patch.accountId`),
+  never to last-four matching alone — closing the same-last-four collision risk.
+- **Not complete (backend/Gmail blocker for FI2.8-FIN):** Gmail-staged statement caller and backend
+  `statement-imports.ts` not section-aware; protected-PDF single-unlock multi-section extraction not
+  wired; per-section durable review/approval status and per-section mapping state not persisted;
+  backend posting-boundary validation not added; no migration used (025 reserved for M6; 026 not
+  required). `verify:backend` (PostgreSQL) and the regular Turbopack `npm run build` were not run — the
+  regular build is obstructed by a pre-existing environment worker-port limitation, not by this change.
+  `PANAM_HOSTED_BUILD=1 npm run build` is intentionally AL1-rejected (deployment guard unmodified).
 
 ## FIR10 local acceptance and open gates
 
