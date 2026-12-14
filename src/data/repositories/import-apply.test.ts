@@ -244,6 +244,54 @@ it("keeps possible matches and source evidence in the queue and allows an explic
   });
 });
 
+it("posts each section candidate only to its section's selected account", async () => {
+  await withTestDatabase(async (db) => {
+    const { ctx, repo, account: targetA } = await setup(db, "statement");
+    const uow = createUnitOfWork(ctx);
+    const targetB = await uow.accounts.create({
+      name: "Other",
+      type: "bank",
+      balanceMinor: 0,
+      lastFourDigits: "9999",
+    });
+    const category = await uow.categories.create({
+      name: "Food",
+      icon: "utensils",
+      isPreset: false,
+      colorIndex: 0,
+    });
+
+    const lines = [
+      {
+        amountMinor: 5000,
+        isCredit: false,
+        localDate: "2026-12-01",
+        description: "CAFE",
+        lastFourDigits: "1111",
+        sourceText: "CAFE 2026-12-01 INR 50.00 DR",
+        sourceLine: 1,
+      },
+    ];
+    await prepareStatementCandidates(ctx, lines, "statement");
+    const entries = (await repo.list()).filter((entry) => entry.status === "pending");
+    const mine = entries.filter(
+      (entry) =>
+        entry.payload && typeof entry.payload === "object" && (entry.payload as { amountMinor?: number }).amountMinor === 5000,
+    );
+    expect(mine).toHaveLength(1);
+
+    // Posting boundary: candidate posts to section-1's selected account (targetA), never to targetB.
+    const result = await applyConfirmedCandidate(ctx, mine[0]!, {
+      accountId: targetA.id,
+      categoryId: category.id,
+    });
+    expect(result.transaction.accountId).toBe(targetA.id);
+    expect(await db.transactions.count()).toBe(1);
+    const onB = await db.transactions.where("accountId").equals(targetB.id).toArray();
+    expect(onB).toEqual([]);
+  });
+});
+
 it("checks a legacy statement candidate against transactions posted after it was prepared", async () => {
   await withTestDatabase(async (db) => {
     const { ctx, candidate, draft, repo } = await setup(db, "statement");

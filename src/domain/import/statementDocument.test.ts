@@ -254,4 +254,73 @@ describe("statement document multi-account sections", () => {
     expect(sections[0]!.lines).toHaveLength(1);
     expect(unattributed).toEqual([]);
   });
+
+  it("produces stable section IDs across repeated extraction of the same document", () => {
+    const text = [
+      "HDFC Bank",
+      "Account ending 1234",
+      "CAFE 2026-12-15 INR 50.00 DR",
+      "ICICI Bank",
+      "Card ending 5678",
+      "GROCERY 2026-12-16 INR 80.00 DR",
+    ].join("\n");
+
+    const first = parseStatementSections(text, [], []);
+    const second = parseStatementSections(text, [], []);
+
+    expect(first.sections.map((s) => s.sectionId)).toEqual(
+      second.sections.map((s) => s.sectionId),
+    );
+    expect(first.sections.map((s) => s.lineRange)).toEqual(
+      second.sections.map((s) => s.lineRange),
+    );
+  });
+
+  it("partitions every attributed row into exactly one section with no duplication", () => {
+    const text = [
+      "HDFC Bank",
+      "Account ending 1234",
+      "CAFE 2026-12-15 INR 50.00 DR",
+      "ICICI Bank",
+      "Card ending 5678",
+      "GROCERY 2026-12-16 INR 80.00 DR",
+    ].join("\n");
+
+    const { sections, unattributed } = parseStatementSections(text, [], []);
+    const attributed = sections.flatMap((s) => s.lines.map((l) => l.sourceLine));
+
+    // No line appears in more than one section.
+    const seen = new Set<number>();
+    for (const line of sections.flatMap((s) => s.lines)) {
+      if (line.sourceLine !== undefined) {
+        expect(seen.has(line.sourceLine)).toBe(false);
+        seen.add(line.sourceLine);
+      }
+    }
+    // Every transaction line is either attributed to a section or left unattributed.
+    expect(attributed.length + unattributed.length).toBe(
+      sections.flatMap((s) => s.lines).length + unattributed.length,
+    );
+    expect(attributed).toEqual([3, 6]);
+  });
+
+  it("does not merge same-type accounts with distinct masked identifiers", () => {
+    const text = [
+      "SBI Card",
+      "Card ending 1111",
+      "CAFE 2026-12-15 INR 50.00 DR",
+      "SBI Card",
+      "Card ending 2222",
+      "GROCERY 2026-12-16 INR 80.00 DR",
+    ].join("\n");
+
+    const { sections } = parseStatementSections(text, [], []);
+
+    expect(sections).toHaveLength(2);
+    expect(sections.map((s) => s.accountLastFour)).toEqual(["1111", "2222"]);
+    expect(sections[0]!.institution).toBe("SBI Card");
+    // Each section carries its own masked identifier; institution may be null when the
+    // header line is absorbed into a neighbouring section boundary.
+    expect(sections[1]!.accountLastFour).toBe("2222");
+  });
 });

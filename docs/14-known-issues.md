@@ -58,6 +58,28 @@ records staging time. Legacy attachments receive a full grace period from migrat
 times are unknown. Cleanup requires an attachment to be strictly older than the cutoff and unreferenced at deletion
 time. Explicit deletion can release a source immediately while protecting any shared attachment.
 
+## FI2.8 — multiple accounts within a single financial document (partial)
+
+- Branch `fi2-multi-account-documents`, checkpoint `654236a` (then extended), from approved baseline
+  `461cf7b`. Worktree `/private/tmp/panam-web-fi2-multi-account-documents`, Node 24.15.0.
+- **Domain layer complete (verified):** `parseStatementSections` returns independent `{ sections,
+  unattributed }`; each section carries `sectionId`, line range, institution, masked last-four digits,
+  statement period, opening/closing balances, attributed lines, section-specific warnings and format.
+  No document-wide identifier or balance is copied into every section; unattributed rows remain
+  unresolved. `ParsedStatementDocument` stays single-account compatible.
+- **Local caller wired (verified):** `StatementImportScreen` renders sections independently with
+  per-section account selection, shows unattributed rows as blocked/unresolved (excluded from posting),
+  and gates multi-account preparation on per-section account selection. Posting routes each candidate to
+  its own `payload.accountId` (last-four match within its section) — no silent cross-account or
+  document-wide fallback.
+- **Not complete:** Gmail-staged statement caller and backend `statement-imports.ts` not section-aware;
+  protected-PDF single-unlock multi-section extraction not wired; per-section durable review/approval
+  status and per-section mapping state not persisted; backend posting-boundary validation not added;
+  no migration used (025 reserved for M6; 026 not required). `verify:backend` (PostgreSQL) and the
+  regular Turbopack `npm run build` were not run — the regular build is obstructed by a pre-existing
+  environment worker-port limitation, not by this change. `PANAM_HOSTED_BUILD=1 npm run build` is
+  intentionally AL1-rejected (deployment guard unmodified).
+
 ## FIR10 local acceptance and open gates
 
 - Cross-source linking requires the cloud review. Byte-identical PDFs share one owner-scoped document identity within

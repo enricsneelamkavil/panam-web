@@ -18,10 +18,14 @@ import {
   sourceKey,
 } from "@/data/repositories/account-mappings";
 import type { AccountMapping, AccountMappingSource } from "@/domain/models/supporting";
+import type { Account } from "@/domain/models/entities";
 import { prepareStatementCandidates } from "@/data/repositories/statement-candidates";
 import type { ImportCandidate } from "@/domain/models/supporting";
 import { formatPaise } from "@/domain/money";
-import { parseStatementText, type StatementParseResult } from "@/domain/import/statementParser";
+import {
+  parseStatementDocument,
+  type ParsedStatementDocument,
+} from "@/domain/import/statementDocument";
 import { accountsRepository } from "@/data/repositories/accounts";
 import { transactionsRepository } from "@/data/repositories/transactions";
 import { useRepoContext } from "@/state/use-repo-context";
@@ -35,10 +39,15 @@ export function StatementImportScreen({
 }) {
   const ctx = useRepoContext();
   const [pdf, setPdf] = useState<PdfTextResult | null>(null);
-  const [parsed, setParsed] = useState<StatementParseResult | null>(null);
+  const [document, setDocument] = useState<ParsedStatementDocument | null>(null);
   const [raw, setRaw] = useState("");
   const [password, setPassword] = useState("");
   const [rememberPassword, setRememberPassword] = useState(false);
+  // Per-section account selection for multi-account documents. Each section posts
+  // only to its own explicitly selected account; rows are never silently pooled into
+  // a single document-wide account.
+  const [sectionAccountIds, setSectionAccountIds] = useState<Record<string, string | null>>({});
+  const [accounts, setAccounts] = useState<Account[]>([]);
   // FI2.6: local manual import account mapping (advisory, never automatic posting).
   const [institution, setInstitution] = useState("");
   const [rememberedMapping, setRememberedMapping] = useState<AccountMapping | null>(null);
@@ -77,12 +86,25 @@ export function StatementImportScreen({
     };
   }, [ctx, revision]);
 
-  // FI2.6: load the remembered account mapping for this statement source (advisory only).
   useEffect(() => {
-    if (!ctx || !parsed) return;
+    if (!ctx) return;
+    let active = true;
+    void accountsRepository(ctx).list().then((a) => {
+      if (active)
+        setAccounts(a.filter((ac) => ac.type === "bank" || ac.type === "creditCard"));
+    });
+    return () => {
+      active = false;
+    };
+  }, [ctx]);
+
+  // FI2.6: load the remembered account mapping for this statement source (advisory only).
+  // Document-level mapping is advisory; per-section account selection governs posting.
+  useEffect(() => {
+    if (!ctx || !document) return;
     let active = true;
     void Promise.resolve().then(async () => {
-      const lastFour = parsed.lastFourDigits ?? null;
+      const lastFour = document.facts.accountLastFour ?? null;
       const inst = institution.trim() || null;
       const hasSourceEvidence = hasEvidence({
         institution: inst,
@@ -118,7 +140,7 @@ export function StatementImportScreen({
     return () => {
       active = false;
     };
-  }, [ctx, parsed, institution]);
+  }, [ctx, document, institution]);
 
   async function loadContext() {
     if (!ctx) return { accounts: [], categories: [], transactions: [] };
@@ -156,8 +178,8 @@ export function StatementImportScreen({
       const extracted = await extractPdfWithOcr(bytes, secretPassword || undefined);
       setPdf(extracted);
       setRaw(extracted.text);
-      const result = parseStatementText(extracted.text, context.transactions, context.accounts);
-      setParsed(result);
+      const result = parseStatementDocument(extracted.text, context.transactions, context.accounts);
+      setDocument(result);
       setStatus(extracted.hasExtractableText ? "ready" : "noExtractableText");
       if (rememberPassword && password) {
         const saved = await secretsService(ctx).set({
@@ -183,7 +205,7 @@ export function StatementImportScreen({
   function reparse(text: string) {
     setRaw(text);
     void loadContext().then(({ accounts: a, transactions: t }) =>
-      setParsed(parseStatementText(text, t, a)),
+      setDocument(parseStatementDocument(text, t, a)),
     );
   }
   async function runReviewAction(action: () => Promise<void>) {
@@ -203,12 +225,31 @@ export function StatementImportScreen({
   }
 
   async function createCandidates() {
-    if (!ctx || !parsed) return;
+    if (!ctx || !document) return;
+    const sections = document.sections;
+    const unattributed = document.unattributed;
+    const isMultiAccount = sections.length > 1;
+    if (isMultiAccount) {
+      const unselected = sections.find((s) => !sectionAccountIds[s.sectionId]);
+      if (unselected) {
+        setError("Select a target account for every section before preparing entries for review.");
+        return;
+      }
+    }
     await runReviewAction(async () => {
-      const { possibleMatches } = await prepareStatementCandidates(ctx, parsed.lines, source);
+      let possibleMatches = 0;
+      // Prepare each section independently; unattributed rows are never queued for posting.
+      for (const section of sections) {
+        const { possibleMatches: matches } = await prepareStatementCandidates(
+          ctx,
+          section.lines,
+          source,
+        );
+        possibleMatches += matches;
+      }
       refresh((value) => value + 1);
       setMessage(
-        `Prepared ${parsed.lines.length} entries for review. Possible ledger matches: ${possibleMatches}.`,
+        `Prepared ${document.lines.length - unattributed.length} attributed entries for review across ${sections.length} section${sections.length === 1 ? "" : "s"}. ${unattributed.length} unattributed row${unattributed.length === 1 ? "" : "s"} remain unresolved and cannot be posted. Possible ledger matches: ${possibleMatches}.`,
       );
     });
   }
@@ -217,14 +258,13 @@ export function StatementImportScreen({
     if (!ctx) return;
     await runReviewAction(async () => {
       try {
-        const result = await applyConfirmedCandidate(
-          ctx,
-          candidate,
-          {},
-          {
-            confirmSeparateStatementEntry: confirmedSeparate === candidate.id,
-          },
-        );
+        // Posting boundary: each candidate posts to the account carried in its own payload
+        // (resolved from that line's last-four digits within its section). A multi-account
+        // document never falls back to a single document-wide account or the most-recent
+        // account, and unattributed rows are never queued, so they cannot be posted here.
+        const result = await applyConfirmedCandidate(ctx, candidate, {}, {
+          confirmSeparateStatementEntry: confirmedSeparate === candidate.id,
+        });
         setConfirmedSeparate(null);
         setRequiresConfirmation((ids) => ids.filter((id) => id !== candidate.id));
         setCandidates((old) => old.filter((entry) => entry.id !== candidate.id));
@@ -272,10 +312,10 @@ export function StatementImportScreen({
 
   // FI2.6: persist an explicitly confirmed account mapping (never automatic).
   async function persistImportMapping(accountId: string): Promise<void> {
-    if (!ctx || !parsed) return;
+    if (!ctx || !document) return;
     const account = await accountsRepository(ctx).get(accountId);
     if (!account) return;
-    const lastFour = parsed.lastFourDigits ?? null;
+    const lastFour = document.facts.accountLastFour ?? null;
     const source: AccountMappingSource = {
       institution: institution.trim() || null,
       accountType: account.type as "bank" | "creditCard",
@@ -313,10 +353,10 @@ export function StatementImportScreen({
   }
 
   async function correctImportMapping(accountId: string): Promise<void> {
-    if (!ctx || !parsed) return;
+    if (!ctx || !document) return;
     const account = await accountsRepository(ctx).get(accountId);
     if (!account) return;
-    const lastFour = parsed.lastFourDigits ?? null;
+    const lastFour = document.facts.accountLastFour ?? null;
     const source: AccountMappingSource = {
       institution: institution.trim() || null,
       accountType: account.type as "bank" | "creditCard",
@@ -403,34 +443,113 @@ export function StatementImportScreen({
           Retry + OCR fallback
         </Button>
       ) : null}
-      {parsed ? (
+      {document ? (
         <div className="space-y-3">
           <p className="text-sm">
-            Period {parsed.statementPeriod?.start ?? "—"} →{" "}
-            {parsed.statementPeriod?.endExclusive ?? "—"}; last4 {parsed.lastFourDigits ?? "—"};
-            possible matches {parsed.reconciliation.matchedCount}; unmatched{" "}
-            {parsed.reconciliation.unmatched.length}; duplicates removed {parsed.duplicatesRemoved};
-            rejected {parsed.rejected.length}.
+            {document.sections.length} section{document.sections.length === 1 ? "" : "s"} detected ·
+            {document.lines.length} extracted line{document.lines.length === 1 ? "" : "s"} ·
+            {document.unattributed.length} unattributed row{document.unattributed.length === 1 ? "" : "s"}
           </p>
-          <ul className="space-y-1 text-sm">
-            {parsed.lines.map((line, i) => (
-              <li key={i} className="rounded border p-2">
-                {line.localDate} {line.description} {line.isCredit ? "credit" : "debit"}{" "}
-                {formatPaise(line.amountMinor)} {line.lastFourDigits ?? ""}
-              </li>
-            ))}
-          </ul>
-          <details className="text-xs">
+          {/* Unattributed rows: visible, unresolved, never posted. */}
+          {document.unattributed.length > 0 && (
+            <div className="rounded border border-amber-500/50 bg-amber-50 p-3 text-sm mt-2">
+              <p className="font-medium text-amber-900">Unattributed rows (cannot be posted)</p>
+              <p className="text-amber-700">
+                These rows fall outside every detected account section and have no reliable
+                account boundary. They remain unresolved and are excluded from review.
+              </p>
+              <ul className="mt-1 space-y-1 text-amber-800">
+                {document.unattributed.map((line, i) => (
+                  <li key={i} className="rounded border p-1">
+                    {line.localDate} {line.description} {line.isCredit ? "credit" : "debit"} {formatPaise(
+                      line.amountMinor,
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {/* Each account section reviewed independently with its own target account. */}
+          {document.sections.map((section) => (
+            <div key={section.sectionId} className="rounded border p-3 space-y-2 mt-2">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <p className="font-semibold">
+                    {section.institution ?? "Unknown institution"}
+                    {section.accountLastFour ? ` • • • • ${section.accountLastFour}` : ""}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Period:{segment(section.periodStart)} →{" "}
+                    {segment(section.periodEnd)} ·
+                    {section.lines.length} line{section.lines.length === 1 ? "" : "s"}
+                  </p>
+                  {(section.openingBalance !== null || section.closingBalance !== null) && (
+                    <p className="text-xs text-muted-foreground">
+                      Opening {moneyOrNull(section.openingBalance)} · Closing {moneyOrNull(
+                        section.closingBalance,
+                      )}
+                    </p>
+                  )}
+                </div>
+                <label className="flex items-center gap-2">
+                  <span className="text-sm text-muted-foreground">Post to account</span>
+                  <select
+                    className="rounded border px-2 py-1 text-sm"
+                    value={sectionAccountIds[section.sectionId] ?? ""}
+                    onChange={(e) =>
+                      setSectionAccountIds((ids) => ({
+                        ...ids,
+                        [section.sectionId]: e.target.value || null,
+                      }))
+                    }
+                  >
+                    <option value="">Select…</option>
+                    {accounts.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}{a.lastFourDigits ? ` •••• ${a.lastFourDigits}` : ""} ({a.type})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              {section.warnings.length > 0 && (
+                <ul className="text-xs text-destructive list-disc list-inside space-y-1 mt-1">
+                  {section.warnings.map((w, i) => (
+                    <li key={i}>{w}</li>
+                  ))}
+                </ul>
+              )}
+              <ul className="space-y-1 text-sm">
+                {section.lines.map((line, i) => (
+                  <li key={i} className="rounded border p-1">
+                    {line.localDate} {line.description} {line.isCredit ? "credit" : "debit"} {formatPaise(
+                      line.amountMinor,
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+          <details className="text-xs mt-2">
             <summary>Rejected/noise/ambiguous</summary>
-            <pre className="overflow-auto">{JSON.stringify(parsed.rejected, null, 2)}</pre>
+            <pre className="overflow-auto">{JSON.stringify(document.rejected, null, 2)}</pre>
           </details>
-          <Button disabled={!ctx || reviewBusy} onClick={() => void createCandidates()}>
+          <Button
+            disabled={
+              !ctx ||
+              reviewBusy ||
+              (document.sections.length > 1 &&
+                document.sections.some((s) => !sectionAccountIds[s.sectionId]))
+            }
+            onClick={() => void createCandidates()}
+          >
             Prepare entries for review
           </Button>
-          {rememberedMapping && ctx && parsed && hasEvidence({
+          {rememberedMapping && ctx && document && hasEvidence({
             institution: institution.trim() || null,
             accountType: "bank",
-            lastFourDigits: parsed.lastFourDigits ?? null,
+            lastFourDigits: document.facts.accountLastFour ?? null,
           }) && (
             <div className="mt-2 rounded border p-2 bg-muted text-sm">
               <p className="font-semibold">Remembered account mapping</p>
@@ -542,4 +661,11 @@ function CandidateSummary({ payload }: { payload: unknown }) {
       </details>
     </div>
   );
+}
+
+function segment(value: string | null | undefined): string {
+  return value ?? "—";
+}
+function moneyOrNull(value: number | null | undefined): string | null {
+  return value === null || value === undefined ? null : formatPaise(value);
 }

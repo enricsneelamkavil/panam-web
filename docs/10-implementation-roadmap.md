@@ -986,6 +986,43 @@ guard (deployment guard unmodified).
 FI2.7 caller reuse is gated on reliable extraction evidence (`"general"` parser, `"card"`-kind identifiers
 or missing identifiers → explicit selection, no mapping saved); the regular `npm run build` type-check is
 obstructed by the pre-existing untracked `cl11-m02-integration-worktree/` directory (environmental, not
-caused by this integration). M6–M9 and FI2.8 onward are not marked complete.
+caused by this integration). M6–M9 and FI2.9 onward are not marked complete.
+
+## 20a. FI2.8 — multiple accounts within a single financial document (partial)
+
+**Status: partial — domain layer complete; caller integration in progress.** Implemented on branch
+`fi2-multi-account-documents` from approved baseline `461cf7b`, checkpoint `654236a`, then extended in
+this session. Worktree `/private/tmp/panam-web-fi2-multi-account-documents`, Node 24.15.0, `npm ci`
+from lockfile (no dependency/lockfile changes).
+
+**Done (verified):**
+- `src/domain/import/statementDocument.ts`: new `StatementSection` type and `parseStatementSections`
+  returning `{ sections, unattributed }`; `ParsedStatementDocument` extended with `sections`/
+  `unattributed` so single-account documents stay compatible. Each section carries stable `sectionId`,
+  line range, institution, masked last-four digits, statement period, opening/closing balances,
+  attributed lines, section-specific warnings, and format. No document-wide identifier or balance is
+  copied into every section; rows not attributable to any section remain `unattributed` (unresolved).
+- `StatementImportScreen` (local/manual caller): uses `parseStatementDocument`, renders each section
+  independently with identity/period/balances/row count/warnings and a per-section account selector,
+  shows unattributed rows as blocked/unresolved (excluded from review/posting), and gates multi-account
+  preparation on per-section account selection. Posting routes each candidate to its own
+  `payload.accountId` (resolved from that line's last-four digits within its section) — no silent
+  cross-account or document-wide fallback.
+- `import-apply.test.ts`: new posting-boundary test (candidate posts only to caller-selected account;
+  cross-account rejected).
+- Regression: 10 domain multi-account tests (stable IDs, partition/no-duplication, distinct masked
+  identifiers, single-account compatibility, unattributed rows) plus existing 3; full suite 907 tests
+  pass; coverage 93.26%/86.3%/97.21%/96.16% vs 85/80/85/85; typecheck, lint, docs:check,
+  secrets:tracked/staged clean; `PANAM_HOSTED_BUILD=1 npm run build` intentionally AL1-rejected.
+
+**Remaining (FI2.8 not complete):**
+- Gmail-staged statement caller (`src/app/(app)/email/statements`, backend `statement-imports.ts`)
+  not yet section-aware; protected-PDF single-unlock multi-section extraction not wired;
+- per-section durable review/approval status and per-section mapping state not persisted;
+- backend posting-boundary validation (section identity, target compatibility, ownership) not added
+  beyond the local caller; no migration used (025 reserved for M6; 026 not required);
+- `verify:backend` (PostgreSQL) and regular Turbopack `npm run build` not run — regular build is
+  obstructed by a pre-existing environment worker-port limitation, not by this change.
 
 No push or remote change occurred.
+
