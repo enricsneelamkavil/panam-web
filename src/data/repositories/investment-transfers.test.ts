@@ -319,23 +319,16 @@ describe("same-owner investment transfers", () => {
       );
       const recorded = (await repo.get(source.id))!;
       const reinvestment = dividend.reinvestment!;
-      await repo.put({
-        ...recorded,
-        acquisition: {
-          ...recorded.acquisition!,
-          lots: [
-            ...recorded.acquisition!.lots,
-            {
-              id: reinvestment.lotId,
-              acquiredOn: reinvestment.acquiredOn,
-              quantity: reinvestment.quantity,
-              unitPriceDecimal: reinvestment.unitPriceDecimal,
-              directCharges: { complete: true, items: [] },
-              purchase: { kind: "historical" },
-              reinvestmentFrom: dividend.id,
-            },
-          ],
-        },
+      // The recording command creates the acquisition lot; no manual injection.
+      expect(
+        recorded.acquisition?.lots.find((lot) => lot.reinvestmentFrom === dividend.id),
+      ).toMatchObject({
+        id: reinvestment.lotId,
+        acquiredOn: reinvestment.acquiredOn,
+        quantity: reinvestment.quantity,
+        unitPriceDecimal: reinvestment.unitPriceDecimal,
+        purchase: { kind: "historical" },
+        reinvestmentFrom: dividend.id,
       });
       const before = (await repo.get(source.id))!;
       const beforeEvents = await db.events.toArray();

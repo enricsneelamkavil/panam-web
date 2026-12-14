@@ -1,19 +1,21 @@
 import { z } from "zod";
 
 import { isLocalDate } from "@/domain/dates";
-import { normalizeInvestmentDecimal } from "@/domain/investment-decimal";
+import { acquisitionGrossMinor, normalizeInvestmentDecimal } from "@/domain/investment-decimal";
 import {
+  investmentAcquisitionSchema,
   investmentChargeSchema,
   investmentEvidenceDateSchema,
   investmentPaiseSchema,
 } from "./investment-acquisition";
 import type { RepoContext } from "./repositories/run";
-import { runUnitOfWork } from "./repositories/unit-of-work";
+import { runUnitOfWork, type UnitOfWork } from "./repositories/unit-of-work";
 import { sortedStringify } from "./backup/json";
 import type {
   DistributionKind,
   DistributionProceeds,
   InvestmentDistribution,
+  InvestmentLot,
   Paise,
   Transaction,
 } from "@/domain/models/entities";
@@ -354,6 +356,9 @@ export async function recordInvestmentDistribution(
           "The holding changed. Review the updated distribution preview.",
         );
       }
+      if (evidence.reinvestment !== undefined) {
+        await appendReinvestmentLot(uow, evidence);
+      }
       await uow.transactions.applyDistributionProceeds(distribution, holding.name);
       const error = distributionLinksError(await readDistributionLinks(ctx.db));
       if (error) throw validationError("investment.distribution-link", error);
@@ -368,5 +373,55 @@ export async function recordInvestmentDistribution(
       }),
     );
   }
+}
+
+/** Create the transferable acquisition lot behind a confirmed dividend reinvestment.
+ *
+ * The lot cost is the dividend net (`reinvestment.costMinor`), so no bank movement
+ * or external contribution is fabricated. `reinvestmentFrom` binds the lot to the
+ * originating distribution so M7 transfers can carry the acquisition chronology and
+ * basis across holdings. Runs inside the same UnitOfWork as the distribution, so a
+ * failure rolls back both the evidence and the lot.
+ */
+async function appendReinvestmentLot(uow: UnitOfWork, evidence: InvestmentDistribution): Promise<void> {
+  const reinvestment = evidence.reinvestment;
+  if (reinvestment === undefined)
+    throw validationError("investment.reinvestment-missing", "A reinvestment distribution requires reinvestment evidence.");
+  const current = await uow.investments.get(evidence.investmentId);
+  if (!current)
+    throw validationError("investment.distribution-holding", "Investment not found.");
+
+  const calculated = acquisitionGrossMinor(reinvestment.quantity, reinvestment.unitPriceDecimal);
+  if (!calculated.ok) throw calculated.error;
+
+  // The confirmed acquisition basis is the dividend net. When units x price already
+  // equals it, the calculated gross is authoritative; otherwise the confirmed gross
+  // selects the dividend net as the cost.
+  const lot: InvestmentLot = {
+    id: reinvestment.lotId,
+    acquiredOn: reinvestment.acquiredOn,
+    quantity: reinvestment.quantity,
+    unitPriceDecimal: reinvestment.unitPriceDecimal,
+    purchase: { kind: "historical" },
+    reinvestmentFrom: evidence.id,
+    directCharges: { complete: true, items: [] },
+    ...(calculated.value === reinvestment.costMinor
+      ? { grossAmountMinor: reinvestment.costMinor }
+      : { grossAmountMinor: reinvestment.costMinor, confirmedGrossAmountMinor: reinvestment.costMinor }),
+  };
+
+  const acquisition = {
+    lots: [...(current.acquisition?.lots ?? []), lot],
+    quantityComplete: current.acquisition?.quantityComplete ?? false,
+    costComplete: current.acquisition?.costComplete === true,
+  };
+  const valid = investmentAcquisitionSchema.safeParse(acquisition);
+  if (!valid.success) {
+    throw validationError(
+      "investment.reinvestment-acquisition",
+      valid.error.issues[0]?.message ?? "The reinvestment acquisition lot is invalid.",
+    );
+  }
+  await uow.investments.update(evidence.investmentId, { acquisition });
 }
 

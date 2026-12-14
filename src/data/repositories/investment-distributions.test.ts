@@ -10,7 +10,9 @@ import { transactionsRepository } from "@/data/repositories/transactions";
 import { runUnitOfWork } from "@/data/repositories/unit-of-work";
 import { createRepoContext } from "@/data/repositories/run";
 import type { DistributionProceeds, InvestmentDistribution } from "@/domain/models/entities";
-import { validateDistributionEvidence } from "@/domain/services/investment-distributions";
+import { distributionSummary, validateDistributionEvidence } from "@/domain/services/investment-distributions";
+import { investedValueMinor, investmentMarketValue, investmentReturns } from "@/domain/services/investment";
+import { makeValuation } from "@/domain/services/investment-valuation";
 import { newId } from "@/lib/ids";
 import { createTestDatabase } from "../testing/harness";
 
@@ -377,5 +379,195 @@ describe("M6 distribution recording (IndexedDB)", () => {
         await destroy();
       }
     });
+  });
+});
+
+describe("M6 reinvestment creates a transferable acquisition lot", () => {
+  function unwrap<T>(result: { ok: true; value: T } | { ok: false; error: { message: string } }): T {
+    if (!result.ok) throw new Error(result.error.message);
+    return result.value;
+  }
+
+  const reinvestmentEvidence = {
+    lotId: "lot-reinvest-1",
+    acquiredOn: "2024-01-15",
+    quantity: "1",
+    unitPriceDecimal: "500", // ₹500/unit; units x price = ₹500 = dividend net
+    costMinor: 50_000, // ₹500
+  };
+
+  async function setup() {
+    const test = await createTestDatabase();
+    const ctx = createRepoContext(test.db, { now });
+    const invRepo = investmentsRepository(ctx);
+    const txRepo = transactionsRepository(ctx);
+
+    await test.db.accounts.put({
+      id: "acc-1",
+      type: "bank",
+      name: "Bank",
+      balanceMinor: 1_000_000,
+      createdAt: now(),
+      updatedAt: now(),
+      deviceId: "test",
+    });
+
+    const inv = await invRepo.create({
+      instrumentType: "mutualFund",
+      name: "Test Fund",
+      amountMinor: 1_000_000, // ₹10,000 external contribution
+      date: "2024-01-01",
+      note: "",
+      accountId: "acc-1",
+      isRecurring: false,
+      isActive: true,
+      isPaused: false,
+      autopayEnabled: false,
+      priorAmountMinor: 0,
+    });
+
+    return { ctx, db: test.db, inv, invRepo, txRepo, destroy: () => test.destroy() };
+  }
+
+  it("records dividend reinvestment and creates the acquisition lot with confirmed basis", async () => {
+    const { ctx, db, inv, invRepo, destroy } = await setup();
+    try {
+      const distId = newId();
+      const result = await recordInvestmentDistribution(ctx, {
+        id: distId,
+        investmentId: inv.id,
+        occurredOn: "2024-01-15",
+        kind: "cashDividend",
+        grossAmountMinor: 50_000, // ₹500
+        netAmountMinor: 50_000, // ₹500
+        proceeds: { kind: "historical" }, // no bank movement
+        reinvestment: reinvestmentEvidence,
+      });
+      expect(result.ok).toBe(true);
+      const distribution = unwrap(result);
+      expect(distribution.reinvestment?.costMinor).toBe(50_000);
+      expect(distribution.reinvestment?.lotId).toBe("lot-reinvest-1");
+
+      const saved = await invRepo.get(inv.id);
+      expect(saved).not.toBeNull();
+      if (!saved) return;
+
+      // The acquisition lot exists and is bound to the originating distribution.
+      const lot = saved.acquisition?.lots.find((l) => l.reinvestmentFrom === distId);
+      expect(lot).toBeDefined();
+      expect(lot!.id).toBe("lot-reinvest-1");
+      expect(lot!.acquiredOn).toBe("2024-01-15");
+      expect(lot!.quantity).toBe("1");
+      expect(lot!.unitPriceDecimal).toBe("500");
+      expect(lot!.purchase?.kind).toBe("historical");
+      expect(lot!.directCharges).toEqual({ complete: true, items: [] });
+
+      // Acquisition basis = ₹10,500 (₹10,000 external contribution + ₹500 reinvested).
+      expect(investedValueMinor(saved, [])).toBe(1_050_000);
+      // External contribution is unchanged; no new external contribution.
+      expect(saved.amountMinor).toBe(1_000_000);
+      // Distribution return is ₹500.
+      expect(distributionSummary(saved)!.dividendsMinor).toBe(50_000);
+      // No bank debit or credit: no transaction posted, balance untouched.
+      expect(await db.transactions.count()).toBe(0);
+      const account = await db.accounts.get("acc-1");
+      expect(account!.balanceMinor).toBe(1_000_000);
+
+      // Market value ₹12,000 → unrealized gain ₹1,500; economic gain vs external
+      // contribution ₹2,000 (the ₹500 reinvestment is basis, not new money).
+      const valued = {
+        ...saved,
+        valuations: [makeValuation({ id: "v-1", source: undefined, valuationDate: "2024-01-16", marketValueMinor: 1_200_000, confirmed: true })],
+      };
+      expect(investmentMarketValue(valued, "2024-01-16")).toBe(1_200_000);
+      const returns = investmentReturns(valued, [], "2024-01-16");
+      expect(returns).not.toBeNull();
+      if (returns) {
+        expect(returns.investedMinor).toBe(1_050_000);
+        expect(returns.absoluteReturnMinor).toBe(150_000);
+      }
+    } finally {
+      await destroy();
+    }
+  });
+
+  it("replaying the same reinvestment id creates no duplicate distribution or lot", async () => {
+    const { ctx, inv, invRepo, destroy } = await setup();
+    try {
+      const distId = newId();
+      const input: Parameters<typeof recordInvestmentDistribution>[1] = {
+        id: distId,
+        investmentId: inv.id,
+        occurredOn: "2024-01-15",
+        kind: "cashDividend",
+        grossAmountMinor: 50_000,
+        netAmountMinor: 50_000,
+        proceeds: { kind: "historical" },
+        reinvestment: reinvestmentEvidence,
+      };
+      expect((await recordInvestmentDistribution(ctx, input)).ok).toBe(true);
+      const replay = await recordInvestmentDistribution(ctx, input);
+      expect(replay.ok).toBe(true);
+      if (replay.ok) expect(replay.value.id).toBe(distId); // idempotent, same record
+
+      const saved = await invRepo.get(inv.id);
+      expect(saved!.distributions?.length).toBe(1);
+      const lots = saved!.acquisition?.lots ?? [];
+      expect(lots.filter((l) => l.reinvestmentFrom === distId)).toHaveLength(1);
+      // Basis is preserved exactly once, not doubled on replay.
+      expect(investedValueMinor(saved!, [])).toBe(1_050_000);
+    } finally {
+      await destroy();
+    }
+  });
+
+  it("rejects reuse of a distribution id with conflicting evidence", async () => {
+    const { ctx, inv, destroy } = await setup();
+    try {
+      const distId = newId();
+      const base: Parameters<typeof recordInvestmentDistribution>[1] = {
+        id: distId,
+        investmentId: inv.id,
+        occurredOn: "2024-01-15",
+        kind: "cashDividend",
+        grossAmountMinor: 50_000,
+        netAmountMinor: 50_000,
+        proceeds: { kind: "historical" },
+        reinvestment: reinvestmentEvidence,
+      };
+      expect((await recordInvestmentDistribution(ctx, base)).ok).toBe(true);
+      const conflicting = await recordInvestmentDistribution(ctx, { ...base, netAmountMinor: 60_000 });
+      expect(conflicting.ok).toBe(false);
+    } finally {
+      await destroy();
+    }
+  });
+
+  it("rolls back distribution and lot on an intermediate failure through the actual command", async () => {
+    const { ctx, inv, invRepo, destroy } = await setup();
+    try {
+      const distId = newId();
+      // Funded proceeds to an unknown account: the lot is created, then the
+      // ledger write fails, rolling back both distribution and lot.
+      await expect(
+        recordInvestmentDistribution(ctx, {
+          id: distId,
+          investmentId: inv.id,
+          occurredOn: "2024-01-15",
+          kind: "cashDividend",
+          grossAmountMinor: 50_000,
+          netAmountMinor: 50_000,
+          proceeds: { kind: "funded", accountId: "acc-missing", transactionId: newId() },
+          reinvestment: reinvestmentEvidence,
+        }),
+      ).resolves.toMatchObject({ ok: false });
+
+      const saved = await invRepo.get(inv.id);
+      expect(saved?.distributions ?? []).toHaveLength(0);
+      expect(saved?.acquisition?.lots ?? []).toHaveLength(0);
+      expect(investedValueMinor(saved!, [])).toBe(1_000_000); // only external contribution
+    } finally {
+      await destroy();
+    }
   });
 });

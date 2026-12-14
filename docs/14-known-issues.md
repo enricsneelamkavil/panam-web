@@ -1291,10 +1291,13 @@ Webpack production export succeeded on Node 24.15.0 and generated the expected *
 - Confirmed unit movements are append-only and must follow the latest recorded sale or transfer date
   on both holdings. Backdated corrections that would reorder confirmed movements require a future
   correction workflow.
-- The M6 distribution command in the integrated baseline records dividend reinvestment metadata but
-  does not materialize its acquisition lot. M7 preserves the provenance and basis of reinvestment
-  lots already present. A distribution that only has reinvestment metadata remains insufficient
-  evidence of available units.
+- The M6 distribution command now materializes the dividend-reinvestment acquisition lot
+  (`reinvestmentFrom`) from the dividend net in the same atomic unit of work as the distribution
+  evidence, so M7 transfers can carry the acquisition chronology and basis across holdings. M7
+  preserves the provenance and basis of reinvestment lots. Pre-existing historical distributions
+  that carry reinvestment metadata but no materialized lot remain insufficient evidence of available
+  units and are not silently retrofitted; they require explicit review before being treated as
+  confirmed acquisition.
 - Hosted acceptance remains subject to the existing deployment gates. M8 and M9 remain pending.
 - The canonical Turbopack static export remains unverified for M7. Its PostCSS worker port
   received `EPERM` during both standard and elevated runs. The Webpack diagnostic static export passed.

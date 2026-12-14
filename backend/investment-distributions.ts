@@ -5,6 +5,7 @@ import type {
   InvestmentDistribution,
   Transaction,
 } from "../src/domain/models/entities";
+import { acquisitionCostMinor } from "@/domain/services/investment-lots";
 import { payloadSchema } from "../src/data/backup/v2";
 import type { Change } from "../src/data/cloud/sync";
 import { workspaceTables } from "../src/data/cloud/workspace-tables";
@@ -112,7 +113,21 @@ export async function assertDistributionCommand(
     if (after?.distributions) {
       if (!payloadSchema.shape.investments.element.safeParse(row).success)
         invalid("Confirmed distributions do not match validation evidence.");
-      additions.push(...after.distributions.slice(before?.distributions?.length ?? 0));
+      const beforeLength = before?.distributions?.length ?? 0;
+      for (const distribution of after.distributions.slice(beforeLength)) {
+        if (distribution.reinvestment === undefined) continue;
+        const lot = after.acquisition?.lots?.find((l) => l.reinvestmentFrom === distribution.id);
+        if (!lot)
+          invalid("A direct reinvestment requires a matching acquisition lot in the same command.");
+        if (lot.id !== distribution.reinvestment.lotId)
+          invalid("The reinvestment lot id must match the distribution evidence.");
+        if (lot.purchase?.kind !== "historical")
+          invalid("A reinvestment lot must be a historical acquisition.");
+        const cost = acquisitionCostMinor(lot);
+        if (!cost.ok || cost.value !== distribution.reinvestment.costMinor)
+          invalid("The reinvestment lot cost must equal the dividend net.");
+      }
+      additions.push(...after.distributions.slice(beforeLength));
     }
   }
 
