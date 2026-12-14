@@ -47,7 +47,35 @@ export async function applyConfirmedCandidate(
     if (!suggestion) throw new Error("Candidate payload failed structured validation.");
     const amountMinor = patch.amountMinor ?? suggestion.amountMinor;
     const localDate = patch.localDate ?? suggestion.localDate;
-    const accountId = patch.accountId ?? suggestion.accountId;
+    const batch = await repo.getBatch(candidate.batchId);
+    if (suggestion.sectionId && !suggestion.sectionTargetAccountId)
+      throw new Error(
+        "Prepare this statement section again with an explicitly selected target account.",
+      );
+    const sectionTarget = suggestion.sectionTargetAccountId;
+    if (sectionTarget) {
+      if (
+        batch?.kind !== "statement" ||
+        !suggestion.sectionId ||
+        suggestion.accountId !== sectionTarget ||
+        (patch.accountId != null && patch.accountId !== sectionTarget)
+      )
+        throw new Error("This entry belongs to a different statement section or target account.");
+      if (
+        (patch.amountMinor !== undefined && patch.amountMinor !== suggestion.amountMinor) ||
+        (patch.localDate !== undefined && patch.localDate !== suggestion.localDate)
+      )
+        throw new Error("Review the original amount and date for this statement row.");
+      const account = await uow.accounts.get(sectionTarget);
+      if (
+        !account ||
+        account.deletedAt != null ||
+        (account.type !== "bank" && account.type !== "creditCard") ||
+        (suggestion.sectionInstrument && account.type !== suggestion.sectionInstrument)
+      )
+        throw new Error("Choose an existing account compatible with this section.");
+    }
+    const accountId = sectionTarget ?? patch.accountId ?? suggestion.accountId;
     const categoryId = patch.categoryId ?? suggestion.categoryId;
     const type = patch.type ?? suggestion.type ?? "expense";
     const note = patch.note ?? suggestion.note ?? "";
@@ -60,10 +88,7 @@ export async function applyConfirmedCandidate(
     if (!localDate) throw new Error("Candidate date missing.");
     if (!accountId) throw new Error("Candidate account missing.");
 
-    if (
-      !confirmSeparateStatementEntry &&
-      (await repo.getBatch(candidate.batchId))?.kind === "statement"
-    ) {
+    if (!confirmSeparateStatementEntry && batch?.kind === "statement") {
       const nearby = await uow.transactions.listByDateRange(
         addDays(localDate, -DATE_TOLERANCE_DAYS),
         addDays(localDate, DATE_TOLERANCE_DAYS + 1),

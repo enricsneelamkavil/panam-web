@@ -32,6 +32,9 @@ export type SmartTransactionSuggestion = {
   readonly refundedTransactionId?: string | undefined;
   readonly rawText: string;
   readonly confidenceNotes: readonly string[];
+  sectionId?: string | undefined;
+  sectionTargetAccountId?: string | undefined;
+  sectionInstrument?: "bank" | "creditCard" | undefined;
 };
 
 const MONTHS: Readonly<Record<string, number>> = {
@@ -334,6 +337,8 @@ const suggestionSchema = z.strictObject({
   confidenceNotes: z.array(z.string()),
   /** Section membership for multi-account statements; not used to build the transaction. */
   sectionId: z.string().optional(),
+  sectionTargetAccountId: z.string().optional(),
+  sectionInstrument: z.enum(["bank", "creditCard"]).optional(),
 });
 /** Validate persisted/AI-shaped unknown output before prefill; never writes. */
 export function parseSmartSuggestion(payload: unknown): SmartTransactionSuggestion | null {

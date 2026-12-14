@@ -13,11 +13,13 @@ export type ImportCandidatesRepository = {
   get(id: string): Promise<ImportCandidate | undefined>;
   getBatch(id: string): Promise<ImportBatch | undefined>;
   list(): Promise<ImportCandidate[]>;
+  listByFingerprintPrefix(prefix: string): Promise<ImportCandidate[]>;
   listByBatch(batchId: string): Promise<ImportCandidate[]>;
   createBatch(batch: Omit<ImportBatch, "id"> & { id?: string }): Promise<ImportBatch>;
   createCandidate(
     candidate: Omit<ImportCandidate, "id" | "createdAt"> & { id?: string; createdAt?: number },
   ): Promise<ImportCandidate>;
+  setStatementCategory(id: string, categoryId: string): Promise<ImportCandidate>;
   setStatus(id: string, status: ImportCandidateStatus): Promise<ImportCandidate | null>;
   recordApproval(id: string, transactionId: string): Promise<void>;
 };
@@ -34,6 +36,8 @@ export function importCandidatesRepository(ctx: RepoContext): ImportCandidatesRe
     get: (id) => ctx.db.importCandidates.get(id),
     getBatch: (id) => ctx.db.importBatches.get(id),
     list: () => ctx.db.importCandidates.toArray(),
+    listByFingerprintPrefix: (prefix) =>
+      ctx.db.importCandidates.where("fingerprint").startsWith(prefix).toArray(),
     listByBatch: (batchId) => ctx.db.importCandidates.where("batchId").equals(batchId).toArray(),
     async createBatch(batch) {
       return write(ctx, async () => {
@@ -51,6 +55,29 @@ export function importCandidatesRepository(ctx: RepoContext): ImportCandidatesRe
         };
         await ctx.db.importCandidates.put(row);
         return row;
+      });
+    },
+    async setStatementCategory(id, categoryId) {
+      return write(ctx, async () => {
+        const candidate = await ctx.db.importCandidates.get(id);
+        if (
+          !candidate ||
+          !["pending", "edited"].includes(candidate.status) ||
+          (await ctx.db.importBatches.get(candidate.batchId))?.kind !== "statement" ||
+          !candidate.payload ||
+          typeof candidate.payload !== "object"
+        )
+          throw new Error("Choose a pending statement entry.");
+        const category = await ctx.db.categories.get(categoryId);
+        if (!category || category.deletedAt != null)
+          throw new Error("Choose an existing category.");
+        const updated: ImportCandidate = {
+          ...candidate,
+          status: "edited",
+          payload: { ...candidate.payload, categoryId },
+        };
+        await ctx.db.importCandidates.put(updated);
+        return updated;
       });
     },
     async setStatus(id, status) {

@@ -140,16 +140,25 @@ describe("statement document parsing", () => {
 });
 
 describe("statement document multi-account sections", () => {
-  const existing = [
-    transaction({ type: "expense", amountMinor: 5_000, localDate: "2026-12-15" }),
-  ];
+  const existing = [transaction({ type: "expense", amountMinor: 5_000, localDate: "2026-12-15" })];
 
-  function sectionSummary(sections: readonly { sectionId: string; accountLastFour: string | null; institution: string | null; lines: { amountMinor: number; isCredit: boolean; localDate: string }[] }[]) {
+  function sectionSummary(
+    sections: readonly {
+      sectionId: string;
+      accountLastFour: string | null;
+      institution: string | null;
+      lines: { amountMinor: number; isCredit: boolean; localDate: string }[];
+    }[],
+  ) {
     return sections.map((s) => ({
       sectionId: s.sectionId,
       institution: s.institution,
       accountLastFour: s.accountLastFour,
-      lines: s.lines.map(({ amountMinor, isCredit, localDate }) => ({ amountMinor, isCredit, localDate })),
+      lines: s.lines.map(({ amountMinor, isCredit, localDate }) => ({
+        amountMinor,
+        isCredit,
+        localDate,
+      })),
     }));
   }
 
@@ -268,12 +277,8 @@ describe("statement document multi-account sections", () => {
     const first = parseStatementSections(text, [], []);
     const second = parseStatementSections(text, [], []);
 
-    expect(first.sections.map((s) => s.sectionId)).toEqual(
-      second.sections.map((s) => s.sectionId),
-    );
-    expect(first.sections.map((s) => s.lineRange)).toEqual(
-      second.sections.map((s) => s.lineRange),
-    );
+    expect(first.sections.map((s) => s.sectionId)).toEqual(second.sections.map((s) => s.sectionId));
+    expect(first.sections.map((s) => s.lineRange)).toEqual(second.sections.map((s) => s.lineRange));
   });
 
   it("partitions every attributed row into exactly one section with no duplication", () => {
@@ -323,4 +328,33 @@ describe("statement document multi-account sections", () => {
     // header line is absorbed into a neighbouring section boundary.
     expect(sections[1]!.accountLastFour).toBe("2222");
   });
+});
+
+it("retains separate attributable rows when a reliable account heading is fully masked", () => {
+  const { sections, unattributed } = parseStatementSections(
+    [
+      "HDFC Bank",
+      "Account ending XXXX",
+      "Opening balance INR -50.00",
+      "Closing balance INR 0.00",
+      "Cafe 2026-12-15 INR 50.00 DR",
+      "SBI Card",
+      "Card ending ****",
+      "Market 2026-12-16 INR 80.00 DR",
+    ].join("\n"),
+    [],
+    [],
+  );
+  expect(
+    sections.map((section) => ({
+      instrument: section.instrument,
+      masked: section.accountLastFour,
+      rows: section.lines.length,
+    })),
+  ).toEqual([
+    { instrument: "bank", masked: null, rows: 1 },
+    { instrument: "creditCard", masked: null, rows: 1 },
+  ]);
+  expect(sections[0]).toMatchObject({ openingBalance: -5000, closingBalance: 0 });
+  expect(unattributed).toEqual([]);
 });

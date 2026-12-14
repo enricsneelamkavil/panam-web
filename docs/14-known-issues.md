@@ -58,27 +58,24 @@ records staging time. Legacy attachments receive a full grace period from migrat
 times are unknown. Cleanup requires an attachment to be strictly older than the cutoff and unreferenced at deletion
 time. Explicit deletion can release a source immediately while protecting any shared attachment.
 
-## FI2.8 — multiple accounts within a single financial document (partial)
+## FI2.8 — multiple accounts within a single financial document
 
-- Branch `fi2-multi-account-documents`, checkpoint `654236a` (then extended), from approved baseline
-  `461cf7b`. Worktree `/private/tmp/panam-web-fi2-multi-account-documents`, Node 24.15.0.
-- **Domain layer complete (verified):** `parseStatementSections` returns independent `{ sections,
-  unattributed }`; each section carries `sectionId`, line range, institution, masked last-four digits,
-  statement period, opening/closing balances, attributed lines, section-specific warnings and format.
-  No document-wide identifier or balance is copied into every section; unattributed rows remain
-  unresolved. `ParsedStatementDocument` stays single-account compatible.
-- **Local caller wired (verified):** `StatementImportScreen` renders sections independently with
-  per-section account selection, shows unattributed rows as blocked/unresolved (excluded from posting),
-  and gates multi-account preparation on per-section account selection. Each candidate carries its
-  `sectionId` and posting routes to the section's explicitly confirmed target account (`patch.accountId`),
-  never to last-four matching alone — closing the same-last-four collision risk.
-- **Not complete (backend/Gmail blocker for FI2.8-FIN):** Gmail-staged statement caller and backend
-  `statement-imports.ts` not section-aware; protected-PDF single-unlock multi-section extraction not
-  wired; per-section durable review/approval status and per-section mapping state not persisted;
-  backend posting-boundary validation not added; no migration used (025 reserved for M6; 026 not
-  required). `verify:backend` (PostgreSQL) and the regular Turbopack `npm run build` were not run — the
-  regular build is obstructed by a pre-existing environment worker-port limitation, not by this change.
-  `PANAM_HOSTED_BUILD=1 npm run build` is intentionally AL1-rejected (deployment guard unmodified).
+- FI2.8.3 is implemented for bank and credit-card statements with reliably separated account
+  sections. The original PDF and digest are shared by its reviews. Browser reload restores section
+  targets and pending, failed, approved or unresolved state from the backend.
+- Ambiguous and unsupported layouts, including consolidated PDFs whose account boundaries
+  cannot be established, stay unresolved. Cloud statement approval requires readable PDF text.
+  The existing local PDF/OCR path remains available for manual intake. OCR and advanced demat
+  support are outside this checkpoint.
+- Section review accepts categories, transaction types and payment methods. Amounts, dates and
+  descriptions in sectioned cloud review remain tied to the extracted rows. Specialized rows
+  require their existing workflow and can be explicitly ignored in statement review.
+- Earlier document-wide posted decisions are retained when a re-read reveals multiple sections.
+  Further posting for that document is blocked because those historical decisions lack trusted
+  section attribution. Earlier unposted corrections stay visible as unresolved rows. Local
+  checkpoint candidates without a persisted confirmed target require preparation again. A prepared local section retains its chosen target on exact re-import.
+- The database review limit is 2,000 parsed rows and 100 account sections for a sectioned document.
+  Hosted verification and release remain gated by S1.2/CR6 and the AL1 deployment hold.
 
 ## FIR10 local acceptance and open gates
 

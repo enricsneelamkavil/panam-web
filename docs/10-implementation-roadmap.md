@@ -988,44 +988,28 @@ or missing identifiers → explicit selection, no mapping saved); the regular `n
 obstructed by the pre-existing untracked `cl11-m02-integration-worktree/` directory (environmental, not
 caused by this integration). M6–M9 and FI2.9 onward are not marked complete.
 
-## 20a. FI2.8 — multiple accounts within a single financial document (partial)
+## 20a. FI2.8 — multiple accounts within a single financial document
 
-**Status: partial — domain layer complete; caller integration in progress.** Implemented on branch
-`fi2-multi-account-documents` from approved baseline `461cf7b`, checkpoint `654236a`, then extended in
-this session. Worktree `/private/tmp/panam-web-fi2-multi-account-documents`, Node 24.15.0, `npm ci`
-from lockfile (no dependency/lockfile changes).
+FI2.8.3 completes the bank and credit-card statement workflow on
+`fi2-multi-account-documents`, based on `461cf7b` and checkpoint `fa046a5`.
 
-**Done (verified):**
-- `src/domain/import/statementDocument.ts`: new `StatementSection` type and `parseStatementSections`
-  returning `{ sections, unattributed }`; `ParsedStatementDocument` extended with `sections`/
-  `unattributed` so single-account documents stay compatible. Each section carries stable `sectionId`,
-  line range, institution, masked last-four digits, statement period, opening/closing balances,
-  attributed lines, section-specific warnings, and format. No document-wide identifier or balance is
-  copied into every section; rows not attributable to any section remain `unattributed` (unresolved).
-- `StatementImportScreen` (local/manual caller): uses `parseStatementDocument`, renders each section
-  independently with identity/period/balances/row count/warnings and a per-section account selector,
-  shows unattributed rows as blocked/unresolved (excluded from review/posting), and gates multi-account
-  preparation on per-section account selection. Each candidate carries its `sectionId` in the payload
-  and `accept` posts to the section's explicitly confirmed target account (`patch.accountId`), never to
-  last-four matching alone nor to a document-wide account — closing the same-last-four collision risk.
-- `import-apply.test.ts`: posting-boundary tests (candidate posts only to caller-selected account;
-  cross-account and same-last-four collision rejected).
-- Regression: 10 domain multi-account tests (stable IDs, partition/no-duplication, distinct masked
-  identifiers, single-account compatibility, unattributed rows) plus existing 3; full suite 908 tests
-  pass; coverage 93.26%/86.3%/97.21%/96.16% vs 85/80/85/85; typecheck, lint, docs:check,
-  secrets:tracked/staged clean; `PANAM_HOSTED_BUILD=1 npm run build` intentionally AL1-rejected.
+- The existing statement import retains one owner-scoped source and SHA-256 digest. One successful
+  FI2.5 PDF unlock runs section extraction for the entire original. Migration
+  `backend/migrations/026_statement_account_sections.sql` adds document section state and
+  section membership on the existing review rows. Migrations 001–024 remain intact and 025 is
+  reserved for M6.
+- The backend persists source identity, balances, period, warnings, attributed rows, review revision,
+  selected account and outcome independently per section. Legacy review requires server
+  classification of the original as single-account. Unattributed rows remain unresolved.
+- The existing Gmail-staged statement card exposes section review, explicit target selection and
+  approval. FI2.6 mappings are optional and scoped by source identity. Sections sharing one
+  institution, instrument and masked identifier require separate explicit choices.
+- The workspace lock serializes approvals. Each section posts atomically through the existing
+  ledger and reconciliation path. An exact replay returns the retained outcome. A failed section
+  keeps its review and rolls back its ledger writes while previously approved sections stay closed.
+- Local preparation queues each selected section independently and persists its confirmed target
+  and category. The posting boundary enforces that target and repeated preparation of the same
+  section preserves its review and approval records.
 
-**Remaining (FI2.8 not complete — backend/Gmail blocker for FI2.8-FIN):**
-- Backend `statement-imports.ts` is not section-aware: no durable per-section persistence (section IDs,
-  per-section review status, attributed rows, balances) and no migration (026 reserved if needed;
-  001–024 unchanged, 025 reserved for M6). Backend posting-boundary validation (section identity,
-  authorized source, row membership, target ownership/compatibility, existing section approval state,
-  atomic rollback of failed section without invalidating approved sections) is not implemented.
-- Gmail-staged statement caller not section-aware; protected-PDF single-unlock multi-section extraction
-  not wired; per-section durable mapping state not persisted.
-- `verify:backend` (PostgreSQL) and regular Turbopack `npm run build` not run — regular build is
-  obstructed by a pre-existing environment worker-port limitation, not by this change.
-
-No push or remote change occurred.
-
-
+See [known issues](14-known-issues.md) for layout limits and release gates. Hosted acceptance
+remains pending under S1.2/CR6 and the AL1 deployment hold.

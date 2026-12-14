@@ -75,6 +75,7 @@ export type StatementDraft = z.infer<typeof statementDraftSchema>;
 const storedLine = z.object({
   id: z.uuid(),
   statementId: z.uuid(),
+  sectionId: z.string().nullable().optional(),
   fingerprint: z.string(),
   extracted: statementLineSchema.passthrough(),
   confirmed: statementDraftSchema.passthrough().nullable(),
@@ -89,15 +90,50 @@ const statementMetadata = statementFactsSchema
   .extend({ fieldProvenance: fieldProvenanceSchema.optional() })
   .passthrough();
 
+export const statementSectionSchema = z.object({
+  sectionId: z.string(),
+  lineRange: z.object({ start: z.int().positive(), end: z.int().positive() }),
+  revision: z.uuid(),
+  institution: z.string().nullable(),
+  instrument: z.enum(["bank", "creditCard"]).nullable(),
+  accountLastFour: lastFour.nullable(),
+  periodStart: nullableLocalDate,
+  periodEnd: nullableLocalDate,
+  openingBalance: z.int().nullable(),
+  closingBalance: z.int().nullable(),
+  warnings: z.array(z.string()),
+  state: z.enum(["pending", "approved", "failed", "unresolved", "ignored"]),
+  targetAccountId: z.string().nullable(),
+  failure: z.string().nullable(),
+});
+export type StatementSectionReview = z.infer<typeof statementSectionSchema>;
+
+const statementSourceIdentity = statementSectionSchema.pick({
+  institution: true,
+  instrument: true,
+  accountLastFour: true,
+});
+export type StatementSourceIdentity = z.infer<typeof statementSourceIdentity>;
+
+export const sectionReviewSchema = z.object({
+  mode: z.literal("sections"),
+  sections: z.array(statementSectionSchema),
+  warnings: z.array(z.string()),
+});
+export type SectionReview = z.infer<typeof sectionReviewSchema>;
+
 export const statementSchema = z.object({
   id: z.uuid(),
   revision: z.uuid(),
   sourceName: z.string(),
+  sourceRuleId: z.uuid().nullable().optional(),
+  sourceIdentity: statementSourceIdentity.nullable().optional(),
   sha256: z.string(),
   metadata: statementMetadata.nullable(),
   sourceDeletedAt: z.string().nullable(),
   createdAt: z.string(),
   lines: z.array(storedLine),
+  sectionReview: sectionReviewSchema.nullable().optional(),
 });
 export type Statement = z.infer<typeof statementSchema>;
 
@@ -107,6 +143,8 @@ export const unlockResultSchema = z.discriminatedUnion("status", [
   z.object({
     status: z.literal("unlocked"),
     text: z.string(),
+    sectioned: z.boolean().optional(),
+    sourceIdentity: statementSourceIdentity.nullable().optional(),
     pageCount: z.number(),
     rememberedPasswordId: z.string().nullable(),
     canRemember: z.boolean(),
@@ -235,6 +273,16 @@ export function statementStatus(
   session?: { unlocked?: boolean; malformed?: boolean; passwordRequired?: boolean },
 ): StatementStatusKey {
   if (statement.sourceDeletedAt) return "source-removed";
+  if (statement.sectionReview) {
+    const { sections, warnings } = statement.sectionReview;
+    const pending =
+      warnings.length > 0 ||
+      statement.lines.some((line) => !line.sectionId && !line.decision) ||
+      sections.some((section) => !["approved", "ignored"].includes(section.state));
+    const approved = sections.some((section) => section.state === "approved");
+    if (pending) return approved ? "partially-reviewed" : "needs-review";
+    return approved ? "approved" : "ignored";
+  }
   const progress = importReviewProgress(statement.lines);
   if (progress === "accepted") return "approved";
   if (progress === "pending") return "needs-review";

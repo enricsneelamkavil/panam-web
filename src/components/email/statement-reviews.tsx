@@ -44,6 +44,8 @@ import {
   type StatementFactsInput,
   type StatementLineType,
   type StatementOutcome,
+  type StatementSectionReview,
+  type StatementSourceIdentity,
   type StoredStatementLine,
 } from "@/lib/statement-review";
 import { TYPE_LABEL } from "@/components/transactions/type-label";
@@ -198,14 +200,6 @@ function lineFromStored(line: StoredStatementLine, defaultAccountId: string | nu
   };
 }
 
-function suggestAccount(lastFour: string | null, list: AccountOption[]): string | null {
-  if (lastFour) {
-    const match = list.find((account) => account.lastFourDigits === lastFour);
-    if (match) return match.id;
-  }
-  return list[0]?.id ?? null;
-}
-
 function accountLabel(accounts: AccountOption[], id: string | null): string {
   const account = accounts.find((a) => a.id === id);
   if (!account) return UNKNOWN_LABEL;
@@ -238,7 +232,7 @@ function Choice({
 }) {
   const id = useId();
   return (
-    <div className={disabled ? "pointer-events-none opacity-60" : undefined}>
+    <fieldset disabled={disabled} className={disabled ? "opacity-60" : undefined}>
       <label htmlFor={id}>{title}</label>
       <TransactionSelect
         id={id}
@@ -249,7 +243,7 @@ function Choice({
         <option value="">Select…</option>
         {children}
       </TransactionSelect>
-    </div>
+    </fieldset>
   );
 }
 
@@ -353,6 +347,15 @@ function StatementCard({
   const [confirmedFields, setConfirmedFields] = useState<string[]>([]);
   const [provenance, setProvenance] = useState<Record<string, unknown>>({});
   const [accountId, setAccountId] = useState<string | null>(null);
+  const [unlockedIdentity, setUnlockedIdentity] = useState<StatementSourceIdentity | null>(null);
+  const identity = statement.sourceIdentity ?? unlockedIdentity;
+  const mappingSource: AccountMappingSource | null = identity?.instrument
+    ? {
+        institution: identity.institution,
+        accountType: identity.instrument,
+        lastFourDigits: identity.accountLastFour,
+      }
+    : null;
   const [lines, setLines] = useState<EditableLine[]>([]);
   const [discrepancies, setDiscrepancies] = useState<string[]>([]);
   const [rejectedCount, setRejectedCount] = useState(0);
@@ -361,6 +364,7 @@ function StatementCard({
   const [passwordRequired, setPasswordRequired] = useState(false);
   const [malformed, setMalformed] = useState(false);
   const [sessionUnlocked, setSessionUnlocked] = useState(false);
+  const [awaitingSections, setAwaitingSections] = useState(false);
   const [password, setPassword] = useState("");
   const [unlocking, setUnlocking] = useState(false);
   const [unlockError, setUnlockError] = useState("");
@@ -402,29 +406,40 @@ function StatementCard({
       setFacts(persistedFacts);
       setFactTexts({});
       setConfirmedFields([]);
-      const suggested = suggestAccount(persistedFacts.accountLastFour || null, accounts);
-      setAccountId((prev) => prev ?? suggested);
-      setLines(persistedLines.map((line) => lineFromStored(line, suggested)));
+      const savedAccount =
+        persistedLines.find((line) => line.confirmed)?.confirmed?.accountId ?? null;
+      setAccountId((previous) => previous ?? savedAccount);
+      setLines(persistedLines.map((line) => lineFromStored(line, null)));
       setSelected({});
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [statement]);
 
-      // FI2.6: load the remembered account mapping for this statement source (advisory only).
-      // Automatic remembered reuse requires reliable evidence: a normalised institution plus valid
-      // masked last-four digits. Weak evidence (institution only or digits only) never silently
-      // identifies a financial account.
-      const hasSourceEvidence = hasEvidence({
-        institution: persistedFacts.institution ?? null,
-        accountType: "bank",
-        lastFourDigits: persistedFacts.accountLastFour ?? null,
-      });
+  useEffect(() => {
+    const source = identity;
+    let active = true;
+    void Promise.resolve().then(async () => {
+      const hasSourceEvidence =
+        source?.instrument &&
+        hasEvidence({
+          institution: source.institution,
+          accountType: source.instrument,
+          lastFourDigits: source.accountLastFour,
+        });
       if (ctx && hasSourceEvidence) {
         try {
           const candidates = await accountMappingsRepository(ctx).findCandidates(
-            persistedFacts.institution ?? null,
-            persistedFacts.accountLastFour ?? null,
+            source.institution,
+            source.accountLastFour,
           );
-          const valid = candidates.filter((m) => accounts.some((a) => a.id === m.targetAccountId));
+          const valid = candidates.filter(
+            (m) =>
+              m.accountType === source.instrument &&
+              accounts.some((a) => a.id === m.targetAccountId && a.type === source.instrument),
+          );
           const [remembered] = valid;
           if (valid.length === 1 && remembered) {
+            if (!active) return;
             setRememberedMapping(remembered);
             // Safe account-selection contract: a single remembered mapping alone does not
             // establish uniqueness among compatible accounts. Auto-preselect the remembered
@@ -432,10 +447,9 @@ function StatementCard({
             // digits) is unambiguous; otherwise display it as a suggestion and require
             // explicit account selection.
             if (targetIsUnambiguous(remembered, accounts)) {
-              setAccountId(remembered.targetAccountId);
+              setAccountId((previous) => previous ?? remembered.targetAccountId);
             }
-          } else if (valid.length > 1) {
-            // Same source evidence matches several remembered accounts: require explicit selection.
+          } else if (active) {
             setRememberedMapping(null);
           }
         } catch {
@@ -443,8 +457,10 @@ function StatementCard({
         }
       }
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [statement, accounts, ctx]);
+    return () => {
+      active = false;
+    };
+  }, [accounts, ctx, identity]);
 
   const status = statementStatus(statement, {
     unlocked: sessionUnlocked && !passwordRequired && !malformed,
@@ -561,8 +577,14 @@ function StatementCard({
       setLastUsedPassword(result.canRemember && password ? password : null);
       setRememberScope({ accountId, ruleId, institutionKey });
       setRemember(false);
-      const parsed = parseStatementDocument(result.text, transactions, localAccounts);
-      applyParsed(parsed);
+      if (result.sectioned) {
+        setAwaitingSections(true);
+        onChanged();
+      } else {
+        const parsed = parseStatementDocument(result.text, transactions, localAccounts);
+        applyParsed(parsed);
+      }
+      setUnlockedIdentity(result.sourceIdentity ?? null);
       setPassword("");
     } catch (error) {
       setUnlockError(error instanceof Error ? error.message : "Could not unlock the statement.");
@@ -583,8 +605,6 @@ function StatementCard({
     setFacts(nextFacts);
     setFactTexts({});
     if (parsed.fieldProvenance) setProvenance(parsed.fieldProvenance);
-    const suggested = suggestAccount(nextFacts.accountLastFour || null, accounts) ?? accountId;
-    if (suggested) setAccountId((prev) => prev ?? suggested);
     setLines(
       parsed.lines.map((line) => ({
         key: nextKey(),
@@ -596,7 +616,7 @@ function StatementCard({
         sourceText: line.sourceText,
         sourceLine: line.sourceLine,
         type: defaultTypeForLine(line.isCredit),
-        accountId: suggested ?? accountId,
+        accountId: null,
         categoryId: null,
         paymentMethod: null,
         decision: null,
@@ -774,14 +794,8 @@ function StatementCard({
   /** FI2.6: persist an explicitly confirmed account mapping (never automatic). */
   async function persistRememberedMapping(): Promise<void> {
     if (!ctx || !rememberMapping || !accountId) return;
-    const account = accounts.find((a) => a.id === accountId);
-    if (!account) return;
-    const source: AccountMappingSource = {
-      institution: facts.institution ?? null,
-      accountType: account.type as "bank" | "creditCard",
-      lastFourDigits: facts.accountLastFour ?? null,
-    };
-    if (!hasEvidence(source)) return;
+    const source = mappingSource;
+    if (!source || !hasEvidence(source)) return;
     setMappingBusy(true);
     setMappingMessage("");
     setMappingConflict(false);
@@ -813,13 +827,8 @@ function StatementCard({
   /** Explicitly replace a conflicting remembered mapping (user-initiated correction). */
   async function replaceRememberedMapping(): Promise<void> {
     if (!ctx || !rememberMapping || !accountId) return;
-    const account = accounts.find((a) => a.id === accountId);
-    if (!account) return;
-    const source: AccountMappingSource = {
-      institution: facts.institution ?? null,
-      accountType: account.type as "bank" | "creditCard",
-      lastFourDigits: facts.accountLastFour ?? null,
-    };
+    const source = mappingSource;
+    if (!source || !hasEvidence(source)) return;
     setMappingBusy(true);
     setMappingMessage("");
     setMappingConflict(false);
@@ -939,7 +948,8 @@ function StatementCard({
     (line) => !line.decision && draftComplete(line.confirmed),
   );
   const bulkIds = selectable.filter((line) => selected[line.id]).map((line) => line.id);
-  const editing = !locked;
+  const legacyReview = !statement.sectionReview && !awaitingSections;
+  const editing = !locked && legacyReview;
 
   return (
     <li className="space-y-3 p-3 sm:p-4">
@@ -978,132 +988,129 @@ function StatementCard({
       </p>
 
       {/* Unlock + password */}
-      {sourceAvailable && !locked && (
-        <div className="space-y-2 rounded-md border p-3">
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={busy || unlocking}
-            onClick={() => void unlock()}
-          >
-            {unlocking ? "Working…" : statement.metadata ? "Re-read source" : "Read statement"}
-          </Button>
-          {passwordRequired && (
-            <div className="space-y-2">
-              <label className="block">
-                PDF password
-                <input
-                  className={`${inputClass} mt-1`}
-                  type="password"
-                  autoComplete="off"
-                  value={password}
-                  disabled={busy || unlocking}
-                  onChange={(event) => setPassword(event.target.value)}
-                />
-              </label>
+      {sourceAvailable &&
+        ((!statement.sectionReview && !awaitingSections && !locked) ||
+          (unlockToken &&
+            lastUsedPassword &&
+            (rememberScope.accountId || rememberScope.institutionKey || rememberScope.ruleId)) ||
+          rememberedPasswordId ||
+          unlockError ||
+          rememberNote) && (
+          <div className="space-y-2 rounded-md border p-3">
+            {!statement.sectionReview && !awaitingSections && (
               <Button
                 type="button"
                 size="sm"
-                disabled={busy || unlocking || !password}
+                variant="outline"
+                disabled={busy || unlocking}
                 onClick={() => void unlock()}
               >
-                Unlock
+                {unlocking ? "Working…" : statement.metadata ? "Re-read source" : "Read statement"}
               </Button>
-            </div>
-          )}
-          {unlockError && (
-            <p role="alert" className="text-sm text-destructive">
-              {unlockError}
-            </p>
-          )}
+            )}
+            {passwordRequired && (
+              <div className="space-y-2">
+                <label className="block">
+                  PDF password
+                  <input
+                    className={`${inputClass} mt-1`}
+                    type="password"
+                    autoComplete="off"
+                    value={password}
+                    disabled={busy || unlocking}
+                    onChange={(event) => setPassword(event.target.value)}
+                  />
+                </label>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={busy || unlocking || !password}
+                  onClick={() => void unlock()}
+                >
+                  Unlock
+                </Button>
+              </div>
+            )}
+            {unlockError && (
+              <p role="alert" className="text-sm text-destructive">
+                {unlockError}
+              </p>
+            )}
 
-          {unlockToken && lastUsedPassword && (
-            <div className="space-y-2 rounded-md bg-muted p-2 text-sm">
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={remember}
-                  disabled={busy}
-                  onChange={(event) => setRemember(event.target.checked)}
-                />
-                Remember this password for matching statements (optional)
-              </label>
-              {remember && (
-                <div className="grid gap-2 sm:grid-cols-2">
-                  <Choice
-                    title="Save password for account"
-                    value={rememberScope.accountId ?? ""}
-                    change={(value) =>
-                      setRememberScope((s) => ({ ...s, accountId: value || null }))
-                    }
-                  >
-                    {accounts.map((account) => (
-                      <option key={account.id} value={account.id}>
-                        {account.name}
-                        {account.lastFourDigits ? ` •••• ${account.lastFourDigits}` : ""}
-                      </option>
-                    ))}
-                  </Choice>
-                  <p className="self-end text-xs text-muted-foreground">
-                    Scope: {scopeLabel(rememberScope, accounts)}
-                  </p>
-                  <Button
-                    type="button"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => void rememberPassword()}
-                  >
-                    Save password
-                  </Button>
+            {unlockToken &&
+              lastUsedPassword &&
+              (rememberScope.accountId || rememberScope.institutionKey || rememberScope.ruleId) && (
+                <div className="space-y-2 rounded-md bg-muted p-2 text-sm">
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={remember}
+                      disabled={busy}
+                      onChange={(event) => setRemember(event.target.checked)}
+                    />
+                    Remember this password for matching statements (optional)
+                  </label>
+                  {remember && (
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <p className="self-end text-xs text-muted-foreground">
+                        Scope: {scopeLabel(rememberScope, accounts)}
+                      </p>
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => void rememberPassword()}
+                      >
+                        Save password
+                      </Button>
+                    </div>
+                  )}
                 </div>
               )}
-            </div>
-          )}
-          {rememberNote && (
-            <p role="status" className="text-sm">
-              {rememberNote}
-            </p>
-          )}
-
-          {rememberedPasswordId && sourceAvailable && (
-            <div className="space-y-2 rounded-md bg-muted p-2 text-sm">
-              <p>
-                Unlocked with a saved password.{" "}
-                <DeleteButton
-                  label="Remove saved password"
-                  disabled={busy}
-                  onClick={() => void removeSavedPassword(rememberedPasswordId)}
-                />
+            {rememberNote && (
+              <p role="status" className="text-sm">
+                {rememberNote}
               </p>
-              <details>
-                <summary className="cursor-pointer underline">Replace saved password</summary>
-                <div className="mt-2 space-y-2">
-                  <label className="block">
-                    New password
-                    <input
-                      className={`${inputClass} mt-1`}
-                      type="password"
-                      autoComplete="off"
-                      value={password}
-                      onChange={(event) => setPassword(event.target.value)}
-                    />
-                  </label>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={busy || unlocking || !password}
-                    onClick={() => void replaceSavedPassword()}
-                  >
-                    Replace
-                  </Button>
-                </div>
-              </details>
-            </div>
-          )}
-        </div>
-      )}
+            )}
+
+            {rememberedPasswordId && sourceAvailable && (
+              <div className="space-y-2 rounded-md bg-muted p-2 text-sm">
+                <p>
+                  Unlocked with a saved password.{" "}
+                  <DeleteButton
+                    label="Remove saved password"
+                    disabled={busy}
+                    onClick={() => void removeSavedPassword(rememberedPasswordId)}
+                  />
+                </p>
+                <details>
+                  <summary className="cursor-pointer underline">Replace saved password</summary>
+                  <div className="mt-2 space-y-2">
+                    <label className="block">
+                      New password
+                      <input
+                        className={`${inputClass} mt-1`}
+                        type="password"
+                        autoComplete="off"
+                        value={password}
+                        onChange={(event) => setPassword(event.target.value)}
+                      />
+                    </label>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={busy || unlocking || !password}
+                      onClick={() => void replaceSavedPassword()}
+                    >
+                      Replace
+                    </Button>
+                  </div>
+                </details>
+              </div>
+            )}
+          </div>
+        )}
 
       {malformed && sourceAvailable && (
         <p role="alert" className="text-sm text-destructive">
@@ -1112,16 +1119,71 @@ function StatementCard({
         </p>
       )}
 
-      {(incompleteExtraction || (statement.metadata && persistedLines.length === 0)) && !locked && (
+      {statement.sectionReview ? (
+        <div className="space-y-3">
+          {statement.sectionReview.warnings.map((warning) => (
+            <p key={warning} role="status" className="text-sm">
+              {warning}
+            </p>
+          ))}
+          {statement.sectionReview.sections.map((section, index, sections) => (
+            <AccountSectionReview
+              key={section.sectionId + section.revision}
+              section={section}
+              identityCollision={sections.some(
+                (other) =>
+                  other !== section &&
+                  other.instrument === section.instrument &&
+                  other.institution?.toLowerCase() === section.institution?.toLowerCase() &&
+                  other.accountLastFour === section.accountLastFour,
+              )}
+              index={index}
+              statementId={statement.id}
+              lines={statement.lines.filter((line) => line.sectionId === section.sectionId)}
+              accounts={accounts}
+              categories={categories}
+              ctx={ctx}
+              client={client}
+              disabled={busy || !sourceAvailable}
+              guardApproval={guardApproval}
+              onChanged={onChanged}
+              onOutcomes={onOutcomes}
+            />
+          ))}
+          {statement.lines.some((line) => !line.sectionId && !line.decision) && (
+            <details className="rounded-md border p-3 text-sm">
+              <summary>Unresolved rows without an account section</summary>
+              <ul className="mt-2 space-y-1">
+                {statement.lines
+                  .filter((line) => !line.sectionId && !line.decision)
+                  .map((line) => (
+                    <li key={line.id}>
+                      {line.extracted.localDate} · {line.extracted.description} ·{" "}
+                      {moneyOrNull(line.extracted.amountMinor)}
+                    </li>
+                  ))}
+              </ul>
+            </details>
+          )}
+        </div>
+      ) : awaitingSections ? (
         <p role="status" className="text-sm">
-          No transaction lines were extracted. Unsupported or scanned layouts need manual review;
-          nothing is fabricated.
-          {rejectedCount > 0 &&
-            ` ${rejectedCount} source line${rejectedCount === 1 ? "" : "s"} could not be read.`}
+          Loading account sections…
         </p>
-      )}
+      ) : null}
 
-      {discrepancies.length > 0 && (
+      {legacyReview &&
+        (incompleteExtraction || (statement.metadata && persistedLines.length === 0)) &&
+        !locked && (
+          <p role="status" className="text-sm">
+            No transaction lines were extracted. Unsupported or scanned layouts need manual review;
+            nothing is fabricated.
+            {rejectedCount > 0 &&
+              ` ${rejectedCount} source line${rejectedCount === 1 ? "" : "s"} could not be read.`}
+          </p>
+        )}
+
+      {legacyReview && discrepancies.length > 0 && (
         <div role="alert" className="space-y-1 rounded-md border border-amber-500/50 p-2 text-sm">
           <p className="font-medium">Reconciliation discrepancies</p>
           <ul className="list-inside list-disc">
@@ -1138,38 +1200,40 @@ function StatementCard({
       )}
 
       {/* Statement summary */}
-      <details className="rounded-md border p-2" open={!statement.metadata}>
-        <summary className="cursor-pointer font-medium">Statement summary</summary>
-        <dl className="mt-2 grid gap-x-4 gap-y-2 text-sm sm:grid-cols-2">
-          <SummaryItem label="Institution" value={facts.institution} />
-          <SummaryItem
-            label="Account identifier"
-            value={facts.accountLastFour ? `•••• ${facts.accountLastFour}` : null}
-          />
-          <SummaryItem label="Statement date" value={facts.statementDate} />
-          <SummaryItem
-            label="Statement period"
-            value={
-              facts.periodStart || facts.periodEnd
-                ? `${fmtDate(facts.periodStart) ?? UNKNOWN_LABEL} – ${fmtDate(facts.periodEnd) ?? UNKNOWN_LABEL}`
-                : null
-            }
-          />
-          <SummaryItem label="Opening balance" value={moneyOrNull(facts.openingBalance)} />
-          <SummaryItem label="Closing balance" value={moneyOrNull(facts.closingBalance)} />
-          <SummaryItem label="Total due" value={moneyOrNull(facts.totalDue)} />
-          <SummaryItem label="Minimum due" value={moneyOrNull(facts.minimumDue)} />
-          <SummaryItem label="Due date" value={facts.dueDate} />
-          <SummaryItem label="Credit limit" value={moneyOrNull(facts.creditLimit)} />
-          <SummaryItem label="Available credit" value={moneyOrNull(facts.availableCredit)} />
-          <SummaryItem
-            label="Reward points"
-            value={facts.rewardPoints === null ? null : String(facts.rewardPoints)}
-          />
-          <SummaryItem label="EMI summary" value={facts.emiSummary} />
-          <SummaryItem label="Currency" value={facts.currency} />
-        </dl>
-      </details>
+      {legacyReview && (
+        <details className="rounded-md border p-2" open={!statement.metadata}>
+          <summary className="cursor-pointer font-medium">Statement summary</summary>
+          <dl className="mt-2 grid gap-x-4 gap-y-2 text-sm sm:grid-cols-2">
+            <SummaryItem label="Institution" value={facts.institution} />
+            <SummaryItem
+              label="Account identifier"
+              value={facts.accountLastFour ? `•••• ${facts.accountLastFour}` : null}
+            />
+            <SummaryItem label="Statement date" value={facts.statementDate} />
+            <SummaryItem
+              label="Statement period"
+              value={
+                facts.periodStart || facts.periodEnd
+                  ? `${fmtDate(facts.periodStart) ?? UNKNOWN_LABEL} – ${fmtDate(facts.periodEnd) ?? UNKNOWN_LABEL}`
+                  : null
+              }
+            />
+            <SummaryItem label="Opening balance" value={moneyOrNull(facts.openingBalance)} />
+            <SummaryItem label="Closing balance" value={moneyOrNull(facts.closingBalance)} />
+            <SummaryItem label="Total due" value={moneyOrNull(facts.totalDue)} />
+            <SummaryItem label="Minimum due" value={moneyOrNull(facts.minimumDue)} />
+            <SummaryItem label="Due date" value={facts.dueDate} />
+            <SummaryItem label="Credit limit" value={moneyOrNull(facts.creditLimit)} />
+            <SummaryItem label="Available credit" value={moneyOrNull(facts.availableCredit)} />
+            <SummaryItem
+              label="Reward points"
+              value={facts.rewardPoints === null ? null : String(facts.rewardPoints)}
+            />
+            <SummaryItem label="EMI summary" value={facts.emiSummary} />
+            <SummaryItem label="Currency" value={facts.currency} />
+          </dl>
+        </details>
+      )}
 
       {/* Correct extracted fields */}
       {editing && (
@@ -1213,7 +1277,7 @@ function StatementCard({
       )}
 
       {/* Account mapping */}
-      {!locked && (
+      {editing && (
         <div>
           {rememberedMapping && (
             <p className="text-sm text-muted-foreground">
@@ -1226,10 +1290,11 @@ function StatementCard({
                 ? rememberedMapping.lastFourDigits
                   ? `•••• ${rememberedMapping.lastFourDigits}`
                   : rememberedMapping.institution
-                : UNKNOWN_LABEL}.{" "}
-              {(accounts.some((a) => a.id === rememberedMapping.targetAccountId)
+                : UNKNOWN_LABEL}
+              .{" "}
+              {accounts.some((a) => a.id === rememberedMapping.targetAccountId)
                 ? ""
-                : "This remembered account is no longer available; please select below.")}
+                : "This remembered account is no longer available; please select below."}
             </p>
           )}
           <Choice
@@ -1258,13 +1323,8 @@ function StatementCard({
               </option>
             ))}
           </Choice>
-          {ctx &&
-            hasEvidence({
-              institution: facts.institution ?? null,
-              accountType: "bank",
-              lastFourDigits: facts.accountLastFour ?? null,
-            }) && (
-            <label className="flex items-center gap-2 mt-2">
+          {ctx && mappingSource && hasEvidence(mappingSource) && (
+            <label className="mt-2 flex items-center gap-2">
               <input
                 type="checkbox"
                 checked={rememberMapping}
@@ -1275,7 +1335,13 @@ function StatementCard({
             </label>
           )}
           {mappingMessage && (
-            <p className={mappingMessage.startsWith("Error") || mappingMessage.startsWith("This") ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>
+            <p
+              className={
+                mappingMessage.startsWith("Error") || mappingMessage.startsWith("This")
+                  ? "text-sm text-destructive"
+                  : "text-sm text-muted-foreground"
+              }
+            >
               {mappingMessage}
             </p>
           )}
@@ -1303,56 +1369,62 @@ function StatementCard({
       )}
 
       {/* Transaction review */}
-      <LineEditor
-        lines={lines}
-        persisted={persistedLines}
-        editing={editing}
-        accounts={accounts}
-        categories={categories}
-        accountId={accountId}
-        busy={busy || approving}
-        selected={selected}
-        selectableIds={selectable.map((line) => line.id)}
-        duplicateCheck={lineDuplicate}
-        persistedDuplicate={persistedDuplicate}
-        completeCheck={lineCompleteForSave}
-        patchLine={patchLine}
-        onToggle={(id) => setSelected((prev) => ({ ...prev, [id]: !prev[id] }))}
-        matchReview={matchReview?.revision === statement.revision ? matchReview : undefined}
-        onReviewMatches={(id, approveIfNoMatches) => void reviewLineMatches(id, approveIfNoMatches)}
-        onApprove={(id, decision) =>
-          void runApproval([id], decision ? { [id]: decision } : undefined)
-        }
-        onIgnore={(id) => void ignoreLine(id)}
-      />
+      {legacyReview && (
+        <LineEditor
+          lines={lines}
+          persisted={persistedLines}
+          editing={editing}
+          accounts={accounts}
+          categories={categories}
+          accountId={accountId}
+          busy={busy || approving}
+          selected={selected}
+          selectableIds={selectable.map((line) => line.id)}
+          duplicateCheck={lineDuplicate}
+          persistedDuplicate={persistedDuplicate}
+          completeCheck={lineCompleteForSave}
+          patchLine={patchLine}
+          onToggle={(id) => setSelected((prev) => ({ ...prev, [id]: !prev[id] }))}
+          matchReview={matchReview?.revision === statement.revision ? matchReview : undefined}
+          onReviewMatches={(id, approveIfNoMatches) =>
+            void reviewLineMatches(id, approveIfNoMatches)
+          }
+          onApprove={(id, decision) =>
+            void runApproval([id], decision ? { [id]: decision } : undefined)
+          }
+          onIgnore={(id) => void ignoreLine(id)}
+        />
+      )}
 
       {/* Save + bulk approval */}
-      <div className="flex flex-wrap gap-2">
-        {editing && sourceAvailable && canSave && (
-          <Button
-            type="button"
-            size="sm"
-            disabled={busy || saving}
-            onClick={() => void saveCorrections()}
-          >
-            {saving
-              ? "Saving…"
-              : persistedLines.length
-                ? "Save corrections"
-                : "Save extracted fields"}
-          </Button>
-        )}
-        {bulkIds.length > 0 && (
-          <Button
-            type="button"
-            size="sm"
-            disabled={busy || approving}
-            onClick={() => void runApproval(bulkIds)}
-          >
-            {approving ? "Approving…" : `Approve selected (${bulkIds.length})`}
-          </Button>
-        )}
-      </div>
+      {legacyReview && (
+        <div className="flex flex-wrap gap-2">
+          {editing && sourceAvailable && canSave && (
+            <Button
+              type="button"
+              size="sm"
+              disabled={busy || saving}
+              onClick={() => void saveCorrections()}
+            >
+              {saving
+                ? "Saving…"
+                : persistedLines.length
+                  ? "Save corrections"
+                  : "Save extracted fields"}
+            </Button>
+          )}
+          {bulkIds.length > 0 && (
+            <Button
+              type="button"
+              size="sm"
+              disabled={busy || approving}
+              onClick={() => void runApproval(bulkIds)}
+            >
+              {approving ? "Approving…" : `Approve selected (${bulkIds.length})`}
+            </Button>
+          )}
+        </div>
+      )}
 
       {!sourceAvailable && importedCount > 0 && (
         <RestoreImportSource
@@ -1417,6 +1489,488 @@ function StatementCard({
         </div>
       )}
     </li>
+  );
+}
+
+function AccountSectionReview({
+  section,
+  identityCollision,
+  index,
+  statementId,
+  lines,
+  accounts,
+  categories,
+  ctx,
+  client,
+  disabled,
+  guardApproval,
+  onChanged,
+  onOutcomes,
+}: {
+  section: StatementSectionReview;
+  identityCollision: boolean;
+  index: number;
+  statementId: string;
+  lines: StoredStatementLine[];
+  accounts: AccountOption[];
+  categories: CategoryOption[];
+  ctx: RepoContext | null;
+  client: FinancialImportsClient;
+  disabled: boolean;
+  guardApproval: () => Promise<boolean>;
+  onChanged: () => void;
+  onOutcomes: (outcomes: StatementOutcome[]) => void;
+}) {
+  const [target, setTarget] = useState(section.targetAccountId ?? "");
+  const [savedMapping, setSavedMapping] = useState<AccountMapping>();
+  const [remember, setRemember] = useState(false);
+  const [working, setWorking] = useState(false);
+  const [message, setMessage] = useState("");
+  const [failure, setFailure] = useState("");
+  const [drafts, setDrafts] = useState<
+    Record<string, Pick<StatementDraft, "type" | "categoryId" | "paymentMethod">>
+  >({});
+  const [matches, setMatches] = useState<StatementMatchReview>();
+  const [decisions, setDecisions] = useState<Record<string, DuplicateDecision>>({});
+  const { institution, instrument, accountLastFour } = section;
+  const canRemember = Boolean(instrument && !identityCollision && institution && accountLastFour);
+  const editable = section.state === "pending" || section.state === "failed";
+  const pending = lines.filter((line) => !line.decision);
+  const compatible = accounts.filter((account) => !instrument || account.type === instrument);
+  const account = compatible.find((item) => item.id === target);
+  const savedTarget = target && target === section.targetAccountId && account;
+  const inactive = disabled || working;
+
+  useEffect(() => {
+    if (!ctx || !canRemember || !editable) return;
+    let current = true;
+    void accountMappingsRepository(ctx)
+      .findCandidates(institution, accountLastFour)
+      .then((mappings) => {
+        if (!current) return;
+        const mapping = mappings.find(
+          (item) =>
+            item.accountType === instrument &&
+            accounts.some(
+              (candidate) => candidate.id === item.targetAccountId && candidate.type === instrument,
+            ),
+        );
+        setSavedMapping(mapping);
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [ctx, canRemember, institution, instrument, accountLastFour, accounts, editable]);
+
+  function draftFor(line: StoredStatementLine) {
+    return (
+      drafts[line.id] ?? {
+        type: line.confirmed?.type ?? defaultTypeForLine(line.extracted.isCredit),
+        categoryId: line.confirmed?.categoryId ?? "",
+        paymentMethod: line.confirmed?.paymentMethod ?? null,
+      }
+    );
+  }
+
+  const reviewKey = {
+    id: statementId,
+    sectionId: section.sectionId,
+    revision: section.revision,
+    targetAccountId: target,
+  };
+
+  async function act(action: () => Promise<void>) {
+    setWorking(true);
+    setFailure("");
+    try {
+      await action();
+    } catch (error) {
+      setFailure(
+        error instanceof Error ? error.message : "Could not update this statement section.",
+      );
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function save() {
+    await client.json(z.unknown(), `${STATEMENT_ENDPOINT}/decide`, {
+      ...reviewKey,
+      operation: "section-save",
+      rows: pending
+        .filter(
+          (line) =>
+            !requiresSpecializedWorkflow(line.extracted.description) && draftFor(line).categoryId,
+        )
+        .map((line) => ({ lineId: line.id, ...draftFor(line) })),
+    });
+    onChanged();
+  }
+
+  async function rememberTarget(correct: boolean) {
+    if (!ctx || !instrument || !canRemember || !savedTarget) return;
+    const source = { institution, accountType: instrument, lastFourDigits: accountLastFour };
+    const repo = accountMappingsRepository(ctx);
+    const result = await (correct
+      ? repo.correct(source, target, ctx.now())
+      : repo.confirm(source, target, ctx.now()));
+    if (result.ok) {
+      setSavedMapping(result.value);
+      setRemember(false);
+      setMessage("Account mapping remembered.");
+    } else setFailure(result.error.message);
+  }
+
+  return (
+    <section
+      className="space-y-3 rounded-md border p-3"
+      aria-label={`Account section ${index + 1}`}
+    >
+      <h4 className="font-medium">
+        {institution ?? "Unknown institution"} ·{" "}
+        {instrument === "bank"
+          ? "Bank account"
+          : instrument === "creditCard"
+            ? "Credit card"
+            : "Unknown instrument"}
+        {accountLastFour && ` •••• ${accountLastFour}`}
+      </h4>
+      <p className="text-sm capitalize">{section.state}</p>
+      {(failure || section.failure) && (
+        <p role="alert" className="text-sm text-destructive">
+          {failure || section.failure}
+        </p>
+      )}
+      <dl className="grid gap-2 text-sm sm:grid-cols-3">
+        <SummaryItem
+          label="Period"
+          value={
+            section.periodStart && section.periodEnd
+              ? `${fmtDate(section.periodStart)} – ${fmtDate(section.periodEnd)}`
+              : null
+          }
+        />
+        <SummaryItem label="Opening balance" value={moneyOrNull(section.openingBalance)} />
+        <SummaryItem label="Closing balance" value={moneyOrNull(section.closingBalance)} />
+      </dl>
+      {section.warnings.map((warning) => (
+        <p key={warning} className="text-xs text-muted-foreground">
+          {warning}
+        </p>
+      ))}
+      {identityCollision && (
+        <p className="text-sm">
+          Another section shares this masked identity. Select each target explicitly.
+        </p>
+      )}
+      {editable ? (
+        <>
+          <Choice
+            title="Target account"
+            value={target}
+            disabled={inactive}
+            change={(value) => {
+              setTarget(value);
+              setMatches(undefined);
+              setDecisions({});
+              setRemember(false);
+            }}
+          >
+            {compatible.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name}
+                {item.lastFourDigits && ` •••• ${item.lastFourDigits}`}
+              </option>
+            ))}
+          </Choice>
+          {savedMapping && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={inactive}
+              onClick={() => {
+                setTarget(savedMapping.targetAccountId);
+                setMatches(undefined);
+                setDecisions({});
+              }}
+            >
+              Use remembered account ({accountLabel(accounts, savedMapping.targetAccountId)})
+            </Button>
+          )}
+          {canRemember && ctx && savedTarget && (
+            <div className="space-y-2">
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={remember}
+                  disabled={inactive}
+                  onChange={(event) => setRemember(event.target.checked)}
+                />
+                Remember this account for future statements
+              </label>
+              {remember && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={inactive}
+                  onClick={() =>
+                    void act(() =>
+                      rememberTarget(
+                        Boolean(savedMapping && savedMapping.targetAccountId !== target),
+                      ),
+                    )
+                  }
+                >
+                  {savedMapping && savedMapping.targetAccountId !== target
+                    ? "Replace remembered mapping"
+                    : "Save account mapping"}
+                </Button>
+              )}
+            </div>
+          )}
+          {message && (
+            <p role="status" className="text-sm">
+              {message}
+            </p>
+          )}
+        </>
+      ) : (
+        section.targetAccountId && (
+          <p className="text-sm">
+            Target account · {accountLabel(accounts, section.targetAccountId)}
+          </p>
+        )
+      )}
+      <ul className="space-y-2">
+        {lines.map((line) => {
+          const draft = draftFor(line);
+          const evidence = line.extracted;
+          const specialized = requiresSpecializedWorkflow(evidence.description);
+          function change(patch: Partial<typeof draft>) {
+            setDrafts((previous) => ({ ...previous, [line.id]: { ...draft, ...patch } }));
+          }
+          return (
+            <li className="space-y-2 rounded-md border p-2 text-sm" key={line.id}>
+              <p>
+                {fmtDate(evidence.localDate)} · {evidence.description} ·{" "}
+                {moneyOrNull(evidence.amountMinor)} {evidence.isCredit ? "CR" : "DR"}
+              </p>
+              {line.decision === "imported" && (
+                <p>{line.linkedExisting ? "Linked to existing transaction" : "Approved"}</p>
+              )}
+              {line.decision === "ignored" && <p>Ignored</p>}
+              {editable && !line.decision && (
+                <>
+                  {specialized ? (
+                    <p>Review this row in its specialized transaction workflow.</p>
+                  ) : (
+                    <div className="grid gap-2 sm:grid-cols-3">
+                      <Choice
+                        title="Category"
+                        value={draft.categoryId}
+                        disabled={inactive}
+                        change={(categoryId) => change({ categoryId })}
+                      >
+                        {categories.map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {item.name}
+                          </option>
+                        ))}
+                      </Choice>
+                      <Choice
+                        title="Transaction type"
+                        value={draft.type}
+                        disabled={inactive}
+                        change={(type) => change({ type: type as StatementLineType })}
+                      >
+                        {statementLineTypes
+                          .filter((type) => typeAllowedForDirection(type, evidence.isCredit))
+                          .map((type) => (
+                            <option key={type} value={type}>
+                              {TYPE_LABEL[type]}
+                            </option>
+                          ))}
+                      </Choice>
+                      <Choice
+                        title="Payment method"
+                        value={draft.paymentMethod ?? ""}
+                        disabled={inactive}
+                        change={(paymentMethod) =>
+                          change({ paymentMethod: (paymentMethod || null) as PaymentMethod | null })
+                        }
+                      >
+                        {account?.methods.map((method) => (
+                          <option key={method} value={method}>
+                            {PAYMENT_METHOD_LABEL[method]}
+                          </option>
+                        ))}
+                      </Choice>
+                    </div>
+                  )}
+                  <div className="flex flex-wrap gap-2">
+                    {savedTarget && line.confirmed && !drafts[line.id] && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={inactive}
+                        onClick={() =>
+                          void act(async () => {
+                            const result = await client.json(
+                              statementMatchesSchema,
+                              `${STATEMENT_ENDPOINT}/decide`,
+                              {
+                                ...reviewKey,
+                                operation: "section-matches",
+                                lineId: line.id,
+                              },
+                            );
+                            setMatches({ ...result, lineId: line.id, revision: section.revision });
+                          })
+                        }
+                      >
+                        Review ledger matches
+                      </Button>
+                    )}
+                    {savedTarget && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={inactive}
+                        onClick={() =>
+                          void act(async () => {
+                            await client.json(z.unknown(), `${STATEMENT_ENDPOINT}/decide`, {
+                              ...reviewKey,
+                              operation: "section-ignore",
+                              selected: [line.id],
+                            });
+                            onChanged();
+                          })
+                        }
+                      >
+                        Ignore row
+                      </Button>
+                    )}
+                  </div>
+                  {matches?.lineId === line.id && (
+                    <div className="space-y-1">
+                      <p>
+                        {matches.duplicateToken
+                          ? "Possible matching ledger transactions"
+                          : "No ledger matches"}
+                      </p>
+                      {matches.duplicateToken && (
+                        <>
+                          {matches.matches.map((match) => (
+                            <div key={match.id} className="flex items-center gap-2">
+                              <span>
+                                {match.localDate} · {match.name}
+                              </span>
+                              {match.linkable && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={inactive}
+                                  onClick={() => {
+                                    setDecisions((old) => ({
+                                      ...old,
+                                      [line.id]: {
+                                        duplicateToken: matches.duplicateToken!,
+                                        linkTransactionId: match.id,
+                                      },
+                                    }));
+                                    setMatches(undefined);
+                                  }}
+                                >
+                                  Link existing
+                                </Button>
+                              )}
+                            </div>
+                          ))}
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={inactive}
+                            onClick={() => {
+                              setDecisions((old) => ({
+                                ...old,
+                                [line.id]: { duplicateToken: matches.duplicateToken! },
+                              }));
+                              setMatches(undefined);
+                            }}
+                          >
+                            Import separately
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  )}
+                  {decisions[line.id] && (
+                    <p>
+                      {decisions[line.id]?.linkTransactionId
+                        ? "Link existing selected"
+                        : "Import separately selected"}
+                    </p>
+                  )}
+                </>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {editable && (
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={inactive || !account}
+            onClick={() => void act(save)}
+          >
+            Save section review
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            disabled={
+              inactive ||
+              !savedTarget ||
+              !pending.length ||
+              pending.some((line) => !line.confirmed || Boolean(drafts[line.id]))
+            }
+            onClick={() =>
+              void act(async () => {
+                if (!(await guardApproval())) return;
+                const result = await client.json(
+                  approveResultSchema,
+                  `${STATEMENT_ENDPOINT}/decide`,
+                  {
+                    ...reviewKey,
+                    operation: "section-approve",
+                    selected: pending.map((line) => line.id),
+                    duplicateDecisions: decisions,
+                  },
+                );
+                onOutcomes(result.outcomes);
+                if (result.outcomes.some((outcome) => outcome.status === "imported"))
+                  window.dispatchEvent(new Event(workspaceSyncRequestedEvent));
+                if (result.outcomes.some((outcome) => outcome.status === "failed"))
+                  setDecisions({});
+                onChanged();
+              })
+            }
+          >
+            Approve section
+          </Button>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -2175,7 +2729,7 @@ export function StatementReviews({
               localAccounts={localAccounts}
               ctx={ctx}
               busy={busy}
-              ruleId={ruleId}
+              ruleId={statement.sourceRuleId ?? ruleId}
               onChanged={reloadStatements}
               onOutcomes={setOutcomes}
               onSavedPassword={() => void loadPasswords()}
