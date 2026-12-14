@@ -570,4 +570,57 @@ describe("M6 reinvestment creates a transferable acquisition lot", () => {
       await destroy();
     }
   });
+
+  it("rejects reinvestment when the lot cost does not equal the dividend net", async () => {
+    const { ctx, inv, invRepo, destroy } = await setup();
+    try {
+      const distId = newId();
+      const result = await recordInvestmentDistribution(ctx, {
+        id: distId,
+        investmentId: inv.id,
+        occurredOn: "2024-01-15",
+        kind: "cashDividend",
+        grossAmountMinor: 50_000,
+        netAmountMinor: 50_000, // dividend net ₹500
+        proceeds: { kind: "historical" },
+        reinvestment: { ...reinvestmentEvidence, costMinor: 60_000 }, // lot cost ₹600 ≠ net
+      });
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error.message).toContain("Reinvestment cost must equal the dividend net receipt.");
+
+      // No distribution or lot is persisted on rejection.
+      const saved = await invRepo.get(inv.id);
+      expect(saved?.distributions ?? []).toHaveLength(0);
+      expect(saved?.acquisition?.lots ?? []).toHaveLength(0);
+      expect(investedValueMinor(saved!, [])).toBe(1_000_000);
+    } finally {
+      await destroy();
+    }
+  });
+
+  it("rejects reinvestment with a non-positive or unsafe lot cost", async () => {
+    const { ctx, inv, invRepo, destroy } = await setup();
+    try {
+      const distId = newId();
+      const result = await recordInvestmentDistribution(ctx, {
+        id: distId,
+        investmentId: inv.id,
+        occurredOn: "2024-01-15",
+        kind: "cashDividend",
+        grossAmountMinor: 50_000,
+        netAmountMinor: 50_000,
+        proceeds: { kind: "historical" },
+        reinvestment: { ...reinvestmentEvidence, costMinor: 0 }, // non-positive
+      });
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error.message).toContain("Reinvestment cost must be positive.");
+
+      const saved = await invRepo.get(inv.id);
+      expect(saved?.distributions ?? []).toHaveLength(0);
+      expect(saved?.acquisition?.lots ?? []).toHaveLength(0);
+      expect(investedValueMinor(saved!, [])).toBe(1_000_000);
+    } finally {
+      await destroy();
+    }
+  });
 });

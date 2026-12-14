@@ -4,6 +4,53 @@ Concise tracker for current known failures, blocked items, and deferred work per
 development priorities. Does **not** replace `docs/07-risks-and-issues.md` (preserved known
 defects + outstanding risks); this file records currently observed incomplete work. No silent drops.
 
+## INT7 — integrate M7 investment transfers and FI2.9 multi-PDF processing (local acceptance only)
+
+Integrated accepted M7 (`investment-m7-transfers`, `af025af`) and accepted FI2.9
+(`fi2-multi-pdf-processing`, `7eb0660f`) onto baseline `505b1a9` on branch `int7-integration`
+(merge commit `1ace44f`; both feature histories preserved; no squash/rebase). Migration `027`
+(investment transfers) preserved; `028` remains unused. Verified on Node 24.15.0 with disposable
+loopback PostgreSQL: migrations `001`–`027` apply cleanly; backend suite 210 passed / 7 skipped;
+frontend suite 956 passed; coverage Statements 92.51% / Branches 86.44% / Functions 96.89% /
+Lines 95.47%; canonical Turbopack static export with 145 precache entries; `PANAM_HOSTED_BUILD=1`
+build intentionally rejected by the AL1 deployment hold. Checklist remains 424 entries.
+
+- **M7 transfer behavior:** same-owner transfers link two holdings with the same validated ISIN and
+  instrument type; exact source allocations and destination lots with original acquisition dates;
+  cumulative proportional paise rounding conserves gross and every direct charge; source lots,
+  disposals and reinvestment records remain intact; both holding postimages commit atomically
+  (one IndexedDB transaction, one owner-scoped PostgreSQL revision); concurrent transfer/transfer
+  and transfer/disposal are rejected; rejected sync intent is retained for explicit review. The
+  M6 command-created reinvestment lot is used for transfer interoperability (basis moves without
+  another distribution or cash event).
+- **Corrected inherited M6 reinvestment defect:** `recordInvestmentDistribution` creates the
+  distribution evidence and acquisition lot atomically; exact acquired units and original acquisition
+  date preserved; reliable price/cost evidence retained where supplied; confirmed acquisition basis
+  equals the net reinvested dividend; `reinvestmentFrom` identifies the originating evidence;
+  unknown units/cost are not fabricated; no artificial bank movement or external contribution;
+  exact replay produces no duplicate evidence; conflicting operation IDs reject; intermediate
+  failure rolls back both records. Command-level regression retained: ₹10,000 external contribution,
+  ₹500 direct dividend reinvestment, ₹10,500 acquisition basis, ₹12,000 market value, ₹1,500
+  unrealized gain, ₹500 distribution return, ₹2,000 economic gain; external contribution remains
+  ₹10,000.
+- **Historical incomplete evidence:** existing incomplete distribution/acquisition records remain
+  distinguishable and do not block unrelated legitimate workspace operations; historical records are
+  preserved without silently fabricating missing evidence. Explicit review is retained where evidence
+  cannot distinguish equivalent financial content from distinct legitimate records.
+- **FI2.9 content identity and lifecycle:** documents are identified by SHA-256 of original bytes,
+  not extracted text; same name + size with different bytes are independently processed; identical
+  bytes with different names are safely deduplicated; digest failure is visibly reported; one
+  unreadable file does not discard valid siblings; ready documents remain reviewable while others are
+  queued or locked; independent account selections and per-document/per-section explicit approval;
+  fingerprint-based import dedup (`statement-section:<digest>:<sectionId>:`) preserves exact
+  duplicate-posting protection. Distinct PDFs with identical extracted text cannot silently suppress
+  legitimate financial records. No FI2.11 fuzzy matching; no import subsystem redesign.
+- **Remaining limitations:** FI2.10 OCR expansion, FI2.11 cross-source fuzzy matching and automatic
+  merging, and FI2.13 review redesign are deferred. FI2.5 password authorization, bounded attempts
+  and explicit save consent are preserved. Hosted verification and release remain gated by S1.2/CR6
+  and the AL1 deployment hold (`next.config.ts` guard + `vercel.json` `PANAM_HOSTED_BUILD=1`).
+  This is **not** a production-readiness claim.
+
 ## FR1 / FR2 cleanup status
 
 - **FR1 — completed read-only audit:** confirmed the local + optional-cloud architecture, the 424 checklist entries,
