@@ -12,9 +12,6 @@ import {
   applyConfirmedCandidates,
   PossibleStatementMatchError,
 } from "@/data/repositories/import-apply";
-import { accountMappingsRepository } from "@/data/repositories/account-mappings";
-import { hasEvidence, sourceKey } from "@/data/repositories/account-mappings";
-import type { AccountMapping, AccountMappingSource } from "@/domain/models/supporting";
 import type { Account, Category } from "@/domain/models/entities";
 import { parseSmartSuggestion } from "@/domain/import/transactionParser";
 import { categoriesRepository } from "@/data/repositories/categories";
@@ -38,35 +35,25 @@ export function StatementImportScreen({
   source?: string;
 }) {
   const ctx = useRepoContext();
-  const [pdf, setPdf] = useState<PdfTextResult | null>(null);
-  const [document, setDocument] = useState<ParsedStatementDocument | null>(null);
-  const [raw, setRaw] = useState("");
-  const parseGeneration = useRef(0);
-  const [password, setPassword] = useState("");
-  const [rememberPassword, setRememberPassword] = useState(false);
-  // Per-section account selection for multi-account documents. Each section posts
-  // only to its own explicitly selected account; rows are never silently pooled into
-  // a single document-wide account.
-  const [sectionAccountIds, setSectionAccountIds] = useState<Record<string, string | null>>({});
+  // One independent lifecycle session per selected PDF. A batch is an orchestration
+  // layer only: every document keeps its own identity, extraction state, password
+  // state and account selection, and posts through the existing per-document
+  // review boundary. The batch itself is never a financial approval authority.
+  const [sessions, setSessions] = useState<DocumentSession[]>([]);
+  const [batchStatus, setBatchStatus] = useState<"idle" | "processing">("idle");
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
-  // FI2.6: local manual import account mapping (advisory, never automatic posting).
+  // FI2.6: institution is advisory only; account selection stays explicit per section.
   const [institution, setInstitution] = useState("");
-  const [rememberedMapping, setRememberedMapping] = useState<AccountMapping | null>(null);
-  const [rememberMapping, setRememberMapping] = useState(false);
-  const [mappingMessage, setMappingMessage] = useState("");
-  const [mappingBusy, setMappingBusy] = useState(false);
-  const [mappingConflict, setMappingConflict] = useState(false);
-  const [file, setFile] = useState<File | null>(null);
-  const [status, setStatus] = useState("idle");
-  const [message, setMessage] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [revision, refresh] = useState(0);
   const [candidates, setCandidates] = useState<ImportCandidate[]>([]);
   const [requiresConfirmation, setRequiresConfirmation] = useState<string[]>([]);
   const [confirmedSeparate, setConfirmedSeparate] = useState<string | null>(null);
+  const [queueRevision, setQueueRevision] = useState(0);
   const reviewLock = useRef(false);
   const [reviewBusy, setReviewBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
   useEffect(() => {
     if (!ctx) return;
     let active = true;
@@ -86,7 +73,7 @@ export function StatementImportScreen({
     return () => {
       active = false;
     };
-  }, [ctx, revision]);
+  }, [ctx, queueRevision]);
 
   useEffect(() => {
     if (!ctx) return;
@@ -107,44 +94,6 @@ export function StatementImportScreen({
     };
   }, [ctx]);
 
-  const singleSection = document?.sections.length === 1 ? document.sections[0] : undefined;
-  const mappingInstitution = singleSection?.institution ?? (institution.trim() || null);
-  const mappingInstrument = singleSection?.instrument ?? null;
-  const mappingLastFour = singleSection?.accountLastFour ?? null;
-  const mappingSource: AccountMappingSource | null = mappingInstrument
-    ? {
-        institution: mappingInstitution,
-        accountType: mappingInstrument,
-        lastFourDigits: mappingLastFour,
-      }
-    : null;
-
-  useEffect(() => {
-    if (!ctx || !mappingInstrument) return;
-    let active = true;
-    void accountMappingsRepository(ctx)
-      .findCandidates(mappingInstitution, mappingLastFour)
-      .then((mappings) => {
-        if (!active) return;
-        setRememberedMapping(
-          mappings.find(
-            (mapping) =>
-              mapping.accountType === mappingInstrument &&
-              accounts.some(
-                (account) =>
-                  account.id === mapping.targetAccountId && account.type === mappingInstrument,
-              ),
-          ) ?? null,
-        );
-      })
-      .catch(() => {
-        if (active) setRememberedMapping(null);
-      });
-    return () => {
-      active = false;
-    };
-  }, [ctx, mappingInstrument, mappingInstitution, mappingLastFour, accounts]);
-
   async function loadContext() {
     if (!ctx) return { accounts: [], categories: [], transactions: [] };
     const [a, t] = await Promise.all([
@@ -153,120 +102,197 @@ export function StatementImportScreen({
     ]);
     return { accounts: a, transactions: t };
   }
-  async function processPdf(selected: File | null) {
-    if (!ctx || !selected) return;
-    const generation = ++parseGeneration.current;
-    setFile(selected);
-    setDocument(null);
-    setSectionAccountIds({});
-    setRememberMapping(false);
-    setRememberedMapping(null);
-    setStatus("processing");
-    setError(null);
-    setMessage(null);
-    try {
-      const context = await loadContext();
-      let secretPassword = password;
-      if (!secretPassword) {
-        const saved = await secretsService(ctx).listByKind("pdfStatement");
-        for (const record of saved) {
-          const value = await secretsService(ctx).get(record.id);
-          if (
-            value.ok &&
-            (!record.refId ||
-              selected.name.includes(record.refId) ||
-              selected.name === record.refId)
-          ) {
-            secretPassword = value.value;
-            break;
-          }
-        }
-      }
-      const bytes = new Uint8Array(await selected.arrayBuffer());
-      const extracted = await extractPdfWithOcr(bytes, secretPassword || undefined);
-      if (generation !== parseGeneration.current) return;
-      setPdf(extracted);
-      setRaw(extracted.text);
-      const result = parseStatementDocument(extracted.text, context.transactions, context.accounts);
-      setSectionAccountIds({});
-      setDocument(result);
-      setStatus(extracted.hasExtractableText ? "ready" : "noExtractableText");
-      if (rememberPassword && password) {
-        const saved = await secretsService(ctx).set({
-          kind: "pdfStatement",
-          refId: selected.name,
-          plaintext: password,
-        });
-        if (saved.ok) setRememberPassword(false);
-        else setError(`Could not remember the PDF password. ${saved.error.message}`);
-      }
-      setMessage(
-        extracted.hasExtractableText
-          ? `${extracted.pageCount} pages; ${result.lines.length} candidate lines; ${result.rejected.length} rejected; no upload.`
-          : "No readable text found after OCR. Try another file or paste the statement text.",
-      );
-    } catch {
-      if (generation !== parseGeneration.current) return;
-      setStatus("error");
-      setError(
-        "PDF/OCR failed (possible password/unsupported/corrupt document); no transaction created; retry or type manual text. No sensitive details shown.",
-      );
-    }
-  }
-  function reparse(text: string) {
-    const generation = ++parseGeneration.current;
-    setRaw(text);
-    setSectionAccountIds({});
-    setRememberMapping(false);
-    setRememberedMapping(null);
-    setDocument(null);
-    void loadContext()
-      .then(({ accounts: a, transactions: t }) => {
-        if (generation === parseGeneration.current) setDocument(parseStatementDocument(text, t, a));
-      })
-      .catch(() => {
-        if (generation === parseGeneration.current) setError("Could not read the local ledger.");
-      });
-  }
-  async function runReviewAction(action: () => Promise<void>) {
-    if (reviewLock.current) return;
-    reviewLock.current = true;
-    setReviewBusy(true);
-    setError(null);
-    setMessage(null);
-    try {
-      await action();
-    } catch (error) {
-      setError(error instanceof Error ? error.message : "Could not complete the review action.");
-    } finally {
-      reviewLock.current = false;
-      setReviewBusy(false);
-    }
+
+  function setSession(id: string, changes: Partial<DocumentSession>) {
+    setSessions((prev) =>
+      prev.map((session) => (session.id === id ? { ...session, ...changes } : session)),
+    );
   }
 
-  async function createCandidates(section: ParsedStatementDocument["sections"][number]) {
-    if (!ctx || !document) return;
-    const accountId = sectionAccountIds[section.sectionId];
-    if (!accountId) return;
-    await runReviewAction(async () => {
-      const documentDigest = await sha256(
-        new TextEncoder().encode(raw.replace(/\r\n/g, "\n").trim()),
-      );
+  /** Saved passwords scoped to this document's filename (existing owner/source scope). */
+  async function documentPasswords(file: File): Promise<(string | undefined)[]> {
+    if (!ctx) return [undefined];
+    const saved = await secretsService(ctx).listByKind("pdfStatement");
+    const found: string[] = [];
+    for (const record of saved) {
+      const value = await secretsService(ctx).get(record.id);
+      if (
+        value.ok &&
+        (!record.refId ||
+          file.name.includes(record.refId) ||
+          file.name === record.refId)
+      ) {
+        found.push(value.value);
+      }
+    }
+    // Try saved credentials first, then no password (unprotected PDF). Last wins is
+    // the first successful unlock; undefined is tried last for unprotected files.
+    return [...new Set(found), undefined];
+  }
+
+  async function processFile(session: DocumentSession, userPassword?: string) {
+    if (!ctx) return;
+    const bytes = new Uint8Array(await session.file.arrayBuffer());
+    const passwords = userPassword !== undefined ? [userPassword] : await documentPasswords(session.file);
+    let extracted: PdfTextResult | null = null;
+    for (const password of passwords) {
+      try {
+        extracted = await extractPdfWithOcr(bytes, password);
+        break;
+      } catch {
+        // Try the next credential; a protected PDF with no matching password throws.
+      }
+    }
+    if (!extracted) {
+      if (userPassword === undefined) {
+        setSession(session.id, {
+          status: "passwordRequired",
+          error: "This PDF is password-protected and no saved credential unlocked it.",
+        });
+        return;
+      }
+      setSession(session.id, {
+        status: "failed",
+        error: "The supplied password did not unlock this PDF.",
+      });
+      return;
+    }
+    const context = await loadContext();
+    const result = parseStatementDocument(extracted.text, context.transactions, context.accounts);
+    const digest = await sha256(
+      new TextEncoder().encode(extracted.text.replace(/\r\n/g, "\n").trim()),
+    );
+    setSession(session.id, {
+      pdf: extracted,
+      raw: extracted.text,
+      document: result,
+      documentDigest: digest,
+      status: extracted.hasExtractableText ? "ready" : "noExtractableText",
+      error: null,
+      passwordTried: true,
+      message: extracted.hasExtractableText
+        ? `${extracted.pageCount} pages; ${result.lines.length} candidate lines; ${result.rejected.length} rejected`
+        : "No readable text found after OCR.",
+    });
+    if (userPassword) {
+      setSession(session.id, { password: userPassword });
+    }
+    setMessage(
+      `${session.file.name}: ${extracted.pageCount} pages; ${result.lines.length} lines${
+        result.unattributed.length ? `; ${result.unattributed.length} unattributed` : ""
+      }`,
+    );
+  }
+
+  async function addFiles(fileList: FileList | null) {
+    if (!fileList?.length) return;
+    // Authoritative document identity is the SHA-256 digest of the original file
+    // bytes. Filename + size alone cannot distinguish distinct documents (same
+    // name/size, different content) nor recognize duplicate content under a
+    // different filename. Digest each candidate up front; an unreadable file is
+    // skipped without discarding unrelated documents.
+    const incoming: { file: File; digest: string }[] = [];
+    for (const file of Array.from(fileList)) {
+      let digest: string;
+      try {
+        digest = await sha256(new Uint8Array(await file.arrayBuffer()));
+      } catch {
+        continue;
+      }
+      incoming.push({ file, digest });
+    }
+    if (!incoming.length) return;
+    const added: DocumentSession[] = [];
+    for (const { file, digest } of incoming) {
+      const duplicate =
+        sessions.find((session) => session.contentDigest === digest) ||
+        added.find((session) => session.contentDigest === digest);
+      if (duplicate) continue;
+      added.push({
+        id: `${digest.slice(0, 16)}-${crypto.randomUUID()}`,
+        file,
+        status: "idle",
+        error: null,
+        message: null,
+        pdf: null,
+        document: null,
+        raw: "",
+        contentDigest: digest,
+        documentDigest: undefined,
+        sectionAccountIds: {},
+        password: "",
+        passwordTried: false,
+      });
+    }
+    if (!added.length) return;
+    setSessions((prev) => [...prev, ...added]);
+    await processBatch(added);
+  }
+
+  /** Bounded orchestration: extract one document at a time so a large batch cannot
+   *  exhaust memory or CPU, and one locked document never blocks its siblings. */
+  async function processBatch(queue: DocumentSession[]) {
+    setBatchStatus("processing");
+    for (const session of queue) {
+      await processFile(session);
+    }
+    setBatchStatus("idle");
+  }
+
+  async function retryFile(session: DocumentSession) {
+    setSession(session.id, {
+      status: "idle",
+      error: null,
+      message: null,
+      document: null,
+      pdf: null,
+      raw: "",
+      sectionAccountIds: {},
+      passwordTried: false,
+    });
+    await processFile(session);
+  }
+
+  async function unlockFile(session: DocumentSession, password: string) {
+    if (!password) return;
+    await processFile(session, password);
+  }
+
+  async function prepareDocumentSection(
+    session: DocumentSession,
+    section: ParsedStatementDocument["sections"][number],
+    accountId: string | null,
+  ) {
+    if (!ctx || !session.document || !session.documentDigest || !accountId) return;
+    const parsedDocument = session.document;
+    const documentDigest = session.documentDigest;
+    const run = async () => {
       const { created, possibleMatches } = await prepareLocalStatementSection(
         ctx,
-        document,
+        parsedDocument,
         section.sectionId,
         source,
         documentDigest,
         accountId,
       );
-      refresh((value) => value + 1);
-      setMessage(
-        `Prepared ${created.length} new entries for this section. Possible ledger matches: ${possibleMatches}.`,
-      );
-      if (rememberMapping && singleSection?.sectionId === section.sectionId)
-        await persistImportMapping(accountId);
-    });
+      setSession(session.id, {
+        message: `Prepared ${created.length} entries for section ${section.sectionId}. Possible ledger matches: ${possibleMatches}.`,
+      });
+      setQueueRevision((value) => value + 1);
+    };
+    if (reviewLock.current) return;
+    reviewLock.current = true;
+    setReviewBusy(true);
+    try {
+      await run();
+    } catch (err) {
+      setSession(session.id, {
+        error: err instanceof Error ? err.message : "Could not prepare this section.",
+      });
+    } finally {
+      reviewLock.current = false;
+      setReviewBusy(false);
+    }
   }
 
   async function accept(candidate: ImportCandidate) {
@@ -318,77 +344,45 @@ export function StatementImportScreen({
     });
   }
 
-  // FI2.6: persist an explicitly confirmed account mapping (never automatic).
-  async function persistImportMapping(accountId: string): Promise<void> {
-    if (!ctx || !document) return;
-    const source = mappingSource;
-    if (!source || !hasEvidence(source)) return;
-    setMappingBusy(true);
-    setMappingMessage("");
-    setMappingConflict(false);
+  async function runReviewAction(action: () => Promise<void>) {
+    if (reviewLock.current) return;
+    reviewLock.current = true;
+    setReviewBusy(true);
+    setError(null);
+    setMessage(null);
     try {
-      const key = sourceKey(source);
-      const existing = await accountMappingsRepository(ctx).findBySource(key);
-      if (existing && existing.targetAccountId !== accountId) {
-        setMappingConflict(true);
-        setMappingMessage(
-          "A different account is already remembered for this source. Confirm the change to replace it.",
-        );
-        return;
-      }
-      const result = await accountMappingsRepository(ctx).confirm(source, accountId, ctx.now());
-      if (result.ok) {
-        setRememberedMapping(result.value);
-        setMappingMessage("Account mapping remembered.");
-      } else {
-        setMappingMessage(result.error.message);
-      }
-    } catch {
-      setMappingMessage("Could not remember the account mapping.");
+      await action();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not complete the review action.");
     } finally {
-      setMappingBusy(false);
+      reviewLock.current = false;
+      setReviewBusy(false);
     }
   }
 
-  async function correctImportMapping(accountId: string): Promise<void> {
-    if (!ctx || !document) return;
-    const source = mappingSource;
-    if (!source || !hasEvidence(source)) return;
-    setMappingBusy(true);
-    setMappingMessage("");
-    setMappingConflict(false);
-    try {
-      const result = await accountMappingsRepository(ctx).correct(source, accountId, ctx.now());
-      if (result.ok) {
-        setRememberedMapping(result.value);
-        setMappingMessage("Account mapping updated.");
-      } else {
-        setMappingMessage(result.error.message);
-      }
-    } catch {
-      setMappingMessage("Could not update the account mapping.");
-    } finally {
-      setMappingBusy(false);
-    }
-  }
+
   return (
     <section id="local-review" className="w-full space-y-4">
       <h2 className="text-lg font-semibold">{title}</h2>
       <p className="text-sm text-muted-foreground">
-        Open a PDF or paste its text. Review the extracted dates, amounts and possible matches
-        before importing.
+        Select one or more PDFs. Each document is extracted, unlocked and reviewed
+        independently; one problem document never blocks its siblings.
       </p>
       {message ? <p role="status">{message}</p> : null}
       {error ? <p role="alert">{error}</p> : null}
       <label className="block">
-        PDF
+        PDF statements
         <input
           type="file"
           className="block max-w-full text-sm"
           accept="application/pdf"
-          onChange={(e) => void processPdf(e.target.files?.[0] ?? null)}
+          multiple
+          onChange={(e) => void addFiles(e.target.files)}
         />
       </label>
+      {batchStatus === "processing" && (
+        <p className="text-xs text-muted-foreground">Processing documents one at a time…</p>
+      )}
       <label className="block">
         Institution (for account mapping)
         <input
@@ -404,191 +398,36 @@ export function StatementImportScreen({
         <input
           className="rounded border px-2 py-1"
           type="password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          aria-label="PDF password"
-          placeholder="PDF password, if required"
+          value=""
+          onChange={() => {}}
+          aria-label="PDF password (entered per locked document below)"
           autoComplete="off"
+          disabled
+          placeholder="Enter per-document passwords below"
         />
-        <label className="flex items-center gap-2">
-          <input
-            type="checkbox"
-            checked={rememberPassword}
-            onChange={(e) => setRememberPassword(e.target.checked)}
-          />
-          Remember this PDF password on this device (excluded from backups)
-        </label>
       </div>
-      <p className="text-xs">
-        Progress: {status} · {pdf?.pageCount ?? 0} pages
-      </p>
-      <label className="block">
-        Extracted text review / manual correction
-        <textarea
-          className="mt-1 min-h-32 w-full rounded border px-2 py-1"
-          value={raw}
-          onChange={(e) => reparse(e.target.value)}
-        />
-      </label>
-      {pdf && !pdf.hasExtractableText ? (
-        <Button variant="outline" onClick={() => void processPdf(file)}>
-          Retry + OCR fallback
-        </Button>
-      ) : null}
-      {document ? (
-        <div className="space-y-3">
-          <p className="text-sm">
-            {document.sections.length} section{document.sections.length === 1 ? "" : "s"} detected ·
-            {document.lines.length} extracted line{document.lines.length === 1 ? "" : "s"} ·
-            {document.unattributed.length} unattributed row
-            {document.unattributed.length === 1 ? "" : "s"}
-          </p>
-          {/* Unattributed rows: visible, unresolved, never posted. */}
-          {document.unattributed.length > 0 && (
-            <div className="mt-2 rounded border border-amber-500/50 bg-amber-50 p-3 text-sm">
-              <p className="font-medium text-amber-900">Unattributed rows (cannot be posted)</p>
-              <p className="text-amber-700">
-                These rows fall outside every detected account section and have no reliable account
-                boundary. They remain unresolved and are excluded from review.
-              </p>
-              <ul className="mt-1 space-y-1 text-amber-800">
-                {document.unattributed.map((line, i) => (
-                  <li key={i} className="rounded border p-1">
-                    {line.localDate} {line.description} {line.isCredit ? "credit" : "debit"}{" "}
-                    {formatPaise(line.amountMinor)}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          {/* Each account section reviewed independently with its own target account. */}
-          {document.sections.map((section) => (
-            <div key={section.sectionId} className="mt-2 space-y-2 rounded border p-3">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <p className="font-semibold">
-                    {section.institution ?? "Unknown institution"}
-                    {section.accountLastFour ? ` • • • • ${section.accountLastFour}` : ""}
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    Period:{segment(section.periodStart)} → {segment(section.periodEnd)} ·
-                    {section.lines.length} line{section.lines.length === 1 ? "" : "s"}
-                  </p>
-                  {(section.openingBalance !== null || section.closingBalance !== null) && (
-                    <p className="text-xs text-muted-foreground">
-                      Opening {moneyOrNull(section.openingBalance)} · Closing{" "}
-                      {moneyOrNull(section.closingBalance)}
-                    </p>
-                  )}
-                </div>
-                <label className="flex items-center gap-2">
-                  <span className="text-sm text-muted-foreground">Post to account</span>
-                  <select
-                    className="rounded border px-2 py-1 text-sm"
-                    value={sectionAccountIds[section.sectionId] ?? ""}
-                    onChange={(e) =>
-                      setSectionAccountIds((ids) => ({
-                        ...ids,
-                        [section.sectionId]: e.target.value || null,
-                      }))
-                    }
-                  >
-                    <option value="">Select…</option>
-                    {accounts
-                      .filter((a) => !section.instrument || a.type === section.instrument)
-                      .map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.name}
-                          {a.lastFourDigits ? ` •••• ${a.lastFourDigits}` : ""} ({a.type})
-                        </option>
-                      ))}
-                  </select>
-                </label>
-              </div>
-              {section.warnings.length > 0 && (
-                <ul className="mt-1 list-inside list-disc space-y-1 text-xs text-destructive">
-                  {section.warnings.map((w, i) => (
-                    <li key={i}>{w}</li>
-                  ))}
-                </ul>
-              )}
-              <ul className="space-y-1 text-sm">
-                {section.lines.map((line, i) => (
-                  <li key={i} className="rounded border p-1">
-                    {line.localDate} {line.description} {line.isCredit ? "credit" : "debit"}{" "}
-                    {formatPaise(line.amountMinor)}
-                  </li>
-                ))}
-              </ul>
-              <Button
-                size="sm"
-                disabled={
-                  !ctx ||
-                  reviewBusy ||
-                  !sectionAccountIds[section.sectionId] ||
-                  !section.boundaryReliable ||
-                  !section.lines.length
-                }
-                onClick={() => void createCandidates(section)}
-              >
-                Prepare section for review
-              </Button>
-            </div>
+      {sessions.length > 0 && (
+        <div className="border rounded p-3 space-y-3">
+          <h3 className="text-sm font-semibold">Documents</h3>
+          {sessions.map((session) => (
+            <DocumentCard
+              key={session.id}
+              session={session}
+              accounts={accounts}
+              onRetry={() => void retryFile(session)}
+              onUnlock={(password) => void unlockFile(session, password)}
+              onPrepareSection={prepareDocumentSection}
+            />
           ))}
-          <details className="mt-2 text-xs">
-            <summary>Rejected/noise/ambiguous</summary>
-            <pre className="overflow-auto">{JSON.stringify(document.rejected, null, 2)}</pre>
-          </details>
-          {ctx && singleSection && mappingSource && hasEvidence(mappingSource) && (
-            <div className="mt-2 space-y-2 rounded border bg-muted p-2 text-sm">
-              {rememberedMapping && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={reviewBusy}
-                  onClick={() =>
-                    setSectionAccountIds({
-                      [singleSection.sectionId]: rememberedMapping.targetAccountId,
-                    })
-                  }
-                >
-                  Use remembered account
-                </Button>
-              )}
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={rememberMapping}
-                  disabled={mappingBusy || reviewBusy}
-                  onChange={(event) => setRememberMapping(event.target.checked)}
-                />
-                Remember this account for future statements
-              </label>
-              {mappingConflict && rememberMapping && sectionAccountIds[singleSection.sectionId] && (
-                <button
-                  type="button"
-                  className="underline"
-                  onClick={() =>
-                    void correctImportMapping(sectionAccountIds[singleSection.sectionId]!)
-                  }
-                >
-                  Replace remembered mapping
-                </button>
-              )}
-              {mappingMessage && <p className="text-xs">{mappingMessage}</p>}
-            </div>
-          )}
         </div>
-      ) : null}
+      )}
       <div className="flex items-center justify-between border-t pt-4">
         <h2 className="font-semibold">Review queue</h2>
         <Button
           variant="outline"
           size="sm"
           disabled={reviewBusy}
-          onClick={() => refresh((v) => v + 1)}
+          onClick={() => setQueueRevision((v) => v + 1)}
         >
           Refresh queue
         </Button>
@@ -695,6 +534,187 @@ export function StatementImportScreen({
   );
 }
 
+interface DocumentSession {
+  id: string;
+  file: File;
+  status: "idle" | "processing" | "ready" | "noExtractableText" | "passwordRequired" | "failed";
+  error: string | null;
+  message: string | null;
+  pdf: PdfTextResult | null;
+  document: ParsedStatementDocument | null;
+  raw: string;
+  /** SHA-256 digest of the original file bytes; authoritative document identity. */
+  contentDigest: string | undefined;
+  documentDigest: string | undefined;
+  sectionAccountIds: Record<string, string | null>;
+  password: string;
+  passwordTried: boolean;
+}
+
+interface DocumentCardProps {
+  session: DocumentSession;
+  accounts: Account[];
+  onRetry: () => void;
+  onUnlock: (password: string) => void;
+  onPrepareSection: (
+    session: DocumentSession,
+    section: NonNullable<DocumentSession["document"]>["sections"][number],
+    accountId: string | null,
+  ) => void;
+}
+
+function DocumentCard({
+  session,
+  accounts,
+  onRetry,
+  onUnlock,
+  onPrepareSection,
+}: DocumentCardProps) {
+  const [sectionAccountIds, setSectionAccountIds] = useState<Record<string, string | null>>(
+    () => session.sectionAccountIds,
+  );
+  const [password, setPassword] = useState("");
+
+  const parsedDocument = session.document;
+
+  return (
+    <div className="rounded border p-3 space-y-3">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <p className="font-semibold">{session.file.name}</p>
+          <p className="text-xs text-muted-foreground">
+            {session.file.size} bytes · {documentStatusLabel(session.status)}
+          </p>
+        </div>
+        <button
+          className="underline text-xs"
+          disabled={session.status === "processing"}
+          onClick={onRetry}
+        >
+          {session.status === "processing" ? "Extracting…" : "Retry"}
+        </button>
+      </div>
+
+      {session.status === "passwordRequired" && (
+        <div className="rounded border border-amber-500/50 bg-amber-50 p-3 space-y-2 text-sm">
+          <p className="font-medium text-amber-900">Password required</p>
+          <p className="text-amber-700">{session.error}</p>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <input
+              className="rounded border px-2 py-1"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              aria-label={`Password for ${session.file.name}`}
+              autoComplete="off"
+              placeholder="PDF password"
+            />
+          </div>
+          <Button size="sm" onClick={() => void onUnlock(password)}>
+            Unlock this document
+          </Button>
+        </div>
+      )}
+
+      {session.status === "failed" && (
+        <div className="rounded border border-destructive/50 bg-destructive/50 p-3 space-y-2 text-sm">
+          <p className="font-medium text-destructive">Failed</p>
+          <p className="text-destructive">{session.error}</p>
+          <Button size="sm" onClick={onRetry}>
+            Retry extraction
+          </Button>
+        </div>
+      )}
+
+      {(session.status === "ready" || session.status === "noExtractableText") && parsedDocument && (
+        <div className="space-y-2">
+          <p className="text-sm">
+            {parsedDocument.sections.length} section{
+              parsedDocument.sections.length === 1 ? "" : "s"
+            } detected ·
+            {parsedDocument.lines.length} extracted line ·
+            {parsedDocument.unattributed.length} unattributed row{
+              parsedDocument.unattributed.length === 1 ? "" : "s"
+            }
+          </p>
+          {parsedDocument.unattributed.length > 0 && (
+            <div className="mt-2 rounded border border-amber-500/50 bg-amber-50 p-2 text-sm">
+              <p className="font-medium text-amber-900">Unattributed rows (cannot be posted)</p>
+              <p className="text-amber-700 text-xs">
+                These rows fall outside every detected account section and remain unresolved.
+              </p>
+            </div>
+          )}
+          {parsedDocument.sections.map((section) => (
+            <div key={section.sectionId} className="mt-2 rounded border p-2 space-y-2 text-sm">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <p className="font-medium">
+                    {section.institution ?? "Unknown institution"}
+                    {section.accountLastFour ? ` •••• ${section.accountLastFour}` : ""}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {section.lines.length} line{section.lines.length === 1 ? "" : "s"}
+                    {section.warnings.length ? ` · ${section.warnings.length} warning(s)` : ""}
+                  </p>
+                </div>
+                <label className="flex items-center gap-2">
+                  <span className="text-xs text-muted-foreground">Post to account</span>
+                  <select
+                    className="rounded border px-2 py-1 text-xs"
+                    value={sectionAccountIds[section.sectionId] ?? ""}
+                    onChange={(e) =>
+                      setSectionAccountIds((ids) => ({ ...ids, [section.sectionId]: e.target.value || null }))
+                    }
+                  >
+                    <option value="">Select…</option>
+                    {accounts
+                      .filter((a) => !section.instrument || a.type === section.instrument)
+                      .map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name}
+                          {a.lastFourDigits ? ` •••• ${a.lastFourDigits}` : ""} ({a.type})
+                        </option>
+                      ))}
+                  </select>
+                </label>
+              </div>
+              {section.warnings.map((w, i) => (
+                <p key={i} className="text-xs text-destructive">{w}</p>
+              ))}
+              <ul className="space-y-1 text-xs">
+                {section.lines.slice(0, 8).map((line, i) => (
+                  <li key={i} className="rounded border p-1">
+                    {line.localDate} {line.description} {line.isCredit ? "credit" : "debit"} {formatPaise(line.amountMinor)}
+                  </li>
+                ))}
+                {section.lines.length > 8 && <li className="text-xs text-muted-foreground">… and {section.lines.length - 8} more</li>}
+              </ul>
+              <Button
+                size="sm"
+                disabled={
+                  !sectionAccountIds[section.sectionId] ||
+                  !section.boundaryReliable ||
+                  !section.lines.length
+                }
+                onClick={() =>
+                  void onPrepareSection(
+                    session,
+                    section,
+                    sectionAccountIds[section.sectionId] ?? null,
+                  )
+                }
+              >
+                Prepare section for review
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function CandidateSummary({ payload }: { payload: unknown }) {
   const p: Record<string, unknown> =
     payload && typeof payload === "object" ? Object.fromEntries(Object.entries(payload)) : {};
@@ -713,9 +733,19 @@ function CandidateSummary({ payload }: { payload: unknown }) {
   );
 }
 
-function segment(value: string | null | undefined): string {
-  return value ?? "—";
-}
-function moneyOrNull(value: number | null | undefined): string | null {
-  return value === null || value === undefined ? null : formatPaise(value);
+function documentStatusLabel(status: DocumentSession["status"]) {
+  switch (status) {
+    case "idle":
+      return "Queued";
+    case "processing":
+      return "Extracting…";
+    case "ready":
+      return "Ready for review";
+    case "noExtractableText":
+      return "No readable text";
+    case "passwordRequired":
+      return "Password required";
+    case "failed":
+      return "Failed";
+  }
 }
