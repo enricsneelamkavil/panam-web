@@ -22,7 +22,16 @@ import {
   previewInvestmentDisposal,
   validateInvestmentDisposals,
 } from "@/domain/services/investment-disposals";
+import {
+  previewInvestmentDistribution,
+  replayDistributions,
+} from "@/domain/services/investment-distributions";
 import { investmentDisposalsSchema, preservesDisposalEvidence } from "../investment-disposals";
+import {
+  investmentDistributionsSchema,
+  preservesDistributionEvidence,
+} from "../investment-distributions";
+import type { InvestmentDistribution } from "@/domain/models/entities";
 import { projectInvestmentOccurrence } from "@/domain/events/projector";
 
 import { investmentAcquisitionSchema } from "../investment-acquisition";
@@ -56,6 +65,7 @@ export type InvestmentsRepository = {
   put(entity: Investment): Promise<void>;
   update(id: UUID, patch: EntityPatch<Investment>): Promise<Investment | null>;
   appendDisposal(evidence: DisposalEvidence): Promise<InvestmentDisposal>;
+  appendDistribution(evidence: InvestmentDistribution): Promise<InvestmentDistribution>;
   remove(id: UUID): Promise<{ deleted: boolean; occurrencesRemoved: number }>;
 };
 
@@ -89,9 +99,23 @@ export function investmentsRepository(ctx: RepoContext): InvestmentsRepository {
         "This change would alter confirmed disposal evidence.",
       );
     }
+    if (
+      previous &&
+      !preservesDistributionEvidence(previous, investment)
+    ) {
+      throw validationError(
+        "investment.distribution-edit",
+        "This change would alter confirmed distribution evidence.",
+      );
+    }
     if (investment.disposals !== undefined) {
       investmentDisposalsSchema.parse(investment.disposals);
       const valid = validateInvestmentDisposals(investment);
+      if (!valid.ok) throw valid.error;
+    }
+    if (investment.distributions !== undefined) {
+      investmentDistributionsSchema.parse(investment.distributions);
+      const valid = replayDistributions(investment);
       if (!valid.ok) throw valid.error;
     }
     await db.investments.put(investment);
@@ -139,6 +163,19 @@ export function investmentsRepository(ctx: RepoContext): InvestmentsRepository {
         if (!result.ok) throw result.error;
         const disposals = [...(holding.disposals ?? []), result.value];
         await putInvestment(touched(ctx, { ...holding, disposals }), true);
+        return result.value;
+      });
+    },
+
+    async appendDistribution(evidence) {
+      return write(ctx, async () => {
+        const holding = await db.investments.get(evidence.investmentId);
+        if (!holding || holding.deletedAt !== undefined)
+          throw validationError("investment.distribution-holding", "Investment not found.");
+        const result = previewInvestmentDistribution(holding, evidence);
+        if (!result.ok) throw result.error;
+        const distributions = [...(holding.distributions ?? []), result.value];
+        await putInvestment(touched(ctx, { ...holding, distributions }), true);
         return result.value;
       });
     },

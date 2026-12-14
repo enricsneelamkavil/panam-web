@@ -95,8 +95,8 @@ describe("migration harness", () => {
     expect(again.ok).toBe(true);
     if (!again.ok) return;
     expect(again.value).toEqual({
-      previousVersion: 2,
-      currentVersion: 2,
+      previousVersion: 3,
+      currentVersion: 3,
       changed: false,
     });
     expect(await readMigrationLog(test.db)).toHaveLength(1);
@@ -150,7 +150,7 @@ describe("Dexie v1→v2 investment security identity migration", () => {
     const reopened = await openDatabase({ name: older.name, versions: SCHEMA_VERSIONS, now: () => NOW });
     if (!reopened.ok) throw new Error(reopened.error.message);
     const { db: db2, migration } = reopened.value;
-    expect(migration.currentVersion).toBe(2);
+    expect(migration.currentVersion).toBe(3);
 
     const legacy = await db2.investments.get("inv-legacy");
     expect(legacy?.isin).toBeUndefined();

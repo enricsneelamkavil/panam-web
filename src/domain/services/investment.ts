@@ -43,9 +43,14 @@ export function investedValueMinor(
     ? investment.priorAmountMinor + totalContributedMinor(occurrences)
     : investment.amountMinor;
   for (const lot of investment.acquisition?.lots ?? []) {
-    if (lot.purchase?.kind !== "funded") continue;
     const cost = acquisitionCostMinor(lot);
-    if (cost.ok && cost.value !== undefined) invested += cost.value;
+    if (!cost.ok || cost.value === undefined || cost.value <= 0) continue;
+    // A funded purchase lot counts toward invested. A dividend-reinvestment lot
+    // (historical purchase kind, reinvestmentFrom set) counts exactly once: its
+    // cost came from a distribution that was never posted as cash income.
+    const isReinvestment = lot.reinvestmentFrom !== undefined;
+    if (lot.purchase?.kind !== "funded" && !isReinvestment) continue;
+    invested += cost.value;
   }
   return invested;
 }

@@ -31,6 +31,7 @@ export const investmentLotSchema = z.strictObject({
     .string()
     .refine((value) => value.trim().length > 0)
     .exactOptional(),
+  reinvestmentFrom: z.string().min(1).exactOptional(),
   purchase: z
     .union([
       z.strictObject({ kind: z.literal("historical") }),

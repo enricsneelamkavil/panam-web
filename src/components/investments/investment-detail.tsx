@@ -3,6 +3,7 @@ import { BalanceBand, FormPanel, listClass } from "../ui/workspace";
 import { PageHeader, FinancialMetric } from "../ui/finance";
 import { InvestmentForm } from "./investment-form";
 import { InvestmentDisposalForm } from "./investment-disposal-form";
+import { InvestmentDistributionForm } from "./investment-distribution-form";
 import { confirmInvestmentUnits } from "@/data/repositories/investment-disposals";
 import { investmentPosition } from "@/domain/services/investment-disposals";
 import { InvestmentPurchaseForm } from "./investment-purchase-form";
@@ -30,6 +31,7 @@ import {
   investmentReturns,
   totalContributedMinor,
 } from "@/domain/services/investment";
+import { distributionSummary } from "@/domain/services/investment-distributions";
 import { valuationConflictState, valuationSnapshot } from "@/domain/services/investment-valuation";
 import {
   deleteInvestment,
@@ -76,6 +78,7 @@ function Inner() {
   const [deleteError, setDeleteError] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [distFormOpen, setDistFormOpen] = useState(false);
   useEffect(() => {
     if (!ctx || !id) return;
     let cancelled = false;
@@ -444,6 +447,80 @@ function Inner() {
           </ul>
         )}
       </section>
+      {inv.distributions?.length ? (
+        <section className="space-y-3">
+          <div className="flex flex-wrap gap-x-6 gap-y-2">
+            <FinancialMetric label="Dividends" value={formatPaise(distributionSummary(inv)?.dividendsMinor ?? 0)} />
+            <FinancialMetric label="Fees" value={formatPaise(distributionSummary(inv)?.feesMinor ?? 0)} />
+            <FinancialMetric label="Taxes" value={formatPaise(distributionSummary(inv)?.taxesMinor ?? 0)} />
+          </div>
+          <ul className={listClass}>
+            {inv.distributions.map((d) => (
+              <li key={d.id} className="p-4 text-sm">
+                <p>
+                  {d.kind === "cashDividend" ? "Cash dividend" : d.kind === "fee" ? "Fee" : "Tax"} ·{" "}
+                  {d.occurredOn} · {formatPaise(d.netAmountMinor)} net
+                </p>
+                {d.kind === "cashDividend" && d.withheldAmountMinor !== undefined && (
+                  <p className="text-xs">
+                    Gross {formatPaise(d.grossAmountMinor)} · withheld {formatPaise(d.withheldAmountMinor)}
+                  </p>
+                )}
+                {d.proceeds.kind !== "historical" && d.proceeds.transactionId && (
+                  <Link
+                    className="text-xs underline"
+                    href={`/flow/detail/?id=${encodeURIComponent(d.proceeds.transactionId)}`}
+                  >
+                    {d.kind === "cashDividend" ? "Income credit" : "Expense debit"}
+                  </Link>
+                )}
+                {d.reinvestment && (
+                  <p className="text-xs text-muted-foreground">
+                    Reinvested into acquisition lot · {d.reinvestment.quantity} units @{" "}
+                    {d.reinvestment.unitPriceDecimal}
+                  </p>
+                )}
+              </li>
+            ))}
+          </ul>
+          {ctx && (
+            <FormPanel secondary label="Record distribution" onChange={() => setDistFormOpen((open) => !open)}>
+              {(actions) => (
+                <InvestmentDistributionForm
+                  {...actions}
+                  investment={inv}
+                  today={today}
+                  onSaved={() => {
+                    setDistFormOpen(false);
+                    setReloadKey((k) => k + 1);
+                  }}
+                  onCancel={() => setDistFormOpen(false)}
+                />
+              )}
+            </FormPanel>
+          )}
+        </section>
+      ) : (
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="font-semibold">Distributions</h2>
+          {ctx && (
+            <FormPanel secondary label="Record distribution" onChange={() => setDistFormOpen((open) => !open)}>
+              {(actions) => (
+                <InvestmentDistributionForm
+                  {...actions}
+                  investment={inv}
+                  today={today}
+                  onSaved={() => {
+                    setDistFormOpen(false);
+                    setReloadKey((k) => k + 1);
+                  }}
+                  onCancel={() => setDistFormOpen(false)}
+                />
+              )}
+            </FormPanel>
+          )}
+        </div>
+      )}
       <h2 className="font-semibold">Contribution history & schedule</h2>
       <p className="text-xs text-muted-foreground">
         {contributed.length} recorded · {formatPaise(totalContributedMinor(occ))} contributed on

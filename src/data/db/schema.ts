@@ -141,6 +141,18 @@ export const SCHEMA_VERSIONS: readonly SchemaDefinition[] = [
       // Intentionally no-op: Dexie adds the newly declared columns automatically.
     },
   },
+  {
+    version: 3,
+    stores: {
+      ...V1_STORES,
+      investments: "id, instrumentType, name, isRecurring, isActive, isPaused, isin, symbol",
+    },
+    // M6: optional `distributions` evidence array on each holding. Existing rows
+    // remain undefined; no history inferred and no financial effect.
+    upgrade: async () => {
+      // Intentionally no-op: Dexie adds the newly declared column automatically.
+    },
+  },
 ];
 
 /** Applies schema definitions to a Dexie instance in ascending version order. */

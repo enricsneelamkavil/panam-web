@@ -26,10 +26,10 @@ describe("openDatabase", () => {
 
     expect(opened.value.migration).toEqual({
       previousVersion: null,
-      currentVersion: 2,
+      currentVersion: 3,
       changed: true,
     });
-    expect(await readSchemaVersion(opened.value.db)).toBe(2);
+    expect(await readSchemaVersion(opened.value.db)).toBe(3);
 
     const settings = await opened.value.db.settings.get("app");
     expect(settings).toEqual(defaultSettings(NOW));
@@ -60,8 +60,8 @@ describe("openDatabase", () => {
     expect(settings?.amountsHidden).toBe(true);
     expect(settings?.salaryDay).toBe(25);
     expect(second.value.migration).toEqual({
-      previousVersion: 2,
-      currentVersion: 2,
+      previousVersion: 3,
+      currentVersion: 3,
       changed: false,
     });
     expect(await readMigrationLog(second.value.db)).toHaveLength(1);
@@ -81,7 +81,7 @@ describe("openDatabase", () => {
     const second = await openDatabase({ name, now: () => NOW });
     expect(second.ok).toBe(true);
     if (!second.ok) return;
-    expect(second.value.migration.previousVersion).toBe(2);
+    expect(second.value.migration.previousVersion).toBe(3);
     expect((await second.value.db.settings.get("app"))?.onboardingCompleted).toBe(false);
 
     closeDatabase(second.value.db);
@@ -102,7 +102,7 @@ describe("openDatabase", () => {
     const second = await openDatabase({ name, now: () => NOW });
     expect(second.ok).toBe(true);
     if (!second.ok) return;
-    expect(second.value.migration.previousVersion).toBe(2);
+    expect(second.value.migration.previousVersion).toBe(3);
     expect((await second.value.db.settings.get("app"))?.onboardingCompleted).toBe(true);
 
     closeDatabase(second.value.db);

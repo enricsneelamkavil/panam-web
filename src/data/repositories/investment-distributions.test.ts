@@ -1,0 +1,298 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  distributionSourceEvidence,
+  normalizeDistributionEvidence,
+  recordInvestmentDistribution,
+} from "@/data/investment-distributions";
+import { investmentsRepository } from "@/data/repositories/investments";
+import { transactionsRepository } from "@/data/repositories/transactions";
+import { createRepoContext } from "@/data/repositories/run";
+import type { DistributionProceeds, InvestmentDistribution } from "@/domain/models/entities";
+import { validateDistributionEvidence } from "@/domain/services/investment-distributions";
+import { newId } from "@/lib/ids";
+import { createTestDatabase } from "../testing/harness";
+
+const now = () => 1_700_000_000_000;
+
+function distributionInput(overrides: Partial<{
+  kind: InvestmentDistribution["kind"];
+  grossAmountMinor: number;
+  withheldAmountMinor: number;
+  netAmountMinor: number;
+  proceeds: DistributionProceeds;
+  reinvestment: NonNullable<InvestmentDistribution["reinvestment"]>;
+}> = {}): InvestmentDistribution {
+  const id = newId();
+  const base: InvestmentDistribution = {
+    id,
+    investmentId: newId(),
+    occurredOn: "2024-01-15",
+    kind: "cashDividend",
+    grossAmountMinor: 100000,
+    netAmountMinor: 100000,
+    proceeds: { kind: "historical" },
+  };
+  return { ...base, ...overrides };
+}
+
+describe("M6 distribution evidence normalization", () => {
+  it("accepts gross/net/withheld reconciliation", () => {
+    const result = normalizeDistributionEvidence(distributionInput({
+      grossAmountMinor: 100000,
+      withheldAmountMinor: 10000,
+      netAmountMinor: 90000,
+    }));
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.withheldAmountMinor).toBe(10000);
+      expect(result.value.netAmountMinor).toBe(90000);
+    }
+  });
+
+  it("rejects net that does not equal gross minus withholding", () => {
+    const result = normalizeDistributionEvidence(distributionInput({
+      grossAmountMinor: 100000,
+      withheldAmountMinor: 10000,
+      netAmountMinor: 95000,
+    }));
+    expect(result.ok).toBe(false);
+  });
+
+  it("rejects fee with withholding", () => {
+    const result = normalizeDistributionEvidence(distributionInput({
+      kind: "fee",
+      grossAmountMinor: 5000,
+      netAmountMinor: 5000,
+      withheldAmountMinor: 1000,
+    }));
+    expect(result.ok).toBe(false);
+  });
+
+  it("rejects reinvestment on non-dividend", () => {
+    const result = normalizeDistributionEvidence(distributionInput({
+      kind: "tax",
+      grossAmountMinor: 5000,
+      netAmountMinor: 5000,
+      reinvestment: {
+        lotId: newId(),
+        acquiredOn: "2024-01-15",
+        quantity: "1",
+        unitPriceDecimal: "5000",
+        costMinor: 5000,
+      },
+    }));
+    expect(result.ok).toBe(false);
+  });
+
+  it("source evidence preserves gross/net/withheld", () => {
+    const d = distributionInput({
+      grossAmountMinor: 100000,
+      withheldAmountMinor: 10000,
+      netAmountMinor: 90000,
+    });
+    const source = distributionSourceEvidence(d);
+    expect(source.grossAmountMinor).toBe(100000);
+    expect(source.withheldAmountMinor).toBe(10000);
+    expect(source.netAmountMinor).toBe(90000);
+  });
+});
+
+describe("M6 distribution recording (IndexedDB)", () => {
+  async function setup() {
+    const test = await createTestDatabase();
+    const ctx = createRepoContext(test.db, { now });
+    const invRepo = investmentsRepository(ctx);
+    const txRepo = transactionsRepository(ctx);
+
+    const inv = await invRepo.create({
+      instrumentType: "mutualFund",
+      name: "Test Fund",
+      amountMinor: 0,
+      date: "2024-01-01",
+      note: "",
+      accountId: "acc-1",
+      isRecurring: false,
+      isActive: true,
+      isPaused: false,
+      autopayEnabled: false,
+      priorAmountMinor: 0,
+    });
+    await test.db.accounts.put({
+      id: "acc-1",
+      type: "bank",
+      name: "Bank",
+      balanceMinor: 1000000,
+      createdAt: now(),
+      updatedAt: now(),
+      deviceId: "test",
+    });
+
+    return { ctx, db: test.db, inv, invRepo, txRepo, destroy: () => test.destroy() };
+  }
+
+  it("records a funded cash dividend as income and increases account by net", async () => {
+    const { ctx, db, inv, txRepo, destroy } = await setup();
+    try {
+      const distId = newId();
+      const txId = newId();
+      const result = await recordInvestmentDistribution(ctx, {
+        id: distId,
+        investmentId: inv.id,
+        occurredOn: "2024-01-15",
+        kind: "cashDividend",
+        grossAmountMinor: 100000,
+        withheldAmountMinor: 10000,
+        netAmountMinor: 90000,
+        proceeds: { kind: "funded", accountId: "acc-1", transactionId: txId },
+      });
+
+      if (!result.ok) console.error("DIST ERROR:", JSON.stringify(result.error));
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        const account = await db.accounts.get("acc-1");
+        expect(account!.balanceMinor).toBe(1_090_000);
+        const tx = await txRepo.get(txId);
+        expect(tx!.type).toBe("income");
+        expect(tx!.amountMinor).toBe(90000);
+      }
+    } finally {
+      await destroy();
+    }
+  });
+
+  it("records a historical dividend without a ledger effect", async () => {
+    const { ctx, inv, destroy } = await setup();
+    try {
+      const result = await recordInvestmentDistribution(ctx, {
+        id: newId(),
+        investmentId: inv.id,
+        occurredOn: "2024-01-15",
+        kind: "cashDividend",
+        grossAmountMinor: 100000,
+        netAmountMinor: 100000,
+        proceeds: { kind: "historical" },
+      });
+
+      if (!result.ok) console.error("DIST ERROR:", JSON.stringify(result.error));
+      expect(result.ok).toBe(true);
+      const saved = await investmentsRepository(ctx).get(inv.id);
+      expect(saved!.distributions?.length).toBe(1);
+    } finally {
+      await destroy();
+    }
+  });
+
+  it("rejects duplicate distribution ID on replay", async () => {
+    const { ctx, db, inv, txRepo, destroy } = await setup();
+    try {
+      const distId = newId();
+      const txId = newId();
+      await recordInvestmentDistribution(ctx, {
+        id: distId,
+        investmentId: inv.id,
+        occurredOn: "2024-01-15",
+        kind: "cashDividend",
+        grossAmountMinor: 100000,
+        netAmountMinor: 100000,
+        proceeds: { kind: "funded", accountId: "acc-1", transactionId: txId },
+      });
+
+      const result = await recordInvestmentDistribution(ctx, {
+        id: distId,
+        investmentId: inv.id,
+        occurredOn: "2024-01-15",
+        kind: "cashDividend",
+        grossAmountMinor: 100000,
+        netAmountMinor: 100000,
+        proceeds: { kind: "funded", accountId: "acc-1", transactionId: newId() },
+      });
+
+      expect(result.ok).toBe(false);
+    } finally {
+      await destroy();
+    }
+  });
+
+  it("records a standalone fee as expense debiting account", async () => {
+    const { ctx, db, inv, txRepo, destroy } = await setup();
+    try {
+      const txId = newId();
+      const result = await recordInvestmentDistribution(ctx, {
+        id: newId(),
+        investmentId: inv.id,
+        occurredOn: "2024-01-15",
+        kind: "fee",
+        grossAmountMinor: 5000,
+        netAmountMinor: 5000,
+        proceeds: { kind: "funded", accountId: "acc-1", transactionId: txId },
+      });
+
+      if (!result.ok) console.error("DIST ERROR:", JSON.stringify(result.error));
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        const account = await db.accounts.get("acc-1");
+        expect(account!.balanceMinor).toBe(995_000);
+        const tx = await txRepo.get(txId);
+        expect(tx!.type).toBe("expense");
+        expect(tx!.amountMinor).toBe(5000);
+      }
+    } finally {
+      await destroy();
+    }
+  });
+
+  it("records an actual tax as taxAndFee expense debiting account", async () => {
+    const { ctx, db, inv, txRepo, destroy } = await setup();
+    try {
+      const txId = newId();
+      const result = await recordInvestmentDistribution(ctx, {
+        id: newId(),
+        investmentId: inv.id,
+        occurredOn: "2024-01-15",
+        kind: "tax",
+        grossAmountMinor: 3000,
+        netAmountMinor: 3000,
+        proceeds: { kind: "funded", accountId: "acc-1", transactionId: txId },
+      });
+
+      if (!result.ok) console.error("DIST ERROR:", JSON.stringify(result.error));
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        const account = await db.accounts.get("acc-1");
+        expect(account!.balanceMinor).toBe(997_000);
+        const tx = await txRepo.get(txId);
+        expect(tx!.type).toBe("expense");
+        expect(tx!.amountMinor).toBe(3000);
+      }
+    } finally {
+      await destroy();
+    }
+  });
+
+  it("preserves distribution evidence through save and reload", async () => {
+    const { ctx, inv, destroy } = await setup();
+    try {
+      await recordInvestmentDistribution(ctx, {
+        id: newId(),
+        investmentId: inv.id,
+        occurredOn: "2024-01-15",
+        kind: "cashDividend",
+        grossAmountMinor: 100000,
+        withheldAmountMinor: 10000,
+        netAmountMinor: 90000,
+        proceeds: { kind: "historical" },
+      });
+
+      const saved = await investmentsRepository(ctx).get(inv.id);
+      expect(saved).not.toBeNull();
+      if (!saved) return;
+      expect(saved.distributions?.length).toBe(1);
+      expect(saved.distributions![0]!.grossAmountMinor).toBe(100000);
+      expect(saved.distributions![0]!.withheldAmountMinor).toBe(10000);
+      expect(saved.distributions![0]!.netAmountMinor).toBe(90000);
+    } finally {
+      await destroy();
+    }
+  });
+});

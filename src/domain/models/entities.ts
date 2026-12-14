@@ -137,6 +137,8 @@ export interface Transaction extends BaseEntity {
   investmentPurchase?: { readonly investmentId: UUID; readonly lotId: UUID };
   /** Reciprocal provenance for a confirmed disposal credit. */
   investmentDisposal?: { readonly investmentId: UUID; readonly disposalId: UUID };
+  /** Reciprocal provenance for a confirmed distribution credit or debit. */
+  investmentDistribution?: { readonly investmentId: UUID; readonly distributionId: UUID };
 }
 
 export interface AdditionalPaymentMethod {
@@ -223,6 +225,8 @@ export interface InvestmentLot {
   readonly confirmedGrossAmountMinor?: Paise;
   /** Original evidence supplied with the purchase, when available. */
   readonly sourceEvidence?: string;
+  /** Stable id of the distribution that funded this lot (dividend reinvestment). */
+  readonly reinvestmentFrom?: UUID;
   readonly purchase?:
     | { readonly kind: "historical" }
     | { readonly kind: "funded" | "linked"; readonly transactionId: UUID };
@@ -267,6 +271,36 @@ export interface DisposalEvidence {
       };
 }
 
+export type DistributionKind = "cashDividend" | "fee" | "tax";
+
+export interface DistributionProceeds {
+  readonly kind: "historical" | "funded" | "linked";
+  readonly accountId?: UUID;
+  readonly transactionId?: UUID;
+}
+
+export interface InvestmentDistribution {
+  readonly id: UUID;
+  readonly investmentId: UUID;
+  readonly occurredOn: LocalDate;
+  readonly kind: DistributionKind;
+  /** Dividend gross before withholding; fee/tax charge amount. */
+  readonly grossAmountMinor: Paise;
+  /** Actual tax withheld at source (cash dividend only). Never a separate account debit. */
+  readonly withheldAmountMinor?: Paise;
+  /** Dividend net receipt credited to account; fee/tax amount debited. */
+  readonly netAmountMinor: Paise;
+  readonly proceeds: DistributionProceeds;
+  /** Dividend reinvestment: lot acquired directly from the distribution net. */
+  readonly reinvestment?: {
+    readonly lotId: UUID;
+    readonly acquiredOn: LocalDate;
+    readonly quantity: UnitDecimal;
+    readonly unitPriceDecimal: UnitDecimal;
+    readonly costMinor: Paise;
+  };
+}
+
 export interface InvestmentDisposal extends DisposalEvidence {
   readonly calculatedGrossMinor?: Paise;
   readonly authoritativeGrossMinor: Paise;
@@ -307,6 +341,8 @@ export interface Investment extends BaseEntity {
   acquisition?: InvestmentAcquisition;
   /** Confirmed sales in append order, with frozen FIFO allocations. */
   disposals?: readonly InvestmentDisposal[];
+  /** Confirmed distributions (dividends, fees, taxes) in append order. */
+  distributions?: readonly InvestmentDistribution[];
   /** Append-only confirmed valuation evidence. Stable identity per entry; the
    *  latest eligible confirmed entry derives `currentValueMinor` (MD08). */
   valuations?: readonly InvestmentValuation[];

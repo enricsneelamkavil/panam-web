@@ -23,7 +23,7 @@
  */
 
 import { startOfLocalDayInstant } from "@/domain/dates";
-import type { Draft, InvestmentDisposal, Transaction, UUID } from "@/domain/models/entities";
+import type { Draft, InvestmentDisposal, InvestmentDistribution, Transaction, UUID } from "@/domain/models/entities";
 import { isTransferLike } from "@/domain/models/enums";
 import { assertPaise } from "@/domain/money";
 import {
@@ -35,6 +35,12 @@ import {
 import { projectTransaction } from "@/domain/events/projector";
 
 import { compatibleDisposalCredit, eligibleProceedsAccount } from "../investment-disposals";
+import {
+  compatibleDistributionCredit,
+  compatibleDistributionDebit,
+  eligibleDistributionAccount,
+  sameDistributionDebit,
+} from "../investment-distributions";
 import { isInvestmentPurchaseDebit, lotPaymentId, samePurchaseDebit } from "../investment-purchase-links";
 import { validationError } from "@/lib/result";
 import type { RepoContext } from "./run";
@@ -50,6 +56,7 @@ export type TransactionsRepository = {
   /** Creates the row, applies its balance effect, projects its event. */
   create(draft: Draft<Transaction>, id?: UUID): Promise<Transaction>;
   applyDisposalProceeds(disposal: InvestmentDisposal, note: string): Promise<void>;
+  applyDistributionProceeds(distribution: InvestmentDistribution, note: string): Promise<void>;
   /** Raw insert/replace for import and restore (no balance effect). */
   put(entity: Transaction): Promise<void>;
   /** Reverses the old effect, applies the new one, re-projects the event. */
@@ -163,6 +170,13 @@ export function transactionsRepository(ctx: RepoContext): TransactionsRepository
       .first()) !== undefined);
   }
 
+  async function belongsToDistribution(tx: Transaction): Promise<boolean> {
+    if (tx.investmentDistribution) return true;
+    return (await db.investments
+      .filter(({ distributions }) => distributions?.some((d) => d.proceeds.transactionId === tx.id) ?? false)
+      .first()) !== undefined;
+  }
+
   const settledPurchase = () => validationError(
     "investment.purchase-payment",
     "This payment is linked to a confirmed investment purchase.",
@@ -266,9 +280,70 @@ export function transactionsRepository(ctx: RepoContext): TransactionsRepository
       });
     },
 
+    async applyDistributionProceeds(distribution, note) {
+      const { proceeds, kind, netAmountMinor: amountMinor, occurredOn } = distribution;
+      if (proceeds.kind === "historical") return;
+      await write(ctx, async () => {
+        const { accountId, transactionId } = proceeds;
+        const investmentDistribution = { investmentId: distribution.investmentId, distributionId: distribution.id };
+        const account = await db.accounts.get(accountId!);
+        if (!eligibleDistributionAccount(account))
+          throw validationError(
+            "investment.distribution-account",
+            "Choose an available distribution account.",
+          );
+        if (!account) throw new Error("Distribution account not found.");
+        if (proceeds.kind === "funded") {
+          const isIncome = kind === "cashDividend";
+          const type: Transaction["type"] = isIncome ? "income" : "expense";
+          const balance = applyTransaction(account, amountMinor, type).balanceMinor;
+          if (!Number.isSafeInteger(balance))
+            throw validationError(
+              "investment.distribution-overflow",
+              "The resulting balance is too large.",
+            );
+          await create(
+            {
+              amountMinor,
+              investmentDistribution,
+              note,
+              type,
+              occurredAt: startOfLocalDayInstant(occurredOn),
+              localDate: occurredOn,
+              isSplit: false,
+              isLendingRepayment: false,
+              isCardPaymentSettlement: false,
+              ...(accountId ? { accountId } : {}),
+            },
+            transactionId,
+          );
+        } else {
+          const existing = await db.transactions.get(transactionId!);
+          const compatible =
+            kind === "cashDividend"
+              ? compatibleDistributionCredit(existing!, accountId!, amountMinor, occurredOn)
+              : compatibleDistributionDebit(existing!, accountId!, amountMinor, occurredOn);
+          if (!compatible || existing!.investmentDistribution) {
+            throw validationError(
+              "investment.distribution-link",
+              "Choose an eligible existing transaction with the exact amount.",
+            );
+          }
+          const next = touched(ctx, { ...existing!, investmentDistribution });
+          await db.transactions.put(next);
+          await syncEvent(ctx, projectTransaction(next));
+        }
+      });
+    },
+
     async put(entity) {
       await write(ctx, async () => {
-        if (entity.investmentDisposal || (await db.transactions.get(entity.id))?.investmentDisposal)
+        if (
+          entity.investmentDisposal ||
+          entity.investmentDistribution ||
+          (await db.transactions.get(entity.id))?.investmentDisposal ||
+          (await db.transactions.get(entity.id))?.investmentDistribution
+        )
           throw settledDisposal();
         await db.transactions.put(entity);
       });
@@ -278,12 +353,16 @@ export function transactionsRepository(ctx: RepoContext): TransactionsRepository
       return write(ctx, async () => {
         const existing = await db.transactions.get(id);
         if (!existing) return null;
-        if (existing.investmentDisposal || patch.investmentDisposal) throw settledDisposal();
+        if (existing.investmentDisposal || existing.investmentDistribution || patch.investmentDisposal || patch.investmentDistribution) throw settledDisposal();
         const next = touched(ctx, { ...existing, ...patch, id });
         if (!samePurchaseDebit(existing, next) && await belongsToPurchase(existing)) {
           throw settledPurchase();
         }
         if (!existing.investmentPurchase && next.investmentPurchase) throw settledPurchase();
+        if (!sameDistributionDebit(existing, next) && await belongsToDistribution(existing)) {
+          throw settledDisposal();
+        }
+        if (!existing.investmentDistribution && next.investmentDistribution) throw settledDisposal();
         assertValidTransactionAmount(next);
         await assertValidTransactionRefs(next);
         await applyBalance(existing, -1);
@@ -298,8 +377,9 @@ export function transactionsRepository(ctx: RepoContext): TransactionsRepository
       return write(ctx, async () => {
         const transaction = await db.transactions.get(id);
         if (!transaction) return false;
-        if (transaction.investmentDisposal) throw settledDisposal();
+        if (transaction.investmentDisposal || transaction.investmentDistribution) throw settledDisposal();
         if (await belongsToPurchase(transaction)) throw settledPurchase();
+        if (await belongsToDistribution(transaction)) throw settledDisposal();
 
         // 1. Reverse the balance effect before anything disappears.
         await applyBalance(transaction, -1);

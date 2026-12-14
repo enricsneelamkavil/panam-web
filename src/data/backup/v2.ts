@@ -23,7 +23,7 @@
 
 import { z } from "zod";
 
-import type { Instant } from "@/domain/models/entities";
+import type { Instant, InvestmentDistribution } from "@/domain/models/entities";
 import { isLocalDate } from "@/domain/dates";
 import { defaultSettings, type Settings } from "@/domain/models/supporting";
 import { portableSettings } from "../settings-boundary";
@@ -39,6 +39,11 @@ import {
   investmentDisposalsSchema,
 } from "../investment-disposals";
 import { validateInvestmentDisposals } from "@/domain/services/investment-disposals";
+import {
+  investmentDistributionsSchema,
+  distributionLinksError,
+} from "../investment-distributions";
+import { replayDistributions } from "@/domain/services/investment-distributions";
 import { sortedStringify } from "./json";
 import type { ParsedV1Backup } from "./v1-codec";
 
@@ -242,6 +247,7 @@ const investmentSchema = z
     symbol: z.string().optional(),
     acquisition: investmentAcquisitionSchema.optional(),
     disposals: investmentDisposalsSchema.exactOptional(),
+    distributions: z.optional(investmentDistributionsSchema),
     valuations: z.array(investmentValuationSchema).optional(),
     valuationConflict: z
       .strictObject({
@@ -268,6 +274,15 @@ const investmentSchema = z
     });
     if (!disposals.ok)
       ctx.addIssue({ code: "custom", path: ["disposals"], message: disposals.error.message });
+    const distributions = replayDistributions({
+      id: inv.id,
+      ...(inv.distributions === undefined
+        ? {}
+        : { distributions: inv.distributions as readonly InvestmentDistribution[] }),
+      ...(inv.deletedAt === undefined ? {} : { deletedAt: inv.deletedAt }),
+    });
+    if (!distributions.ok)
+      ctx.addIssue({ code: "custom", path: ["distributions"], message: distributions.error.message });
     if (inv.lastValuationDate !== undefined && !isLocalDate(inv.lastValuationDate))
       ctx.addIssue({
         code: "custom",

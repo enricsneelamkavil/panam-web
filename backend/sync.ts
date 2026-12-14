@@ -19,6 +19,7 @@ import { support, WORKSPACE_LIMIT, workspaceTables } from "../src/data/cloud/wor
 import { HttpError } from "./auth";
 import { withOwner } from "./db";
 import { assertDisposalCommand, assertDisposalRelationships } from "./investment-disposals";
+import { assertDistributionCommand, assertDistributionRelationships } from "./investment-distributions";
 import { assertPurchaseCommand, assertPurchaseLotsPreserved, assertPurchaseRelationships } from "./investment-purchases";
 import {
   digest,
@@ -326,6 +327,7 @@ export async function commitWorkspaceCommand(
 ) {
   const checkPurchases = await assertPurchaseCommand(client, owner, changes);
   const checkDisposals = await assertDisposalCommand(client, owner, changes);
+  const checkDistributions = await assertDistributionCommand(client, owner, changes);
   const accountTypes = await loadAccountTypes(client, owner);
   const sameCommandAccounts = new Map<string, string>();
   for (const change of changes) {
@@ -363,6 +365,7 @@ export async function commitWorkspaceCommand(
   await client.query("SET CONSTRAINTS ALL IMMEDIATE");
   if (checkPurchases) await assertPurchaseRelationships(client, owner);
   if (checkDisposals) await assertDisposalRelationships(client, owner);
+  if (checkDistributions) await assertDistributionRelationships(client, owner);
   await client.query(
     `INSERT INTO panam.owner_sync_state (owner_id,epoch,sequence) VALUES ($1,$2,$3)
      ON CONFLICT (owner_id) DO UPDATE SET sequence=EXCLUDED.sequence`,
