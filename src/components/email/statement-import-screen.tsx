@@ -186,24 +186,45 @@ export function StatementImportScreen({
 
   async function addFiles(fileList: FileList | null) {
     if (!fileList?.length) return;
-    const incoming = Array.from(fileList).filter(
-      (file) => !sessions.some((session) => session.file.name === file.name && session.file.size === file.size),
-    );
+    // Authoritative document identity is the SHA-256 digest of the original file
+    // bytes. Filename + size alone cannot distinguish distinct documents (same
+    // name/size, different content) nor recognize duplicate content under a
+    // different filename. Digest each candidate up front; an unreadable file is
+    // skipped without discarding unrelated documents.
+    const incoming: { file: File; digest: string }[] = [];
+    for (const file of Array.from(fileList)) {
+      let digest: string;
+      try {
+        digest = await sha256(new Uint8Array(await file.arrayBuffer()));
+      } catch {
+        continue;
+      }
+      incoming.push({ file, digest });
+    }
     if (!incoming.length) return;
-    const added: DocumentSession[] = incoming.map((file) => ({
-      id: `${file.name}-${file.size}-${crypto.randomUUID()}`,
-      file,
-      status: "idle",
-      error: null,
-      message: null,
-      pdf: null,
-      document: null,
-      raw: "",
-      sectionAccountIds: {},
-      password: "",
-      passwordTried: false,
-      documentDigest: undefined,
-    }));
+    const added: DocumentSession[] = [];
+    for (const { file, digest } of incoming) {
+      const duplicate =
+        sessions.find((session) => session.contentDigest === digest) ||
+        added.find((session) => session.contentDigest === digest);
+      if (duplicate) continue;
+      added.push({
+        id: `${digest.slice(0, 16)}-${crypto.randomUUID()}`,
+        file,
+        status: "idle",
+        error: null,
+        message: null,
+        pdf: null,
+        document: null,
+        raw: "",
+        contentDigest: digest,
+        documentDigest: undefined,
+        sectionAccountIds: {},
+        password: "",
+        passwordTried: false,
+      });
+    }
+    if (!added.length) return;
     setSessions((prev) => [...prev, ...added]);
     await processBatch(added);
   }
@@ -522,6 +543,8 @@ interface DocumentSession {
   pdf: PdfTextResult | null;
   document: ParsedStatementDocument | null;
   raw: string;
+  /** SHA-256 digest of the original file bytes; authoritative document identity. */
+  contentDigest: string | undefined;
   documentDigest: string | undefined;
   sectionAccountIds: Record<string, string | null>;
   password: string;

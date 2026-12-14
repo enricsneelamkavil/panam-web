@@ -326,4 +326,53 @@ describe("FI2.9 multiple-PDF batch import", () => {
       await test.destroy();
     }
   });
+
+  it("keeps same-name/same-size files with different content as distinct documents", async () => {
+    const test = await setupRepo();
+    try {
+      extractPdf.current.mockResolvedValue(pdfResult);
+      parseStatementDoc.current.mockReturnValue(parsedDocument([section()]));
+
+      render(<StatementImportScreen />);
+      const input = screen.getByLabelText(/PDF statements/i);
+      const sameNameSizeA = new File([new Uint8Array([1, 2, 3, 4])], "dup.pdf", {
+        type: "application/pdf",
+      });
+      const sameNameSizeB = new File([new Uint8Array([5, 6, 7, 8])], "dup.pdf", {
+        type: "application/pdf",
+      });
+      fireEvent.change(input, { target: { files: [sameNameSizeA, sameNameSizeB] } });
+
+      await waitFor(() => expect(screen.getAllByText("dup.pdf")).toHaveLength(2));
+      await waitFor(() => {
+        expect(screen.getAllByText(/Ready for review/)).toHaveLength(2);
+      });
+    } finally {
+      await test.destroy();
+    }
+  });
+
+  it("recognizes identical bytes under different filenames as duplicate content", async () => {
+    const test = await setupRepo();
+    try {
+      extractPdf.current.mockResolvedValue(pdfResult);
+      parseStatementDoc.current.mockReturnValue(parsedDocument([section()]));
+
+      render(<StatementImportScreen />);
+      const input = screen.getByLabelText(/PDF statements/i);
+      const bytes = new Uint8Array([9, 8, 7, 6]);
+      const namedA = new File([bytes], "a.pdf", { type: "application/pdf" });
+      const namedB = new File([bytes], "b.pdf", { type: "application/pdf" });
+      fireEvent.change(input, { target: { files: [namedA, namedB] } });
+
+      await waitFor(() => expect(screen.getByText("a.pdf")).toBeInTheDocument());
+      await waitFor(() => {
+        // Same bytes → one session only, regardless of filename.
+        expect(screen.getAllByText("a.pdf")).toHaveLength(1);
+        expect(screen.getAllByText(/Ready for review/)).toHaveLength(1);
+      });
+    } finally {
+      await test.destroy();
+    }
+  });
 });
