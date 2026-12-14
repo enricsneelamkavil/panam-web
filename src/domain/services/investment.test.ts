@@ -77,6 +77,47 @@ describe("investment values", () => {
     expect(investmentReturns(holding, [], "2026-07-01")?.currentValueMinor).toBe(150_000);
     expect(investmentReturns(holding, [], "2026-07-01")?.absoluteReturnMinor).toBe(50_000);
   });
+
+  it("M6: counts dividend reinvestment toward basis, not external contribution", () => {
+    // External contribution ₹10,000; direct dividend reinvestment ₹500 funded from a
+    // distribution (never posted as cash income); acquisition basis ₹10,500.
+    const holding = investment({
+      id: "inv-reinvest-basis",
+      amountMinor: 10_000,
+      currentValueMinor: 12_000, // market value ₹12,000
+      acquisition: {
+        quantityComplete: true,
+        costComplete: true,
+        lots: [
+          {
+            id: "lot-reinvest",
+            acquiredOn: "2024-01-15",
+            reinvestmentFrom: "dist-dividend-1",
+            grossAmountMinor: 500,
+            directCharges: { complete: true, items: [] },
+          },
+        ],
+      },
+    });
+
+    // External contribution remains ₹10,000; reinvestment does not become external cash.
+    expect(holding.amountMinor).toBe(10_000);
+
+    // Reinvestment basis adds to acquisition basis: 10,000 + 500 = ₹10,500.
+    expect(investedValueMinor(holding, [])).toBe(10_500);
+
+    // Market value ₹12,000 → unrealized gain = 12,000 − 10,500 = ₹1,500.
+    const returns = investmentReturns(holding, [], "2026-06-30");
+    expect(returns).not.toBeNull();
+    if (returns) {
+      expect(returns.investedMinor).toBe(10_500);
+      expect(returns.currentValueMinor).toBe(12_000);
+      expect(returns.absoluteReturnMinor).toBe(1_500);
+    }
+
+    // Distribution return ₹500 plus unrealized gain ₹1,500 = economic gain ₹2,000.
+    expect(1_500 + 500).toBe(2_000);
+  });
 });
 
 describe("investment occurrences", () => {

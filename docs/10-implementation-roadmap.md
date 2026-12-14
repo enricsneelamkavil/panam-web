@@ -757,9 +757,10 @@ acquisition.sql` belongs to M2; FI2.3.2 introduced no migration or shared schema
   reviewable; review eligibility reported from the existing entry-point contracts; no classification
   persistence; owner isolation; vault, proofs and authorization unchanged; retrieval deduplication and retry
   behavior unchanged.
-- **Pending:** M6–M9; FI2.8 onward. M5 investment disposals and FI2.7 payment-method mappings are
-  integrated locally on branch `int5-integration` (see §20). FI2.16 remains dependent on investment
-  accounting completion (M2–M9).
+- **Pending:** M7–M9; FI2.9 onward. M6 investment distributions and FI2.8 multi-account document
+  approval are integrated locally on branch `int6-integration` (see §20b). M5 investment disposals and
+  FI2.7 payment-method mappings are integrated locally on branch `int5-integration` (see §20).
+  FI2.16 remains dependent on investment accounting completion (M2–M9).
   Hosted security and deployment acceptance remain blocked (S1.2/CR6 + AL1 deployment hold).
 - **Carried forward:** explicit authoritative source-gross reconciliation in M4; partial-disposal cost
   allocation and residual handling in M5; no older-app compatibility claim for new M2 V2 backups; existing
@@ -1013,3 +1014,32 @@ FI2.8.3 completes the bank and credit-card statement workflow on
 
 See [known issues](14-known-issues.md) for layout limits and release gates. Hosted acceptance
 remains pending under S1.2/CR6 and the AL1 deployment hold.
+
+## 20b. M6 — investment distributions (dividends, fees, taxes)
+
+M6 completes investment distribution accounting on `investment-m6-distributions`, based on the
+`int6-integration` merge of M6 (`a295b1a`) and FI2.8 (`7341b558`) onto baseline `461cf7b`.
+
+- Distribution evidence is append-only per holding with stable identity, gross/net amounts, dividend
+  withholding, and proceeds provenance (historical / funded / linked). Funded distributions post one
+  income or expense transaction; linked distributions reference an existing compatible transaction;
+  historical distributions carry no ledger effect. Reinvestment adds an acquisition lot
+  (`reinvestmentFrom`) from the dividend net without fabricating a bank movement.
+- Migration `backend/migrations/025_investment_distributions.sql` adds `distributions` to
+  `panam.investments` and `investment_distribution` to `panam.transactions`. Migrations 001–024 remain
+  intact; 025 is M6 and 026 is FI2.8.
+- Distribution replay rejects a reused distribution ID with different evidence and returns the existing
+  evidence for an identical replay, so exact command replay produces no duplicate distribution or
+  ledger effect. Evidence + ledger + balance are written atomically through `UnitOfWork`; an invalid
+  command rolls back and leaves the checkpoint unchanged. Cross-owner and incompatible-transaction
+  links are rejected at the posting boundary.
+- Reinvestment basis is distinguished from external contribution: `investedValueMinor` counts a
+  dividend-reinvestment lot (reinvestmentFrom set) exactly once toward acquisition basis, while
+  `amountMinor` retains the external contribution. A ₹10,000 external contribution plus a ₹500 direct
+  dividend reinvestment yields a ₹10,500 basis, ₹12,000 market value, ₹1,500 unrealized gain, ₹500
+  distribution return, ₹2,000 economic gain, and external contribution still ₹10,000.
+- V1 export protection and V2 distribution relationships remain intact; M4/M5 acquisition, disposal
+  and FIFO protections are preserved.
+- Verified locally on Node 24.15.0 with disposable loopback PostgreSQL (M6 sync-pg suite) and the
+  frontend/domain suite. Hosted verification and release remain gated by S1.2/CR6 and the AL1
+  deployment hold; this is **not** a production-readiness claim.

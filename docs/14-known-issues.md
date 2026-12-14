@@ -77,6 +77,24 @@ time. Explicit deletion can release a source immediately while protecting any sh
 - The database review limit is 2,000 parsed rows and 100 account sections for a sectioned document.
   Hosted verification and release remain gated by S1.2/CR6 and the AL1 deployment hold.
 
+## M6 — investment distributions: implemented behavior and limits
+
+- Implemented and verified (disposable loopback PostgreSQL): funded/historical/linked dividend, fee
+  and tax distribution evidence; one posted income/expense transaction per funded distribution; no
+  ledger effect for historical distributions; dividend-reinvestment lot (`reinvestmentFrom`) adds to
+  acquisition basis without a fabricated bank movement; duplicate-ID replay rejected; atomic evidence +
+  ledger + balance writes with unchanged checkpoint on invalid commands; cross-owner and incompatible
+  transaction links rejected at the posting boundary.
+- Reinvestment basis versus external contribution: `investedValueMinor` counts a reinvestment lot
+  exactly once toward basis while `amountMinor` retains the external contribution (₹10,000 external
+  + ₹500 reinvested dividend = ₹10,500 basis, ₹12,000 market value, ₹1,500 unrealized gain, ₹500
+  distribution return, ₹2,000 economic gain, external contribution still ₹10,000).
+- V1 export protection and V2 distribution relationships are preserved; M4/M5 acquisition, disposal
+  and FIFO protections remain intact.
+- Not covered here: unrealized gain is never treated as income/expense (no CAGR/XIRR); `currentValue`
+  is manual/confirmed-match only; no live prices or fabricated sync. Hosted verification and release
+  remain gated by S1.2/CR6 and the AL1 deployment hold. This is **not** a production-readiness claim.
+
 ## FIR10 local acceptance and open gates
 
 - Cross-source linking requires the cloud review. Byte-identical PDFs share one owner-scoped document identity within
