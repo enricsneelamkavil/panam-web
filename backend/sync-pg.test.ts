@@ -24,12 +24,15 @@ import { archivePrefix, cloudDatabaseName } from "../src/data/repositories/sync-
 import { applyWorkspaceReview, reviewWorkspaceChanges } from "../src/data/repositories/sync-review";
 import { syncWorkspace } from "../src/data/repositories/workspace-sync";
 import { account, investment } from "../src/domain/testing/factories";
-import type { Investment, InvestmentAcquisition, InvestmentLot } from "../src/domain/models/entities";
+import type { Investment, InvestmentAcquisition, InvestmentDistribution, InvestmentLot } from "../src/domain/models/entities";
 import { createTestDatabase } from "../src/data/testing/harness";
 import {
   recordInvestmentDisposal,
   type DisposalInput,
 } from "../src/data/repositories/investment-disposals";
+import {
+  recordInvestmentDistribution,
+} from "../src/data/investment-distributions";
 import {
   investmentPosition,
   previewInvestmentDisposal,
@@ -3240,6 +3243,215 @@ describe.skipIf(!enabled)("CL11.3 backend sync on disposable loopback PostgreSQL
           : rows[0]!.payment_mappings) as { targetAccountId: string }[];
       });
       expect(stored[0]!.targetAccountId).toBe(bankId); // rejected intent did not overwrite
+    });
+  });
+
+  describe("M6 investment distribution sync on disposable loopback PostgreSQL", () => {
+    const distributionNow = () => startOfLocalDayInstant("2026-04-20");
+
+    async function setupM6() {
+      const distOwner = randomUUID();
+      await operator.query("INSERT INTO panam.owners(id) VALUES ($1)", [distOwner]);
+      const source = await createTestDatabase();
+      const cache = new PanamDatabase(cloudDatabaseName(distOwner));
+      const bank = account({ balanceMinor: 1_000_000, name: "Synthetic distribution account" });
+      const holding = investment({
+        accountId: bank.id,
+        acquisition: {
+          quantityComplete: true,
+          costComplete: true,
+          lots: [
+            {
+              id: "synthetic-lot",
+              acquiredOn: "2026-01-10",
+              quantity: "10",
+              grossAmountMinor: 1_000_000,
+              directCharges: { complete: true, items: [] },
+            },
+          ],
+        },
+      });
+      await source.db.accounts.add(bank);
+      await source.db.investments.add(holding);
+      const sourceCtx = createRepoContext(source.db, { now: distributionNow });
+      const cacheCtx = createRepoContext(cache, { now: distributionNow });
+      const workspaces = workspaceService(app, storage);
+      const download = () => workspaces.download(distOwner);
+      async function publish() {
+        await workspaces.publish(distOwner, await captureWorkspace(sourceCtx));
+        return download();
+      }
+      const dividend = (
+        proceeds: NonNullable<InvestmentDistribution["proceeds"]>,
+        reinvestment?: NonNullable<InvestmentDistribution["reinvestment"]>,
+      ): InvestmentDistribution => ({
+        id: randomUUID(),
+        investmentId: holding.id,
+        occurredOn: "2026-04-15",
+        kind: "cashDividend" as InvestmentDistribution["kind"],
+        grossAmountMinor: 60_000,
+        withheldAmountMinor: 6_000,
+        netAmountMinor: 54_000,
+        proceeds:
+          proceeds.kind === "funded" && !proceeds.transactionId
+            ? { ...proceeds, transactionId: randomUUID() }
+            : proceeds,
+        ...(reinvestment ? { reinvestment } : {}),
+      });
+      const funded = (reinvestment?: NonNullable<InvestmentDistribution["reinvestment"]>) =>
+        dividend({ kind: "funded", accountId: bank.id, transactionId: randomUUID() }, reinvestment);
+      const fee = (proceeds: NonNullable<InvestmentDistribution["proceeds"]>): InvestmentDistribution => ({
+        id: randomUUID(),
+        investmentId: holding.id,
+        occurredOn: "2026-04-16",
+        kind: "fee",
+        grossAmountMinor: 3_000,
+        netAmountMinor: 3_000,
+        proceeds:
+          proceeds.kind === "funded" && !proceeds.transactionId
+            ? { ...proceeds, transactionId: randomUUID() }
+            : proceeds,
+      });
+      const pull = (base: Checkpoint) =>
+        sync.pull(distOwner, new URL(`http://localhost/api/sync/pull?epoch=${base.epoch}&after=${base.revision}`));
+      let requestBody: unknown;
+      const signal = new AbortController().signal;
+      const transport: typeof fetch = async (path, init) => {
+        const url = new URL(String(path), "http://localhost");
+        if (url.pathname.endsWith("/push")) {
+          const request = new Request(url, init);
+          requestBody = await request.clone().json();
+          return Response.json(await sync.push(distOwner, request));
+        }
+        if (url.pathname.endsWith("/pull")) return Response.json(await sync.pull(distOwner, url));
+        return Response.json(
+          await workspaces.download(distOwner, Number(url.searchParams.get("after"))),
+        );
+      };
+      const syncCache = () => syncWorkspace(cacheCtx, distOwner, signal, transport);
+      const push = (base: Checkpoint, changes: Change[], id: string = randomUUID()) =>
+        sync.push(distOwner, pushRequest(command(id, base, changes)));
+      const hydrate = async () => {
+        const snapshot = await download();
+        await hydrateWorkspace(distOwner, snapshot.workspace, snapshot.digest, snapshot.checkpoint);
+        return snapshot;
+      };
+      async function close() {
+        await cache.delete();
+        await source.destroy();
+      }
+      return {
+        distOwner,
+        cache,
+        bank,
+        holding,
+        sourceCtx,
+        cacheCtx,
+        dividend,
+        funded,
+        fee,
+        pull,
+        transport,
+        publish,
+        download,
+        push,
+        syncCache,
+        hydrate,
+        requestBody: () => requestBody,
+        close,
+      };
+    }
+
+    function change(store: Change["store"], id: string, row: unknown) {
+      return changeSchema.parse({ store, id, row });
+    }
+
+    it("publishes and hydrates distribution evidence, posts one exact income and one exact fee, and pulls without duplicate posting", async () => {
+      const m6 = await setupM6();
+      try {
+        const reinvestment = {
+          lotId: "lot-reinvest-1",
+          acquiredOn: "2026-04-15",
+          quantity: "1.5",
+          unitPriceDecimal: "36000",
+          costMinor: 54_000,
+        };
+        const dividendResult = await recordInvestmentDistribution(m6.sourceCtx, m6.dividend({ kind: "funded", accountId: m6.bank.id }, reinvestment));
+        if (!dividendResult.ok) throw new Error(dividendResult.error.message);
+        const feeResult = await recordInvestmentDistribution(m6.sourceCtx, m6.fee({ kind: "funded", accountId: m6.bank.id }));
+        if (!feeResult.ok) throw new Error(feeResult.error.message);
+        await m6.publish();
+        const initial = await m6.hydrate();
+        const restoredHolding = initial.workspace.backup.investments.find((inv) => inv.id === m6.holding.id);
+        expect(restoredHolding?.distributions).toHaveLength(2);
+        expect(
+          restoredHolding?.distributions?.find((d) => d.reinvestment)?.reinvestment!.costMinor,
+        ).toBe(54_000);
+        // Cash receipt (income) and fee (expense) balance effects, posted once each.
+        expect(initial.workspace.backup.transactions).toHaveLength(2);
+        expect(initial.workspace.backup.accounts[0]?.balanceMinor).toBe(1_000_000 + 54_000 - 3_000);
+        const incomeTx = initial.workspace.backup.transactions.find((t) => t.type === "income");
+        expect(incomeTx?.amountMinor).toBe(54_000);
+        expect(incomeTx?.investmentDistribution?.distributionId).toBe(dividendResult.value.id);
+        const expenseTx = initial.workspace.backup.transactions.find((t) => t.type === "expense");
+        expect(expenseTx?.amountMinor).toBe(3_000);
+        expect(expenseTx?.investmentDistribution?.distributionId).toBe(feeResult.value.id);
+
+        // Pull the same commit on the cache device: no duplicate ledger effects.
+        const pulled = await m6.pull(initial.checkpoint);
+        expect(pulled.commits).toEqual([]);
+        expect(await m6.cache.transactions.count()).toBe(2);
+        const cacheAccount = await m6.cache.accounts.get(m6.bank.id);
+        expect(cacheAccount!.balanceMinor).toBe(1_000_000 + 54_000 - 3_000);
+        expect((await m6.cache.investments.get(m6.holding.id))?.distributions).toHaveLength(2);
+      } finally {
+        await m6.close();
+      }
+    });
+
+    it("rejects a forged distribution amount and leaves the checkpoint unchanged", async () => {
+      const m6 = await setupM6();
+      try {
+        await recordInvestmentDistribution(m6.sourceCtx, m6.dividend({ kind: "funded", accountId: m6.bank.id }));
+        await m6.publish();
+        const base = await m6.hydrate();
+        // Forge the income transaction amount so it no longer matches the distribution net.
+        const forged = { ...base.workspace.backup.transactions[0]!, amountMinor: 999_999 };
+        const changes = [
+          change("transactions", forged.id, forged),
+          change("accounts", m6.bank.id, base.workspace.backup.accounts[0]),
+        ];
+        await expect(m6.push(base.checkpoint, changes)).rejects.toMatchObject({ status: 422 });
+        expect((await m6.download()).checkpoint).toEqual(base.checkpoint);
+      } finally {
+        await m6.close();
+      }
+    });
+
+    it("rejects a distribution linked to an incompatible or unrelated transaction", async () => {
+      const m6 = await setupM6();
+      try {
+        await recordInvestmentDistribution(m6.sourceCtx, m6.dividend({ kind: "funded", accountId: m6.bank.id }));
+        await m6.publish();
+        const base = await m6.hydrate();
+        // Link the distribution to an unrelated existing transaction (wrong amount/type).
+        const holdingAfter = await m6.cache.investments.get(m6.holding.id);
+        const distributionId = holdingAfter!.distributions![0]!.id;
+        const changes = [
+          change("investments", m6.holding.id, {
+            ...holdingAfter,
+            distributions: holdingAfter!.distributions!.map((d) =>
+              d.id === distributionId
+                ? { ...d, proceeds: { kind: "linked", accountId: m6.bank.id, transactionId: "tx-unrelated" } }
+                : d,
+            ),
+          }),
+        ];
+        await expect(m6.push(base.checkpoint, changes)).rejects.toMatchObject({ status: 422 });
+        expect((await m6.download()).checkpoint).toEqual(base.checkpoint);
+      } finally {
+        await m6.close();
+      }
     });
   });
 });

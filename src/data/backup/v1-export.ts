@@ -125,6 +125,21 @@ export async function exportV1Backup(
     );
   }
 
+  // V1 cannot represent M6 investment distribution evidence (dividends, fees,
+  // taxes), actual withholding, dividend reinvestment lots, or funded/linked
+  // proceeds. Exporting such evidence to V1 would silently drop the
+  // distribution, its reciprocal transaction link, or the reinvestment lot,
+  // corrupting the holding's basis and returns on restore. Refuse V1 export
+  // and direct the user to V2.
+  if (
+    investments.some(({ distributions }) => distributions?.length) ||
+    transactions.some(({ investmentDistribution }) => investmentDistribution)
+  ) {
+    throw new Error(
+      "V1 export is not available for confirmed investment distributions. Use V2 export instead.",
+    );
+  }
+
   const payload = {
     version: 1,
     exportedAt: v1Instant(exportedAt),

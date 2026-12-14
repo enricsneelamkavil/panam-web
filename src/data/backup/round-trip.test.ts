@@ -164,4 +164,157 @@ describe("golden iOS fixture (09 §14.3)", () => {
       ).rejects.toThrow(/v1 export is not available/i);
     });
   });
+
+  it("refuses V1 export when a holding carries a historical cash dividend", async () => {
+    await withTestDatabase(async (db) => {
+      await db.investments.add({
+        id: "inv-dist-1",
+        createdAt: NOW,
+        updatedAt: NOW,
+        deviceId: "test",
+        instrumentType: "mutualFund",
+        name: "Dividend Fund",
+        amountMinor: 100_000,
+        date: "2026-01-01",
+        note: "",
+        accountId: "acct-1",
+        isRecurring: false,
+        isActive: true,
+        isPaused: false,
+        autopayEnabled: false,
+        priorAmountMinor: 0,
+        distributions: [
+          {
+            id: "dist-1",
+            investmentId: "inv-dist-1",
+            occurredOn: "2026-03-15",
+            kind: "cashDividend",
+            grossAmountMinor: 50_000,
+            netAmountMinor: 50_000,
+            proceeds: { kind: "historical" },
+          },
+        ],
+      });
+      await expect(
+        exportV1Backup(db, { now: EXPORTED_AT }),
+      ).rejects.toThrow(/v1 export is not available for confirmed investment distributions/i);
+    });
+  });
+
+  it("refuses V1 export when a holding carries withholding and reinvestment evidence", async () => {
+    await withTestDatabase(async (db) => {
+      await db.investments.add({
+        id: "inv-dist-2",
+        createdAt: NOW,
+        updatedAt: NOW,
+        deviceId: "test",
+        instrumentType: "mutualFund",
+        name: "Dividend Fund",
+        amountMinor: 100_000,
+        date: "2026-01-01",
+        note: "",
+        accountId: "acct-1",
+        isRecurring: false,
+        isActive: true,
+        isPaused: false,
+        autopayEnabled: false,
+        priorAmountMinor: 0,
+        distributions: [
+          {
+            id: "dist-2",
+            investmentId: "inv-dist-2",
+            occurredOn: "2026-03-15",
+            kind: "cashDividend",
+            grossAmountMinor: 60_000,
+            withheldAmountMinor: 6_000,
+            netAmountMinor: 54_000,
+            proceeds: { kind: "historical" },
+            reinvestment: {
+              lotId: "lot-reinvest-1",
+              acquiredOn: "2026-03-15",
+              quantity: "1.5",
+              unitPriceDecimal: "36000",
+              costMinor: 54_000,
+            },
+          },
+        ],
+      });
+      await expect(
+        exportV1Backup(db, { now: EXPORTED_AT }),
+      ).rejects.toThrow(/v1 export is not available for confirmed investment distributions/i);
+    });
+  });
+
+  it("refuses V1 export when a transaction carries a linked distribution credit", async () => {
+    await withTestDatabase(async (db) => {
+      await db.accounts.add({
+        id: "acct-dist",
+        type: "bank",
+        name: "Bank",
+        balanceMinor: 1_000_000,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deviceId: "test",
+      });
+      await db.transactions.add({
+        id: "txn-dist-1",
+        createdAt: NOW,
+        updatedAt: NOW,
+        deviceId: "test",
+        amountMinor: 40_000,
+        occurredAt: startOfLocalDayInstant("2026-03-15"),
+        localDate: "2026-03-15",
+        note: "Dividend credit",
+        type: "income",
+        accountId: "acct-dist",
+        isSplit: false,
+        isLendingRepayment: false,
+        isCardPaymentSettlement: false,
+        investmentDistribution: { investmentId: "inv-dist-3", distributionId: "dist-3" },
+      });
+      await expect(
+        exportV1Backup(db, { now: EXPORTED_AT }),
+      ).rejects.toThrow(/v1 export is not available for confirmed investment distributions/i);
+    });
+  });
+
+  it("refuses V1 export when a transaction carries a standalone fee distribution debit", async () => {
+    await withTestDatabase(async (db) => {
+      await db.accounts.add({
+        id: "acct-dist-2",
+        type: "bank",
+        name: "Bank",
+        balanceMinor: 1_000_000,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deviceId: "test",
+      });
+      await db.transactions.add({
+        id: "txn-dist-2",
+        createdAt: NOW,
+        updatedAt: NOW,
+        deviceId: "test",
+        amountMinor: 3_000,
+        occurredAt: startOfLocalDayInstant("2026-03-15"),
+        localDate: "2026-03-15",
+        note: "Fund fee",
+        type: "expense",
+        accountId: "acct-dist-2",
+        isSplit: false,
+        isLendingRepayment: false,
+        isCardPaymentSettlement: false,
+        investmentDistribution: { investmentId: "inv-dist-4", distributionId: "dist-4" },
+      });
+      await expect(
+        exportV1Backup(db, { now: EXPORTED_AT }),
+      ).rejects.toThrow(/v1 export is not available for confirmed investment distributions/i);
+    });
+  });
+
+  it("still permits V1 export when only compatible legacy evidence exists", async () => {
+    await withTestDatabase(async (db) => {
+      await importFixture(db);
+      await expect(exportV1Backup(db, { now: EXPORTED_AT })).resolves.toBeDefined();
+    });
+  });
 });

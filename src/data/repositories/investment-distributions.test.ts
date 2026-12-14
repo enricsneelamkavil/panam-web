@@ -7,6 +7,7 @@ import {
 } from "@/data/investment-distributions";
 import { investmentsRepository } from "@/data/repositories/investments";
 import { transactionsRepository } from "@/data/repositories/transactions";
+import { runUnitOfWork } from "@/data/repositories/unit-of-work";
 import { createRepoContext } from "@/data/repositories/run";
 import type { DistributionProceeds, InvestmentDistribution } from "@/domain/models/entities";
 import { validateDistributionEvidence } from "@/domain/services/investment-distributions";
@@ -294,5 +295,87 @@ describe("M6 distribution recording (IndexedDB)", () => {
     } finally {
       await destroy();
     }
+  });
+
+  describe("M6 distribution atomic rollback", () => {
+    async function setup() {
+      const test = await createTestDatabase();
+      const ctx = createRepoContext(test.db, { now });
+      const invRepo = investmentsRepository(ctx);
+      const txRepo = transactionsRepository(ctx);
+
+      const inv = await invRepo.create({
+        instrumentType: "mutualFund",
+        name: "Test Fund",
+        amountMinor: 0,
+        date: "2024-01-01",
+        note: "",
+        accountId: "acc-1",
+        isRecurring: false,
+        isActive: true,
+        isPaused: false,
+        autopayEnabled: false,
+        priorAmountMinor: 0,
+      });
+      await test.db.accounts.put({
+        id: "acc-1",
+        type: "bank",
+        name: "Bank",
+        balanceMinor: 1000000,
+        createdAt: now(),
+        updatedAt: now(),
+        deviceId: "test",
+      });
+
+      return { ctx, db: test.db, inv, invRepo, txRepo, destroy: () => test.destroy() };
+    }
+
+    it("rolls back evidence + ledger + balance when a throw lands after the ledger write", async () => {
+      const { ctx, db, inv, invRepo, txRepo, destroy } = await setup();
+      try {
+        const distId = newId();
+        const txId = newId();
+        await expect(
+          runUnitOfWork(ctx, async (uow) => {
+            // 1. Append distribution evidence (a write).
+            await uow.investments.appendDistribution({
+              id: distId,
+              investmentId: inv.id,
+              occurredOn: "2024-01-15",
+              kind: "cashDividend",
+              grossAmountMinor: 100000,
+              withheldAmountMinor: 10000,
+              netAmountMinor: 90000,
+              proceeds: { kind: "funded", accountId: "acc-1", transactionId: txId },
+            });
+            // 2. Post the ledger proceeds (a second write that adjusts the balance).
+            await uow.transactions.applyDistributionProceeds(
+              {
+                id: distId,
+                investmentId: inv.id,
+                occurredOn: "2024-01-15",
+                kind: "cashDividend",
+                grossAmountMinor: 100000,
+                withheldAmountMinor: 10000,
+                netAmountMinor: 90000,
+                proceeds: { kind: "funded", accountId: "acc-1", transactionId: txId },
+              },
+              "Dividend credit",
+            );
+            // 3. Forced intermediate failure after evidence + ledger writes.
+            throw new Error("forced-intermediate-failure");
+          }),
+        ).rejects.toThrow("forced-intermediate-failure");
+
+        // Nothing survived: no evidence, no ledger row, no balance movement.
+        const saved = await invRepo.get(inv.id);
+        expect(saved?.distributions ?? []).toHaveLength(0);
+        expect(await txRepo.get(txId)).toBeNull();
+        const account = await db.accounts.get("acc-1");
+        expect(account!.balanceMinor).toBe(1_000_000);
+      } finally {
+        await destroy();
+      }
+    });
   });
 });

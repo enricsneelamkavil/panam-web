@@ -23,6 +23,7 @@ import { exportV2Backup } from "./v2";
 import { createRepoContext } from "@/data/repositories/run";
 import { accountMappingsRepository, paymentMappingsRepository } from "@/data/repositories/account-mappings";
 import { accountsRepository } from "@/data/repositories/accounts";
+import { recordInvestmentDistribution } from "@/data/investment-distributions";
 import { previewInvestmentDisposal } from "@/domain/services/investment-disposals";
 import { startOfLocalDayInstant } from "@/domain/dates";
 import type { DisposalEvidence, Investment } from "@/domain/models/entities";
@@ -509,6 +510,264 @@ describe("v2 export → import full-fidelity round-trip", () => {
       } finally {
         await b.destroy();
       }
+    });
+  });
+
+  it("round-trips distributions: cash dividend with withholding and reinvestment, standalone fee, actual tax, and a linked transaction", async () => {
+    await withTestDatabase(async (db) => {
+      const accountId = "acct-dist";
+      const investmentId = "inv-dist";
+      const dividendId = "div-1";
+      const dividendTxId = "tx-div-1";
+      const feeId = "fee-1";
+      const feeTxId = "tx-fee-1";
+      const taxId = "tax-1";
+      const linkedTxId = "tx-linked-1";
+
+      await db.accounts.add({
+        id: accountId,
+        name: "Distribution account",
+        type: "bank",
+        balanceMinor: 1_000_000,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deviceId: "dev",
+      });
+
+      const holding: Investment = {
+        id: investmentId,
+        instrumentType: "mutualFund",
+        name: "Distribution Fund",
+        amountMinor: 1_000_000,
+        date: "2026-01-01",
+        note: "",
+        isRecurring: false,
+        isActive: true,
+        isPaused: false,
+        autopayEnabled: false,
+        priorAmountMinor: 0,
+        accountId,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deviceId: "dev",
+        acquisition: {
+          lots: [
+            {
+              id: "lot-1",
+              quantity: "10",
+              acquiredOn: "2026-01-10",
+              grossAmountMinor: 1_000_000,
+              directCharges: { complete: true, items: [] },
+            },
+          ],
+          quantityComplete: true,
+          costComplete: true,
+        },
+        distributions: [],
+      };
+      await db.investments.add(holding);
+
+      // Pre-post the linked transaction that a historical/linked distribution references.
+      await db.transactions.add({
+        id: linkedTxId,
+        accountId,
+        amountMinor: 20_000,
+        occurredAt: startOfLocalDayInstant("2026-04-01"),
+        localDate: "2026-04-01",
+        note: "Prior dividend credit",
+        type: "income",
+        isSplit: false,
+        isLendingRepayment: false,
+        isCardPaymentSettlement: false,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deviceId: "dev",
+      });
+
+      const ctx = createRepoContext(db, { now: () => NOW });
+
+      const dividend = await recordInvestmentDistribution(ctx, {
+        id: dividendId,
+        investmentId,
+        occurredOn: "2026-04-15",
+        kind: "cashDividend",
+        grossAmountMinor: 60_000,
+        withheldAmountMinor: 6_000,
+        netAmountMinor: 54_000,
+        proceeds: { kind: "funded", accountId, transactionId: dividendTxId },
+        reinvestment: {
+          lotId: "lot-reinvest-1",
+          acquiredOn: "2026-04-15",
+          quantity: "1.5",
+          unitPriceDecimal: "36000",
+          costMinor: 54_000,
+        },
+      });
+      expect(dividend.ok).toBe(true);
+
+      const fee = await recordInvestmentDistribution(ctx, {
+        id: feeId,
+        investmentId,
+        occurredOn: "2026-04-16",
+        kind: "fee",
+        grossAmountMinor: 3_000,
+        netAmountMinor: 3_000,
+        proceeds: { kind: "funded", accountId, transactionId: feeTxId },
+      });
+      expect(fee.ok).toBe(true);
+
+      const tax = await recordInvestmentDistribution(ctx, {
+        id: taxId,
+        investmentId,
+        occurredOn: "2026-04-17",
+        kind: "tax",
+        grossAmountMinor: 2_000,
+        netAmountMinor: 2_000,
+        proceeds: { kind: "historical" },
+      });
+      expect(tax.ok).toBe(true);
+
+      const linked = await recordInvestmentDistribution(ctx, {
+        id: "linked-1",
+        investmentId,
+        occurredOn: "2026-04-01",
+        kind: "cashDividend",
+        grossAmountMinor: 20_000,
+        netAmountMinor: 20_000,
+        proceeds: { kind: "linked", accountId, transactionId: linkedTxId },
+      });
+      expect(linked.ok).toBe(true);
+
+      const json = await exportV2Backup(db, { now: EXPORTED_AT, deviceId: "roundtrip" });
+      const payload = JSON.parse(json) as Record<string, unknown>;
+      const inv = (payload.investments as Array<Record<string, unknown>>).find(
+        (row) => row.id === investmentId,
+      );
+      expect(inv).toBeDefined();
+      const distributions = (inv as Record<string, unknown>).distributions as Array<
+        Record<string, unknown>
+      >;
+      expect(distributions).toHaveLength(4);
+      expect(
+        distributions.find((d) => d.id === dividendId)!.withheldAmountMinor,
+      ).toBe(6_000);
+      expect(
+        distributions.find((d) => d.id === dividendId)!.netAmountMinor,
+      ).toBe(54_000);
+      expect(
+        (distributions.find((d) => d.id === dividendId) as Record<string, unknown>).reinvestment,
+      ).toEqual({
+        lotId: "lot-reinvest-1",
+        acquiredOn: "2026-04-15",
+        quantity: "1.5",
+        unitPriceDecimal: "36000",
+        costMinor: 54_000,
+      });
+      const exportedTxns = payload.transactions as Array<Record<string, unknown>>;
+      // Funded dividend income + funded fee expense + the linked transaction all
+      // carry the reciprocal distribution link; historical posts nothing new.
+      expect(
+        exportedTxns.filter((t) => t.investmentDistribution).length,
+      ).toBe(3);
+      expect(
+        exportedTxns.find((t) => t.id === dividendTxId)?.investmentDistribution,
+      ).toEqual({ investmentId, distributionId: dividendId });
+
+      const b = await createTestDatabase();
+      try {
+        const result = await importV2Backup(b.db, payload, { now: () => NOW });
+        expect(result.ok).toBe(true);
+        if (!result.ok) return;
+        const restored = await b.db.investments.get(investmentId);
+        expect(restored?.distributions).toHaveLength(4);
+        const restoredDividend = restored!.distributions!.find((d) => d.id === dividendId)!;
+        expect(restoredDividend.withheldAmountMinor).toBe(6_000);
+        expect(restoredDividend.netAmountMinor).toBe(54_000);
+        expect(restoredDividend.reinvestment!.costMinor).toBe(54_000);
+        const restoredFee = restored!.distributions!.find((d) => d.id === feeId)!;
+        expect(restoredFee.kind).toBe("fee");
+        const restoredTax = restored!.distributions!.find((d) => d.id === taxId)!;
+        expect(restoredTax.kind).toBe("tax");
+        const restoredLinked = restored!.distributions!.find((d) => d.id === "linked-1")!;
+        expect(restoredLinked.proceeds.kind).toBe("linked");
+
+        // Correct balances and no duplicate ledger effects.
+        const account = await b.db.accounts.get(accountId);
+        expect(account!.balanceMinor).toBe(1_000_000 + 54_000 - 3_000);
+        expect(await b.db.transactions.count()).toBe(3); // linked pre-post + dividend + fee
+        expect(await b.db.investments.count()).toBe(1);
+        const restoredTxn = await b.db.transactions.get(dividendTxId);
+        expect(restoredTxn?.investmentDistribution).toEqual({
+          investmentId,
+          distributionId: dividendId,
+        });
+      } finally {
+        await b.destroy();
+      }
+    });
+  });
+
+  it("strictly rejects malformed distribution evidence on restore without touching data", async () => {
+    await withTestDatabase(async (db) => {
+      const accountId = "acct-mal";
+      const investmentId = "inv-mal";
+
+      await db.accounts.add({
+        id: accountId,
+        name: "Mal account",
+        type: "bank",
+        balanceMinor: 42_000,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deviceId: "dev",
+      });
+      await db.investments.add({
+        id: investmentId,
+        instrumentType: "mutualFund",
+        name: "Mal Fund",
+        amountMinor: 1_000_000,
+        date: "2026-01-01",
+        note: "",
+        isRecurring: false,
+        isActive: true,
+        isPaused: false,
+        autopayEnabled: false,
+        priorAmountMinor: 0,
+        accountId,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deviceId: "dev",
+        distributions: [
+          {
+            id: "mal-1",
+            investmentId,
+            occurredOn: "2026-04-15",
+            kind: "cashDividend",
+            grossAmountMinor: 10_000,
+            withheldAmountMinor: 1_000,
+            // Net deliberately does not equal gross − withholding: malformed evidence.
+            netAmountMinor: 9_500,
+            proceeds: { kind: "historical" },
+          },
+        ],
+      });
+
+      const json = await exportV2Backup(db, { now: EXPORTED_AT, deviceId: "roundtrip" });
+      const payload = JSON.parse(json) as Record<string, unknown>;
+
+      const fresh = await createTestDatabase();
+      try {
+        const result = await importV2Backup(fresh.db, payload, { now: () => NOW });
+        // Malformed distribution evidence is rejected before any write.
+        expect(result.ok).toBe(false);
+        expect(await fresh.db.accounts.count()).toBe(0);
+      } finally {
+        await fresh.destroy();
+      }
+
+      // Source DB is untouched by the failed import attempt.
+      const source = await db.investments.get(investmentId);
+      expect(source?.distributions).toHaveLength(1);
     });
   });
 });

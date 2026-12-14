@@ -176,6 +176,7 @@ const transactionSchema = z
     refundedTransactionId: id.optional(),
     investmentPurchase: z.strictObject({ investmentId: id, lotId: id }).optional(),
     investmentDisposal: disposalProvenanceSchema.exactOptional(),
+    investmentDistribution: z.strictObject({ investmentId: id, distributionId: id }).exactOptional(),
   })
   // strict monetary validation (Checkpoint 2B.1 Task 2): integer safe paise;
   // ONLY `adjustment` may carry a signed amount; every other type non-negative.
@@ -711,6 +712,13 @@ export function parseV2Backup(json: unknown): Result<ParsedV2Backup> {
   ) {
     const error = investmentDisposalLinksError(entities);
     if (error) return err(invalidBackup([{ path: "investments.disposals", message: error }]));
+  }
+  if (
+    entities.investments.some(({ distributions }) => distributions?.length) ||
+    entities.transactions.some(({ investmentDistribution }) => investmentDistribution)
+  ) {
+    const error = distributionLinksError(entities);
+    if (error) return err(invalidBackup([{ path: "investments.distributions", message: error }]));
   }
   return ok({ entities, settings: payload.settings as Settings });
 }
