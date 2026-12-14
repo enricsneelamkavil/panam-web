@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { transaction } from "../testing/factories";
-import { parseStatementDocument } from "./statementDocument";
+import { parseStatementDocument, parseStatementSections } from "./statementDocument";
 
 describe("statement document parsing", () => {
   it("extracts consistent metadata and exact-paise postings with source provenance", () => {
@@ -136,5 +136,122 @@ describe("statement document parsing", () => {
     expect(result.discrepancies).toEqual([
       "Opening balance plus extracted credits less debits does not equal the closing balance.",
     ]);
+  });
+});
+
+describe("statement document multi-account sections", () => {
+  const existing = [
+    transaction({ type: "expense", amountMinor: 5_000, localDate: "2026-12-15" }),
+  ];
+
+  function sectionSummary(sections: readonly { sectionId: string; accountLastFour: string | null; institution: string | null; lines: { amountMinor: number; isCredit: boolean; localDate: string }[] }[]) {
+    return sections.map((s) => ({
+      sectionId: s.sectionId,
+      institution: s.institution,
+      accountLastFour: s.accountLastFour,
+      lines: s.lines.map(({ amountMinor, isCredit, localDate }) => ({ amountMinor, isCredit, localDate })),
+    }));
+  }
+
+  it("splits two reliably identified accounts within one document into independent sections", () => {
+    const text = [
+      "HDFC Bank",
+      "Statement period: 01/12/2026 to 31/12/2026",
+      "Account ending 1234",
+      "Opening balance INR 1,000.00",
+      "Closing balance INR 1,150.00",
+      "CAFE 2026-12-15 INR 50.00 DR",
+      "ICICI Bank",
+      "Statement period: 01/12/2026 to 31/12/2026",
+      "Card ending 5678",
+      "Opening balance INR 2,000.00",
+      "Closing balance INR 2,300.00",
+      "GROCERY 2026-12-16 INR 80.00 DR",
+    ].join("\n");
+
+    const { sections, unattributed } = parseStatementSections(text, existing, []);
+
+    expect(sections).toHaveLength(2);
+    expect(sectionSummary(sections)).toEqual([
+      {
+        sectionId: "section-1",
+        institution: "HDFC Bank",
+        accountLastFour: "1234",
+        lines: [{ amountMinor: 5_000, isCredit: false, localDate: "2026-12-15" }],
+      },
+      {
+        sectionId: "section-2",
+        institution: "ICICI Bank",
+        accountLastFour: "5678",
+        lines: [{ amountMinor: 8_000, isCredit: false, localDate: "2026-12-16" }],
+      },
+    ]);
+    expect(unattributed).toEqual([]);
+    // Independent balance attribution: no document-wide balance copied into every section.
+    expect(sections[0]!.openingBalance).toBe(100_000);
+    expect(sections[0]!.closingBalance).toBe(115_000);
+    expect(sections[1]!.openingBalance).toBe(200_000);
+    expect(sections[1]!.closingBalance).toBe(230_000);
+  });
+
+  it("keeps same-type accounts with distinct masked identifiers in separate sections", () => {
+    const text = [
+      "SBI Card",
+      "Statement period: 01/12/2026 to 31/12/2026",
+      "Card ending 1111",
+      "Opening balance INR 1,000.00",
+      "Closing balance INR 1,100.00",
+      "CAFE 2026-12-15 INR 50.00 DR",
+      "SBI Card",
+      "Statement period: 01/12/2026 to 31/12/2026",
+      "Card ending 2222",
+      "Opening balance INR 2,000.00",
+      "Closing balance INR 2,200.00",
+      "GROCERY 2026-12-16 INR 80.00 DR",
+    ].join("\n");
+
+    const { sections, unattributed } = parseStatementSections(text, [], []);
+
+    expect(sections).toHaveLength(2);
+    expect(sections.map((s) => s.accountLastFour)).toEqual(["1111", "2222"]);
+    expect(sections.map((s) => s.lines.length)).toEqual([1, 1]);
+    expect(unattributed).toEqual([]);
+  });
+
+  it("leaves a transaction row without any account boundary unattributed", () => {
+    const text = [
+      "CAFE 2026-12-15 INR 50.00 DR",
+      "HDFC Bank",
+      "Account ending 1234",
+      "GROCERY 2026-12-16 INR 80.00 DR",
+    ].join("\n");
+
+    const { sections, unattributed } = parseStatementSections(text, [], []);
+
+    expect(sections).toHaveLength(1);
+    expect(sections[0]!.accountLastFour).toBe("1234");
+    expect(sections[0]!.lines).toHaveLength(1);
+    expect(sections[0]!.lines[0]!.description).toBe("GROCERY");
+    // The row before any account header cannot be attributed to a section.
+    expect(unattributed).toHaveLength(1);
+    expect(unattributed[0]!.description).toBe("CAFE");
+  });
+
+  it("keeps single-account documents compatible with one section", () => {
+    const text = [
+      "HDFC Bank",
+      "Statement period: 01/12/2026 to 31/12/2026",
+      "Account ending 1234",
+      "Opening balance INR 1,000.00",
+      "Closing balance INR 1,150.00",
+      "CAFE 2026-12-15 INR 50.00 DR",
+    ].join("\n");
+
+    const { sections, unattributed } = parseStatementSections(text, [], []);
+
+    expect(sections).toHaveLength(1);
+    expect(sections[0]!.accountLastFour).toBe("1234");
+    expect(sections[0]!.lines).toHaveLength(1);
+    expect(unattributed).toEqual([]);
   });
 });
