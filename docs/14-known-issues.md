@@ -192,7 +192,7 @@ FI2.10 improves statement-document parsing compatibility and bounds the local OC
 | Indian currency (lakhs/crores grouping) | Yes | Via `parseRupees` Indian grouping validation |
 | Supported date formats | Yes | `YYYY-MM-DD`, `D/M/YYYY`, `D Month YYYY` |
 | Image-only scanned statement | Partial | OCR fallback only when no native text; bounded; no hosted API |
-| Mixed native-text/image document | Partial | Image-only pages OCR'd alongside native pages (not silently ignored) |
+| Mixed native-text/image document | Partial | Native pages lacking financial content are flagged `incomplete` and OCR'd alongside image-only pages; unextracted pages stay visible as incomplete |
 | Column-based debit/credit | No | Amount must be at line end with DR/CR; no fabrication |
 | Foreign currency / non-INR | No | INR only |
 | Scanned pages beyond OCR page cap | No | Capped; unprocessed pages remain unreviewed |
@@ -203,6 +203,7 @@ FI2.10 improves statement-document parsing compatibility and bounds the local OC
 - `MAX_PAGES = 50` — documents with more pages are rejected.
 - `MAX_OCR_PAGES = 20` — at most 20 pages per document are sent to the OCR worker.
 - `OCR_RENDER_SCALE = 2` — render resolution ceiling for OCR page renders.
+- `MAX_OCR_RENDER_PIXELS = 4,000,000` — absolute render pixel ceiling so an oversized page cannot allocate a memory-exhausting OCR canvas; oversized pages are marked failed, not processed.
 - `MAX_EXTRACTION_ATTEMPTS = 5` — credential unlock attempts (applied by the caller across saved passwords).
 - Extraction is sequential (one document at a time); one OCR failure or slow document does not invalidate ready siblings.
 - Per-page OCR failure is isolated (that page marked failed, others continue); worker termination and document cleanup are preserved in `finally`.
@@ -214,7 +215,16 @@ FI2.10 improves statement-document parsing compatibility and bounds the local OC
 `extractPdfText` extracts native text per page and records which pages are image-only. `extractPdfWithOcr`
 returns the native result when every page has extractable text. For mixed-content or image-only documents,
 OCR runs only on the image-only pages (capped at `MAX_OCR_PAGES`); image-only transaction pages are not
-silently ignored.
+silently ignored. Native pages that carry text but no financial content are flagged `incomplete` and OCR'd
+in case they hold unextracted image-based content; pages that remain unextracted stay visible as
+incomplete and are never treated as a fully extracted statement.
+
+Repeated-line suppression now requires reliable structural context (a page/header-footer marker, an
+institution running header, an account section line, or balance evidence). Repetition alone never
+discards a line: repeated legitimate wrapped-description fragments, account identifiers and genuine
+transaction rows are preserved for review; only structural headers/footers are suppressed. Original line
+provenance is retained, and wrapped description fragments cannot be attached across transaction,
+account-section, balance-evidence or page header/footer boundaries.
 
 ### Financial uncertainty safeguards
 

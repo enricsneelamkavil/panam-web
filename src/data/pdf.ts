@@ -13,8 +13,21 @@ export const MAX_PAGES = 50;
 export const MAX_OCR_PAGES = 20;
 // Render resolution ceiling for OCR page renders.
 export const OCR_RENDER_SCALE = 2;
+// Absolute render pixel ceiling so an oversized page cannot allocate a
+// memory-exhausting OCR canvas (~2000x2000 at the default scale).
+export const MAX_OCR_RENDER_PIXELS = 4 * 1000 * 1000;
 // Bounded credential unlock attempts (applied by the caller across saved passwords).
 export const MAX_EXTRACTION_ATTEMPTS = 5;
+// Native text that contains no amount or date is header-like: the page may still
+// hold image-based financial content, so native presence alone is not complete.
+const TRANSACTION_CONTENT =
+  /(?:₹|\bINR\b|\bRs\.?\s*)[\d,]+\.\d{2}|\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b/;
+
+/** A native-text page is incomplete when it carries text but no financial
+ *  content (amount/date), suggesting image-based content was not extracted. */
+function isIncompleteNativePage(text: string): boolean {
+  return text.length > 0 && !TRANSACTION_CONTENT.test(text);
+}
 
 export class PdfBoundsError extends Error {
   constructor(message: string) {
@@ -28,6 +41,10 @@ export type PageTextResult = {
   method: "native" | "ocr" | "failed";
   text: string;
   hasExtractableText: boolean;
+  /** True when native text exists but the page may still contain unextracted
+   *  image-based content (mixed-content). Native text presence alone does not
+   *  establish complete page extraction. */
+  incomplete?: boolean;
   /** OCR confidence (0-100) only when genuinely returned by the OCR engine. */
   confidence?: number;
   error?: string;
@@ -43,10 +60,14 @@ export type PdfTextResult = {
   nativePages: number[];
   /** Pages that were image-only and required OCR. */
   imageOnlyPages: number[];
+  /** Native pages that may still contain unextracted image-based content. */
+  incompleteNativePages: number[];
   /** Pages OCR actually ran on (bounded by MAX_OCR_PAGES). */
   ocrPages: number[];
   /** Whether OCR was used for any page. */
   ocrUsed: boolean;
+  /** True when any page could not be confirmed as fully extracted. */
+  incomplete: boolean;
   /** Per-page results (native and/or OCR) in page order. */
   pages: PageTextResult[];
 };
@@ -69,6 +90,7 @@ export async function extractPdfText(data: Uint8Array, password?: string): Promi
     const pages: PageTextResult[] = [];
     const nativePages: number[] = [];
     const imageOnlyPages: number[] = [];
+    const incompleteNativePages: number[] = [];
     for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber += 1) {
       const page = await document.getPage(pageNumber);
       const content = await page.getTextContent();
@@ -77,11 +99,23 @@ export async function extractPdfText(data: Uint8Array, password?: string): Promi
         .join(" ")
         .trim();
       const hasText = text.length > 0;
-      pages.push({ page: pageNumber, method: "native", text, hasExtractableText: hasText });
-      if (hasText) nativePages.push(pageNumber);
-      else imageOnlyPages.push(pageNumber);
+      const incomplete = hasText && isIncompleteNativePage(text);
+      pages.push({
+        page: pageNumber,
+        method: "native",
+        text,
+        hasExtractableText: hasText,
+        ...(incomplete ? { incomplete: true } : {}),
+      });
+      if (hasText) {
+        nativePages.push(pageNumber);
+        if (incomplete) incompleteNativePages.push(pageNumber);
+      } else {
+        imageOnlyPages.push(pageNumber);
+      }
     }
     const fullText = pages.map((p) => p.text).join("\n").trim();
+    const incomplete = incompleteNativePages.length > 0;
     return {
       text: fullText,
       pageCount: document.numPages,
@@ -90,8 +124,10 @@ export async function extractPdfText(data: Uint8Array, password?: string): Promi
       encrypted: false,
       nativePages,
       imageOnlyPages,
+      incompleteNativePages,
       ocrPages: [],
       ocrUsed: false,
+      incomplete,
       pages,
     };
   } finally {
@@ -106,13 +142,19 @@ export async function extractPdfWithOcr(
   signal?: AbortSignal,
 ): Promise<PdfTextResult> {
   const first = await extractPdfText(data, password);
-  // Native text first: if every page has extractable text there is nothing to OCR.
-  if (first.hasExtractableText && first.imageOnlyPages.length === 0) return first;
+  // Native text first: if every page has native text and none are suspected mixed
+  // content, there is nothing to OCR.
+  if (
+    first.hasExtractableText &&
+    first.imageOnlyPages.length === 0 &&
+    !first.incomplete
+  )
+    return first;
 
-  // Mixed-content and image-only documents: OCR only the pages that lack native text.
-  // When nothing is extractable natively, OCR every page (bounded below).
-  const allPages = Array.from({ length: first.pageCount }, (_, i) => i + 1);
-  const ocrTargets = first.imageOnlyPages.length > 0 ? first.imageOnlyPages : allPages;
+  // Mixed-content and image-only documents: OCR pages lacking native text plus
+  // native pages suspected of containing unextracted image-based content.
+  const ocrTargets = [...first.imageOnlyPages, ...first.incompleteNativePages]
+    .sort((a, b) => a - b);
   const targets = ocrTargets.slice(0, MAX_OCR_PAGES);
 
   let worker: Awaited<ReturnType<typeof createWorker>> | null = null;
@@ -128,6 +170,17 @@ export async function extractPdfWithOcr(
       try {
         const page = await document.getPage(pageNumber);
         const viewport = page.getViewport({ scale: OCR_RENDER_SCALE });
+        const renderPixels = Math.ceil(viewport.width) * Math.ceil(viewport.height);
+        if (renderPixels > MAX_OCR_RENDER_PIXELS) {
+          pages[pageNumber - 1] = {
+            page: pageNumber,
+            method: "failed",
+            text: pages[pageNumber - 1]!.text,
+            hasExtractableText: false,
+            error: "page dimensions exceed render bound",
+          };
+          continue;
+        }
         const canvas = window.document.createElement("canvas");
         canvas.width = Math.ceil(viewport.width);
         canvas.height = Math.ceil(viewport.height);
@@ -174,6 +227,13 @@ export async function extractPdfWithOcr(
   const ocrPages = pages.filter((p) => p.method === "ocr").map((p) => p.page);
   const text = pages.map((p) => p.text).join("\n").trim();
   const hasExtractableText = text.length > 0;
+  // A page that failed OCR, or a native page still suspected of mixed content that
+  // was not OCR'd (cap/abort), means the document was not fully extracted.
+  const incomplete = pages.some(
+    (p) =>
+      p.method === "failed" ||
+      (p.method === "native" && (p.incomplete === true || !p.hasExtractableText)),
+  );
   return {
     ...first,
     text,
@@ -181,6 +241,7 @@ export async function extractPdfWithOcr(
     chunks: chunkText(text, 2500, 250),
     ocrPages,
     ocrUsed: ocrPages.length > 0,
+    incomplete,
     pages,
   };
 }

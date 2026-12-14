@@ -100,7 +100,7 @@ describe("conservative statement parser", () => {
     expect(result.rejected).toEqual([]);
   });
 
-  it("suppresses repeated headers and footers without inventing transactions", () => {
+  it("suppresses repeated page headers and footers without inventing transactions", () => {
     const text = [
       "HDFC Bank",
       "Page 3 of 3",
@@ -115,9 +115,42 @@ describe("conservative statement parser", () => {
     // Identical genuine transaction rows on separate pages are preserved (FIR1).
     expect(result.lines).toHaveLength(2);
     expect(result.lines.map(({ amountMinor }) => amountMinor)).toEqual([10_000, 10_000]);
+    // Page/header-footers and noise markers are rejected, not transaction evidence.
     expect(
-      result.rejected.map(({ reason }) => reason).filter((r) => r === "repeated header/footer"),
+      result.rejected.map(({ reason }) => reason).filter((r) => r === "page header/footer"),
     ).toHaveLength(4);
+    expect(result.rejected).toHaveLength(6);
+  });
+
+  it("preserves repeated legitimate wrapped-description fragments across transactions", () => {
+    const text = [
+      "CAFE MOCHA LATTE AND",
+      "CROISSANT 2026-01-15 INR 450.00 DR",
+      "CAFE MOCHA LATTE AND",
+      "CROISSANT 2026-01-16 INR 450.00 DR",
+    ].join("\n");
+    const result = parseStatementText(text, [], []);
+    expect(result.lines).toHaveLength(2);
+    expect(
+      result.lines.map(({ description, amountMinor }) => [description, amountMinor]),
+    ).toEqual([
+      ["CAFE MOCHA LATTE AND CROISSANT", 45_000],
+      ["CAFE MOCHA LATTE AND CROISSANT", 45_000],
+    ]);
+    expect(result.rejected).toEqual([]);
+  });
+
+  it("does not discard repeated account identifiers solely because they repeat", () => {
+    const text = [
+      "Account 1234",
+      "CAFE 2026-01-15 INR 100.00 DR",
+      "Account 1234",
+      "CAFE 2026-01-16 INR 100.00 DR",
+    ].join("\n");
+    const result = parseStatementText(text, [], []);
+    // Both genuine transaction rows are preserved; repetition alone never discards them.
+    expect(result.lines).toHaveLength(2);
+    expect(result.lines.map(({ amountMinor }) => amountMinor)).toEqual([10_000, 10_000]);
   });
 
   it("does not suppress identical transaction rows that carry amounts and dates", () => {
@@ -128,5 +161,43 @@ describe("conservative statement parser", () => {
     const result = parseStatementText(text, [], []);
     expect(result.lines).toHaveLength(2);
     expect(result.duplicatesRemoved).toBe(0);
+  });
+
+  it("does not attach a page header or footer as a wrapped description fragment", () => {
+    const text = [
+      "HDFC Bank",
+      "Page 1 of 2",
+      "CAFE MOCHA LATTE AND",
+      "CROISSANT 2026-01-15 INR 450.00 DR",
+    ].join("\n");
+    const result = parseStatementText(text, [], []);
+    expect(result.lines).toHaveLength(1);
+    expect(result.lines[0]?.description).toBe("CAFE MOCHA LATTE AND CROISSANT");
+    // Header/footer lines are rejected and never become description fragments.
+    expect(result.rejected).toHaveLength(2);
+    expect(
+      result.rejected.map(({ reason }) => reason).filter((r) => r === "page header/footer"),
+    ).toHaveLength(1);
+  });
+
+  it("keeps wrapped fragments within an account section and stops at a balance line", () => {
+    const text = [
+      "Account 1234",
+      "Opening balance 1000.00",
+      "CAFE MOCHA LATTE AND",
+      "CROISSANT 2026-01-15 INR 450.00 DR",
+      "Closing balance 550.00",
+      "Account 5678",
+      "CAFE 2026-01-16 INR 200.00 DR",
+    ].join("\n");
+    const result = parseStatementText(text, [], []);
+    expect(result.lines).toHaveLength(2);
+    expect(result.lines.map(({ description }) => description)).toEqual([
+      "CAFE MOCHA LATTE AND CROISSANT",
+      "CAFE",
+    ]);
+    // Account section and balance lines are rejected as boundaries; they must not become
+    // wrapped description fragments.
+    expect(result.rejected.length).toBeGreaterThanOrEqual(2);
   });
 });

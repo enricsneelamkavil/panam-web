@@ -13,6 +13,18 @@ const AMOUNT_AT_END =
   /(?:₹|rs\.?|inr)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(cr|dr|credit|debit)?\s*$/i;
 const NOISE =
   /\b(total|subtotal|opening balance|closing balance|balance carried|page \d|statement period|terms|conditions|promo|offer|cashback offer|fee schedule|interest rate|payment due date|minimum payment|gst summary|tax summary)\b/i;
+// Reliable structural page/header-footer markers: never financial evidence, never a
+// transaction description fragment. Repetition alone is NOT grounds to discard a line.
+const HEADER_FOOTER =
+  /\bpage\s+\d+\b|end\s+of\s+statement|statement\s+of\s+account/i;
+// Institution running headers at the top of a statement page.
+const INSTITUTION_HEADER =
+  /^(?:HDFC\s+Bank|ICICI\s+Bank|State\s+Bank\s+of\s+India|SBI\s+Card)\b/i;
+// Account section boundaries: evidence of a new account section, not a description fragment.
+const ACCOUNT_SECTION_LINE =
+  /^(?:account|a\/c|(?:credit\s+)?card)\b/i;
+// Opening/closing balance lines: boundary evidence, not a wrapped description fragment.
+const BALANCE_EVIDENCE = /(?:opening|closing)\s+balance/i;
 
 /** A line that carries a rupee amount at its end is a complete transaction row. */
 function isTransactionRow(line: string): boolean {
@@ -38,19 +50,6 @@ export function parseStatementText(
   accounts: readonly Account[],
 ): StatementParseResult {
   const rawLines = text.split(/\r?\n/).map((line) => line.trim());
-  // Repeated header/footer detection: the same non-transaction line appearing
-  // two or more times is a running header or footer, not evidence to post.
-  const counts = new Map<string, number>();
-  for (const line of rawLines) {
-    if (line && !isTransactionRow(line) && !NOISE.test(line)) {
-      counts.set(line, (counts.get(line) ?? 0) + 1);
-    }
-  }
-  const repeated = new Set(
-    [...counts.entries()]
-      .filter(([, count]) => count >= 2)
-      .map(([line]) => line),
-  );
 
   const lines: StatementLineItem[] = [];
   const rejected: { text: string; reason: string }[] = [];
@@ -66,23 +65,26 @@ export function parseStatementText(
     pendingStartLine = undefined;
   };
 
+  /** Structural lines that end a wrapped-description run and are never evidence. */
+  const rejectStructural = (line: string) => {
+    flushPending();
+    rejected.push({ text: line, reason: "page header/footer" });
+  };
+
   for (const [lineIndex, raw] of rawLines.entries()) {
     const line = raw.trim();
     if (!line) continue;
     const last = line.match(/\b(\d{4})\b/);
     if (last?.[1]) lastFourDigits = last[1];
 
-    if (repeated.has(line)) {
-      flushPending();
-      rejected.push({ text: line, reason: "repeated header/footer" });
-      continue;
-    }
+    // Known noise lines are never transactions and break any wrapped-description run.
     if (NOISE.test(line)) {
       flushPending();
       rejected.push({ text: line, reason: "not a genuine transaction line" });
       continue;
     }
 
+    // A complete transaction row consumes any pending wrapped-description fragments.
     if (isTransactionRow(line)) {
       const descriptionPrefix = pending.length ? pending.join(" ") + " " : "";
       pending = [];
@@ -125,6 +127,19 @@ export function parseStatementText(
       };
       // Each text row is review evidence. Identical rows can be separate postings.
       lines.push(item);
+      continue;
+    }
+
+    // Page headers, footers, institution running headers and balance evidence are
+    // structural boundaries: flush any pending fragments so they cannot be attached
+    // to a later transaction row as a description.
+    if (
+      HEADER_FOOTER.test(line) ||
+      INSTITUTION_HEADER.test(line) ||
+      ACCOUNT_SECTION_LINE.test(line) ||
+      BALANCE_EVIDENCE.test(line)
+    ) {
+      rejectStructural(line);
       continue;
     }
 
