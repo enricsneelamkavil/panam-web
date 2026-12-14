@@ -757,10 +757,10 @@ acquisition.sql` belongs to M2; FI2.3.2 introduced no migration or shared schema
   reviewable; review eligibility reported from the existing entry-point contracts; no classification
   persistence; owner isolation; vault, proofs and authorization unchanged; retrieval deduplication and retry
   behavior unchanged.
-- **Pending:** M7–M9; FI2.9 onward. M6 investment distributions and FI2.8 multi-account document
-  approval are integrated locally on branch `int6-integration` (see §20b). M5 investment disposals and
-  FI2.7 payment-method mappings are integrated locally on branch `int5-integration` (see §20).
-  FI2.16 remains dependent on investment accounting completion (M2–M9).
+- **Pending:** M7–M9; FI2.10 onward. M6 investment distributions, FI2.8 multi-account document
+  approval, and FI2.9 independent multi-PDF processing are integrated locally (see §20b–§20d).
+  M5 investment disposals and FI2.7 payment-method mappings are integrated locally on branch
+  `int5-integration` (see §20). FI2.16 remains dependent on investment accounting completion (M2–M9).
   Hosted security and deployment acceptance remain blocked (S1.2/CR6 + AL1 deployment hold).
 - **Carried forward:** explicit authoritative source-gross reconciliation in M4; partial-disposal cost
   allocation and residual handling in M5; no older-app compatibility claim for new M2 V2 backups; existing
@@ -1043,3 +1043,38 @@ M6 completes investment distribution accounting on `investment-m6-distributions`
 - Verified locally on Node 24.15.0 with disposable loopback PostgreSQL (M6 sync-pg suite) and the
   frontend/domain suite. Hosted verification and release remain gated by S1.2/CR6 and the AL1
   deployment hold; this is **not** a production-readiness claim.
+
+## 20c. FI2.9 — independent multi-PDF processing
+
+FI2.9 extends the existing manual statement import (`StatementImportScreen`) to support multiple PDFs
+in one selection, on branch `fi2-multi-pdf-processing`, based on baseline `505b1a9` (which already
+integrates M6 and FI2.8).
+
+- Multiple unprotected, mixed protected/unprotected, and same-password/different-password batches are
+  supported. Each document keeps its own original identity and SHA-256 digest and tracks an
+  independent lifecycle: queued, extracting, ready, no readable text, password-required, failed.
+  One locked, malformed, unsupported or failed document never blocks its siblings; ready documents
+  can be prepared and reviewed while others remain unresolved.
+- Processing is bounded: documents are extracted sequentially (one at a time) so a large batch cannot
+  exhaust memory or CPU. Exact duplicate file selections (same name + size) are deduped into a single
+  session, and existing fingerprint-based import dedup (`statement-section:<digest>:<sectionId>:`)
+  prevents duplicate ledger effects on retry.
+- Password reuse follows FI2.5: saved credentials (kind `pdfStatement`, source-scoped by filename) are
+  tried per document; a document is prompted only when no saved credential unlocks it; a confirmed
+  credential may be reused for compatible documents in the same batch. Plaintext credentials are never
+  persisted and no new vault is created.
+- Reuses the existing FI2.8 single-document and section review components. Each document has
+  independent account selection and FI2.6 advisory mappings; one document's target is never propagated
+  to another. Approval stays explicit at the per-document/per-section financial boundary; there is no
+  batch posting and no new ledger posting implementation.
+- Retry targets only the affected document; successful approvals are not repeated. Reload preserves
+  successful financial effects through the existing durable import state.
+- No new database table or migration is required: existing import persistence (import candidates with
+  fingerprint dedup) already supports independent document records, so migrations 001–026 remain
+  unchanged. Migration 027 belongs to M7; 028 remains reserved.
+- Verified locally on Node 24.15.0 with 8 new component tests (940 frontend tests total), canonical
+  Turbopack static export (145 precache entries), disposable loopback PostgreSQL (204 backend tests,
+  7 environment-gated skips), secrets scan, and the intentional AL1 hosted-build rejection. Hosted
+  verification and release remain gated by S1.2/CR6 and the AL1 deployment hold; this is **not** a
+  production-readiness claim. OCR expansion (FI2.10), cross-source fuzzy matching (FI2.11), and
+  review redesign (FI2.13) are deferred.

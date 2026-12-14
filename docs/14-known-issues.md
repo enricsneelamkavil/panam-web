@@ -95,6 +95,36 @@ time. Explicit deletion can release a source immediately while protecting any sh
   is manual/confirmed-match only; no live prices or fabricated sync. Hosted verification and release
   remain gated by S1.2/CR6 and the AL1 deployment hold. This is **not** a production-readiness claim.
 
+## FI2.9 — independent multi-PDF processing: implemented behavior and limits
+
+- Implemented and verified: manual statement import accepts multiple PDFs in one selection. Each
+  document independently tracks source identity, SHA-256 digest, extraction state, password-required
+  state, extraction warnings, ready-for-review state, failed state and retry eligibility, and partial
+  or completed approval. One locked, malformed, unsupported or failed document never blocks its
+  siblings; ready documents can be prepared and reviewed while others remain unresolved. Mixed
+  protected and unprotected PDFs are supported.
+- Password reuse follows FI2.5: saved credentials are source-scoped by filename and tried per
+  document; a document is prompted only when no saved credential unlocks it; a confirmed credential
+  may be reused for compatible documents in the same batch. Plaintext credentials are never persisted
+  and no new vault is created. Different passwords within one batch are supported.
+- Processing is bounded: documents are extracted sequentially (one at a time) to bound memory, CPU
+  and extraction attempts. Exact duplicate file selections (same name + size) are deduped into one
+  session, and existing fingerprint-based import dedup prevents duplicate ledger effects on retry.
+  Retry targets only the affected document; successful approvals are not repeated.
+- Reuses existing single-document and FI2.8 section review components. Each document has independent
+  account selection and FI2.6 advisory mappings; one document's selected target is never propagated
+  to another. Approval remains explicit at the per-document/per-section financial boundary; there is
+  no batch posting and no new ledger posting implementation. FI2.8 authoritative section membership
+  and unresolved-row blocking are preserved.
+- No new database table or migration: existing import persistence (import candidates with fingerprint
+  dedup) already supports independent document records, so migrations 001–026 remain unchanged.
+  Migration 027 belongs to M7; 028 remains reserved. Owner isolation, atomic approval and existing
+  backup boundaries are preserved.
+- Deferred: OCR expansion (FI2.10), cross-source fuzzy matching and automatic merging (FI2.11), and
+  review redesign (FI2.13). Gmail-staged attachment behavior is preserved; hosted verification and
+  release remain gated by S1.2/CR6 and the AL1 deployment hold. This is **not** a production-readiness
+  claim.
+
 ## FIR10 local acceptance and open gates
 
 - Cross-source linking requires the cloud review. Byte-identical PDFs share one owner-scoped document identity within
