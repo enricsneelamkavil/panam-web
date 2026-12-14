@@ -78,4 +78,55 @@ describe("conservative statement parser", () => {
     expect(isGenuineTransaction("TOTAL 100.00")).toBe(false);
     expect(amountAppearsInSource(12345, "123.45")).toBe(true);
   });
+
+  it("joins wrapped transaction description fragments to the following row", () => {
+    const text = [
+      "CAFE MOCHA LATTE AND",
+      "CROISSANT 2026-01-15 INR 450.00 DR",
+      "REFUND 2026-01-16 INR 200.00 CR",
+    ].join("\n");
+    const result = parseStatementText(text, [], []);
+    expect(
+      result.lines.map(({ description, amountMinor, isCredit, sourceLine }) => [
+        description,
+        amountMinor,
+        isCredit,
+        sourceLine,
+      ]),
+    ).toEqual([
+      ["CAFE MOCHA LATTE AND CROISSANT", 45_000, false, 1],
+      ["REFUND", 20_000, true, 3],
+    ]);
+    expect(result.rejected).toEqual([]);
+  });
+
+  it("suppresses repeated headers and footers without inventing transactions", () => {
+    const text = [
+      "HDFC Bank",
+      "Page 3 of 3",
+      "END OF STATEMENT",
+      "CAFE 2026-01-15 INR 100.00 DR",
+      "HDFC Bank",
+      "Page 4 of 4",
+      "END OF STATEMENT",
+      "CAFE 2026-01-16 INR 100.00 DR",
+    ].join("\n");
+    const result = parseStatementText(text, [], []);
+    // Identical genuine transaction rows on separate pages are preserved (FIR1).
+    expect(result.lines).toHaveLength(2);
+    expect(result.lines.map(({ amountMinor }) => amountMinor)).toEqual([10_000, 10_000]);
+    expect(
+      result.rejected.map(({ reason }) => reason).filter((r) => r === "repeated header/footer"),
+    ).toHaveLength(4);
+  });
+
+  it("does not suppress identical transaction rows that carry amounts and dates", () => {
+    const text = [
+      "CAFE 2026-01-15 INR 100.00 DR",
+      "CAFE 2026-01-15 INR 100.00 DR",
+    ].join("\n");
+    const result = parseStatementText(text, [], []);
+    expect(result.lines).toHaveLength(2);
+    expect(result.duplicatesRemoved).toBe(0);
+  });
 });

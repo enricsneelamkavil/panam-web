@@ -177,10 +177,18 @@ export function StatementImportScreen({
     if (userPassword) {
       setSession(session.id, { password: userPassword });
     }
+    const ocrSummary =
+      extracted.ocrUsed
+        ? `; OCR on ${extracted.ocrPages.length}/${extracted.imageOnlyPages.length} image-only page(s)${
+            extracted.imageOnlyPages.length > extracted.ocrPages.length
+              ? ` (${extracted.imageOnlyPages.length - extracted.ocrPages.length} page(s) beyond the OCR cap, not processed)`
+              : ""
+          }`
+        : "";
     setMessage(
       `${session.file.name}: ${extracted.pageCount} pages; ${result.lines.length} lines${
         result.unattributed.length ? `; ${result.unattributed.length} unattributed` : ""
-      }`,
+      }${ocrSummary}`,
     );
   }
 
