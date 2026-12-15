@@ -137,3 +137,14 @@ it("flags possible duplicate + quantity discrepancy within a document", () => {
   );
   expect(r.candidates.some((c) => c.possibleDuplicate)).toBe(true);
 });
+
+it("classifies explicit security transfers separately from purchases and disposals", () => {
+  const { candidates } = extractInvestmentDocument(
+    "INE009A01029 RELIANCE EQUITY transfer out 2026-10-31 quantity 1.125 market value INR 25.00",
+  );
+  expect(candidates).toHaveLength(1);
+  expect(candidates[0]).toMatchObject({
+    kind: "investment-transaction", transactionKind: "transfer",
+    date: "2026-10-31", quantity: { value: "1.125" },
+  });
+});

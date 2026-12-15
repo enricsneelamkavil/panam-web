@@ -3,9 +3,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { InvestmentReviews } from "./investment-reviews";
 import type { FinancialImportsClient } from "./financial-imports";
+import { investment } from "@/domain/testing/factories";
+import type { Investment } from "@/domain/models/entities";
 import type { InvestmentImportView, InvestmentLine } from "@/lib/investment-review";
 
-vi.mock("@/state/use-repo-context", () => ({ useRepoContext: () => null }));
+const testState = vi.hoisted(() => ({ holdings: [] as Investment[], ctx: {} }));
+vi.mock("@/state/use-repo-context", () => ({ useRepoContext: () => testState.ctx }));
+vi.mock("@/data/repositories/investments", () => ({
+  investmentsRepository: () => ({ list: async () => testState.holdings }),
+}));
 
 const IMPORT_ID = "11111111-1111-4111-8111-111111111111";
 const LINE_ID = "22222222-2222-4222-8222-222222222222";
@@ -97,6 +103,7 @@ function client(
 const originalFetch = globalThis.fetch;
 afterEach(() => {
   globalThis.fetch = originalFetch;
+  testState.holdings = [];
   vi.restoreAllMocks();
 });
 
@@ -202,7 +209,7 @@ describe("InvestmentReviews", () => {
     expect(screen.getAllByText(/Holding snapshot/).length).toBeGreaterThan(0);
   });
 
-  it("only enables supported valuation approval; review-only transactions shown unavailable", async () => {
+  it("keeps unverified and duplicate transactions reviewable without an approval button", async () => {
     mockPasswords();
     const txn: InvestmentLine = {
       ...holdingLine(),
@@ -227,12 +234,63 @@ describe("InvestmentReviews", () => {
     );
     await waitFor(() => expect(screen.getAllByText(/Purchase/i).length).toBeGreaterThan(0));
     expect(screen.getAllByText(/Review only/).length).toBeGreaterThan(0);
-    expect(screen.getByText(/use existing contribution \/ cash-flow workflows/i)).toBeVisible();
+    expect(screen.getByText(/unlock the source to verify financial evidence/i)).toBeVisible();
     expect(screen.getByText("Possible duplicate")).toBeVisible();
-    expect(screen.getByText(/not applied/i)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Approve historical purchase/i })).toBeNull();
     expect(screen.getByText(/2\.500/)).toBeTruthy();
     // valuation approval counts only holding/valuation lines, not transactions
     expect(screen.getByRole("button", { name: /Approve valuation \(1\)/ })).toBeTruthy();
+  });
+
+  it("submits a confirmed transfer for the two selected holdings", async () => {
+    mockPasswords();
+    const source = investment({
+      id: INVESTMENT_ID,
+      accountId: "source-account",
+      name: "Source equity",
+      isin: "INE009A01029",
+    });
+    const destination = investment({
+      id: "receiver",
+      accountId: "receiver-account",
+      name: "Receiver equity",
+      isin: source.isin!,
+    });
+    testState.holdings = [source, destination];
+    const line = holdingLine({
+      kind: "investment-transaction",
+      extracted: {
+        ...holdingLine().extracted,
+        kind: "investment-transaction",
+        transactionKind: "transfer",
+        securityName: "Source equity",
+        isin: source.isin!,
+        date: "2026-10-31",
+        sourceProof: "a".repeat(64),
+        sourceText: "INE009A01029 Source equity transfer out 2026-10-31 quantity 1.25",
+      },
+    });
+    const api = client([imp({ lines: [line] })]);
+    render(<InvestmentReviews client={api} ownerId={INVESTMENT_ID} />);
+    const approve = await screen.findByRole("button", { name: "Approve transfer" });
+    expect(approve).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Destination holding"), {
+      target: { value: destination.id },
+    });
+    fireEvent.click(approve);
+    await waitFor(() =>
+      expect(
+        vi.mocked(api.json).mock.calls.find(([, path]) => path === "/investments/decide")?.[2],
+      ).toEqual({
+        operation: "approve",
+        id: IMPORT_ID,
+        revision: IMPORT_ID,
+        selected: [LINE_ID],
+        confirmed: true,
+        investmentMapping: { [LINE_ID]: source.id },
+        financialApprovals: { [LINE_ID]: { kind: "transfer", destinationId: destination.id } },
+      }),
+    );
   });
 
   it("explicit investment matching + ambiguous/duplicate/quantity indicators", async () => {

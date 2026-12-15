@@ -23,6 +23,7 @@ const transferInput = z.strictObject({
   sourceId: id,
   destinationId: id,
   transferredOn: investmentEvidenceDateSchema,
+  sourceEvidence: z.string().min(1).exactOptional(),
   quantity,
   destinationStartsEmpty: z.literal(true).exactOptional(),
 });

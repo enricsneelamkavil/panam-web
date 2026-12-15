@@ -8,6 +8,7 @@ import { HttpError } from "./auth";
 import { syncService } from "./sync";
 import { workspaceService } from "./workspace";
 import { changeSchema, type Change, type Checkpoint } from "../src/data/cloud/sync";
+import { recordInvestmentDistribution } from "../src/data/investment-distributions";
 import { PanamDatabase } from "../src/data/db/schema";
 import { captureWorkspace, hydrateWorkspace } from "../src/data/repositories/cloud-workspace";
 import { investmentsRepository } from "../src/data/repositories/investments";
@@ -307,6 +308,67 @@ describe.skipIf(!enabled)("M7 investment transfers on disposable loopback Postgr
           },
         ],
       });
+    });
+  });
+
+  it("M6/M7 publishes the command-created reinvestment and preserves its origin through partial and full transfer", async () => {
+    await fixture(async (m7) => {
+      const { source, destination } = m7;
+      const distributionId = randomUUID();
+      const lotId = randomUUID();
+      unwrap(await recordInvestmentDistribution(m7.context, {
+        id: distributionId,
+        investmentId: source.id,
+        occurredOn: "2026-07-01",
+        kind: "cashDividend",
+        grossAmountMinor: 5500,
+        withheldAmountMinor: 500,
+        netAmountMinor: 5000,
+        proceeds: { kind: "historical" },
+        reinvestment: { lotId, acquiredOn: "2026-07-02", quantity: "1.25", unitPriceDecimal: "40.001", costMinor: 5000 },
+      }));
+      const initial = await m7.publish();
+      const hydrated = await m7.hydrate();
+      expect(hydrated.checkpoint).toEqual(initial.checkpoint);
+      const repo = investmentsRepository(m7.cacheContext);
+      const original = (await repo.get(source.id))!;
+      expect(original.acquisition?.lots.find(({ id }) => id === lotId)).toMatchObject({
+        acquiredOn: "2026-07-02", quantity: "1.25", unitPriceDecimal: "40.001",
+        grossAmountMinor: 5000, reinvestmentFrom: distributionId,
+      });
+      expect(original.distributions?.[0]).toMatchObject({ id: distributionId, reinvestment: { lotId, costMinor: 5000 } });
+
+      const partial = transfer(original, destination, "3.5");
+      const first = unwrap(await repo.recordTransfer(partial, unwrap(previewInvestmentTransfer(original, destination, partial)).transfer));
+      expect(first.allocations).toContainEqual(expect.objectContaining({
+        lotId, quantity: "0.5", grossAmountMinor: 2000, acquiredOn: "2026-07-02",
+      }));
+      expect(await syncWorkspace(m7.cacheContext, m7.owner, signal, m7.transport)).toBe("synced");
+      const middle = await m7.download();
+      const remaining = (await repo.get(source.id))!;
+      expect(investmentPosition(remaining, today)).toMatchObject({ ok: true, value: { quantity: "0.75", remainingCostMinor: 3000 } });
+      const destinationAfterPartial = (await repo.get(destination.id))!;
+      const final = transfer(remaining, destinationAfterPartial, "0.75");
+      const second = unwrap(await repo.recordTransfer(final, unwrap(previewInvestmentTransfer(remaining, destinationAfterPartial, final)).transfer));
+      expect(second.allocations).toEqual([expect.objectContaining({
+        lotId, quantity: "0.75", grossAmountMinor: 3000, acquiredOn: "2026-07-02",
+      })]);
+      expect(await syncWorkspace(m7.cacheContext, m7.owner, signal, m7.transport)).toBe("synced");
+      expect(await m7.pull(middle.checkpoint)).toMatchObject({
+        commits: [{ changes: expect.arrayContaining([
+          expect.objectContaining({ id: source.id }),
+          expect.objectContaining({ id: destination.id }),
+        ]) }],
+      });
+      const { workspace } = await m7.download();
+      const from = workspace.backup.investments.find(({ id }) => id === source.id)!;
+      const to = workspace.backup.investments.find(({ id }) => id === destination.id)!;
+      expect(from.acquisition).toEqual(original.acquisition);
+      expect(from.distributions).toEqual(original.distributions);
+      expect(investmentPosition(from, today)).toMatchObject({ ok: true, value: { quantity: "0", remainingCostMinor: 0 } });
+      expect(investmentPosition(to, today)).toMatchObject({ ok: true, value: { quantity: "4.25", remainingCostMinor: 5102 } });
+      expect(workspace.backup.transactions).toEqual([]);
+      expect(workspace.backup.accounts).toEqual(initial.workspace.backup.accounts);
     });
   });
 

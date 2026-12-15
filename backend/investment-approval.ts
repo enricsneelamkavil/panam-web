@@ -1,452 +1,415 @@
-/**
- * M8 — demat / investment-import approval routed through existing M1-M7 commands.
- *
- * Builds the workspace-command change set for a confirmed investment candidate
- * (purchase / sale / dividend / charge / tax / transfer) and lets the existing
- * `commitWorkspaceCommand` + `assertPurchaseCommand` / `assertDisposalCommand`
- * / `assertDistributionCommand` / `assertTransferCommand` validators authorise
- * and persist it atomically under the workspace lock.
- *
- * No parallel accounting engine: the change sets mirror the M1-M7 commands
- * (`recordInvestmentPurchase`, `recordInvestmentDisposal`,
- * `recordInvestmentDistribution`, `recordTransfer`). Missing or conflicting
- * evidence is rejected with a 422 so the line stays reviewable and unposted.
- */
+import { createHmac, timingSafeEqual } from "node:crypto";
 import type { PoolClient } from "pg";
-import type {
-  Account,
-  Investment,
-  InvestmentDistribution,
-  InvestmentLot,
-  Transaction,
-} from "../src/domain/models/entities";
-import { applyTransaction } from "../src/domain/services/balance";
-import { acquisitionCostMinor } from "../src/domain/services/investment-lots";
-import { previewInvestmentDisposal } from "../src/domain/services/investment-disposals";
-import { previewInvestmentDistribution } from "../src/domain/services/investment-distributions";
-import { previewInvestmentTransfer } from "../src/domain/services/investment-disposals";
-import {
-  acquisitionGrossMinor,
-  normalizeInvestmentDecimal,
-} from "../src/domain/investment-decimal";
-import { investmentAcquisitionSchema, investmentLotSchema } from "../src/data/investment-acquisition";
-import { investmentDisposalsSchema } from "../src/data/investment-disposals";
-import { investmentDistributionsSchema } from "../src/data/investment-distributions";
-import { validateInvestmentDisposals } from "../src/domain/services/investment-disposals";
-import { replayDistributions } from "../src/domain/services/investment-distributions";
-import { startOfLocalDayInstant } from "../src/domain/dates";
-import { newId } from "../src/lib/ids";
+import { sortedStringify } from "../src/data/backup/json";
 import { payloadSchema } from "../src/data/backup/v2";
-import type { Change } from "../src/data/cloud/sync";
-import { commitWorkspaceCommand } from "./sync";
-import { changeSchema } from "../src/data/cloud/sync";
-import { lockWorkspace, receipt, workspaceCheckpoint, digest } from "./workspace";
+import { changeSchema, type Change } from "../src/data/cloud/sync";
+import {
+  prepareInvestmentPurchase,
+  appendInvestmentPurchase,
+} from "../src/data/investment-purchase-evidence";
+import { normalizeTransferEvidence } from "../src/data/investment-transfers";
+import { normalizeDisposalEvidence } from "../src/data/repositories/investment-disposals";
+import {
+  appendReinvestmentAcquisition,
+  attachExistingDistributionPayment,
+  normalizeDistributionEvidence,
+} from "../src/data/investment-distributions";
+import { investmentEvidenceDateSchema } from "../src/data/investment-acquisition";
+import { normalizeInvestmentDecimal } from "../src/domain/investment-decimal";
+import { parseRupees } from "../src/domain/money";
+import type { Investment, Transaction } from "../src/domain/models/entities";
+import { toLocalDate } from "../src/domain/dates";
+import type { InvestmentCandidate } from "../src/domain/import/investmentDocument";
+import {
+  extractInvestmentDocument,
+  hasExplicitInvestmentOperation,
+  dematReinvestmentDate,
+} from "../src/domain/import/investmentDocument";
+import {
+  previewInvestmentDisposal,
+  previewInvestmentTransfer,
+} from "../src/domain/services/investment-disposals";
+import { previewInvestmentDistribution } from "../src/domain/services/investment-distributions";
+import { normalizeIsin } from "../src/domain/import/securityIdentity";
+import { investmentCandidateSchema, type InvestmentApproval } from "../src/lib/investment-review";
+import type { Result } from "../src/lib/result";
 import { HttpError } from "./auth";
+import { decode } from "./workspace";
 
-type ConfirmedCandidate = Record<string, unknown>;
-type ChangeRow = Record<string, unknown>;
-
-function pickMoney(v: unknown): number | null {
-  if (v && typeof v === "object" && "minor" in v && typeof (v as { minor: unknown }).minor === "number")
-    return (v as { minor: number }).minor;
-  if (typeof v === "number" && Number.isSafeInteger(v)) return v;
-  return null;
-}
-function pickDecimal(v: unknown): string | null {
-  return typeof v === "string" ? v : null;
-}
-function pickDate(v: unknown): string | null {
-  return typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null;
-}
-function fail(message: string): never {
+function invalid(message: string): never {
   throw new HttpError(422, message);
 }
 
-async function loadInvestment(
-  client: PoolClient,
+function validated<T>(result: Result<T>): T {
+  if (!result.ok) invalid(result.error.message);
+  return result.value;
+}
+
+// Cover the financial facts, classification and source location. Matching and
+// user confirmations are separate from what the server read in the PDF.
+function signature(
   owner: string,
-  investmentId: string,
-): Promise<Investment> {
-  const row = (
-    await client.query<{ row: Record<string, unknown> }>(
-      `SELECT to_jsonb(i) AS row FROM panam.investments i WHERE i.id=$1 AND i.deleted_at_ms IS NULL AND i.owner_id=$2`,
-      [investmentId, owner],
-    )
-  ).rows[0];
-  if (!row) fail("Investment not found.");
-  const parsed = payloadSchema.shape.investments.element.safeParse(decodeRow(row.row) as ChangeRow);
-  if (!parsed.success) fail("Choose an existing investment.");
-  return parsed.data as unknown as Investment;
-}
-
-async function loadAccount(client: PoolClient, owner: string, accountId: string): Promise<Account> {
-  const row = (
-    await client.query<{ row: Record<string, unknown> }>(
-      `SELECT to_jsonb(a) AS row FROM panam.accounts a WHERE a.id=$1 AND a.owner_id=$2`,
-      [accountId, owner],
-    )
-  ).rows[0];
-  if (!row) fail("Choose an available account.");
-  const parsed = payloadSchema.shape.accounts.element.safeParse(decodeRow(row.row) as ChangeRow);
-  if (!parsed.success) fail("Choose an available account.");
-  return parsed.data as unknown as Account;
-}
-
-function decodeRow(row: Record<string, unknown>): ChangeRow {
-  const out: ChangeRow = {};
-  for (const [key, value] of Object.entries(row)) {
-    const camel = key.replace(/_ms$/, "").replace(/_([a-z])/g, (_, l) => l.toUpperCase());
-    out[camel] = value === null ? undefined : value;
-  }
-  return out;
-}
-
-function requireLocalDate(value: unknown, field: string): string {
-  const d = pickDate(value);
-  if (!d) fail(`Enter a valid ${field}.`);
-  return d;
-}
-function requirePositiveDecimal(value: unknown, field: string): string {
-  const d = pickDecimal(value);
-  if (!d) fail(`Enter ${field}.`);
-  const parsed = normalizeInvestmentDecimal(d);
-  if (!parsed.ok || parsed.value === "0") fail(`Enter positive ${field}.`);
-  return parsed.value;
-}
-function requirePaise(value: unknown, field: string): number {
-  const m = pickMoney(value);
-  if (m === null || !Number.isSafeInteger(m) || m <= 0) fail(`Enter a positive whole ${field}.`);
-  return m;
-}
-
-/** Build purchase change set (mirrors recordInvestmentPurchase). */
-async function buildPurchaseChanges(
-  client: PoolClient,
-  owner: string,
-  cand: ConfirmedCandidate,
-  holding: Investment,
-): Promise<{ changes: Change[]; investmentId: string }> {
-  const quantity = requirePositiveDecimal(cand.quantity, "units");
-  const unitPrice = requirePositiveDecimal(cand.unitPriceDecimal, "unit price");
-  const acquiredOn = requireLocalDate(cand.date, "acquisition date");
-  const lot: InvestmentLot = {
-    id: newId(),
-    acquiredOn,
-    quantity,
-    unitPriceDecimal: unitPrice,
-    purchase: (cand.purchase as NonNullable<InvestmentLot["purchase"]> ?? { kind: "historical" }),
-    ...(pickMoney(cand.grossAmountMinor) !== undefined
-      ? { grossAmountMinor: pickMoney(cand.grossAmountMinor)! }
-      : {}),
-    ...(pickMoney(cand.confirmedGrossAmountMinor) !== undefined
-      ? { confirmedGrossAmountMinor: pickMoney(cand.confirmedGrossAmountMinor)! }
-      : {}),
-    ...(cand.directCharges
-      ? { directCharges: cand.directCharges as NonNullable<InvestmentLot["directCharges"]> }
-      : {}),
-  };
-  if (!investmentLotSchema.safeParse(lot).success) fail("Enter valid units, price and charges.");
-  const cost = acquisitionCostMinor(lot);
-  if (!cost.ok) fail(cost.error.message ?? "Invalid acquisition cost.");
-  const purchase = lot.purchase as NonNullable<InvestmentLot["purchase"]>;
-  if ((purchase.kind === "funded" || purchase.kind === "linked") && (!cost.value || cost.value <= 0))
-    fail("A funded or linked purchase requires a positive total cost and complete charges.");
-
-  const acquisition = {
-    lots: [...(holding.acquisition?.lots ?? []), lot],
-    quantityComplete: holding.acquisition?.quantityComplete ?? false,
-    costComplete: holding.acquisition?.costComplete === true && cost.value !== undefined,
-  };
-  investmentAcquisitionSchema.parse(acquisition);
-
-  const changes: Change[] = [
-    changeSchema.parse({
-      store: "investments",
-      id: holding.id,
-      row: { ...holding, acquisition, updatedAt: Date.now() },
-    }),
-  ];
-
-  if (purchase.kind === "funded") {
-    const accountId = (purchase as unknown as { accountId: string }).accountId;
-    if (!accountId) fail("Choose a funding account.");
-    const account = await loadAccount(client, owner, accountId);
-    const costMinor = cost.value!;
-    const fundedAccount = applyTransaction(account, costMinor, "expense");
-    const now = Date.now();
-    const transaction: ChangeRow = {
-      id: lot.id,
-      createdAt: now,
-      updatedAt: now,
-      deviceId: owner,
-      amountMinor: costMinor,
-      accountId,
-      localDate: acquiredOn,
-      occurredAt: startOfLocalDayInstant(acquiredOn),
-      note: holding.name,
-      type: "expense",
-      isSplit: false,
-      isLendingRepayment: false,
-      isCardPaymentSettlement: false,
-      investmentPurchase: { investmentId: holding.id, lotId: lot.id },
-    };
-    changes.push(changeSchema.parse({ store: "transactions", id: lot.id, row: transaction }));
-    changes.push(changeSchema.parse({ store: "accounts", id: accountId, row: { ...fundedAccount } }));
-  }
-  return { changes, investmentId: holding.id };
-}
-
-/** Build sale / disposal change set (mirrors recordInvestmentDisposal). */
-async function buildDisposalChanges(
-  client: PoolClient,
-  owner: string,
-  cand: ConfirmedCandidate,
-  holding: Investment,
-): Promise<{ changes: Change[]; investmentId: string }> {
-  const disposedOn = requireLocalDate(cand.date, "sale date");
-  const quantity = requirePositiveDecimal(cand.quantity, "units");
-  const unitPrice = pickDecimal(cand.unitPriceDecimal);
-  const gross = pickMoney(cand.grossAmountMinor);
-  const confirmedGross = pickMoney(cand.confirmedGrossAmountMinor);
-  const evidence = {
-    id: newId(),
-    investmentId: holding.id,
-    disposedOn,
-    quantity,
-    ...(unitPrice ? { unitPriceDecimal: unitPrice } : {}),
-    ...(gross !== undefined ? { grossAmountMinor: gross } : {}),
-    ...(confirmedGross !== undefined ? { confirmedGrossAmountMinor: confirmedGross } : {}),
-    directCharges: cand.directCharges ?? [],
-    proceeds: cand.proceeds as NonNullable<Investment["distributions"]>[number]["proceeds"],
-  } as unknown as NonNullable<Investment["disposals"]>[number];
-  const preview = previewInvestmentDisposal({ ...holding }, evidence);
-  if (!preview.ok) fail(preview.error.message ?? "Invalid sale evidence.");
-  const disposal = preview.value;
-
-  const disposals = [...(holding.disposals ?? []), disposal];
-  investmentDisposalsSchema.parse(disposals);
-  const validated = { ...holding, disposals };
-  if (!validateInvestmentDisposals(validated as Investment).ok)
-    fail("Confirmed disposal allocations do not match FIFO evidence.");
-
-  const changes: Change[] = [
-    changeSchema.parse({
-      store: "investments",
-      id: holding.id,
-      row: { ...validated, updatedAt: Date.now() },
-    }),
-  ];
-
-  if (disposal.proceeds.kind !== "historical") {
-    const { accountId, transactionId } = disposal.proceeds;
-    if (!accountId) fail("Choose a proceeds account.");
-    const account = await loadAccount(client, owner, accountId);
-    const proceedsAccount = applyTransaction(account, disposal.netProceedsMinor, "income");
-    const now = Date.now();
-    const transaction: ChangeRow = {
-      id: transactionId ?? disposal.id,
-      createdAt: now,
-      updatedAt: now,
-      deviceId: owner,
-      amountMinor: disposal.netProceedsMinor,
-      accountId,
-      localDate: disposedOn,
-      occurredAt: startOfLocalDayInstant(disposedOn),
-      note: holding.name,
-      type: "income",
-      isSplit: false,
-      isLendingRepayment: false,
-      isCardPaymentSettlement: false,
-      investmentDisposal: { investmentId: holding.id, disposalId: disposal.id },
-    };
-    changes.push(changeSchema.parse({ store: "transactions", id: transaction.id as string, row: transaction }));
-    changes.push(changeSchema.parse({ store: "accounts", id: accountId, row: { ...proceedsAccount } }));
-  }
-  return { changes, investmentId: holding.id };
-}
-
-/** Build distribution change set (mirrors recordInvestmentDistribution). */
-async function buildDistributionChanges(
-  client: PoolClient,
-  owner: string,
-  cand: ConfirmedCandidate,
-  holding: Investment,
-): Promise<{ changes: Change[]; investmentId: string }> {
-  const occurredOn = requireLocalDate(cand.date, "distribution date");
-  const kind =
-    cand.transactionKind === "dividend" ? "cashDividend"
-    : cand.transactionKind === "fee" ? "fee"
-    : "tax";
-  const gross = requirePaise(cand.grossAmountMinor, "gross amount");
-  const net = requirePaise(cand.netAmountMinor, "net amount");
-  const withheld = pickMoney(cand.withheldAmountMinor);
-  const proceeds = cand.proceeds as NonNullable<InvestmentDistribution["proceeds"]>;
-  const reinvestment = cand.reinvestment as NonNullable<InvestmentDistribution["reinvestment"]> | undefined;
-
-  const evidence = {
-    id: newId(),
-    investmentId: holding.id,
-    occurredOn,
+  importId: string,
+  source: InvestmentCandidate | ReturnType<typeof investmentCandidateSchema.parse>,
+  key: string,
+) {
+  const {
     kind,
-    grossAmountMinor: gross,
-    ...(withheld !== undefined ? { withheldAmountMinor: withheld } : {}),
-    netAmountMinor: net,
-    proceeds,
-    ...(reinvestment ? { reinvestment } : {}),
-  } as unknown as InvestmentDistribution;
-  const preview = previewInvestmentDistribution(holding, evidence);
-  if (!preview.ok) fail(preview.error.message ?? "Invalid distribution evidence.");
-  const distribution = preview.value;
-
-  const distributions = [...(holding.distributions ?? []), distribution];
-  investmentDistributionsSchema.parse(distributions);
-  if (!replayDistributions({ ...holding, distributions } as Investment).ok)
-    fail("Distribution evidence conflicts with confirmed history.");
-
-  let acquisition = holding.acquisition;
-  if (reinvestment) {
-    const reinvestCost = requirePaise(reinvestment.costMinor, "reinvestment cost");
-    const calculated = acquisitionGrossMinor(reinvestment.quantity, reinvestment.unitPriceDecimal);
-    if (!calculated.ok) fail("Invalid reinvestment units or price.");
-    const lot: InvestmentLot = {
-      id: reinvestment.lotId,
-      acquiredOn: reinvestment.acquiredOn,
-      quantity: reinvestment.quantity,
-      unitPriceDecimal: reinvestment.unitPriceDecimal,
-      purchase: { kind: "historical" },
-      reinvestmentFrom: distribution.id,
-      directCharges: { complete: true, items: [] },
-      ...(calculated.value === reinvestCost
-        ? { grossAmountMinor: reinvestCost }
-        : { grossAmountMinor: reinvestCost, confirmedGrossAmountMinor: reinvestCost }),
-    };
-    if (!investmentLotSchema.safeParse(lot).success) fail("Invalid reinvestment lot.");
-    acquisition = {
-      lots: [...(holding.acquisition?.lots ?? []), lot],
-      quantityComplete: holding.acquisition?.quantityComplete ?? false,
-      costComplete: holding.acquisition?.costComplete === true,
-    };
-    investmentAcquisitionSchema.parse(acquisition);
-  }
-  const changes: Change[] = [
-    changeSchema.parse({
-      store: "investments",
-      id: holding.id,
-      row: { ...holding, ...(acquisition ? { acquisition } : {}), distributions, updatedAt: Date.now() },
-    }),
-  ];
-
-  if (proceeds.kind !== "historical") {
-    const accountId = proceeds.accountId;
-    if (!accountId) fail("Choose a distribution account.");
-    const account = await loadAccount(client, owner, accountId);
-    const type: Transaction["type"] = kind === "cashDividend" ? "income" : "expense";
-    const distAccount = applyTransaction(account, net, type);
-    const now = Date.now();
-    const transaction: ChangeRow = {
-      id: proceeds.transactionId ?? distribution.id,
-      createdAt: now,
-      updatedAt: now,
-      deviceId: owner,
-      amountMinor: net,
-      accountId,
-      localDate: occurredOn,
-      occurredAt: startOfLocalDayInstant(occurredOn),
-      note: holding.name,
-      type,
-      isSplit: false,
-      isLendingRepayment: false,
-      isCardPaymentSettlement: false,
-      investmentDistribution: { investmentId: holding.id, distributionId: distribution.id },
-    };
-    changes.push(changeSchema.parse({ store: "transactions", id: transaction.id as string, row: transaction }));
-    changes.push(changeSchema.parse({ store: "accounts", id: accountId, row: { ...distAccount } }));
-  }
-  return { changes, investmentId: holding.id };
+    transactionKind,
+    date,
+    isin,
+    securityName,
+    assetType,
+    accountMasked,
+    quantity,
+    unitPriceDecimal,
+    amountMinor,
+    cashFlowMinor,
+    sourceLine,
+    sourceText,
+    possibleDuplicate,
+    quantityDiscrepancy,
+  } = source;
+  const signingKey = createHmac("sha256", Buffer.from(key, "base64url"))
+    .update("panam-investment-source-proof-v1")
+    .digest();
+  return createHmac("sha256", signingKey)
+    .update(
+      sortedStringify([
+        "panam-investment-line",
+        owner,
+        importId,
+        kind,
+        transactionKind,
+        date,
+        isin,
+        securityName,
+        assetType,
+        accountMasked,
+        quantity,
+        unitPriceDecimal,
+        amountMinor,
+        cashFlowMinor,
+        sourceLine,
+        sourceText,
+        possibleDuplicate,
+        quantityDiscrepancy,
+      ]),
+    )
+    .digest("hex");
 }
 
-/** Build transfer change set (mirrors recordTransfer). */
-async function buildTransferChanges(
+export function investmentSourceProofs(owner: string, importId: string, text: string, key: string) {
+  const { candidates, currency } = extractInvestmentDocument(text);
+  const inrStatement =
+    currency === "INR" &&
+    !/\b(?:currency|denominated in)\s*[:=]?\s*(?:USD|EUR|GBP|AUD|CAD|JPY|CHF|HKD|SGD|AED)\b/i.test(
+      text,
+    );
+  return Object.fromEntries(
+    candidates
+      .filter(
+        ({ kind, transactionKind }) =>
+          (kind === "investment-transaction" || kind === "cash-flow-event") &&
+          (transactionKind === "transfer" || inrStatement),
+      )
+      .map((candidate) => [candidate.sourceLine, signature(owner, importId, candidate, key)]),
+  );
+}
+
+async function ownerHolding(client: PoolClient, owner: string, id: string): Promise<Investment> {
+  const {
+    rows: [row],
+  } = await client.query<{ data: Record<string, unknown> }>(
+    "SELECT to_jsonb(i) AS data FROM panam.investments i WHERE owner_id=$1 AND id=$2 AND deleted_at_ms IS NULL",
+    [owner, id],
+  );
+  const parsed = row && payloadSchema.shape.investments.element.safeParse(decode(row.data));
+  if (!parsed?.success) invalid("Choose an existing investment in this workspace.");
+  return parsed.data as Investment;
+}
+
+async function ownerCashPayment(
   client: PoolClient,
   owner: string,
-  cand: ConfirmedCandidate,
-  holding: Investment,
-): Promise<{ changes: Change[]; investmentId: string }> {
-  const sourceId = holding.id;
-  const destinationId = pickDecimal(cand.destinationId);
-  if (!destinationId) fail("Choose a destination holding.");
-  if (destinationId === sourceId) fail("Choose a distinct destination holding.");
-  const transferredOn = requireLocalDate(cand.transferredOn ?? cand.date, "transfer date");
-  const quantity = requirePositiveDecimal(cand.quantity, "units");
-  const evidence = {
-    id: newId(),
-    sourceId,
-    destinationId,
-    transferredOn,
-    quantity,
-    ...(cand.destinationStartsEmpty ? { destinationStartsEmpty: true } : {}),
-  } as unknown as NonNullable<Investment["transfers"]>[number];
-  const destination = await loadInvestment(client, owner, destinationId);
-  const preview = previewInvestmentTransfer(holding, destination, evidence);
-  if (!preview.ok) fail(preview.error.message ?? "Invalid transfer evidence.");
-  const { sourceAfter, destinationAfter } = preview.value;
-  const now = Date.now();
-  const changes: Change[] = [
-    changeSchema.parse({ store: "investments", id: sourceId, row: { ...sourceAfter, updatedAt: now } }),
-    changeSchema.parse({ store: "investments", id: destinationId, row: { ...destinationAfter, updatedAt: now } }),
-  ];
-  return { changes, investmentId: sourceId };
+  id: string,
+): Promise<Transaction> {
+  const {
+    rows: [row],
+  } = await client.query<{ data: Record<string, unknown> }>(
+    `SELECT to_jsonb(t) AS data FROM panam.transactions t JOIN panam.accounts a
+       ON a.owner_id=t.owner_id AND a.id=t.account_id
+     WHERE t.owner_id=$1 AND t.id=$2 AND t.deleted_at_ms IS NULL AND a.deleted_at_ms IS NULL
+       AND a.type IN ('bank','cash','wallet') AND NOT t.has_additional_payment_methods`,
+    [owner, id],
+  );
+  const parsed =
+    row &&
+    payloadSchema.shape.transactions.element.safeParse(
+      decode(row.data, ["has_additional_payment_methods"]),
+    );
+  if (!parsed?.success) invalid("Choose an existing payment in an available cash account.");
+  return parsed.data as Transaction;
 }
 
-/**
- * Apply a confirmed investment operation atomically. Returns the applied
- * outcome; throws HttpError(422) for insufficient/conflicting evidence so the
- * line stays reviewable and unposted.
- */
-export async function applyInvestmentOperation({
+function holdingChange(holding: Investment) {
+  const parsed = payloadSchema.shape.investments.element.safeParse({
+    ...holding,
+    updatedAt: Date.now(),
+  });
+  if (!parsed.success)
+    invalid("The confirmed operation conflicts with the holding's financial history.");
+  return changeSchema.parse({ store: "investments", id: holding.id, row: parsed.data });
+}
+
+export async function prepareInvestmentOperation({
   client,
   owner,
   importId,
   lineId,
-  cand,
+  extracted,
+  approval,
   investmentId,
+  keys,
 }: {
   client: PoolClient;
   owner: string;
   importId: string;
   lineId: string;
-  cand: ConfirmedCandidate;
+  extracted: unknown;
+  approval: InvestmentApproval;
   investmentId: string;
-}): Promise<{ id: string; status: "applied"; investmentId: string }> {
-  await lockWorkspace(client, owner);
-  const holding = await loadInvestment(client, owner, investmentId);
+  keys: Record<string, string>;
+}) {
+  const parsed = investmentCandidateSchema.safeParse(extracted);
+  if (!parsed.success) invalid("Unlock the source again to verify this financial line.");
+  const source = parsed.data;
+  if (/\b(?:USD|EUR|GBP|AUD|CAD|JPY|CHF|HKD|SGD|AED)\b|[$€£¥]/i.test(source.sourceText))
+    invalid("Financial approval supports INR evidence only.");
+  if (
+    !source.sourceProof ||
+    !/^[a-f0-9]{64}$/.test(source.sourceProof) ||
+    !Object.values(keys).some((key) =>
+      timingSafeEqual(
+        Buffer.from(source.sourceProof!, "hex"),
+        Buffer.from(signature(owner, importId, source, key), "hex"),
+      ),
+    )
+  )
+    invalid("This candidate could not be verified against the unlocked PDF.");
+  const unitMovement =
+    approval.kind === "purchase" || approval.kind === "sale" || approval.kind === "transfer";
+  if (
+    source.kind !== (unitMovement ? "investment-transaction" : "cash-flow-event") ||
+    source.transactionKind !== approval.kind ||
+    !hasExplicitInvestmentOperation(source)
+  )
+    invalid("The confirmed operation must match the source line.");
+  if (source.possibleDuplicate || source.quantityDiscrepancy)
+    invalid("Review the duplicate or conflicting quantity before posting this line.");
+  if (
+    !source.date ||
+    !investmentEvidenceDateSchema.safeParse(source.date).success ||
+    source.date > toLocalDate(Date.now())
+  )
+    invalid("This operation requires a valid transaction date on or before today.");
 
-  const kind = (cand.kind as string) ?? "";
-  const transactionKind = (cand.transactionKind as string) ?? null;
+  const investment = await ownerHolding(client, owner, investmentId);
+  if (
+    (source.isin &&
+      investment.isin &&
+      normalizeIsin(source.isin) !== normalizeIsin(investment.isin)) ||
+    (source.assetType &&
+      investment.instrumentType !== "other" &&
+      source.assetType !== investment.instrumentType)
+  )
+    invalid("The source security does not match the selected holding.");
 
-  let result: { changes: Change[]; investmentId: string };
-  if (kind === "investment-transaction") {
-    if (transactionKind === "purchase") result = await buildPurchaseChanges(client, owner, cand, holding);
-    else if (transactionKind === "sale") result = await buildDisposalChanges(client, owner, cand, holding);
-    else fail("Only purchase and sale investment transactions can be approved.");
-  } else if (kind === "cash-flow-event") {
-    if (transactionKind === "dividend" || transactionKind === "fee" || transactionKind === "tax")
-      result = await buildDistributionChanges(client, owner, cand, holding);
-    else if (transactionKind === "transfer") result = await buildTransferChanges(client, owner, cand, holding);
-    else fail("Only dividend, charge, tax and transfer cash-flow events can be approved.");
-  } else {
-    fail("This candidate kind is not supported for financial approval.");
+  const sourceEvidence = `demat:${importId}:${lineId}`;
+  if (approval.kind === "transfer") {
+    const sourceIsin = source.isin && normalizeIsin(source.isin);
+    if (
+      !sourceIsin ||
+      !investment.isin ||
+      sourceIsin !== normalizeIsin(investment.isin) ||
+      !source.quantity
+    )
+      invalid("An outgoing transfer must state the security ISIN and exact units.");
+    const destination = await ownerHolding(client, owner, approval.destinationId);
+    if (
+      !investment.accountId ||
+      !destination.accountId ||
+      investment.accountId === destination.accountId
+    )
+      invalid("Select holdings in two distinct, available investment accounts.");
+    const evidence = validated(
+      normalizeTransferEvidence({
+        id: lineId,
+        sourceId: investmentId,
+        destinationId: destination.id,
+        transferredOn: source.date,
+        quantity: source.quantity.value,
+        sourceEvidence,
+      }),
+    );
+    const plan = validated(previewInvestmentTransfer(investment, destination, evidence));
+    return {
+      changes: [holdingChange(plan.sourceAfter), holdingChange(plan.destinationAfter)],
+      transactionId: undefined,
+    };
   }
-
-  const initial = await receipt(client);
-  if (!initial) fail("Set up the cloud workspace before applying imports.");
-  const checkpoint = await workspaceCheckpoint(client, initial.id);
-  const commandId = newId();
-  const hash = digest(JSON.stringify([importId, lineId, result.changes]));
-  await commitWorkspaceCommand(client, owner, checkpoint, commandId, hash, result.changes, Buffer.byteLength(JSON.stringify(result.changes)));
-  await client.query(
-    `UPDATE panam.investment_review_lines SET decision='applied',investment_id=$3,confirmed=$4 WHERE import_id=$1 AND id=$2 AND decision IS NULL AND transaction_id IS NULL`,
-    [importId, lineId, investmentId, cand],
-  );
-  return { id: lineId, status: "applied" as const, investmentId };
+  let updated: Investment = investment;
+  let transactionId: string | undefined;
+  let transactionChange: Change | undefined;
+  if (approval.kind === "purchase" || approval.kind === "sale") {
+    const quantity = source.quantity?.value;
+    const unitPriceDecimal = source.unitPriceDecimal?.value;
+    if (!quantity || !unitPriceDecimal || !/[1-9]/.test(unitPriceDecimal))
+      invalid("The source must state exact units and a positive unit price.");
+    // The generic extractor also matches "purchase price" and bare "amount".
+    // Only a distinctly labeled gross is safe to reconcile against units x price.
+    const grossAmountMinor = source.sourceText.match(
+      /\bgross(?:\s+(?:purchase|sale|trade))?\s+amount\s*[:=-]?\s*(?:INR|Rs\.?)?\s*([\d,]+\.\d{2})\b/i,
+    )?.[1];
+    const gross =
+      grossAmountMinor === undefined
+        ? undefined
+        : validated(parseRupees(grossAmountMinor, { allowZero: true }));
+    const evidence = {
+      id: lineId,
+      quantity,
+      unitPriceDecimal,
+      sourceEvidence,
+      ...(gross === undefined ? {} : { grossAmountMinor: gross }),
+      ...(approval.confirmedGrossAmountMinor === undefined
+        ? {}
+        : {
+            confirmedGrossAmountMinor: approval.confirmedGrossAmountMinor,
+          }),
+    };
+    if (approval.kind === "purchase") {
+      transactionId = approval.existingTransactionId;
+      if (transactionId) await ownerCashPayment(client, owner, transactionId);
+      const { lot, costMinor } = validated(
+        prepareInvestmentPurchase({
+          ...evidence,
+          acquiredOn: source.date,
+          directCharges: approval.directCharges,
+          payment: transactionId ? { kind: "linked", transactionId } : { kind: "historical" },
+        }),
+      );
+      const acquisition = validated(appendInvestmentPurchase(investment, lot, costMinor));
+      updated = { ...investment, acquisition };
+    } else {
+      const sale = validated(
+        normalizeDisposalEvidence({
+          ...evidence,
+          investmentId,
+          disposedOn: source.date,
+          directCharges: approval.directCharges,
+          proceeds: { kind: "historical" },
+        }),
+      );
+      const disposal = validated(previewInvestmentDisposal(investment, sale));
+      updated = { ...investment, disposals: [...(investment.disposals ?? []), disposal] };
+    }
+  } else {
+    const {
+      grossAmountMinor,
+      netAmountMinor,
+      withheldAmountMinor,
+      reinvestedOn,
+      existingTransactionId,
+    } = approval;
+    if (reinvestedOn && existingTransactionId)
+      invalid("Direct reinvestment cannot also claim a booked cash movement.");
+    const amount = (source.cashFlowMinor ?? source.amountMinor)?.minor;
+    if (amount === undefined || (amount !== grossAmountMinor && amount !== netAmountMinor))
+      invalid("The confirmed gross or net must match the stated distribution, fee or tax amount.");
+    const withholds = /\b(?:tds|withhold\w*|withheld)\b/i.test(source.sourceText);
+    if (withholds && (approval.kind !== "dividend" || withheldAmountMinor === undefined))
+      invalid("Confirm actual withholding on its originating dividend.");
+    const withholding = source.sourceText.match(
+      /\b(?:tds|withholding|withheld)(?: amount)?\s*[:=-]?\s*(?:INR|Rs\.?)?\s*([\d,]+\.\d{2})\b/i,
+    )?.[1];
+    if (
+      withholding !== undefined &&
+      validated(parseRupees(withholding, { allowZero: true })) !== withheldAmountMinor
+    )
+      invalid("The confirmed withholding must match the source.");
+    const reinvested = /\breinvest\w*\b/i.test(source.sourceText);
+    if (reinvested !== (reinvestedOn !== undefined))
+      invalid("Direct reinvestment requires its own explicit source and acquisition confirmation.");
+    const reportedAcquisitionDate = dematReinvestmentDate(source.sourceText);
+    if (
+      reinvestedOn &&
+      (approval.kind !== "dividend" ||
+        reinvestedOn !== reportedAcquisitionDate ||
+        reinvestedOn < source.date ||
+        reinvestedOn > toLocalDate(Date.now()) ||
+        !source.quantity ||
+        !source.unitPriceDecimal)
+    )
+      invalid(
+        "Confirm the acquisition date and exact units and price stated for this reinvestment.",
+      );
+    const reinvestment = reinvestedOn
+      ? {
+          lotId: lineId,
+          acquiredOn: reinvestedOn,
+          quantity: validated(normalizeInvestmentDecimal(source.quantity!.value)),
+          unitPriceDecimal: validated(normalizeInvestmentDecimal(source.unitPriceDecimal!.value)),
+          costMinor: netAmountMinor,
+        }
+      : undefined;
+    if (reinvestment?.unitPriceDecimal === "0")
+      invalid("Reinvestment requires a positive unit price.");
+    transactionId = existingTransactionId;
+    const payment = transactionId
+      ? await ownerCashPayment(client, owner, transactionId)
+      : undefined;
+    const distribution = validated(
+      previewInvestmentDistribution(
+        investment,
+        validated(
+          normalizeDistributionEvidence({
+            id: lineId,
+            investmentId,
+            sourceEvidence,
+            occurredOn: source.date,
+            kind:
+              approval.kind === "dividend"
+                ? "cashDividend"
+                : approval.kind === "charge"
+                  ? "fee"
+                  : "tax",
+            grossAmountMinor,
+            netAmountMinor,
+            ...(withheldAmountMinor === undefined ? {} : { withheldAmountMinor }),
+            proceeds: payment
+              ? { kind: "linked", accountId: payment.accountId!, transactionId: payment.id }
+              : { kind: "historical" },
+            ...(reinvestment === undefined ? {} : { reinvestment }),
+          }),
+        ),
+      ),
+    );
+    if (payment) {
+      const linked = validated(attachExistingDistributionPayment(payment, distribution));
+      transactionChange = changeSchema.parse({
+        store: "transactions",
+        id: payment.id,
+        row: { ...linked, updatedAt: Date.now() },
+      });
+    }
+    updated = { ...investment, distributions: [...(investment.distributions ?? []), distribution] };
+    if (reinvestment)
+      updated = {
+        ...updated,
+        acquisition: validated(appendReinvestmentAcquisition(investment, distribution)),
+      };
+  }
+  const changes = [holdingChange(updated)];
+  if (transactionChange) changes.push(transactionChange);
+  return { changes, transactionId };
 }

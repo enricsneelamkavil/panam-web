@@ -257,6 +257,7 @@ export interface DisposalEvidence {
   readonly id: UUID;
   readonly investmentId: UUID;
   readonly disposedOn: LocalDate;
+  readonly sourceEvidence?: string;
   readonly quantity: UnitDecimal;
   readonly unitPriceDecimal?: UnitDecimal;
   readonly grossAmountMinor?: Paise;
@@ -283,6 +284,7 @@ export interface InvestmentDistribution {
   readonly id: UUID;
   readonly investmentId: UUID;
   readonly occurredOn: LocalDate;
+  readonly sourceEvidence?: string;
   readonly kind: DistributionKind;
   /** Dividend gross before withholding; fee/tax charge amount. */
   readonly grossAmountMinor: Paise;
@@ -315,6 +317,7 @@ export interface InvestmentTransferEvidence {
   readonly sourceId: UUID;
   readonly destinationId: UUID;
   readonly transferredOn: LocalDate;
+  readonly sourceEvidence?: string;
   readonly quantity: UnitDecimal;
   /** Owner confirms that a destination with no exposure evidence starts with zero units. */
   readonly destinationStartsEmpty?: true;

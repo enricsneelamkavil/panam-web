@@ -6,8 +6,24 @@ import "fake-indexeddb/auto";
 import { createHash, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
-import { captureWorkspace } from "../src/data/repositories/cloud-workspace";
+import { restoreBackup } from "../src/data/backup/restore";
+import { exportV2Backup } from "../src/data/backup/v2";
+import { exportV1Backup } from "../src/data/backup/v1-export";
+import { changeSchema, pullSchema } from "../src/data/cloud/sync";
+import type { workspaceService } from "./workspace";
+import { recordInvestmentDistribution } from "../src/data/investment-distributions";
+import { updateInvestmentPreservingPaid } from "../src/data/repositories/investment-commands";
+import { recordInvestmentDisposal } from "../src/data/repositories/investment-disposals";
+import { recordInvestmentPurchase } from "../src/data/repositories/investment-purchases";
+import { PanamDatabase } from "../src/data/db/schema";
+import { acquisitionCostMinor } from "../src/domain/services/investment-lots";
+import { investmentPosition, previewInvestmentTransfer } from "../src/domain/services/investment-disposals";
+import { startOfLocalDayInstant } from "../src/domain/dates";
+import type { InvestmentApproval, InvestmentImportView } from "../src/lib/investment-review";
+import { captureWorkspace, hydrateWorkspace, cloudWorkspaceName } from "../src/data/repositories/cloud-workspace";
 import { createRepoContext } from "../src/data/repositories/run";
+import { syncWorkspace } from "../src/data/repositories/workspace-sync";
+import { investmentsRepository } from "../src/data/repositories/investments";
 import { runUnitOfWork } from "../src/data/repositories/unit-of-work";
 import { createTestDatabase } from "../src/data/testing/harness";
 import { extractInvestmentDocument } from "../src/domain/import/investmentDocument";
@@ -141,6 +157,7 @@ type Ctx = {
   other: typeof fetch;
   investmentId: string;
   transactionId: string;
+  foreignInvestmentId: string;
 };
 let ctx: Ctx;
 const post = (b: unknown): RequestInit => ({
@@ -287,7 +304,16 @@ beforeAll(async () => {
   });
   const workspace = await captureWorkspace(source);
   expect((await one.request("/api/workspace", post(workspace))).status).toBe(200);
-  ctx = { api, otherApi, operator, appPool, one, two, other, investmentId, transactionId };
+  const foreignFixture = await createTestDatabase();
+  const foreignHolding = approvalHolding();
+  try {
+    await foreignFixture.db.investments.add(foreignHolding);
+    const backup = await captureWorkspace(createRepoContext(foreignFixture.db));
+    expect((await other("/api/workspace", post(backup))).status).toBe(200);
+  } finally {
+    await foreignFixture.destroy();
+  }
+  ctx = { api, otherApi, operator, appPool, one, two, other, investmentId, transactionId, foreignInvestmentId: foreignHolding.id };
 });
 afterAll(async () => {
   await ctx.appPool.end();
@@ -313,7 +339,11 @@ async function uploadAndUnlock(request: typeof fetch, bytes: Uint8Array, passwor
     }),
   );
   expect(unlocked.status).toBe(200);
-  const body = (await unlocked.json()) as { status: string; text?: string };
+  const body = (await unlocked.json()) as {
+    status: string;
+    text?: string;
+    sourceProofs?: Record<string, string>;
+  };
   return { id, unlocked: body };
 }
 
@@ -886,27 +916,48 @@ it("undated approval still applies to a legacy undated holding without fabricati
 });
 
 it("older approved valuation never supersedes newer confirmed evidence (chronological precedence)", async () => {
-  const holdingId = await seedValuationHolding({
+  const newer = {
     currentValueMinor: 1_300_000,
     lastValuationDate: "2026-07-01",
     valuations: [
       { id: "val-new", valuationDate: "2026-07-01", marketValueMinor: 1_300_000, confirmed: true, createdAt: 0 },
     ],
-  });
-  const out = await approveCandidate(
-    {
-      kind: "holding-snapshot",
-      securityName: "RELIANCE INDUSTRIES",
-      valuationDate: "2026-05-01",
-      marketValueMinor: 900_000,
-    },
-    holdingId,
-  );
-  expect(out.outcomes[0]!.status).toBe("applied");
-  const row = await valuationRow(holdingId);
-  expect(Number(row.current_value_minor)).toBe(1_300_000); // newer evidence keeps precedence
-  expect(row.last_valuation_date).toBe("2026-07-01");
-  expect(row.valuations).toHaveLength(2); // older evidence preserved as history, never overwritten
+  };
+  const holdingId = await seedValuationHolding(newer);
+  const { id, unlocked } = await uploadAndUnlock(ctx.one.request, investmentPdf([
+    ...CDSL_LINES.slice(0, 3),
+    "INE009A01021 RELIANCE INDUSTRIES EQUITY quantity 10 market value INR 9000.00 2026-05-01",
+  ]));
+  const { candidates } = extractInvestmentDocument(unlocked.text!);
+  expect((await ctx.one.request(`${INV}/extract`, post({ id, revision: id, candidates }))).status).toBe(200);
+  const review = await investmentReview(id);
+  expect(review.lines).toHaveLength(1);
+  const [outcome] = await decideFinancial(post({
+    operation: "approve", id, revision: review.revision, selected: [review.lines[0]!.id],
+    confirmed: true, investmentMapping: { [review.lines[0]!.id]: holdingId },
+  }));
+  expect(outcome?.status).toBe("applied");
+  const imported = await valuationRow(holdingId);
+  const manual = await createTestDatabase();
+  try {
+    await manual.db.investments.add({ ...investmentShape(holdingId), ...newer });
+    expect((await updateInvestmentPreservingPaid(createRepoContext(manual.db), holdingId, {
+      currentValueMinor: 900_000,
+      lastValuationDate: "2026-05-01",
+    }, "2026-12-01")).ok).toBe(true);
+    const holding = (await manual.db.investments.get(holdingId))!;
+    expect(holding.currentValueMinor).toBe(1_300_000);
+    expect(Number(imported.current_value_minor)).toBe(holding.currentValueMinor);
+    expect(imported.last_valuation_date).toBe(holding.lastValuationDate);
+    expect(imported.valuations).toHaveLength(2);
+    expect(imported.valuations).toEqual(expect.arrayContaining(
+      holding.valuations!.map(({ valuationDate, marketValueMinor, confirmed }) =>
+        expect.objectContaining({ valuationDate, marketValueMinor, confirmed })),
+    ));
+    expect(imported.valuations).toContainEqual(expect.objectContaining({ source: id }));
+  } finally {
+    await manual.destroy();
+  }
 });
 
 it("no silent application: requires explicit confirmation + investment mapping; ambiguous flagged", async () => {
@@ -1164,4 +1215,581 @@ it("encrypted investment PDF unlock reuses PDF password management; no password 
     (await operator.query("SELECT count(*)::int n FROM panam.investment_imports WHERE id=$1", [id]))
       .rows[0].n,
   ).toBe(1);
+});
+
+const approvalSecurity = "INE009A01029 SYNTHETIC EQUITY";
+const directCharges = [
+  { description: "Brokerage", amountMinor: 101 },
+  { description: "Exchange fee", amountMinor: 15 },
+];
+const historicalPurchase = {
+  kind: "purchase",
+  directCharges: { complete: true, items: directCharges },
+} satisfies InvestmentApproval;
+
+async function downloadApprovalWorkspace() {
+  const response = await ctx.one.request("/api/workspace");
+  expect(response.status).toBe(200);
+  return await response.json() as Awaited<ReturnType<ReturnType<typeof workspaceService>["download"]>>;
+}
+
+async function financialReview(
+  lines: string[],
+  edit?: (candidate: Record<string, unknown>) => Record<string, unknown>,
+) {
+  const { id, unlocked } = await uploadAndUnlock(ctx.one.request, investmentPdf([
+    ...CDSL_LINES.slice(0, 3),
+    "Currency INR",
+    ...lines,
+    `Page 1 ${randomUUID()}`,
+  ]));
+  expect(unlocked.status).toBe("unlocked");
+  const extraction = extractInvestmentDocument(unlocked.text!);
+  const candidates = extraction.candidates
+    .filter(({ kind }) => kind === "investment-transaction" || kind === "cash-flow-event")
+    .map((candidate) => ({ ...candidate, sourceProof: unlocked.sourceProofs?.[candidate.sourceLine] }));
+  expect(candidates).toHaveLength(lines.length);
+  expect(candidates.every(({ sourceProof }) => sourceProof)).toBe(true);
+  const saved = await ctx.one.request(`${INV}/extract`, post({
+    id, revision: id, candidates: edit ? candidates.map(edit) : candidates,
+  }));
+  expect(saved.status).toBe(200);
+  return investmentReview(id);
+}
+
+function approvalRequest(
+  review: InvestmentImportView,
+  selections: { index: number; investmentId: string; approval: InvestmentApproval }[],
+) {
+  const selected = selections.map(({ index }) => review.lines[index]!.id);
+  return post({
+    operation: "approve",
+    id: review.id,
+    revision: review.revision,
+    selected,
+    confirmed: true,
+    investmentMapping: Object.fromEntries(selections.map(({ investmentId }, i) => [selected[i], investmentId])),
+    financialApprovals: Object.fromEntries(selections.map(({ approval }, i) => [selected[i], approval])),
+  });
+}
+
+async function decideFinancial(init: RequestInit, request = ctx.one.request) {
+  const response = await request(`${INV}/decide`, init);
+  expect(response.status).toBe(200);
+  return (await response.json() as {
+    outcomes: { status: string; message?: string; investmentId?: string }[];
+  }).outcomes;
+}
+
+async function publishApprovalFixtures(changes: { store: string; id: string; row: object }[]) {
+  const { checkpoint } = await downloadApprovalWorkspace();
+  const response = await ctx.one.request("/api/sync/push", post({
+    version: 1, id: randomUUID(), base: checkpoint, changes: changes.map((row) => changeSchema.parse(row)),
+  }));
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({
+    acknowledged: { ...checkpoint, revision: checkpoint.revision + 1 },
+  });
+}
+
+function approvalHolding(overrides: Partial<Investment> = {}): Investment {
+  return {
+    ...investmentShape(randomUUID()),
+    name: "Synthetic",
+    isin: "INE009A01029",
+    amountMinor: 0,
+    acquisition: { quantityComplete: true, costComplete: true, lots: [] },
+    ...overrides,
+  };
+}
+
+it("M8 approves exact purchase, FIFO sale, cash dividend, actual withholding, fee, tax and direct reinvestment with manual parity and V2 restore", async () => {
+  const holding = approvalHolding();
+  await publishApprovalFixtures([{ store: "investments", id: holding.id, row: holding }]);
+  const before = await downloadApprovalWorkspace();
+  const cache = new PanamDatabase(cloudWorkspaceName(ctx.one.ownerId));
+  const manual = await createTestDatabase();
+  const restored = await createTestDatabase();
+  try {
+    await hydrateWorkspace(ctx.one.ownerId, before.workspace, before.initialDigest, before.checkpoint);
+    const review = await financialReview([
+      `${approvalSecurity} purchase 2026-02-01 quantity 2.1250 price INR 80.125`,
+      `${approvalSecurity} sale 2026-03-01 quantity 1 price INR 120.125`,
+      `${approvalSecurity} dividend INR 10.00 TDS INR 1.30 2026-04-01`,
+      `${approvalSecurity} fee INR 2.21 2026-04-02`,
+      `${approvalSecurity} tax INR 3.45 2026-04-03`,
+      `${approvalSecurity} dividend INR 10.00 reinvestment quantity 0.1250 price INR 70.0025 TDS INR 1.30 2026-04-04 acquired on 2026-04-05`,
+    ]);
+    const saleCharges = [
+      { description: "Brokerage", amountMinor: 17 },
+      { description: "Exchange fee", amountMinor: 5 },
+    ];
+    const grossAmountMinor = 1000;
+    const withheldAmountMinor = 130;
+    const netAmountMinor = 870;
+    const approvals: InvestmentApproval[] = [
+      historicalPurchase,
+      { kind: "sale", chargesComplete: true, directCharges: saleCharges },
+      { kind: "dividend", grossAmountMinor, netAmountMinor, withheldAmountMinor },
+      { kind: "charge", grossAmountMinor: 221, netAmountMinor: 221 },
+      { kind: "tax", grossAmountMinor: 345, netAmountMinor: 345 },
+      { kind: "dividend", grossAmountMinor, netAmountMinor, withheldAmountMinor, reinvestedOn: "2026-04-05" },
+    ];
+    const request = () => approvalRequest(review, approvals.map((approval, index) => ({
+      index, investmentId: holding.id, approval,
+    })));
+    const results = await decideFinancial(request());
+    expect(results).toEqual(approvals.map(() => expect.objectContaining({ status: "applied", investmentId: holding.id })));
+    expect(await decideFinancial(request(), ctx.two)).toEqual(results);
+    const after = await downloadApprovalWorkspace();
+    expect(after.checkpoint.revision).toBe(before.checkpoint.revision + approvals.length);
+    const pull = await ctx.two(`/api/sync/pull?epoch=${before.checkpoint.epoch}&after=${before.checkpoint.revision}`);
+    const commits = pullSchema.parse(await pull.json()).commits;
+    expect(commits).toHaveLength(6);
+    for (const commit of commits) expect(commit.changes.map(({ store }) => store)).toEqual(["investments"]);
+    expect(await syncWorkspace(createRepoContext(cache), ctx.one.ownerId, new AbortController().signal, ctx.two)).toBe("synced");
+
+    const imported = (await cache.investments.get(holding.id))!;
+    const ids = review.lines.map(({ id }) => id);
+    const manualCtx = createRepoContext(manual.db);
+    await manual.db.investments.add(holding);
+    const bought = await recordInvestmentPurchase(manualCtx, {
+      id: ids[0]!, investmentId: holding.id, acquiredOn: "2026-02-01", quantity: "2.1250",
+      unitPriceDecimal: "80.125", payment: { kind: "historical" },
+      directCharges: historicalPurchase.directCharges,
+    });
+    const sold = await recordInvestmentDisposal(manualCtx, {
+      id: ids[1]!, investmentId: holding.id, disposedOn: "2026-03-01", quantity: "1",
+      unitPriceDecimal: "120.125", directCharges: saleCharges, proceeds: { kind: "historical" },
+    });
+    expect(bought.ok && sold.ok).toBe(true);
+    for (const [offset, input] of [
+      { occurredOn: "2026-04-01", kind: "cashDividend", grossAmountMinor, netAmountMinor, withheldAmountMinor },
+      { occurredOn: "2026-04-02", kind: "fee", grossAmountMinor: 221, netAmountMinor: 221 },
+      { occurredOn: "2026-04-03", kind: "tax", grossAmountMinor: 345, netAmountMinor: 345 },
+      { occurredOn: "2026-04-04", kind: "cashDividend", grossAmountMinor, netAmountMinor, withheldAmountMinor,
+        reinvestment: { lotId: ids[5]!, acquiredOn: "2026-04-05", quantity: "0.125", unitPriceDecimal: "70.0025", costMinor: 870 } },
+    ].entries()) {
+      const recorded = await recordInvestmentDistribution(manualCtx, {
+        ...input, kind: input.kind as "cashDividend" | "fee" | "tax",
+        id: ids[offset + 2]!, investmentId: holding.id, proceeds: { kind: "historical" },
+      });
+      expect(recorded.ok).toBe(true);
+    }
+    const manuallyRecorded = (await manual.db.investments.get(holding.id))!;
+    function withSource<T extends { id: string }>(row: T) {
+      return { ...row, sourceEvidence: `demat:${review.id}:${row.id}` };
+    }
+    expect(imported.acquisition?.lots).toEqual([
+      withSource(manuallyRecorded.acquisition!.lots[0]!),
+      manuallyRecorded.acquisition!.lots[1],
+    ]);
+    expect(imported.disposals).toEqual(manuallyRecorded.disposals?.map(withSource));
+    expect(imported.distributions).toEqual(manuallyRecorded.distributions?.map(withSource));
+    expect(investmentPosition(imported, "2026-12-01")).toEqual(investmentPosition(manuallyRecorded, "2026-12-01"));
+    expect(imported.acquisition?.lots[0]).toMatchObject({ quantity: "2.125", unitPriceDecimal: "80.125", sourceEvidence: `demat:${review.id}:${ids[0]}` });
+    expect(acquisitionCostMinor(imported.acquisition!.lots[0]!)).toEqual({ ok: true, value: 17143 });
+    expect(imported.disposals?.[0]).toMatchObject({
+      authoritativeGrossMinor: 12013, netProceedsMinor: 11991,
+      allocations: [{ lotId: ids[0], quantity: "1", costMinor: expect.any(Number) }],
+    });
+    expect(imported.distributions?.[0]).toMatchObject({ grossAmountMinor, netAmountMinor, withheldAmountMinor });
+    expect(imported.acquisition?.lots[1]).toMatchObject({
+      reinvestmentFrom: ids[5], acquiredOn: "2026-04-05", quantity: "0.125",
+      unitPriceDecimal: "70.0025", confirmedGrossAmountMinor: 870,
+    });
+    expect(acquisitionCostMinor(imported.acquisition!.lots[1]!)).toEqual({ ok: true, value: 870 });
+    expect(after.workspace.backup.accounts).toEqual(before.workspace.backup.accounts);
+    expect(after.workspace.backup.transactions).toEqual(before.workspace.backup.transactions);
+    expect(after.workspace.backup.investmentOccurrences).toEqual(before.workspace.backup.investmentOccurrences);
+    expect(after.workspace.backup.settings).toEqual(before.workspace.backup.settings);
+    const backup = await exportV2Backup(cache);
+    expect((await restoreBackup(restored.db, backup)).ok).toBe(true);
+    expect(await restored.db.investments.get(holding.id)).toEqual(imported);
+    expect(await restored.db.accounts.toArray()).toEqual(await cache.accounts.toArray());
+    expect(await restored.db.transactions.toArray()).toEqual(await cache.transactions.toArray());
+    expect(await restored.db.settings.get("app")).toEqual({
+      ...await cache.settings.get("app"),
+      updatedAt: expect.any(Number),
+    });
+    expect(JSON.parse(backup)).not.toHaveProperty("commandReceipts");
+    await expect(exportV1Backup(restored.db)).rejects.toThrow(/V1 export/);
+  } finally {
+    await cache.delete();
+    await manual.destroy();
+    await restored.destroy();
+  }
+});
+
+it("M8 handles concurrent approval, conflicting identity reuse, independent sibling commit, rollback and retry", async () => {
+  const holding = approvalHolding();
+  delete holding.acquisition;
+  await publishApprovalFixtures([{ store: "investments", id: holding.id, row: holding }]);
+  const review = await financialReview([
+    `${approvalSecurity} purchase 2026-02-02 quantity 1.125 price INR 80.008`,
+    `${approvalSecurity} purchase 2026-02-03 quantity 2.125 price INR 80.009`,
+  ]);
+  const input = (index: number, approval: InvestmentApproval = historicalPurchase) => ({
+    index, investmentId: holding.id, approval,
+  });
+  const request = (...selected: number[]) => approvalRequest(review, selected.map((index) => input(index)));
+  const before = await downloadApprovalWorkspace();
+  const failId = review.lines[1]!.id;
+  await ctx.operator.query(`
+    CREATE FUNCTION panam.m8_abort_approval() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF NEW.id = '${failId}'::uuid AND NEW.decision = 'applied' THEN
+        RAISE EXCEPTION 'Synthetic approval persistence failure';
+      END IF;
+      RETURN NEW;
+    END $$;
+    CREATE TRIGGER m8_abort_approval BEFORE UPDATE ON panam.investment_review_lines
+    FOR EACH ROW EXECUTE FUNCTION panam.m8_abort_approval();
+  `);
+  try {
+    const bad = await decideFinancial(request(1));
+    expect(bad).toEqual([expect.objectContaining({ status: "failed" })]);
+    expect((await downloadApprovalWorkspace()).workspace.backup).toEqual(before.workspace.backup);
+    expect((await downloadApprovalWorkspace()).checkpoint).toEqual(before.checkpoint);
+    expect((await investmentReview(review.id)).lines[1]?.decision).toBeNull();
+    expect((await ctx.operator.query("SELECT id FROM panam.command_receipts WHERE owner_id=$1 AND id=$2", [
+      ctx.one.ownerId, failId,
+    ])).rowCount).toBe(0);
+    const [first, concurrent] = await Promise.all([
+      decideFinancial(request(0, 1)),
+      decideFinancial(request(0), ctx.two),
+    ]);
+    expect(first.map(({ status }) => status)).toEqual(["applied", "failed"]);
+    expect(concurrent).toEqual(first.slice(0, 1));
+    const after = await downloadApprovalWorkspace();
+    expect(after.checkpoint.revision).toBe(before.checkpoint.revision + 1);
+    expect(after.workspace.backup.investments.find(({ id }) => id === holding.id)?.acquisition?.lots).toHaveLength(1);
+    const conflict = await decideFinancial(approvalRequest(review, [
+      input(0, { kind: "purchase", directCharges: { complete: false, items: [] } }),
+    ]));
+    expect(conflict).toEqual([expect.objectContaining({ status: "failed", message: expect.stringMatching(/already used/) })]);
+    expect((await downloadApprovalWorkspace()).checkpoint).toEqual(after.checkpoint);
+  } finally {
+    await ctx.operator.query("DROP TRIGGER m8_abort_approval ON panam.investment_review_lines; DROP FUNCTION panam.m8_abort_approval()");
+  }
+  const unknown: InvestmentApproval = { kind: "purchase", directCharges: { complete: false, items: [] } };
+  const retry = () => approvalRequest(review, [input(1, unknown)]);
+  expect(await decideFinancial(retry())).toEqual([expect.objectContaining({ status: "applied" })]);
+  expect(await decideFinancial(retry())).toEqual([expect.objectContaining({ status: "applied" })]);
+  const after = await downloadApprovalWorkspace();
+  const stored = after.workspace.backup.investments.find(({ id }) => id === holding.id)!;
+  expect(stored.acquisition).toMatchObject({ quantityComplete: false, costComplete: false });
+  expect(stored.acquisition?.lots).toHaveLength(2);
+  expect(acquisitionCostMinor(stored.acquisition!.lots[1]!)).toEqual({ ok: true, value: undefined });
+  expect(after.checkpoint.revision).toBe(before.checkpoint.revision + 2);
+  expect(after.workspace.backup.transactions).toEqual(before.workspace.backup.transactions);
+});
+
+it("M8 rejects altered or insufficient source evidence, foreign source lines, foreign holdings and incompatible mappings", async () => {
+  const holding = approvalHolding();
+  const mismatch = approvalHolding({ isin: "INE002A01018" });
+  await publishApprovalFixtures([holding, mismatch].map((row) => ({ store: "investments", id: row.id, row })));
+  const valid = await financialReview([`${approvalSecurity} purchase 2026-03-10 quantity 1 price INR 80.00`]);
+  const altered = await financialReview(
+    [`${approvalSecurity} purchase 2026-03-11 quantity 1 price INR 80.00`],
+    (candidate) => ({ ...candidate, quantity: { value: "1000", source: "1" } }),
+  );
+  const insufficient = await financialReview([`${approvalSecurity} purchase 2026-03-12 quantity 1`]);
+  const tax = await financialReview([`${approvalSecurity} TDS INR 1.10 2026-03-12`]);
+  const before = await downloadApprovalWorkspace();
+  const request = (review: InvestmentImportView, investmentId = holding.id, approval: InvestmentApproval = historicalPurchase) =>
+    approvalRequest(review, [{ index: 0, investmentId, approval }]);
+  for (const outcome of [
+    await decideFinancial(request(valid), ctx.other),
+    await decideFinancial(request({ ...valid, lines: altered.lines })),
+    await decideFinancial(request(valid, ctx.foreignInvestmentId)),
+    await decideFinancial(request(valid, mismatch.id)),
+    await decideFinancial(request(altered)),
+    await decideFinancial(request(insufficient)),
+    await decideFinancial(request(tax, holding.id, { kind: "tax", grossAmountMinor: 110, netAmountMinor: 110 })),
+    await decideFinancial(request(valid, holding.id, { kind: "sale", chargesComplete: true, directCharges: [] })),
+  ]) expect(outcome).toEqual([expect.objectContaining({ status: "failed" })]);
+  expect((await downloadApprovalWorkspace()).checkpoint).toEqual(before.checkpoint);
+  expect((await downloadApprovalWorkspace()).workspace.backup).toEqual(before.workspace.backup);
+  expect((await investmentReview(valid.id)).lines[0]?.decision).toBeNull();
+  expect(await decideFinancial(request(valid))).toEqual([expect.objectContaining({ status: "applied" })]);
+  const overlapping = await financialReview([valid.lines[0]!.extracted.sourceText]);
+  expect(await decideFinancial(request(overlapping))).toEqual([
+    expect.objectContaining({ status: "failed", message: expect.stringMatching(/already been approved/) }),
+  ]);
+  expect((await downloadApprovalWorkspace()).checkpoint.revision).toBe(before.checkpoint.revision + 1);
+});
+
+it("M8 links an already booked purchase without rewriting the debit or adding a contribution", async () => {
+  const local = await createTestDatabase();
+  const localCtx = createRepoContext(local.db);
+  try {
+    const fixtures = await runUnitOfWork(localCtx, async (uow) => {
+      const bank = await uow.accounts.create({ name: "Synthetic linked account", type: "bank", balanceMinor: 500_000 });
+      const transaction = await uow.transactions.create({
+        amountMinor: 17143,
+        accountId: bank.id,
+        type: "expense",
+        note: "Booked evidence",
+        localDate: "2026-02-15",
+        occurredAt: startOfLocalDayInstant("2026-02-15"),
+        isSplit: false,
+        isLendingRepayment: false,
+        isCardPaymentSettlement: false,
+      });
+      const holding = approvalHolding({ accountId: bank.id, amountMinor: transaction.amountMinor, linkedTransactionId: transaction.id });
+      return { bank: (await uow.accounts.get(bank.id))!, transaction, holding };
+    });
+    const { bank, transaction, holding } = fixtures;
+    await local.db.investments.add(holding);
+    await publishApprovalFixtures([
+      { store: "accounts", id: bank.id, row: bank },
+      { store: "transactions", id: transaction.id, row: transaction },
+      { store: "investments", id: holding.id, row: holding },
+    ]);
+    const before = await downloadApprovalWorkspace();
+    const review = await financialReview([`${approvalSecurity} purchase 2026-02-15 quantity 2.125 price INR 80.125`]);
+    const lineId = review.lines[0]!.id;
+    const approve = (existingTransactionId: string) => approvalRequest(review, [{
+      index: 0, investmentId: holding.id, approval: { ...historicalPurchase, existingTransactionId },
+    }]);
+    expect(await decideFinancial(approve(ctx.transactionId))).toEqual([expect.objectContaining({ status: "failed" })]);
+    expect((await downloadApprovalWorkspace()).checkpoint).toEqual(before.checkpoint);
+    expect(await decideFinancial(approve(transaction.id))).toEqual([expect.objectContaining({ status: "applied" })]);
+    expect(await decideFinancial(approve(transaction.id))).toEqual([expect.objectContaining({ status: "applied" })]);
+    const after = await downloadApprovalWorkspace();
+    const manual = await recordInvestmentPurchase(localCtx, {
+      id: lineId, investmentId: holding.id, acquiredOn: "2026-02-15",
+      quantity: "2.125", unitPriceDecimal: "80.125", directCharges: historicalPurchase.directCharges,
+      payment: { kind: "linked", transactionId: transaction.id },
+    });
+    if (!manual.ok) throw Error(manual.error.message);
+    expect(after.checkpoint.revision).toBe(before.checkpoint.revision + 1);
+    expect(after.workspace.backup.accounts).toEqual(before.workspace.backup.accounts);
+    expect(after.workspace.backup.transactions).toEqual(before.workspace.backup.transactions);
+    expect(after.workspace.backup.investmentOccurrences).toEqual(before.workspace.backup.investmentOccurrences);
+    expect(after.workspace.backup.investments.find(({ id }) => id === holding.id)?.acquisition?.lots).toEqual([
+      { ...manual.value, sourceEvidence: `demat:${review.id}:${lineId}` },
+    ]);
+    expect((await investmentReview(review.id)).lines[0]).toMatchObject({
+      decision: "applied", investmentId: holding.id, transactionId: transaction.id,
+    });
+  } finally {
+    await local.destroy();
+  }
+});
+
+it("M8 approves a same-owner FIFO transfer through both postimages and rejects unauthorized or incompatible targets", async () => {
+  const local = await createTestDatabase();
+  const localCtx = createRepoContext(local.db);
+  try {
+    const accounts = await runUnitOfWork(localCtx, async (uow) => [
+      await uow.accounts.create({ name: "Synthetic from", type: "bank", balanceMinor: 17_000 }),
+      await uow.accounts.create({ name: "Synthetic to", type: "bank", balanceMinor: 21_000 }),
+    ]);
+    const source = approvalHolding({
+      name: "Synthetic source",
+      accountId: accounts[0]!.id,
+      acquisition: {
+        quantityComplete: true,
+        costComplete: true,
+        lots: [{
+          id: randomUUID(), acquiredOn: "2026-02-01", quantity: "2.125",
+          unitPriceDecimal: "80.125", directCharges: historicalPurchase.directCharges,
+        }],
+      },
+    });
+    const destination = approvalHolding({ name: "Synthetic destination", accountId: accounts[1]!.id });
+    const incompatible = approvalHolding({ isin: "INE002A01018", accountId: accounts[1]!.id });
+    const sameAccount = approvalHolding({ accountId: accounts[0]!.id });
+    await local.db.investments.bulkAdd([source, destination]);
+    await publishApprovalFixtures([
+      ...accounts.map((row) => ({ store: "accounts", id: row.id, row })),
+      ...[source, destination, incompatible, sameAccount].map((row) => ({ store: "investments", id: row.id, row })),
+    ]);
+    const review = await financialReview([
+      `${approvalSecurity} transfer out 2026-03-01 quantity 1.06250`,
+      `${approvalSecurity} transfer in 2026-03-02 quantity 1`,
+    ]);
+    const before = await downloadApprovalWorkspace();
+    const request = (destinationId: string, index = 0) => approvalRequest(review, [{
+      index, investmentId: source.id, approval: { kind: "transfer", destinationId },
+    }]);
+    for (const invalid of [randomUUID(), ctx.foreignInvestmentId, source.id, sameAccount.id, incompatible.id])
+      expect(await decideFinancial(request(invalid))).toEqual([expect.objectContaining({ status: "failed" })]);
+    expect(await decideFinancial(request(destination.id, 1))).toEqual([expect.objectContaining({ status: "failed" })]);
+    expect((await downloadApprovalWorkspace()).checkpoint).toEqual(before.checkpoint);
+    await ctx.operator.query(`
+      CREATE FUNCTION panam.m8_abort_transfer() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.id = '${destination.id}' AND NEW.transfers IS NOT NULL THEN
+          RAISE EXCEPTION 'Synthetic destination write failure';
+        END IF;
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER m8_abort_transfer BEFORE UPDATE ON panam.investments
+      FOR EACH ROW EXECUTE FUNCTION panam.m8_abort_transfer();
+    `);
+    try {
+      expect(await decideFinancial(request(destination.id))).toEqual([expect.objectContaining({ status: "failed" })]);
+      const rolledBack = await downloadApprovalWorkspace();
+      expect(rolledBack.checkpoint).toEqual(before.checkpoint);
+      expect(rolledBack.workspace.backup).toEqual(before.workspace.backup);
+      expect((await investmentReview(review.id)).lines[0]?.decision).toBeNull();
+    } finally {
+      await ctx.operator.query("DROP TRIGGER m8_abort_transfer ON panam.investments; DROP FUNCTION panam.m8_abort_transfer()");
+    }
+    expect(await decideFinancial(request(destination.id))).toEqual([expect.objectContaining({ status: "applied" })]);
+    expect(await decideFinancial(request(destination.id))).toEqual([expect.objectContaining({ status: "applied" })]);
+
+    const lineId = review.lines[0]!.id;
+    const manualInput = {
+      id: lineId, sourceId: source.id, destinationId: destination.id,
+      transferredOn: "2026-03-01", quantity: "1.0625",
+    };
+    const plan = previewInvestmentTransfer(source, destination, manualInput);
+    if (!plan.ok) throw Error(plan.error.message);
+    const manual = await investmentsRepository(localCtx).recordTransfer(manualInput, plan.value.transfer);
+    if (!manual.ok) throw Error(manual.error.message);
+    const after = await downloadApprovalWorkspace();
+    const sourceAfter = after.workspace.backup.investments.find(({ id }) => id === source.id)!;
+    const destinationAfter = after.workspace.backup.investments.find(({ id }) => id === destination.id)!;
+    const provenance = `demat:${review.id}:${lineId}`;
+    expect(sourceAfter.transfers).toEqual([{ ...manual.value, sourceEvidence: provenance }]);
+    expect(destinationAfter.transfers).toEqual(sourceAfter.transfers);
+    const sourcePosition = investmentPosition(sourceAfter, "2026-03-02");
+    const destinationPosition = investmentPosition(destinationAfter, "2026-03-02");
+    if (!sourcePosition.ok || !destinationPosition.ok) throw Error("Missing transferred positions");
+    expect(sourcePosition.value.quantity).toBe("1.0625");
+    expect(destinationPosition.value.quantity).toBe("1.0625");
+    const fromBasis = sourcePosition.value.remainingCostMinor;
+    const toBasis = destinationPosition.value.remainingCostMinor;
+    if (fromBasis === undefined || toBasis === undefined) throw Error("Known basis became unknown after transfer");
+    expect(fromBasis + toBasis).toBe(17143);
+    expect(after.workspace.backup.accounts).toEqual(before.workspace.backup.accounts);
+    expect(after.workspace.backup.transactions).toEqual(before.workspace.backup.transactions);
+    expect(after.checkpoint.revision).toBe(before.checkpoint.revision + 1);
+    const pull = await ctx.two(`/api/sync/pull?epoch=${before.checkpoint.epoch}&after=${before.checkpoint.revision}`);
+    expect(pullSchema.parse(await pull.json()).commits).toEqual([{
+      revision: after.checkpoint.revision,
+      changes: expect.arrayContaining([
+        expect.objectContaining({ store: "investments", id: source.id }),
+        expect.objectContaining({ store: "investments", id: destination.id }),
+      ]),
+    }]);
+  } finally {
+    await local.destroy();
+  }
+});
+
+it("M8 preserves unknown cost through FIFO approval and rejects a sale with incomplete unit history", async () => {
+  const holding = approvalHolding({
+    acquisition: {
+      lots: [{ id: randomUUID(), acquiredOn: "2026-02-01", quantity: "2.125" }],
+      quantityComplete: true,
+      costComplete: false,
+    },
+  });
+  const incomplete = approvalHolding({
+    acquisition: { ...holding.acquisition!, quantityComplete: false },
+  });
+  await publishApprovalFixtures([holding, incomplete].map((row) => ({
+    store: "investments", id: row.id, row,
+  })));
+  const review = await financialReview([
+    `${approvalSecurity} sale 2026-03-01 quantity 1.125 price INR 120.125 gross sale amount INR 135.00`,
+  ]);
+  const approval: InvestmentApproval = {
+    kind: "sale", chargesComplete: true, directCharges: [{ description: "Fee", amountMinor: 12 }],
+  };
+  const input = (investmentId: string, confirmed: InvestmentApproval = approval) =>
+    approvalRequest(review, [{ index: 0, investmentId, approval: confirmed }]);
+  const before = await downloadApprovalWorkspace();
+  expect(await decideFinancial(input(incomplete.id, { ...approval, confirmedGrossAmountMinor: 13500 }))).toEqual([
+    expect.objectContaining({ status: "failed" }),
+  ]);
+  expect(await decideFinancial(input(holding.id))).toEqual([expect.objectContaining({ status: "failed" })]);
+  expect((await downloadApprovalWorkspace()).checkpoint).toEqual(before.checkpoint);
+
+  expect(await decideFinancial(input(holding.id, { ...approval, confirmedGrossAmountMinor: 13500 }))).toEqual([
+    expect.objectContaining({ status: "applied" }),
+  ]);
+  const after = await downloadApprovalWorkspace();
+  const result = after.workspace.backup.investments.find(({ id }) => id === holding.id)!;
+  expect(result.disposals?.[0]).toMatchObject({
+    calculatedGrossMinor: 13514,
+    authoritativeGrossMinor: 13500,
+    netProceedsMinor: 13488,
+    allocations: [{ lotId: holding.acquisition!.lots[0]!.id, quantity: "1.125" }],
+  });
+  expect(result.disposals?.[0]).not.toHaveProperty("realizedGainMinor");
+  expect(investmentPosition(result, "2026-03-02")).toMatchObject({
+    ok: true,
+    value: { quantity: "1", unknownRealizedCount: 1, remainingCostMinor: undefined },
+  });
+  expect(after.workspace.backup.transactions).toEqual(before.workspace.backup.transactions);
+  expect(after.checkpoint.revision).toBe(before.checkpoint.revision + 1);
+});
+
+it("M8 attaches a cash dividend to its already-booked net receipt without another credit", async () => {
+  const local = await createTestDatabase();
+  const manualCtx = createRepoContext(local.db);
+  try {
+    const { bank, credit } = await runUnitOfWork(manualCtx, async (uow) => {
+      const account = await uow.accounts.create({ name: "Synthetic dividend bank", type: "bank", balanceMinor: 12_000 });
+      const credit = await uow.transactions.create({
+        type: "income", amountMinor: 870, accountId: account.id,
+        localDate: "2026-04-07", occurredAt: startOfLocalDayInstant("2026-04-07"),
+        note: "Already booked", isSplit: false, isLendingRepayment: false,
+        isCardPaymentSettlement: false,
+      });
+      return { bank: (await uow.accounts.get(account.id))!, credit };
+    });
+    const holding = approvalHolding({ accountId: bank.id });
+    await local.db.investments.add(holding);
+    await publishApprovalFixtures([
+      { store: "accounts", id: bank.id, row: bank },
+      { store: "transactions", id: credit.id, row: credit },
+      { store: "investments", id: holding.id, row: holding },
+    ]);
+    const review = await financialReview([
+      `${approvalSecurity} dividend INR 10.00 TDS INR 1.30 2026-04-07`,
+    ]);
+    const before = await downloadApprovalWorkspace();
+    const request = (existingTransactionId: string) => approvalRequest(review, [{
+      index: 0, investmentId: holding.id, approval: {
+        kind: "dividend", grossAmountMinor: 1000, netAmountMinor: 870, withheldAmountMinor: 130,
+        existingTransactionId,
+      },
+    }]);
+    expect(await decideFinancial(request(ctx.transactionId))).toEqual([
+      expect.objectContaining({ status: "failed" }),
+    ]);
+    expect((await downloadApprovalWorkspace()).checkpoint).toEqual(before.checkpoint);
+    expect(await decideFinancial(request(credit.id))).toEqual([expect.objectContaining({ status: "applied" })]);
+    expect(await decideFinancial(request(credit.id))).toEqual([expect.objectContaining({ status: "applied" })]);
+    const lineId = review.lines[0]!.id;
+    const manual = await recordInvestmentDistribution(manualCtx, {
+      id: lineId, investmentId: holding.id, occurredOn: "2026-04-07",
+      kind: "cashDividend", grossAmountMinor: 1000, netAmountMinor: 870, withheldAmountMinor: 130,
+      proceeds: { kind: "linked", transactionId: credit.id, accountId: bank.id },
+    });
+    if (!manual.ok) throw Error(manual.error.message);
+    const after = await downloadApprovalWorkspace();
+    expect(after.checkpoint.revision).toBe(before.checkpoint.revision + 1);
+    expect(after.workspace.backup.accounts).toEqual(before.workspace.backup.accounts);
+    expect(after.workspace.backup.transactions).toHaveLength(before.workspace.backup.transactions.length);
+    expect(after.workspace.backup.transactions.find(({ id }) => id === credit.id)).toEqual({
+      ...await local.db.transactions.get(credit.id),
+      updatedAt: expect.any(Number),
+    });
+    expect(after.workspace.backup.investments.find(({ id }) => id === holding.id)?.distributions).toEqual([
+      { ...manual.value, sourceEvidence: `demat:${review.id}:${lineId}` },
+    ]);
+    expect((await investmentReview(review.id)).lines[0]).toMatchObject({
+      decision: "applied", investmentId: holding.id, transactionId: credit.id,
+    });
+  } finally {
+    await local.destroy();
+  }
 });

@@ -5,15 +5,17 @@ import type {
   InvestmentDistribution,
   Transaction,
 } from "../src/domain/models/entities";
-import { acquisitionCostMinor } from "@/domain/services/investment-lots";
+import { sortedStringify } from "../src/data/backup/json";
 import { payloadSchema } from "../src/data/backup/v2";
 import type { Change } from "../src/data/cloud/sync";
 import { workspaceTables } from "../src/data/cloud/workspace-tables";
 import {
+  attachExistingDistributionPayment,
   compatibleDistributionCredit,
   compatibleDistributionDebit,
   distributionLinksError,
   eligibleDistributionAccount,
+  matchesReinvestmentLot,
   preservesDistributionCredit,
   preservesDistributionEvidence,
   type DistributionLinkRows,
@@ -26,17 +28,6 @@ type Row = Record<string, unknown>;
 function invalid(message: string): never {
   throw new HttpError(422, message);
 }
-
-const relatedFilters = {
-  investmentOccurrences: "linked_transaction_id=ANY($2::text[])",
-  recurringOccurrences: "linked_transaction_id=ANY($2::text[])",
-  emiInstallments: "linked_transaction_id=ANY($2::text[])",
-  loanInstallments: "linked_transaction_id=ANY($2::text[])",
-  cardPayments:
-    "card_transaction_id=ANY($2::text[]) OR source_transaction_id=ANY($2::text[]) OR fee_transaction_id=ANY($2::text[])",
-  lendingEntries: "linked_transaction_id=ANY($2::text[]) OR source_transaction_id=ANY($2::text[])",
-  splitAllocations: "transaction_id=ANY($2::text[])",
-} as Record<string, string>;
 
 const relatedStores = [
   "investmentOccurrences",
@@ -70,7 +61,10 @@ async function readDistributionTransactions(
   ids: string[],
 ): Promise<Transaction[]> {
   const { rows } = await client.query<{ data: Row }>(
-    `SELECT to_jsonb(t) AS data FROM panam.transactions t WHERE t.owner_id=$1 AND (${filter})`,
+    `SELECT to_jsonb(t) || jsonb_build_object('additional_payment_methods', (
+       SELECT jsonb_agg(to_jsonb(m)) FROM panam.transaction_payment_methods m
+       WHERE m.owner_id=t.owner_id AND m.transaction_id=t.id
+     )) AS data FROM panam.transactions t WHERE t.owner_id=$1 AND (${filter})`,
     [owner, ids],
   );
   return rows.map(({ data }) => decode(data, ["has_additional_payment_methods"]) as unknown as Transaction);
@@ -92,7 +86,8 @@ export async function assertDistributionCommand(
   if (!relevant) return false;
   const startsDistribution = changes.some(
     ({ store, row }) =>
-      (store === "investments" && row?.distributions !== undefined) ||
+      (store === "investments" && (row?.distributions !== undefined ||
+        (row?.acquisition as Investment["acquisition"] | undefined)?.lots.some(({ reinvestmentFrom }) => reinvestmentFrom))) ||
       (store === "transactions" && row?.investmentDistribution !== undefined),
   );
   if (!startsDistribution) {
@@ -110,22 +105,28 @@ export async function assertDistributionCommand(
     const after = row as unknown as Investment | null;
     if (before && !preservesDistributionEvidence(before, after))
       invalid("This command would alter confirmed distribution evidence.");
+    const previousLots = before?.acquisition?.lots ?? [];
+    const nextLots = after?.acquisition?.lots ?? [];
+    for (const lot of previousLots) {
+      if (lot.reinvestmentFrom && !nextLots.some((next) => sortedStringify(next) === sortedStringify(lot)))
+        invalid("This command would alter an originating reinvestment lot.");
+    }
+    for (const lot of nextLots) {
+      if (!lot.reinvestmentFrom || previousLots.some((prior) => prior.id === lot.id && prior.reinvestmentFrom === lot.reinvestmentFrom)) continue;
+      const distribution = after?.distributions?.find(({ id }) => id === lot.reinvestmentFrom);
+      if (!distribution || !matchesReinvestmentLot(distribution, lot))
+        invalid("A reinvestment lot requires matching originating distribution evidence.");
+    }
     if (after?.distributions) {
       if (!payloadSchema.shape.investments.element.safeParse(row).success)
         invalid("Confirmed distributions do not match validation evidence.");
       const beforeLength = before?.distributions?.length ?? 0;
+      const lots = after.acquisition?.lots ?? [];
       for (const distribution of after.distributions.slice(beforeLength)) {
-        if (distribution.reinvestment === undefined) continue;
-        const lot = after.acquisition?.lots?.find((l) => l.reinvestmentFrom === distribution.id);
-        if (!lot)
-          invalid("A direct reinvestment requires a matching acquisition lot in the same command.");
-        if (lot.id !== distribution.reinvestment.lotId)
-          invalid("The reinvestment lot id must match the distribution evidence.");
-        if (lot.purchase?.kind !== "historical")
-          invalid("A reinvestment lot must be a historical acquisition.");
-        const cost = acquisitionCostMinor(lot);
-        if (!cost.ok || cost.value !== distribution.reinvestment.costMinor)
-          invalid("The reinvestment lot cost must equal the dividend net.");
+        if (!distribution.reinvestment) continue;
+        const linked = lots.filter(({ reinvestmentFrom }) => reinvestmentFrom === distribution.id);
+        if (linked.length !== 1 || !matchesReinvestmentLot(distribution, linked[0]!))
+          invalid("A direct reinvestment requires one acquisition lot with matching units, price, date and net basis.");
       }
       additions.push(...after.distributions.slice(beforeLength));
     }
@@ -156,17 +157,27 @@ export async function assertDistributionCommand(
     const change = transactionChanges.find((entry) => entry.id === transactionId);
     const after = change?.row as unknown as Transaction | null | undefined;
     const before = beforeTx.get(transactionId!);
-    if (!after || !compatibleDistributionTx(before, after, distribution))
-      invalid("The command must include an exact matching distribution transaction.");
+    if (!after || !accountId ||
+        after.investmentDistribution?.investmentId !== distribution.investmentId ||
+        after.investmentDistribution.distributionId !== distribution.id)
+      invalid("The command must include the exact matching distribution provenance.");
     if (proceeds.kind === "funded") {
-      if (before) invalid("A new distribution transaction cannot replace an existing transaction.");
-      accountDeltas.set(
-        accountId!,
-        (accountDeltas.get(accountId!) ?? 0n) + BigInt(distribution.netAmountMinor),
-      );
-      requiredAccountChanges.add(accountId!);
+      const compatible = distribution.kind === "cashDividend"
+        ? compatibleDistributionCredit
+        : compatibleDistributionDebit;
+      const unlinked = { ...after };
+      delete unlinked.investmentDistribution;
+      if (before || !compatible(unlinked, accountId, distribution.netAmountMinor, distribution.occurredOn))
+        invalid("A new distribution requires an exact new transaction.");
+      const delta = BigInt(distribution.netAmountMinor) * (distribution.kind === "cashDividend" ? 1n : -1n);
+      accountDeltas.set(accountId, (accountDeltas.get(accountId) ?? 0n) + delta);
+      requiredAccountChanges.add(accountId);
     } else {
-      if (!before || before.investmentDistribution || !sameOriginalDistribution(before, after!))
+      const linked = before && attachExistingDistributionPayment(before, distribution);
+      if (!linked || !linked.ok ||
+          sortedStringify({ ...linked.value, updatedAt: undefined, additionalPaymentMethods: undefined }) !==
+          sortedStringify({ ...after, updatedAt: undefined, additionalPaymentMethods: undefined }) ||
+          after.additionalPaymentMethods?.length)
         invalid("Choose an existing transaction and preserve its original distribution evidence.");
       if (!accountDeltas.has(accountId!)) accountDeltas.set(accountId!, 0n);
     }
@@ -228,8 +239,8 @@ export async function assertDistributionCommand(
     const before = beforeAccounts.get(id);
     const change = accountChanges.find((entry) => entry.id === id);
     const after = change ? (change.row as unknown as Account | null) : before;
-    if (!before || !after) continue;
     if (
+      !before || !after ||
       !eligibleDistributionAccount(before) ||
       !eligibleDistributionAccount(after) ||
       before.type !== after.type ||
@@ -238,40 +249,11 @@ export async function assertDistributionCommand(
       invalid("The distribution transaction requires an available account and its updated balance.");
     if (
       !Number.isSafeInteger(after.balanceMinor) ||
-      BigInt(after.balanceMinor) !== BigInt(before.balanceMinor) + BigInt(distributionDelta(id, additions))
+      BigInt(after.balanceMinor) !== BigInt(before.balanceMinor) + delta
     )
       invalid("The account balance does not match the distribution transaction.");
   }
   return true;
-}
-
-function compatibleDistributionTx(
-  before: Transaction | undefined,
-  after: Transaction | null | undefined,
-  distribution: InvestmentDistribution,
-): boolean {
-  if (!after) return false;
-  if (distribution.kind === "cashDividend")
-    return compatibleDistributionCredit(after, distribution.proceeds.accountId!, distribution.netAmountMinor, distribution.occurredOn);
-  return compatibleDistributionDebit(after, distribution.proceeds.accountId!, distribution.netAmountMinor, distribution.occurredOn);
-}
-
-function sameOriginalDistribution(before: Transaction, after: Transaction): boolean {
-  return (
-    before.investmentDistribution?.distributionId === after.investmentDistribution?.distributionId &&
-    before.investmentDistribution?.investmentId === after.investmentDistribution?.investmentId
-  );
-}
-
-function distributionDelta(accountId: string, additions: InvestmentDistribution[]): number {
-  let delta = 0;
-  for (const d of additions) {
-    if (d.proceeds.kind === "historical") continue;
-    if (d.proceeds.accountId !== accountId) continue;
-    const signed = d.kind === "cashDividend" ? d.netAmountMinor : -d.netAmountMinor;
-    delta += signed;
-  }
-  return delta;
 }
 
 /** Validate the final owner-scoped distribution relationships before advancing the checkpoint. */

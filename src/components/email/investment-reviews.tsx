@@ -3,8 +3,14 @@
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { z } from "zod";
 
-import { extractInvestmentDocument } from "@/domain/import/investmentDocument";
-import { formatPaise } from "@/domain/money";
+import {
+  extractInvestmentDocument,
+  hasExplicitInvestmentOperation,
+  dematReinvestmentDate,
+} from "@/domain/import/investmentDocument";
+import { newId } from "@/lib/ids";
+import { formatPaise, parseRupees } from "@/domain/money";
+import { compatibleTransferHoldings } from "@/domain/services/investment-disposals";
 import type { Investment } from "@/domain/models/entities";
 import { investmentsRepository } from "@/data/repositories/investments";
 import { importReviewProgress } from "@/lib/import-review-progress";
@@ -19,6 +25,7 @@ import {
   investmentUnlockResultSchema,
   investmentsSchema,
   matchInvestments,
+  type InvestmentApproval,
   type InvestmentCandidateView,
   type InvestmentImportView,
   type InvestmentLine,
@@ -424,7 +431,10 @@ function InvestmentCard({
             currency: parsed.currency,
             format: parsed.format,
           },
-          candidates: parsed.candidates,
+          candidates: parsed.candidates.map((candidate) => ({
+            ...candidate,
+            sourceProof: result.sourceProofs?.[candidate.sourceLine],
+          })),
         });
         onChanged();
       }
@@ -469,13 +479,17 @@ function InvestmentCard({
     }
   }
 
-  async function approveValuation(ids: string[]) {
+  async function approveValuation(
+    ids: string[],
+    financial?: { investmentId: string; approval: InvestmentApproval },
+  ) {
     if (!ids.length) return;
     setApproving(true);
     setOutcomes([]);
     try {
       const investmentMapping: Record<string, string> = {};
       for (const lid of ids) if (mapping[lid]) investmentMapping[lid] = mapping[lid]!;
+      if (financial) investmentMapping[ids[0]!] = financial.investmentId;
       const result = await client.json(investmentApproveResultSchema, `${ENDPOINT}/decide`, {
         operation: "approve",
         id: imp.id,
@@ -483,32 +497,7 @@ function InvestmentCard({
         selected: ids,
         confirmed: true,
         investmentMapping,
-      });
-      setOutcomes(result.outcomes);
-      if (result.outcomes.some((o) => o.status === "applied")) {
-        window.dispatchEvent(new Event(workspaceSyncRequestedEvent));
-        onChanged();
-      }
-    } catch (e) {
-      onError(e instanceof Error ? e.message : "Could not approve.");
-    } finally {
-      setApproving(false);
-    }
-  }
-
-  async function approveTransaction(lineId: string) {
-    setApproving(true);
-    setOutcomes([]);
-    try {
-      const investmentMapping: Record<string, string> = {};
-      if (mapping[lineId]) investmentMapping[lineId] = mapping[lineId]!;
-      const result = await client.json(investmentApproveResultSchema, `${ENDPOINT}/decide`, {
-        operation: "approve",
-        id: imp.id,
-        revision: imp.revision,
-        selected: [lineId],
-        confirmed: true,
-        investmentMapping,
+        ...(financial && { financialApprovals: { [ids[0]!]: financial.approval } }),
       });
       setOutcomes(result.outcomes);
       if (result.outcomes.some((o) => o.status === "applied")) {
@@ -657,12 +646,11 @@ function InvestmentCard({
           {/* Approvable investment transactions + cash-flow */}
           <section className="space-y-2" aria-label="Investment transactions">
             <h3 className="text-sm font-semibold">
-              Purchases, sales, dividends, charges & taxes ({transactions.length})
+              Purchases, sales, dividends, charges, taxes & transfers ({transactions.length})
             </h3>
             <p className="text-sm text-muted-foreground">
-              Confirm an existing investment mapping (and funding/proceeds account where the source
-              states a cash movement) before approving. Each approval posts through the validated
-              investment command; incomplete evidence stays unposted.
+              Match each line to its holding and confirm the statement amounts before recording it.
+              These approvals record historical evidence without moving cash.
             </p>
             {transactions.length === 0 && (
               <p className="text-sm text-muted-foreground">None extracted.</p>
@@ -674,7 +662,9 @@ function InvestmentCard({
                 investments={investments}
                 mapping={mapping}
                 setMapping={setMapping}
-                onApprove={approveTransaction}
+                onApprove={(id, investmentId, approval) =>
+                  approveValuation([id], { investmentId, approval })
+                }
                 busy={approving}
               />
             ))}
@@ -863,25 +853,113 @@ function TransactionLine({
   investments: Investment[];
   mapping: Record<string, string>;
   setMapping: (fn: (m: Record<string, string>) => Record<string, string>) => void;
-  onApprove: (lineId: string) => void;
+  onApprove: (lineId: string, investmentId: string, approval: InvestmentApproval) => void;
   busy: boolean;
 }) {
-  const c = (line.confirmed ?? line.extracted) as InvestmentCandidateView;
-  const tk = c.transactionKind
-    ? (TRANSACTION_KIND_LABEL[c.transactionKind] ?? c.transactionKind)
+  const c = (
+    line.decision ? (line.confirmed ?? line.extracted) : line.extracted
+  ) as InvestmentCandidateView;
+  const transactionKind = c.transactionKind;
+  const tk = transactionKind
+    ? (TRANSACTION_KIND_LABEL[transactionKind] ?? transactionKind)
     : UNKNOWN;
-  const amt = c.amountMinor ?? c.cashFlowMinor ?? null;
+  const amt = c.cashFlowMinor ?? c.amountMinor ?? null;
   const match = matchInvestments(c, investments);
-  const chosen = mapping[line.id] ?? match.investment?.id ?? "";
+  const chosen = line.investmentId ?? mapping[line.id] ?? match.investment?.id ?? "";
   const decided = line.decision === "applied" || line.decision === "ignored";
+  const trade = transactionKind === "purchase" || transactionKind === "sale";
+  const transfer = transactionKind === "transfer";
+  const reinvest = /\breinvest\w*\b/i.test(c.sourceText);
+  const acquisitionDate = dematReinvestmentDate(c.sourceText);
+  const supported =
+    c.sourceProof &&
+    c.date &&
+    !c.possibleDuplicate &&
+    !c.quantityDiscrepancy &&
+    hasExplicitInvestmentOperation(c) &&
+    (transfer ? c.isin && c.quantity : trade ? c.quantity && c.unitPriceDecimal : amt) &&
+    (!reinvest ||
+      (transactionKind === "dividend" && acquisitionDate && c.quantity && c.unitPriceDecimal)) &&
+    !(transactionKind === "tax" && /\b(?:tds|withhold\w*|withheld)\b/i.test(c.sourceText));
+  const sourceHolding = investments.find(({ id }) => id === chosen);
+  const destinations =
+    transfer && sourceHolding?.accountId
+      ? investments.filter(
+          (holding) => holding.accountId && compatibleTransferHoldings(sourceHolding, holding),
+        )
+      : [];
+  const [destinationId, setDestinationId] = useState("");
+  const destination = destinations.find(({ id }) => id === destinationId);
+  const [charges, setCharges] = useState<{ id: string; description: string; amount: string }[]>([]);
+  const [complete, setComplete] = useState(false);
+  const [gross, setGross] = useState("");
+  const [net, setNet] = useState("");
+  const [withheld, setWithheld] = useState("");
+  const [error, setError] = useState("");
+
+  function submit() {
+    if (!supported || !chosen) return;
+    setError("");
+    if (transactionKind === "transfer") {
+      if (destination)
+        onApprove(line.id, chosen, { kind: "transfer", destinationId: destination.id });
+    } else if (transactionKind === "purchase" || transactionKind === "sale") {
+      const directCharges = [];
+      for (const charge of charges) {
+        const amount = parseRupees(charge.amount, { allowZero: true });
+        if (!charge.description.trim() || !amount.ok || amount.value < 0) {
+          setError("Enter a description and a nonnegative amount for each charge.");
+          return;
+        }
+        directCharges.push({ description: charge.description.trim(), amountMinor: amount.value });
+      }
+      if (transactionKind === "sale" && !complete) return;
+      onApprove(
+        line.id,
+        chosen,
+        transactionKind === "purchase"
+          ? { kind: "purchase", directCharges: { complete, items: directCharges } }
+          : { kind: "sale", directCharges, chargesComplete: true },
+      );
+    } else if (
+      transactionKind === "dividend" ||
+      transactionKind === "charge" ||
+      transactionKind === "tax"
+    ) {
+      const grossAmount = parseRupees(gross);
+      const netAmount = transactionKind === "dividend" ? parseRupees(net) : grossAmount;
+      const withholding = withheld.trim() ? parseRupees(withheld, { allowZero: true }) : undefined;
+      if (
+        !grossAmount.ok ||
+        !netAmount.ok ||
+        (withholding && !withholding.ok) ||
+        grossAmount.value <= 0 ||
+        netAmount.value <= 0 ||
+        (withholding?.value ?? 0) < 0
+      ) {
+        setError("Enter positive whole-paise amounts and any actual withholding.");
+        return;
+      }
+      onApprove(line.id, chosen, {
+        kind: transactionKind,
+        grossAmountMinor: grossAmount.value,
+        netAmountMinor: netAmount.value,
+        ...(withholding ? { withheldAmountMinor: withholding.value } : {}),
+        ...(reinvest && acquisitionDate ? { reinvestedOn: acquisitionDate } : {}),
+      });
+    }
+  }
+
   return (
     <article className="space-y-1 rounded-md border p-2 text-sm">
       <div className="flex flex-wrap items-center gap-1">
         <Badge tone="muted">{KIND_LABEL[line.kind]}</Badge>
         <Badge tone="amber">{tk}</Badge>
-        {decided && <Badge tone={line.decision === "applied" ? "info" : "muted"}>
-          {line.decision === "applied" ? "Applied" : "Ignored"}
-        </Badge>}
+        {decided && (
+          <Badge tone={line.decision === "applied" ? "info" : "muted"}>
+            {line.decision === "applied" ? "Applied" : "Ignored"}
+          </Badge>
+        )}
         <strong>{c.securityName ?? UNKNOWN}</strong>
         {c.isin && <Badge tone="muted">ISIN {c.isin}</Badge>}
       </div>
@@ -891,9 +969,7 @@ function TransactionLine({
         {field("Date", c.date ?? UNKNOWN)}
         {field("Source line", `line ${c.sourceLine}`)}
       </div>
-      <p className="text-xs text-muted-foreground">
-        Source: {c.sourceText}
-      </p>
+      <p className="text-xs text-muted-foreground">Source: {c.sourceText}</p>
       {(c.possibleDuplicate || c.quantityDiscrepancy || c.ambiguousMatch || !match.investment) && (
         <div className="flex flex-wrap gap-1">
           {c.ambiguousMatch && <Badge tone="amber">Ambiguous identifier</Badge>}
@@ -902,7 +978,15 @@ function TransactionLine({
           {!match.investment && <Badge tone="amber">No automatic match</Badge>}
         </div>
       )}
-      {!decided && (
+      {!decided && !supported && (
+        <p className="text-xs text-muted-foreground">
+          Review only.{" "}
+          {c.sourceProof
+            ? "This line needs evidence or controls unavailable here."
+            : "Unlock the source to verify financial evidence."}
+        </p>
+      )}
+      {!decided && supported && (
         <label className="block">
           Confirm investment mapping
           <select
@@ -920,14 +1004,140 @@ function TransactionLine({
           </select>
         </label>
       )}
-      {!decided && chosen && (
-        <Button
-          size="sm"
-          disabled={busy}
-          onClick={() => void onApprove(line.id)}
-        >
-          Approve &rarr; {c.transactionKind}
-        </Button>
+      {!decided && supported && chosen && (
+        <fieldset className="space-y-2" disabled={busy}>
+          {transfer ? (
+            <label className="block">
+              Destination holding
+              <select
+                className={controlClass}
+                value={destination?.id ?? ""}
+                onChange={(event) => setDestinationId(event.target.value)}
+              >
+                <option value="">Choose the receiving holding…</option>
+                {destinations.map(({ id, name }) => (
+                  <option key={id} value={id}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : trade ? (
+            <>
+              {charges.map((charge) => (
+                <div className="flex flex-wrap items-end gap-2" key={charge.id}>
+                  <label>
+                    Charge description
+                    <input
+                      className={controlClass}
+                      value={charge.description}
+                      onChange={(event) =>
+                        setCharges(
+                          charges.map((row) =>
+                            row.id === charge.id
+                              ? { ...row, description: event.target.value }
+                              : row,
+                          ),
+                        )
+                      }
+                    />
+                  </label>
+                  <label>
+                    Charge amount (INR)
+                    <input
+                      className={controlClass}
+                      inputMode="decimal"
+                      value={charge.amount}
+                      onChange={(event) =>
+                        setCharges(
+                          charges.map((row) =>
+                            row.id === charge.id ? { ...row, amount: event.target.value } : row,
+                          ),
+                        )
+                      }
+                    />
+                  </label>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setCharges(charges.filter((row) => row.id !== charge.id))}
+                  >
+                    Remove charge
+                  </Button>
+                </div>
+              ))}
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={charges.length >= 50}
+                onClick={() =>
+                  setCharges([...charges, { id: newId(), description: "", amount: "" }])
+                }
+              >
+                Add charge
+              </Button>
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={complete}
+                  onChange={(event) => setComplete(event.target.checked)}
+                />
+                All direct charges are listed, including when there were none
+              </label>
+            </>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              <label>
+                {transactionKind === "dividend" ? "Gross dividend (INR)" : "Actual charge (INR)"}
+                <input
+                  className={controlClass}
+                  inputMode="decimal"
+                  value={gross}
+                  onChange={(event) => setGross(event.target.value)}
+                />
+              </label>
+              {transactionKind === "dividend" && (
+                <>
+                  {reinvest && <p>Reinvested on {acquisitionDate}</p>}
+                  <label>
+                    Net dividend (INR)
+                    <input
+                      className={controlClass}
+                      inputMode="decimal"
+                      value={net}
+                      onChange={(event) => setNet(event.target.value)}
+                    />
+                  </label>
+                  <label>
+                    Actual withholding (INR)
+                    <input
+                      className={controlClass}
+                      inputMode="decimal"
+                      value={withheld}
+                      onChange={(event) => setWithheld(event.target.value)}
+                    />
+                  </label>
+                </>
+              )}
+            </div>
+          )}
+          {error && (
+            <p role="alert" className="text-destructive">
+              {error}
+            </p>
+          )}
+          <Button
+            size="sm"
+            disabled={(transactionKind === "sale" && !complete) || (transfer && !destination)}
+            onClick={submit}
+          >
+            {transfer
+              ? "Approve transfer"
+              : reinvest
+                ? "Approve direct reinvestment"
+                : `Approve historical ${tk.toLowerCase()}`}
+          </Button>
+        </fieldset>
       )}
       {decided && chosen && (
         <p className="text-xs text-muted-foreground">

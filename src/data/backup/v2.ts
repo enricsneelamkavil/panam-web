@@ -721,7 +721,8 @@ export function parseV2Backup(json: unknown): Result<ParsedV2Backup> {
     if (error) return err(invalidBackup([{ path: "investments.disposals", message: error }]));
   }
   if (
-    entities.investments.some(({ distributions }) => distributions?.length) ||
+    entities.investments.some(({ acquisition, distributions }) => distributions?.length ||
+      acquisition?.lots.some(({ reinvestmentFrom }) => reinvestmentFrom)) ||
     entities.transactions.some(({ investmentDistribution }) => investmentDistribution)
   ) {
     const error = distributionLinksError(entities);

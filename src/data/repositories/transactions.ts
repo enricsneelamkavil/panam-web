@@ -36,8 +36,7 @@ import { projectTransaction } from "@/domain/events/projector";
 
 import { compatibleDisposalCredit, eligibleProceedsAccount } from "../investment-disposals";
 import {
-  compatibleDistributionCredit,
-  compatibleDistributionDebit,
+  attachExistingDistributionPayment,
   eligibleDistributionAccount,
   sameDistributionDebit,
 } from "../investment-distributions";
@@ -319,17 +318,10 @@ export function transactionsRepository(ctx: RepoContext): TransactionsRepository
           );
         } else {
           const existing = await db.transactions.get(transactionId!);
-          const compatible =
-            kind === "cashDividend"
-              ? compatibleDistributionCredit(existing!, accountId!, amountMinor, occurredOn)
-              : compatibleDistributionDebit(existing!, accountId!, amountMinor, occurredOn);
-          if (!compatible || existing!.investmentDistribution) {
-            throw validationError(
-              "investment.distribution-link",
-              "Choose an eligible existing transaction with the exact amount.",
-            );
-          }
-          const next = touched(ctx, { ...existing!, investmentDistribution });
+          if (!existing) throw validationError("investment.distribution-link", "Choose an existing transaction.");
+          const linked = attachExistingDistributionPayment(existing, distribution);
+          if (!linked.ok) throw linked.error;
+          const next = touched(ctx, linked.value);
           await db.transactions.put(next);
           await syncEvent(ctx, projectTransaction(next));
         }

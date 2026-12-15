@@ -21,6 +21,7 @@ export const disposalEvidenceSchema = z.strictObject({
   id,
   investmentId: id,
   disposedOn: investmentEvidenceDateSchema,
+  sourceEvidence: z.string().min(1).exactOptional(),
   quantity: positiveQuantity,
   unitPriceDecimal: investmentDecimalSchema.exactOptional(),
   grossAmountMinor: investmentPaiseSchema.exactOptional(),

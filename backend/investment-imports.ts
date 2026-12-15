@@ -15,8 +15,9 @@ import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 
+import { sortedStringify } from "../src/data/backup/json";
 import { payloadSchema } from "../src/data/backup/v2";
-import { changeSchema } from "../src/data/cloud/sync";
+import { changeSchema, type Change } from "../src/data/cloud/sync";
 import type { Investment } from "../src/domain/models/entities";
 import { isPaise } from "../src/domain/money";
 import {
@@ -54,8 +55,8 @@ import {
   validateValuation,
   valuationSnapshot,
 } from "../src/domain/services/investment-valuation";
-import { newId } from "../src/lib/ids";
-import { applyInvestmentOperation } from "./investment-approval";
+import { investmentApprovalSchema, type InvestmentApproval } from "../src/lib/investment-review";
+import { investmentSourceProofs, prepareInvestmentOperation } from "./investment-approval";
 import { extractStatementPdf } from "./pdf-text";
 
 const uuid = z.uuid();
@@ -74,7 +75,8 @@ const approveInput = z.object({
   /** explicit confirmation per requirement; no silent application. */
   confirmed: z.literal(true),
   /** confirmed existing investment mapping per line; keyed by line id. */
-  investmentMapping: z.record(z.string(), z.string()).optional(),
+  investmentMapping: z.record(uuid, z.string().min(1).max(255)).optional(),
+  financialApprovals: z.record(uuid, investmentApprovalSchema).optional(),
 });
 const decideInput = z.discriminatedUnion("operation", [
   approveInput,
@@ -249,6 +251,7 @@ export function investmentImports(db: Pool, keys: Record<string, string>, active
           status: "unlocked" as const,
           text: unencrypted.text,
           pageCount: unencrypted.pageCount,
+          sourceProofs: investmentSourceProofs(owner, id, unencrypted.text, keys[activeKeyId]!),
         };
       if (unencrypted.status === "malformed") return { status: "malformed" as const };
       const attempts: string[] = [];
@@ -271,6 +274,7 @@ export function investmentImports(db: Pool, keys: Record<string, string>, active
             status: "unlocked" as const,
             text: result.text,
             pageCount: result.pageCount,
+            sourceProofs: investmentSourceProofs(owner, id, result.text, keys[activeKeyId]!),
             canRemember: true,
             // B4.3b.1: appropriate unlock proof (document type 'investment'; cannot cross to statements).
             unlockToken: await issuePasswordProof(
@@ -440,6 +444,8 @@ export function investmentImports(db: Pool, keys: Record<string, string>, active
                 lineId,
                 input.revision,
                 input.investmentMapping?.[lineId],
+                input.financialApprovals?.[lineId],
+                keys,
               ),
             ),
           );
@@ -492,6 +498,7 @@ async function replaceExtraction(
   const bySource = uniqueSources(previous, (row) => sourcePositionKey(row.extracted));
   const uniqueIncoming = uniqueSources(candidates, sourcePositionKey);
   const seen = new Set<string>();
+  const seenLocations = new Set<string>();
   const retained = new Set<string>();
   const next = [];
   for (const candidate of candidates) {
@@ -504,9 +511,11 @@ async function replaceExtraction(
         candidate.quantity ?? null,
       ]),
     );
-    if (seen.has(fingerprint)) continue;
-    seen.add(fingerprint);
     const key = sourcePositionKey(candidate);
+    const financial = candidate.kind === "investment-transaction" || candidate.kind === "cash-flow-event";
+    if (financial ? key && seenLocations.has(key) : seen.has(fingerprint)) continue;
+    if (key) seenLocations.add(key);
+    seen.add(fingerprint);
     const existing = key && uniqueIncoming.get(key) ? bySource.get(key) : null;
     if (existing) retained.add(existing.id);
     next.push({ existing, candidate, fingerprint });
@@ -582,15 +591,17 @@ async function approveLine(
   importId: string,
   lineId: string,
   revision: string,
-  mappedInvestmentId?: string,
+  mappedInvestmentId: string | undefined,
+  financialApproval: InvestmentApproval | undefined,
+  keys: Record<string, string>,
 ) {
   await lockWorkspace(client, owner);
   const row = (
     await client.query<{
       id: string;
       kind: string;
-      extracted: unknown;
-      confirmed: unknown;
+      extracted: Record<string, unknown>;
+      confirmed: Record<string, unknown> | null;
       decision: string | null;
       investment_id: string | null;
       transaction_id: string | null;
@@ -600,14 +611,31 @@ async function approveLine(
     )
   ).rows[0];
   if (!row) throw new HttpError(404, "Investment candidate not found.");
-  // idempotent repeated/concurrent approval
-  if (row.decision === "applied" && row.investment_id)
+  const hash = digest(sortedStringify([
+    "investment-approval", owner, importId, lineId, revision, mappedInvestmentId, financialApproval,
+    financialApproval ? row.extracted.sourceProof : row.confirmed ?? row.extracted,
+  ]));
+  const prior = (
+    await client.query<{ hash: string }>(
+      "SELECT encode(request_sha256,'hex') AS hash FROM panam.command_receipts WHERE owner_id=$1 AND id=$2",
+      [owner, lineId],
+    )
+  ).rows[0];
+  if (row.decision === "applied" && row.investment_id) {
+    if ((prior && prior.hash !== hash) ||
+        (mappedInvestmentId !== undefined && mappedInvestmentId !== row.investment_id) ||
+        (!prior && financialApproval !== undefined))
+      throw new HttpError(409, "This approval ID was already used for a different operation.");
     return { id: lineId, status: "applied" as const, investmentId: row.investment_id };
+  }
+  if (prior) throw new HttpError(409, "This approval ID is already in use.");
   if (row.decision === "applied" || row.transaction_id)
     throw new HttpError(409, "This candidate already has a committed financial decision.");
   if (row.decision) throw new HttpError(409, "This candidate was ignored and cannot be applied.");
   const review = await readDocumentReview(client, reviewTable, importId);
   checkReviewRevision(review.revision, revision, "Investment");
+  if (review.source_deleted_at)
+    throw new HttpError(409, "Restore the source before approving pending investment evidence.");
 
   const cand = (row.confirmed ?? row.extracted) as InvestmentCandidate & Record<string, unknown>;
   const kind = row.kind;
@@ -623,11 +651,27 @@ async function approveLine(
       "Ambiguous security match; confirm an existing investment explicitly.",
     );
 
-  // M8: route confirmed purchase / sale / distribution / transfer through the
-  // existing M1-M7 investment commands (atomic, validated, idempotent). Only
-  // valuation updates / holding snapshots apply market value directly below.
-  if (kind === "investment-transaction" || kind === "cash-flow-event")
-    return applyInvestmentOperation({ client, owner, importId, lineId, cand, investmentId });
+  if (kind === "investment-transaction" || kind === "cash-flow-event") {
+    if (!financialApproval || !mappedInvestmentId)
+      throw new HttpError(422, "Confirm the financial operation and choose its holding explicitly.");
+    const overlap = await client.query(
+      `SELECT 1 FROM panam.investment_review_lines
+       WHERE owner_id=$1 AND investment_id=$2 AND decision='applied'
+         AND extracted->>'sourceText'=$3 AND extracted->>'accountMasked' IS NOT DISTINCT FROM $4 LIMIT 1`,
+      [owner, investmentId, row.extracted.sourceText, row.extracted.accountMasked ?? null],
+    );
+    if (overlap.rowCount)
+      throw new HttpError(409, "Matching source evidence has already been approved for this holding.");
+    const { changes, transactionId } = await prepareInvestmentOperation({
+      client, owner, importId, lineId, extracted: row.extracted,
+      approval: financialApproval, investmentId, keys,
+    });
+    return publishApproval(client, owner, importId, lineId, investmentId, hash, changes, {
+      ...row.extracted, financialApproval,
+    }, transactionId);
+  }
+  if (financialApproval)
+    throw new HttpError(422, "This source line is eligible only for valuation review.");
 
   // Only valuation updates / holding snapshots with explicit market value apply in B4.3a.
   // Investment transactions + cash-flow events are handled above; nothing here
@@ -673,7 +717,7 @@ async function approveLine(
     const now = Date.now();
     const today = toLocalDate(now);
     const entry = makeValuation({
-      id: newId(),
+      id: lineId,
       /** Provenance reference for this confirmed observation (the import). */
       source: importId,
       valuationDate: validated.valuationDate,
@@ -708,25 +752,37 @@ async function approveLine(
   }
   const updated = payloadSchema.shape.investments.element.parse(updatedInput);
 
+  return publishApproval(client, owner, importId, lineId, investmentId, hash, [
+    changeSchema.parse({ store: "investments", id: investmentId, row: updated }),
+  ], cand);
+}
+
+/** The caller owns the workspace lock and transaction. A failed line write also rolls back sync. */
+async function publishApproval(
+  client: PoolClient,
+  owner: string,
+  importId: string,
+  lineId: string,
+  investmentId: string,
+  hash: string,
+  changes: Change[],
+  evidence: Record<string, unknown>,
+  transactionId?: string,
+) {
   const initial = await receipt(client);
   if (!initial) throw new HttpError(409, "Set up the cloud workspace before applying imports.");
   const checkpoint = await workspaceCheckpoint(client, initial.id);
-  const commandId = randomUUID();
-  const changes = [changeSchema.parse({ store: "investments", id: investmentId, row: updated })];
   await commitWorkspaceCommand(
-    client,
-    owner,
-    checkpoint,
-    commandId,
-    digest(JSON.stringify([importId, lineId, updated])),
-    changes,
-    Buffer.byteLength(JSON.stringify(changes)),
+    client, owner, checkpoint, lineId, hash, changes, Buffer.byteLength(JSON.stringify(changes)),
   );
-  await client.query(
-    "UPDATE panam.investment_review_lines SET decision='applied',investment_id=$3,confirmed=$4 WHERE import_id=$1 AND id=$2",
-    [importId, lineId, investmentId, cand],
+  const result = await client.query(
+    `UPDATE panam.investment_review_lines
+     SET decision='applied',investment_id=$4,confirmed=$5,transaction_id=$6
+     WHERE owner_id=$1 AND import_id=$2 AND id=$3 AND decision IS NULL AND transaction_id IS NULL`,
+    [owner, importId, lineId, investmentId, evidence, transactionId ?? null],
   );
-  // valuation update is NOT income/expense; no transaction/occurrence created.
+  if (result.rowCount !== 1)
+    throw new HttpError(409, "The investment line changed during approval.");
   return { id: lineId, status: "applied" as const, investmentId };
 }
 

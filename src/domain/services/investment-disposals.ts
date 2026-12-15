@@ -245,6 +245,7 @@ export function disposalSourceEvidence(recorded: DisposalEvidence): DisposalEvid
     id,
     investmentId,
     disposedOn,
+    sourceEvidence,
     quantity,
     unitPriceDecimal,
     grossAmountMinor,
@@ -259,6 +260,7 @@ export function disposalSourceEvidence(recorded: DisposalEvidence): DisposalEvid
     quantity,
     directCharges,
     proceeds,
+    ...(sourceEvidence === undefined ? {} : { sourceEvidence }),
     ...(unitPriceDecimal === undefined ? {} : { unitPriceDecimal }),
     ...(grossAmountMinor === undefined ? {} : { grossAmountMinor }),
     ...(confirmedGrossAmountMinor === undefined ? {} : { confirmedGrossAmountMinor }),
@@ -473,6 +475,7 @@ export function transferSourceEvidence({
   destinationId,
   transferredOn,
   quantity,
+  sourceEvidence,
   destinationStartsEmpty,
 }: InvestmentTransferEvidence): InvestmentTransferEvidence {
   return {
@@ -481,6 +484,7 @@ export function transferSourceEvidence({
     destinationId,
     transferredOn,
     quantity,
+    ...(sourceEvidence === undefined ? {} : { sourceEvidence }),
     ...(destinationStartsEmpty ? { destinationStartsEmpty } : {}),
   };
 }

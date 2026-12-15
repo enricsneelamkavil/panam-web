@@ -4,6 +4,27 @@ Concise tracker for current known failures, blocked items, and deferred work per
 development priorities. Does **not** replace `docs/07-risks-and-issues.md` (preserved known
 defects + outstanding risks); this file records currently observed incomplete work. No silent drops.
 
+## M8 demat approval restrictions
+
+The operation matrix is in `docs/10-implementation-roadmap.md` §23. Historical acquisitions,
+FIFO disposals, cash dividends, direct reinvestments, actual fees and taxes, outgoing same-owner
+transfers and dated valuations can be approved in the review UI with sufficient evidence.
+The authenticated approval API can link a purchase or distribution to an eligible booked
+transaction. New funded purchases, disposal proceeds and new distribution cash movements use
+manual workflows.
+
+Missing or conflicting source dates, amounts, gross evidence and transfer direction stay in
+review. Confirming a disputed reported gross is available through the authenticated API.
+Sources with no verified INR context cannot post monetary evidence. Older pending reviews need
+to reopen the PDF to obtain financial source verification. After a sibling has been approved,
+the applied review remains locked to its extracted evidence. Exact repeated source lines for the
+same holding are blocked. Cautious review is still needed for overlapping documents that describe
+the same economic operation in different words or amounts.
+
+Legacy reinvestment records without a confirmed acquisition lot still require review and do not
+provide transferable units. The original lot stays on its source holding when M7 moves any of its
+remaining position. The local M8 verification does not advance main or the hosted AL1 gate.
+
 ## INT7 — integrate M7 investment transfers and FI2.9 multi-PDF processing (local acceptance only)
 
 Integrated accepted M7 (`investment-m7-transfers`, `af025af`) and accepted FI2.9

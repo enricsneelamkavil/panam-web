@@ -120,7 +120,8 @@ export async function exportV1Backup(
   }
 
   const purchaseTxns = transactions.filter((t) => t.investmentPurchase !== undefined);
-  if (purchaseTxns.length > 0) {
+  if (purchaseTxns.length > 0 ||
+      investments.some(({ acquisition }) => acquisition?.lots.some(({ sourceEvidence }) => sourceEvidence?.startsWith("demat:")))) {
     throw new Error(
       "V1 export is not available: this workspace contains investment purchases whose " +
         "provenance cannot be represented in v1. Use v2 export instead.",

@@ -27,7 +27,7 @@ export type InvestmentCandidateKind =
   | "cash-flow-event"; // dividend / charge / tax / other cash movement
 
 export type InvestmentTransactionKind =
-  "purchase" | "sale" | "dividend" | "charge" | "tax" | "other";
+  "purchase" | "sale" | "dividend" | "charge" | "tax" | "transfer" | "other";
 
 /** Exact source decimal preserved verbatim (fractional units / NAV); never coerced to paise. */
 export type ExtractedDecimal = { value: string; source: string } | null;
@@ -148,6 +148,8 @@ function firstDate(text: string): LocalDate | null {
   return null;
 }
 
+const TRANSFER = /\b(?:transfer(?:red)?(?:\s+(?:in|out|inward|outward))?|(?:inward|outward) transfer)\b/i;
+export const OUTGOING_INVESTMENT_TRANSFER = /\b(?:transfer(?:red)?\s+(?:out|outward)|outward transfer)\b/i;
 const PURCHASE = /\b(purchase|bought|buy|subscription|allotment|switch.?in|SIP|inward|buy\b)\b/i;
 const SALE = /\b(sale|sold|sell|redemption|switch.?out|outward|redeemed)\b/i;
 const DIVIDEND = /\b(dividend|interest payout|bonus)\b/i;
@@ -155,6 +157,33 @@ const CHARGE = /\b(charge|fee|brokerage|STT|expense ratio|commission)\b/i;
 const TAXW = /\b(TDS|tax|GST|STT|stamp duty)\b/i;
 const VALUATION =
   /\b(valuation|market value|closing value|current value|net asset value|NAV|market price)\b/i;
+
+/** A statement movement must name the financial event before it can be posted. */
+export function hasExplicitInvestmentOperation(
+  { transactionKind, sourceText }: Pick<InvestmentCandidate, "transactionKind" | "sourceText">,
+): boolean {
+  switch (transactionKind) {
+    case "purchase":
+      return /\b(?:purchase|purchased|bought|buy|subscription|SIP)\b/i.test(sourceText);
+    case "sale":
+      return /\b(?:sale|sold|sell|redemption|redeemed)\b/i.test(sourceText);
+    case "dividend":
+      return /\bdividend\b/i.test(sourceText);
+    case "transfer":
+      return OUTGOING_INVESTMENT_TRANSFER.test(sourceText);
+    case "charge":
+    case "tax":
+      return !/\b(?:estimated|projected|expected|expense ratio)\b/i.test(sourceText);
+    default:
+      return false;
+  }
+}
+
+export function dematReinvestmentDate(sourceText: string): string | undefined {
+  return sourceText.match(
+    /\b(?:acquired on|acquisition date|reinvested on)\s*[:=]?\s*(\d{4}-\d{2}-\d{2})\b/i,
+  )?.[1];
+}
 
 /**
  * Deterministic conservative extraction. One candidate per relevant source line.
@@ -336,6 +365,7 @@ function detectFormat(text: string): InvestmentExtraction["format"] {
 }
 
 function transactionKind(line: string): InvestmentTransactionKind {
+  if (TRANSFER.test(line)) return "transfer";
   if (PURCHASE.test(line)) return "purchase";
   if (SALE.test(line)) return "sale";
   if (DIVIDEND.test(line)) return "dividend";
@@ -356,6 +386,8 @@ function classify(
   const hasIsin = ISIN_FLAG.test(line);
   const hasAnything = hasMoney || quantity || hasIsin;
   if (!hasAnything && !hasName) return null;
+
+  if (TRANSFER.test(line) && (quantity || hasIsin)) return "investment-transaction";
 
   // cash-flow events take precedence when explicit
   if (DIVIDEND.test(line) && (cashFlow || amount)) return "cash-flow-event";

@@ -1,6 +1,11 @@
 /** B4.3b investment review UI schemas + helpers (mirror B4.3a backend; no model changes). */
 import { z } from "zod";
 
+import {
+  investmentChargeSchema,
+  investmentEvidenceDateSchema,
+  investmentPaiseSchema,
+} from "@/data/investment-acquisition";
 import type { InstrumentType, Investment } from "@/domain/models/entities";
 
 const evidence = z.object({
@@ -18,7 +23,9 @@ export const investmentCandidateSchema = z.object({
     "valuation-update",
     "cash-flow-event",
   ]),
-  transactionKind: z.enum(["purchase", "sale", "dividend", "charge", "tax", "other"]).nullable(),
+  transactionKind: z
+    .enum(["purchase", "sale", "dividend", "charge", "tax", "transfer", "other"])
+    .nullable(),
   securityName: z.string().nullable(),
   isin: z.string().nullable(),
   assetType: z.string().nullable(),
@@ -37,6 +44,7 @@ export const investmentCandidateSchema = z.object({
   ambiguousMatch: z.boolean(),
   quantityDiscrepancy: z.boolean(),
   possibleDuplicate: z.boolean(),
+  sourceProof: z.string().optional(),
   // `match` from backend is advisory; explicit confirmation always required.
   match: z
     .object({
@@ -47,6 +55,37 @@ export const investmentCandidateSchema = z.object({
     .optional(),
 });
 export type InvestmentCandidateView = z.infer<typeof investmentCandidateSchema>;
+
+const existingTransactionId = z.string().trim().min(1).max(255).exactOptional();
+const tradeCharges = z.array(investmentChargeSchema).max(50);
+const grossSelection = { confirmedGrossAmountMinor: investmentPaiseSchema.exactOptional() };
+export const investmentApprovalSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("purchase"),
+    directCharges: z.strictObject({ complete: z.boolean(), items: tradeCharges }),
+    existingTransactionId,
+    ...grossSelection,
+  }),
+  z.strictObject({
+    kind: z.literal("sale"),
+    directCharges: tradeCharges,
+    chargesComplete: z.literal(true),
+    ...grossSelection,
+  }),
+  z.strictObject({
+    kind: z.literal("transfer"),
+    destinationId: z.string().trim().min(1).max(255),
+  }),
+  z.strictObject({
+    kind: z.enum(["dividend", "charge", "tax"]),
+    grossAmountMinor: investmentPaiseSchema.positive(),
+    netAmountMinor: investmentPaiseSchema.positive(),
+    withheldAmountMinor: investmentPaiseSchema.exactOptional(),
+    reinvestedOn: investmentEvidenceDateSchema.exactOptional(),
+    existingTransactionId,
+  }),
+]);
+export type InvestmentApproval = z.infer<typeof investmentApprovalSchema>;
 
 export const investmentLineSchema = z.object({
   id: z.uuid(),
@@ -98,6 +137,7 @@ export const investmentUnlockResultSchema = z.discriminatedUnion("status", [
     text: z.string(),
     pageCount: z.number(),
     canRemember: z.boolean().optional(),
+    sourceProofs: z.record(z.string(), z.string()).optional(),
     unlockToken: z.string().optional(),
   }),
   z.object({ status: z.literal("password-required") }),
@@ -132,6 +172,7 @@ export const TRANSACTION_KIND_LABEL: Record<string, string> = {
   dividend: "Dividend",
   charge: "Charge",
   tax: "Tax",
+  transfer: "Transfer",
   other: "Other",
 };
 
@@ -155,10 +196,6 @@ export function canApproveValuation(line: InvestmentLine): boolean {
   const mv = c.marketValueMinor?.minor ?? c.amountMinor?.minor ?? null;
   return typeof mv === "number" && mv >= 0;
 }
-
-/** Unsupported approval kinds shown as unavailable. */
-export const REVIEW_ONLY_EXPLANATION =
-  "Review only. B4.3a does not apply purchases, sales, dividends, charges or taxes; use existing contribution / cash-flow workflows.";
 
 /** Investment matching (advisory reuse; explicit confirmation always required). */
 export function matchInvestments(

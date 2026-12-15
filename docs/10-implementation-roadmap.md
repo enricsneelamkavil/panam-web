@@ -757,7 +757,7 @@ acquisition.sql` belongs to M2; FI2.3.2 introduced no migration or shared schema
   reviewable; review eligibility reported from the existing entry-point contracts; no classification
   persistence; owner isolation; vault, proofs and authorization unchanged; retrieval deduplication and retry
   behavior unchanged.
-- **Pending:** M8–M9 and FI2.10 onward. M7 investment transfers and FI2.9 multi-PDF processing are
+- **Pending on the integrated baseline:** M8–M9 and FI2.10 onward. M8 branch verification is recorded in §23. M7 investment transfers and FI2.9 multi-PDF processing are
   integrated locally (see §21–§22). M6 investment distributions and FI2.8 multi-account document
   approval are integrated locally on branch `int6-integration` (see §20b). M5 investment disposals and
   FI2.7 payment-method mappings are integrated locally on branch `int5-integration` (see §20). FI2.16 remains dependent on investment accounting completion (M2–M9).
@@ -1105,3 +1105,43 @@ integrates M6 and FI2.8).
   verification and release remain gated by S1.2/CR6 and the AL1 deployment hold; this is **not** a
   production-readiness claim. OCR expansion (FI2.10), cross-source fuzzy matching (FI2.11), and
   review redesign (FI2.13) are deferred.
+
+## 23. M8-FIN demat approval financial integrity
+
+Scope is the local `investment-m8-demat-approval` branch. The M8 checkpoint descends directly
+from the approved INT7 baseline. This work uses the existing investment aggregates, review
+lines and workspace receipts. Migrations 001–027 are unchanged. M8 does not require migration
+028. Migration 029 remains reserved for FI2.10.
+
+| Operation | Actual approval support |
+| --- | --- |
+| Historical acquisition | Review UI and authenticated approval. Exact dated units and unit price, with individually confirmed charges and explicit completeness. |
+| Explicitly funded acquisition | Reviewable and unposted in M8. New funding requires the existing manual purchase workflow. |
+| Acquisition linked to a booked transaction | Authenticated approval API only. Requires an explicit existing debit, an available compatible account and the M4 holding/amount relationship. The booked debit stays intact. |
+| FIFO disposal | Review UI and authenticated historical approval. Requires complete direct charges, known available units and a dated sale price. A cost gap leaves realized gain unknown. |
+| Cash dividend | Review UI and authenticated historical approval. Records gross, net and actual withholding. The authenticated API can attach an explicitly booked matching receipt. |
+| Direct dividend reinvestment | Review UI and authenticated approval when the source explicitly identifies reinvestment, acquisition date, units and price. The linked lot's basis is the dividend net. |
+| Standalone fee | Review UI and authenticated historical approval of a confirmed actual charge. The API can attach a matching booked debit. |
+| Actual tax and withholding | Review UI and authenticated historical approval. Standalone taxes and dividend withholding are distinct. The API can attach a matching booked tax debit. A standalone withholding row stays in review. |
+| Same-owner transfer | Review UI and authenticated outgoing approval for exact units, matching validated ISIN and compatible source and destination holdings with distinct available accounts. |
+| Historical valuation | Existing review UI and authenticated approval. Confirmed dated evidence follows MD08, MD14 and MD15. |
+
+The financial approval path shares purchase and reinvestment preparation, FIFO disposal and
+transfer calculation, distribution validation, and workspace command validators with manual
+commands. Verified source facts are bound to the unlocked PDF, owner and line. The line ID also
+identifies the command receipt. Approval writes its decision and financial relationships in the
+same owner transaction as all holding changes and the sync checkpoint. Exact replay returns the
+established decision. Competing evidence for the same ID fails. Sibling approvals can commit
+independently.
+
+Approved investment-side provenance survives strict V2 export and restore. Source files,
+credentials and sync history remain outside the backup. V1 export refuses evidence it would
+silently discard. See `docs/14-known-issues.md` for the remaining review and deployment limits.
+
+Local verification used Node 24.15.0 and npm 11.18.0. Disposable PostgreSQL 17 applied
+migrations 001–027 with synthetic authentication and vault settings. The focused approval,
+distribution and transfer set executed 83 tests without skips. The full backend gate passed 220
+tests with seven environment-gated skips. The frontend gate passed 960 tests with 92.55%
+statement, 86.38% branch, 96.90% function and 95.50% line coverage. The canonical Turbopack
+export completed 64 routes with 145 precache entries. The negative hosted build reached the
+expected AL1 rejection. The functional checklist remains at 424 entries.

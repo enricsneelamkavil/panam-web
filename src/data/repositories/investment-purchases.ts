@@ -1,12 +1,9 @@
 import { startOfLocalDayInstant } from "@/domain/dates";
-import { normalizeInvestmentDecimal } from "@/domain/investment-decimal";
 import type { InvestmentLot, UUID } from "@/domain/models/entities";
 import { applyTransaction } from "@/domain/services/balance";
-import { acquisitionCostMinor } from "@/domain/services/investment-lots";
 import { investedValueMinor } from "@/domain/services/investment";
 import { err, ok, toAppError, validationError, type Result } from "@/lib/result";
 import { sortedStringify } from "../backup/json";
-import { investmentAcquisitionSchema, investmentLotSchema } from "../investment-acquisition";
 import {
   investmentPurchaseLinksError,
   lotPaymentId,
@@ -15,15 +12,13 @@ import {
 import type { RepoContext } from "./run";
 import { runUnitOfWork } from "./unit-of-work";
 
-export type PurchaseInput = Omit<InvestmentLot, "purchase" | "quantity" | "unitPriceDecimal"> & {
-  investmentId: UUID;
-  quantity: string;
-  unitPriceDecimal: string;
-  payment:
-    | { kind: "historical" }
-    | { kind: "funded"; accountId: UUID }
-    | { kind: "linked"; transactionId: UUID };
-};
+import {
+  appendInvestmentPurchase,
+  prepareInvestmentPurchase,
+  type PurchaseInput as PurchaseEvidence,
+} from "../investment-purchase-evidence";
+
+export type PurchaseInput = PurchaseEvidence & { investmentId: UUID };
 
 async function readPurchaseLinkRows(db: RepoContext["db"]): Promise<PurchaseLinkRows> {
   const investments = await db.investments.toArray();
@@ -71,33 +66,11 @@ export async function recordInvestmentPurchase(
   ctx: RepoContext,
   input: PurchaseInput,
 ): Promise<Result<InvestmentLot>> {
-  const { investmentId, payment, ...evidence } = input;
-  const quantity = normalizeInvestmentDecimal(evidence.quantity);
-  if (!quantity.ok) return quantity;
-  const price = normalizeInvestmentDecimal(evidence.unitPriceDecimal);
-  if (!price.ok) return price;
-  const lot: InvestmentLot = {
-    ...evidence,
-    quantity: quantity.value,
-    unitPriceDecimal: price.value,
-    purchase:
-      payment.kind === "historical"
-        ? payment
-        : {
-            kind: payment.kind,
-            transactionId: payment.kind === "funded" ? evidence.id : payment.transactionId,
-          },
-  };
-  if (!investmentLotSchema.safeParse(lot).success || lot.quantity === "0") {
-    return err(
-      validationError(
-        "investment.purchase-evidence",
-        "Enter a valid date, positive units, price and charges.",
-      ),
-    );
-  }
-  const cost = acquisitionCostMinor(lot);
-  if (!cost.ok) return cost;
+  const { investmentId, ...evidence } = input;
+  const { payment } = evidence;
+  const prepared = prepareInvestmentPurchase(evidence);
+  if (!prepared.ok) return prepared;
+  const { lot, costMinor } = prepared.value;
 
   try {
     return await runUnitOfWork(ctx, async (uow) => {
@@ -116,20 +89,9 @@ export async function recordInvestmentPurchase(
               validationError("investment.purchase-replay", "This purchase ID is already in use."),
             );
       }
-      const acquisition = {
-        lots: [...(holding.acquisition?.lots ?? []), lot],
-        quantityComplete: holding.acquisition?.quantityComplete ?? false,
-        costComplete: holding.acquisition?.costComplete === true && cost.value !== undefined,
-      };
-      const valid = investmentAcquisitionSchema.safeParse(acquisition);
-      if (!valid.success) {
-        return err(
-          validationError(
-            "investment.purchase-acquisition",
-            valid.error.issues[0]?.message ?? "Check the confirmed acquisition information.",
-          ),
-        );
-      }
+      const appended = appendInvestmentPurchase(holding, lot, costMinor);
+      if (!appended.ok) return appended;
+      const acquisition = appended.value;
       if (payment.kind === "funded") {
         const account = await uow.accounts.get(payment.accountId);
         if (!account || account.deletedAt !== undefined) {
@@ -137,7 +99,7 @@ export async function recordInvestmentPurchase(
             validationError("investment.purchase-account", "Choose an available funding account."),
           );
         }
-        const amountMinor = cost.value!;
+        const amountMinor = costMinor!;
         const balance = applyTransaction(account, amountMinor, "expense").balanceMinor;
         const invested = investedValueMinor(
           { ...holding, acquisition },

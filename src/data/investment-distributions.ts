@@ -1,26 +1,26 @@
 import { z } from "zod";
 
-import { isLocalDate } from "@/domain/dates";
-import { acquisitionGrossMinor, normalizeInvestmentDecimal } from "@/domain/investment-decimal";
+import { acquisitionGrossMinor } from "@/domain/investment-decimal";
 import {
   investmentAcquisitionSchema,
-  investmentChargeSchema,
   investmentEvidenceDateSchema,
   investmentPaiseSchema,
 } from "./investment-acquisition";
 import type { RepoContext } from "./repositories/run";
-import { runUnitOfWork, type UnitOfWork } from "./repositories/unit-of-work";
+import { runUnitOfWork } from "./repositories/unit-of-work";
 import { sortedStringify } from "./backup/json";
+import { validateDistributionEvidence } from "@/domain/services/investment-distributions";
+import { acquisitionCostMinor } from "@/domain/services/investment-lots";
 import type {
   DistributionKind,
   DistributionProceeds,
+  Investment,
   InvestmentDistribution,
   InvestmentLot,
   Paise,
   Transaction,
 } from "@/domain/models/entities";
-import type { UnitDecimal } from "@/domain/investment-decimal";
-import { err, ok, toAppError, validationError, type AppError, type Result } from "@/lib/result";
+import { err, ok, toAppError, validationError, type Result } from "@/lib/result";
 
 export const distributionKindSchema = z.enum(["cashDividend", "fee", "tax"]);
 
@@ -42,6 +42,7 @@ export const investmentDistributionSchema = z.strictObject({
   id: z.string().min(1),
   investmentId: z.string().min(1),
   occurredOn: investmentEvidenceDateSchema,
+  sourceEvidence: z.string().min(1).exactOptional(),
   kind: distributionKindSchema,
   grossAmountMinor: investmentPaiseSchema,
   withheldAmountMinor: investmentPaiseSchema.optional(),
@@ -50,89 +51,13 @@ export const investmentDistributionSchema = z.strictObject({
   reinvestment: distributionReinvestmentSchema.optional(),
 });
 
-/** Validate distribution evidence business rules. */
-export function validateDistributionEvidence(evidence: InvestmentDistribution): Result<void> {
-  if (evidence.grossAmountMinor <= 0)
-    return err(validationError("investment.distribution-amount", "Amount must be greater than zero."));
-  if (!Number.isSafeInteger(evidence.netAmountMinor) || evidence.netAmountMinor <= 0)
-    return err(
-      validationError("investment.distribution-net", "Net amount must be a positive whole amount."),
-    );
-
-  if (evidence.kind === "cashDividend") {
-    if (evidence.withheldAmountMinor !== undefined) {
-      if (evidence.withheldAmountMinor < 0)
-        return err(
-          validationError("investment.distribution-withheld", "Withholding cannot be negative."),
-        );
-      const expectedNet = evidence.grossAmountMinor - evidence.withheldAmountMinor;
-      if (evidence.netAmountMinor !== expectedNet)
-        return err(
-          validationError(
-            "investment.distribution-net-mismatch",
-            "Net must equal gross minus actual withholding.",
-          ),
-        );
-    } else if (evidence.netAmountMinor !== evidence.grossAmountMinor) {
-      return err(
-        validationError(
-          "investment.distribution-net-mismatch",
-          "Without withholding, net must equal gross.",
-        ),
-      );
-    }
-    if (evidence.proceeds.kind === "funded" && evidence.netAmountMinor === 0)
-      return err(
-        validationError("investment.distribution-credit", "A funded dividend requires a positive net receipt."),
-      );
-    if (evidence.reinvestment !== undefined) {
-      const { reinvestment } = evidence;
-      if (!Number.isSafeInteger(reinvestment.costMinor) || reinvestment.costMinor <= 0)
-        return err(
-          validationError("investment.reinvestment-cost", "Reinvestment cost must be positive."),
-        );
-      if (reinvestment.costMinor !== evidence.netAmountMinor)
-        return err(
-          validationError(
-            "investment.reinvestment-cost-mismatch",
-            "Reinvestment cost must equal the dividend net receipt.",
-          ),
-        );
-    }
-  } else {
-    // fee or tax
-    if (evidence.withheldAmountMinor !== undefined)
-      return err(
-        validationError("investment.distribution-withheld", "Withholding applies only to cash dividends."),
-      );
-    if (evidence.netAmountMinor !== evidence.grossAmountMinor)
-      return err(
-        validationError("investment.distribution-net-mismatch", "Fee and tax net must equal gross."),
-      );
-    if (evidence.reinvestment !== undefined)
-      return err(
-        validationError("investment.reinvestment-kind", "Only cash dividends can be reinvested."),
-      );
-  }
-
-  if (evidence.proceeds.kind === "funded") {
-    if (!evidence.proceeds.accountId || !evidence.proceeds.transactionId)
-      return err(
-        validationError("investment.distribution-proceeds", "A funded distribution requires an account and transaction."),
-      );
-  }
-  if (evidence.proceeds.kind === "linked" && !evidence.proceeds.transactionId) {
-    return err(
-      validationError("investment.distribution-proceeds", "A linked distribution requires a transaction id."),
-    );
-  }
-  return ok(undefined);
-}
+export { validateDistributionEvidence } from "@/domain/services/investment-distributions";
 
 export function normalizeDistributionEvidence(input: {
   id: string;
   investmentId: string;
   occurredOn: string;
+  sourceEvidence?: string;
   kind: DistributionKind;
   grossAmountMinor: Paise;
   withheldAmountMinor?: Paise;
@@ -149,7 +74,9 @@ export function normalizeDistributionEvidence(input: {
     netAmountMinor: input.netAmountMinor,
     proceeds: input.proceeds,
   };
-  if (input.withheldAmountMinor !== undefined) parsed.withheldAmountMinor = input.withheldAmountMinor;
+  if (input.sourceEvidence !== undefined) parsed.sourceEvidence = input.sourceEvidence;
+  if (input.withheldAmountMinor !== undefined)
+    parsed.withheldAmountMinor = input.withheldAmountMinor;
   if (input.reinvestment !== undefined) parsed.reinvestment = input.reinvestment;
   const schema = investmentDistributionSchema.safeParse(parsed);
   if (!schema.success)
@@ -161,12 +88,26 @@ export function normalizeDistributionEvidence(input: {
   return check.ok ? ok(evidence as InvestmentDistribution) : check;
 }
 
-export function distributionSourceEvidence(recorded: InvestmentDistribution): InvestmentDistribution {
-  const { id, investmentId, occurredOn, kind, grossAmountMinor, withheldAmountMinor, netAmountMinor, proceeds, reinvestment } = recorded;
+export function distributionSourceEvidence(
+  recorded: InvestmentDistribution,
+): InvestmentDistribution {
+  const {
+    id,
+    investmentId,
+    occurredOn,
+    sourceEvidence,
+    kind,
+    grossAmountMinor,
+    withheldAmountMinor,
+    netAmountMinor,
+    proceeds,
+    reinvestment,
+  } = recorded;
   return {
     id,
     investmentId,
     occurredOn,
+    ...(sourceEvidence === undefined ? {} : { sourceEvidence }),
     kind,
     grossAmountMinor,
     ...(withheldAmountMinor === undefined ? {} : { withheldAmountMinor }),
@@ -179,15 +120,37 @@ export function distributionSourceEvidence(recorded: InvestmentDistribution): In
 export type DistributionLinkRows = {
   accounts: readonly { id: string; type: string }[];
   transactions: readonly { id: string; type: string; amountMinor: number; accountId?: string }[];
-  investments: readonly { id: string; distributions?: readonly InvestmentDistribution[]; deletedAt?: number }[];
+  investments: readonly Pick<Investment, "id" | "acquisition" | "distributions" | "deletedAt">[];
 };
 
 export function distributionLinksError(rows: DistributionLinkRows): string | undefined {
   const transactions = new Map(rows.transactions.map((tx) => [tx.id, tx]));
+  const distributionIds = new Set<string>();
+  const postedPayments = new Set<string>();
   for (const holding of rows.investments) {
+    const distributions = new Map(
+      holding.distributions?.map((distribution) => [distribution.id, distribution]),
+    );
+    const origins = new Set<string>();
+    for (const lot of holding.acquisition?.lots ?? []) {
+      if (!lot.reinvestmentFrom) continue;
+      const distribution = distributions.get(lot.reinvestmentFrom);
+      if (
+        !distribution ||
+        origins.has(distribution.id) ||
+        !matchesReinvestmentLot(distribution, lot)
+      )
+        return "A reinvestment lot must match its originating distribution once.";
+      origins.add(distribution.id);
+    }
     for (const dist of holding.distributions ?? []) {
+      if (distributionIds.has(dist.id)) return "A distribution ID can only be used once.";
+      distributionIds.add(dist.id);
       if (dist.proceeds.kind === "historical") continue;
-      const tx = transactions.get(dist.proceeds.transactionId!);
+      const transactionId = dist.proceeds.transactionId!;
+      if (postedPayments.has(transactionId)) return "A distribution payment can only be used once.";
+      postedPayments.add(transactionId);
+      const tx = transactions.get(transactionId);
       if (!tx) return "A distribution credit or debit must reference a recorded transaction.";
       if (tx.accountId !== dist.proceeds.accountId)
         return "The distribution transaction account must match the proceeds account.";
@@ -209,40 +172,90 @@ export function distributionLinksError(rows: DistributionLinkRows): string | und
 
 export const investmentDistributionsSchema = z.array(investmentDistributionSchema);
 
+function isUnlinkedDistributionPayment(tx: Transaction | undefined): tx is Transaction {
+  return (
+    tx !== undefined &&
+    tx.deletedAt === undefined &&
+    !tx.investmentDistribution &&
+    !tx.investmentPurchase &&
+    !tx.investmentDisposal &&
+    !tx.isSplit &&
+    !tx.paidByPersonId &&
+    !tx.toAccountId &&
+    !tx.isLendingRepayment &&
+    !tx.isCardPaymentSettlement &&
+    !tx.refundedTransactionId &&
+    !tx.additionalPaymentMethods?.length
+  );
+}
+
 export function compatibleDistributionCredit(
-  tx: Transaction,
+  tx: Transaction | undefined,
   accountId: string,
   amountMinor: Paise,
   occurredOn: string,
 ): boolean {
   return (
-    tx.deletedAt === undefined &&
+    isUnlinkedDistributionPayment(tx) &&
     tx.type === "income" &&
     tx.accountId === accountId &&
     tx.amountMinor === amountMinor &&
-    tx.localDate === occurredOn &&
-    !tx.investmentDistribution
+    tx.localDate === occurredOn
   );
 }
 
 export function compatibleDistributionDebit(
-  tx: Transaction,
+  tx: Transaction | undefined,
   accountId: string,
   amountMinor: Paise,
   occurredOn: string,
 ): boolean {
   return (
-    tx.deletedAt === undefined &&
+    isUnlinkedDistributionPayment(tx) &&
     (tx.type === "expense" || tx.type === "taxAndFee") &&
     tx.accountId === accountId &&
     tx.amountMinor === amountMinor &&
-    tx.localDate === occurredOn &&
-    !tx.investmentDistribution
+    tx.localDate === occurredOn
   );
 }
 
-export function eligibleDistributionAccount(account: { type: string } | null | undefined): boolean {
-  return account !== null && account !== undefined && (account.type === "bank" || account.type === "cash" || account.type === "wallet");
+export function attachExistingDistributionPayment(
+  payment: Transaction,
+  distribution: InvestmentDistribution,
+): Result<Transaction> {
+  const { proceeds, kind, netAmountMinor, occurredOn } = distribution;
+  const compatible =
+    kind === "cashDividend" ? compatibleDistributionCredit : compatibleDistributionDebit;
+  if (
+    proceeds.kind !== "linked" ||
+    !proceeds.accountId ||
+    payment.id !== proceeds.transactionId ||
+    !compatible(payment, proceeds.accountId, netAmountMinor, occurredOn)
+  )
+    return err(
+      validationError(
+        "investment.distribution-link",
+        "Choose an eligible existing transaction with the exact amount and date.",
+      ),
+    );
+  return ok({
+    ...payment,
+    investmentDistribution: {
+      investmentId: distribution.investmentId,
+      distributionId: distribution.id,
+    },
+  });
+}
+
+export function eligibleDistributionAccount(
+  account: { type: string; deletedAt?: number } | null | undefined,
+): boolean {
+  return (
+    account !== null &&
+    account !== undefined &&
+    account.deletedAt === undefined &&
+    (account.type === "bank" || account.type === "cash" || account.type === "wallet")
+  );
 }
 
 export function sameDistributionCredit(before: Transaction, after: Transaction): boolean {
@@ -251,7 +264,8 @@ export function sameDistributionCredit(before: Transaction, after: Transaction):
     before.accountId === after.accountId &&
     before.localDate === after.localDate &&
     before.occurredAt === after.occurredAt &&
-    before.investmentDistribution?.distributionId === after.investmentDistribution?.distributionId &&
+    before.investmentDistribution?.distributionId ===
+      after.investmentDistribution?.distributionId &&
     before.investmentDistribution?.investmentId === after.investmentDistribution?.investmentId
   );
 }
@@ -262,12 +276,16 @@ export function sameDistributionDebit(before: Transaction, after: Transaction): 
     before.accountId === after.accountId &&
     before.localDate === after.localDate &&
     before.occurredAt === after.occurredAt &&
-    before.investmentDistribution?.distributionId === after.investmentDistribution?.distributionId &&
+    before.investmentDistribution?.distributionId ===
+      after.investmentDistribution?.distributionId &&
     before.investmentDistribution?.investmentId === after.investmentDistribution?.investmentId
   );
 }
 
-export function preservesDistributionCredit(before: Transaction, after: Transaction | null): boolean {
+export function preservesDistributionCredit(
+  before: Transaction,
+  after: Transaction | null,
+): boolean {
   if (!before.investmentDistribution) return true;
   if (!after || !after.investmentDistribution) return false;
   return sameDistributionCredit(before, after);
@@ -277,17 +295,11 @@ export function preservesDistributionEvidence(
   before: { distributions?: readonly InvestmentDistribution[]; deletedAt?: number },
   after: { distributions?: readonly InvestmentDistribution[]; deletedAt?: number } | null,
 ): boolean {
-  const updated = new Map((after?.distributions ?? []).map((d) => [d.id, d]));
-  return (before.distributions ?? []).every((dist) => {
-    if (!after) return !dist.proceeds.transactionId;
-    const next = updated.get(dist.id);
-    if (!next) return false;
-    if (sortedStringify(next) !== sortedStringify(dist)) return false;
-    if (dist.proceeds.kind !== "historical") {
-      return after === null || true; // link preserved by repository check
-    }
-    return true;
-  });
+  return (before.distributions ?? []).every((distribution, index) =>
+    after === null
+      ? !distribution.proceeds.transactionId
+      : sortedStringify(after.distributions?.[index]) === sortedStringify(distribution),
+  );
 }
 
 async function readDistributionLinks(db: RepoContext["db"]) {
@@ -298,15 +310,19 @@ async function readDistributionLinks(db: RepoContext["db"]) {
   ]);
   return {
     accounts: accounts.map(({ id, type }: { id: string; type: string }) => ({ id, type })),
-    investments: investments.map(
-      ({ id, distributions, deletedAt }: { id: string; distributions?: readonly InvestmentDistribution[]; deletedAt?: number }) => ({
-        id,
-        ...(distributions === undefined ? {} : { distributions }),
-        ...(deletedAt === undefined ? {} : { deletedAt }),
-      }),
-    ),
+    investments,
     transactions: transactions.map(
-      ({ id, type, amountMinor, accountId }: { id: string; type: string; amountMinor: number; accountId?: string }) => ({
+      ({
+        id,
+        type,
+        amountMinor,
+        accountId,
+      }: {
+        id: string;
+        type: string;
+        amountMinor: number;
+        accountId?: string;
+      }) => ({
         id,
         type,
         amountMinor,
@@ -347,7 +363,10 @@ export async function recordInvestmentDistribution(
       if (existing) {
         if (sortedStringify(distributionSourceEvidence(existing)) === sortedStringify(evidence))
           return ok(existing);
-        throw validationError("investment.distribution-replay", "This distribution ID is already in use.");
+        throw validationError(
+          "investment.distribution-replay",
+          "This distribution ID is already in use.",
+        );
       }
       const distribution = await uow.investments.appendDistribution(evidence);
       if (confirmedPreview && sortedStringify(distribution) !== sortedStringify(confirmedPreview)) {
@@ -357,7 +376,9 @@ export async function recordInvestmentDistribution(
         );
       }
       if (evidence.reinvestment !== undefined) {
-        await appendReinvestmentLot(uow, evidence);
+        const acquisition = appendReinvestmentAcquisition(holding, evidence);
+        if (!acquisition.ok) throw acquisition.error;
+        await uow.investments.update(evidence.investmentId, { acquisition: acquisition.value });
       }
       await uow.transactions.applyDistributionProceeds(distribution, holding.name);
       const error = distributionLinksError(await readDistributionLinks(ctx.db));
@@ -375,28 +396,22 @@ export async function recordInvestmentDistribution(
   }
 }
 
-/** Create the transferable acquisition lot behind a confirmed dividend reinvestment.
- *
- * The lot cost is the dividend net (`reinvestment.costMinor`), so no bank movement
- * or external contribution is fabricated. `reinvestmentFrom` binds the lot to the
- * originating distribution so M7 transfers can carry the acquisition chronology and
- * basis across holdings. Runs inside the same UnitOfWork as the distribution, so a
- * failure rolls back both the evidence and the lot.
- */
-async function appendReinvestmentLot(uow: UnitOfWork, evidence: InvestmentDistribution): Promise<void> {
+/** Create the acquisition behind a direct reinvestment, retaining its exact net basis. */
+export function appendReinvestmentAcquisition(
+  holding: Pick<Investment, "acquisition">,
+  evidence: InvestmentDistribution,
+) {
   const reinvestment = evidence.reinvestment;
-  if (reinvestment === undefined)
-    throw validationError("investment.reinvestment-missing", "A reinvestment distribution requires reinvestment evidence.");
-  const current = await uow.investments.get(evidence.investmentId);
-  if (!current)
-    throw validationError("investment.distribution-holding", "Investment not found.");
-
+  if (!reinvestment)
+    return err(
+      validationError(
+        "investment.reinvestment-missing",
+        "A reinvestment distribution requires reinvestment evidence.",
+      ),
+    );
   const calculated = acquisitionGrossMinor(reinvestment.quantity, reinvestment.unitPriceDecimal);
-  if (!calculated.ok) throw calculated.error;
+  if (!calculated.ok) return calculated;
 
-  // The confirmed acquisition basis is the dividend net. When units x price already
-  // equals it, the calculated gross is authoritative; otherwise the confirmed gross
-  // selects the dividend net as the cost.
   const lot: InvestmentLot = {
     id: reinvestment.lotId,
     acquiredOn: reinvestment.acquiredOn,
@@ -405,23 +420,40 @@ async function appendReinvestmentLot(uow: UnitOfWork, evidence: InvestmentDistri
     purchase: { kind: "historical" },
     reinvestmentFrom: evidence.id,
     directCharges: { complete: true, items: [] },
+    grossAmountMinor: reinvestment.costMinor,
     ...(calculated.value === reinvestment.costMinor
-      ? { grossAmountMinor: reinvestment.costMinor }
-      : { grossAmountMinor: reinvestment.costMinor, confirmedGrossAmountMinor: reinvestment.costMinor }),
+      ? {}
+      : { confirmedGrossAmountMinor: reinvestment.costMinor }),
   };
-
   const acquisition = {
-    lots: [...(current.acquisition?.lots ?? []), lot],
-    quantityComplete: current.acquisition?.quantityComplete ?? false,
-    costComplete: current.acquisition?.costComplete === true,
+    lots: [...(holding.acquisition?.lots ?? []), lot],
+    quantityComplete: holding.acquisition?.quantityComplete ?? false,
+    costComplete: holding.acquisition?.costComplete === true,
   };
   const valid = investmentAcquisitionSchema.safeParse(acquisition);
-  if (!valid.success) {
-    throw validationError(
-      "investment.reinvestment-acquisition",
-      valid.error.issues[0]?.message ?? "The reinvestment acquisition lot is invalid.",
-    );
-  }
-  await uow.investments.update(evidence.investmentId, { acquisition });
+  return valid.success
+    ? ok(acquisition)
+    : err(
+        validationError(
+          "investment.reinvestment-acquisition",
+          valid.error.issues[0]?.message ?? "The reinvestment acquisition lot is invalid.",
+        ),
+      );
 }
 
+/** The original acquisition remains on its holding while paired transfers move its position. */
+export function matchesReinvestmentLot(distribution: InvestmentDistribution, lot: InvestmentLot) {
+  const evidence = distribution.reinvestment;
+  const cost = acquisitionCostMinor(lot);
+  return (
+    evidence !== undefined &&
+    lot.reinvestmentFrom === distribution.id &&
+    lot.id === evidence.lotId &&
+    lot.purchase?.kind === "historical" &&
+    lot.quantity === evidence.quantity &&
+    lot.unitPriceDecimal === evidence.unitPriceDecimal &&
+    lot.acquiredOn === evidence.acquiredOn &&
+    cost.ok &&
+    cost.value === evidence.costMinor
+  );
+}

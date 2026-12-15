@@ -3404,6 +3404,115 @@ describe.skipIf(!enabled)("CL11.3 backend sync on disposable loopback PostgreSQL
         const cacheAccount = await m6.cache.accounts.get(m6.bank.id);
         expect(cacheAccount!.balanceMinor).toBe(1_000_000 + 54_000 - 3_000);
         expect((await m6.cache.investments.get(m6.holding.id))?.distributions).toHaveLength(2);
+        const secondFee = await recordInvestmentDistribution(m6.cacheCtx, m6.fee({
+          kind: "funded", accountId: m6.bank.id,
+        }));
+        expect(secondFee.ok).toBe(true);
+        expect(await m6.syncCache()).toBe("synced");
+        const next = await m6.download();
+        expect(next.checkpoint.revision).toBe(initial.checkpoint.revision + 1);
+        expect(next.workspace.backup.transactions).toHaveLength(3);
+        expect(next.workspace.backup.accounts[0]?.balanceMinor).toBe(1_000_000 + 54_000 - 6_000);
+
+      } finally {
+        await m6.close();
+      }
+    });
+
+    it("M6 only accepts a new direct reinvestment with one matching command-created acquisition lot", async () => {
+      const m6 = await setupM6();
+      try {
+        await m6.publish();
+        const base = await m6.hydrate();
+        const evidence = m6.dividend({ kind: "historical" }, {
+          lotId: randomUUID(), acquiredOn: "2026-04-16", quantity: "1.125",
+          unitPriceDecimal: "480.001", costMinor: 54_000,
+        });
+        const recorded = await recordInvestmentDistribution(m6.sourceCtx, evidence);
+        expect(recorded.ok).toBe(true);
+        const result = (await m6.sourceCtx.db.investments.get(m6.holding.id))!;
+        const { acquisition } = result;
+        const actual = acquisition!.lots.find(({ reinvestmentFrom }) => reinvestmentFrom === evidence.id)!;
+        expect(actual).toMatchObject({
+          id: evidence.reinvestment!.lotId, acquiredOn: "2026-04-16",
+          quantity: "1.125", unitPriceDecimal: "480.001", reinvestmentFrom: evidence.id,
+        });
+        expect(acquisitionCostMinor(actual)).toEqual({ ok: true, value: 54_000 });
+        const unrelated = acquisition!.lots.filter(({ id }) => id !== actual.id);
+        for (const lots of [
+          unrelated,
+          [...unrelated, { ...actual, quantity: "1.25", unitPriceDecimal: "432" }],
+          [...unrelated, { ...actual, acquiredOn: "2026-04-17" }],
+          [...unrelated, { ...actual, grossAmountMinor: 1, confirmedGrossAmountMinor: 1 }],
+          [...unrelated, actual, { ...actual, id: randomUUID() }],
+        ]) {
+          await expect(m6.push(base.checkpoint, [change("investments", result.id, {
+            ...result, acquisition: { ...acquisition, lots },
+          })])).rejects.toMatchObject({ status: 422 });
+          const unchanged = await m6.download();
+          expect(unchanged.checkpoint).toEqual(base.checkpoint);
+          expect(unchanged.workspace.backup).toEqual(base.workspace.backup);
+        }
+        expect(await m6.push(base.checkpoint, [change("investments", result.id, result)])).toHaveProperty("acknowledged");
+        expect(await m6.pull(base.checkpoint)).toMatchObject({
+          commits: [{ changes: [expect.objectContaining({ id: result.id })] }],
+        });
+        expect(await m6.syncCache()).toBe("synced");
+        expect((await m6.cache.investments.get(result.id))?.acquisition?.lots).toContainEqual(actual);
+        expect(await m6.cache.transactions.count()).toBe(0);
+      } finally {
+        await m6.close();
+      }
+    });
+
+    it("M6 keeps legacy incomplete reinvestment reviewable and prevents prepending new incomplete evidence", async () => {
+      const m6 = await setupM6();
+      try {
+        const legacy = m6.dividend({ kind: "historical" }, {
+          lotId: randomUUID(), acquiredOn: "2026-04-16", quantity: "1.125",
+          unitPriceDecimal: "480", costMinor: 54_000,
+        });
+        // Model a historical workspace from before the manual command created acquisition lots.
+        await m6.sourceCtx.db.investments.update(m6.holding.id, { distributions: [legacy] });
+        await m6.publish();
+        const base = await m6.hydrate();
+        const localFee = await recordInvestmentDistribution(m6.cacheCtx, m6.fee({ kind: "historical" }));
+        const remoteFee = await recordInvestmentDistribution(m6.sourceCtx, m6.fee({ kind: "historical" }));
+        expect(localFee.ok && remoteFee.ok).toBe(true);
+        const postimage = (await m6.sourceCtx.db.investments.get(m6.holding.id))!;
+        const invalid = { ...legacy, id: randomUUID() };
+        await expect(m6.push(base.checkpoint, [change("investments", postimage.id, {
+          ...postimage, distributions: [invalid, legacy],
+        })])).rejects.toMatchObject({ status: 422 });
+        expect((await m6.download()).checkpoint).toEqual(base.checkpoint);
+        const competitor = (await m6.cache.investments.get(m6.holding.id))!;
+        const remoteChanges = [change("investments", postimage.id, postimage)];
+        const [winner, conflict] = await Promise.all([
+          m6.push(base.checkpoint, remoteChanges),
+          m6.push(base.checkpoint, [change("investments", postimage.id, {
+            ...postimage, distributions: [legacy, { ...postimage.distributions!.at(-1)!, id: randomUUID() }],
+          })]),
+        ]);
+        const current = (await m6.download()).checkpoint;
+        expect(current.revision).toBe(base.checkpoint.revision + 1);
+        expect([winner, conflict]).toEqual(expect.arrayContaining([
+          { acknowledged: current }, { conflict: current },
+        ]));
+        expect(await m6.syncCache()).toBe("conflict");
+        const review = await reviewWorkspaceChanges(m6.cacheCtx, m6.distOwner, m6.transport, new AbortController().signal);
+        expect(review.groups).toHaveLength(1);
+        expect(review.groups[0]).toMatchObject({ requiresChoice: true });
+        expect(JSON.stringify(review.groups[0])).toContain(competitor.distributions!.at(-1)!.id);
+        expect((await m6.download()).workspace.backup.investments[0]?.distributions).toHaveLength(2);
+
+        const other = await setupM6();
+        try {
+          const foreignBase = await other.publish();
+          await expect(other.push(foreignBase.checkpoint, remoteChanges)).rejects.toMatchObject({ status: 422 });
+          expect((await other.download()).checkpoint).toEqual(foreignBase.checkpoint);
+        } finally {
+          await other.close();
+        }
       } finally {
         await m6.close();
       }
