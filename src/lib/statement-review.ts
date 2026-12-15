@@ -331,3 +331,19 @@ export function typeAllowedForDirection(type: StatementLineType, isCredit: boole
     ? type === "income" || type === "refund" || type === "interest" || type === "dividend"
     : type === "expense" || type === "taxAndFee";
 }
+
+/** Statement-to-ledger reconciliation result (read-only, derived). */
+export const statementReconciliationSchema = z.object({
+  sectionId: z.string(),
+  reportedClosing: z.int().nullable(),
+  ledgerBalanceAtPeriodEnd: z.int().nullable(),
+  difference: z.int().nullable(),
+  status: z.enum(["balanced", "unbalanced", "incomplete", "unavailable"]),
+  reason: z.string().nullable(),
+  evidence: z.object({
+    account: z.enum(["confirmed", "missing"]),
+    periodEnd: z.enum(["available", "missing"]),
+    closingBalance: z.enum(["available", "missing"]),
+  }),
+});
+export type StatementReconciliation = z.infer<typeof statementReconciliationSchema>;

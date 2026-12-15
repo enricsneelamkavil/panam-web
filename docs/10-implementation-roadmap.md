@@ -5,7 +5,7 @@
 
 **Active feature source:** `docs/13-functional-feature-checklist.md`. Historical infrastructure roadmap retained at `docs/archive/10-implementation-roadmap.md`; historical feature parity target retained at `docs/archive/11-feature-parity-checklist.md`. These are not active requirements. Known defects/risks: `docs/07-risks-and-issues.md`. Persistence sign-off: `docs/11-web-product-acceptance-checklist.md`. Performance: `docs/12-performance-report.md`.
 
-----
+---
 
 ## 0. Revised product phases + development approach (product-owner)
 
@@ -35,7 +35,7 @@ The **Yours** application and broader personal management platform are deferred 
 - Preserve working static-export deployment configuration: current Vercel preset **`Other`** (`framework: null`), install `npm ci`, build `npm run build`, output `out`, `trailingSlash`, no `nodeVersion` in `vercel.json`, Node **24.x** in Vercel project settings.
 - The optional cloud authentication/database/synchronization path is implemented under `backend/` and enabled only by the documented cloud build/configuration. It has synthetic acceptance evidence, but **no verified authoritative production cutover is claimed**. This documentation update introduces no infrastructure, migration, deployment, or remote change.
 
-----
+---
 
 ## 1. Product direction
 
@@ -48,24 +48,24 @@ Panam Web is an independent, local-first web application with an optional cloud-
 - Do not modify financial rules. Do not rewrite application logic. The optional cloud path follows the approved B0 direction and existing implementation; this roadmap does not authorize new infrastructure, production migrations, or a live-owner cutover. No insurance/server AI or new dependencies without approved decision. Do not access/modify original iOS repository. Do not push. No new features in placeholder-only routes. Phase-2 expansion remains deferred.
 - Temporary UI is simple, consistent, responsive, accessible, light/dark capable, modular, replaceable. See §4.
 
-----
+---
 
 ## 2. Current baseline (`5bc98dc`)
 
-| Area                 | Status / evidence                                                                                                                                                                                                                                                                ----------------------------------------------------------------                           |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Commit               | `5bc98dc` (`FR2.3: remove verified unused props and exports`) on `refactor-fr3-docs`; `main` is at the same local commit and is three commits ahead of `origin/main`.                                                                                                                                                                                                       |
-| Test/build evidence  | **FIR10.1:** 506 frontend/domain tests passed with 80.18% branch coverage against 80%. All 12 affected backend tests passed, including B1 Google linking. FIR10's eight browser passes and Webpack static export remain the latest browser and build evidence. See §2.2–2.3.                                                                                                |
-| Routes/build         | 59 `page.tsx` route files; no dynamic entity segments; static query-param detail routes. Static output count was not remeasured in FR1/FR3.                                                                                                                                                                                                                                 |
-| Phase 0              | Scaffolding subset complete; remote CI and other non-blocking roadmap items remain; not claiming full close.                                                                                                                                                                                                                                                                |
-| Phase 1              | **Complete:** pure tested `src/domain/`; D-09 corrections X-1…X-10; no `any`.                                                                                                                                                                                                                                                                                               |
-| Phase 2              | **Recovery checkpoint + Checkpoint 2A/2B/2B.1/2C/2D; NOT complete.** Feature-level persistence gates remain carried forward.                                                                                                                                                                                                                                                |
-| User-facing screens  | Several modules are partially functional with real persisted data; no module is broadly `Verified`; placeholders do not count as parity. Exact status is tracked per module in `docs/14-known-issues.md`.                                                                                                                                                                   |
-| Persistence          | Dexie schema versions + ordered migrations; `UnitOfWork`; transactional repositories/cascades; derived `events`; `scanOrphans`/`scanAmounts`/`scanEventsDrift`; `recalculateBalances`; `rebuildEvents`; AES-GCM `secrets`; backup v1 + v1-compatible + v2; one-`rw` restore with abort and no post-commit rollback; storage helper. `repairOrphans` is **not implemented**. |
-| Payment linkage      | `linked-payments.ts` atomic recurring/investment/EMI/loan commands; safe reversal; `unresolvedLegacyLinks`; `createTransaction:false`. Ordinary linked edits, raw writes, card-payment, and lending paths still have mandatory feature-level gates.                                                                                                                         |
-| Cloud mode           | B1–B5 code exists under `backend/`: guest/Google owner auth, owner-scoped PostgreSQL/RLS, private object storage, explicit workspace migration, ordered revisions/sync, and Financial Imports. Production authoritative cutover, full recovery objectives, and hosted acceptance remain bounded by the B2–B5 evidence/known issues.                                         |
-| Integrations/offline | Local Google/PDF/OCR/voice/Upstox/app-lock adapters exist; optional cloud Gmail/Drive-backed import paths exist. Service-worker registration is enabled. FR6.2 passed the local smoke/offline matrix in both engines, and CL7.1 and CL8 verified local authorization cases. Installed-PWA, physical-device and hosted verification remain open. No closed-tab/background guarantee.                                                             |
-| Original parity      | Domain + persistence readiness does not count. Functional rows remain partial/unverified as recorded in `docs/13-functional-feature-checklist.md`; the 424-item checklist is unchanged.                                                                                                                                                                                     |
+| Area                 | Status / evidence ----------------------------------------------------------------                                                                                                                                                                                                                                                                                                  |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Commit               | `5bc98dc` (`FR2.3: remove verified unused props and exports`) on `refactor-fr3-docs`; `main` is at the same local commit and is three commits ahead of `origin/main`.                                                                                                                                                                                                               |
+| Test/build evidence  | **FIR10.1:** 506 frontend/domain tests passed with 80.18% branch coverage against 80%. All 12 affected backend tests passed, including B1 Google linking. FIR10's eight browser passes and Webpack static export remain the latest browser and build evidence. See §2.2–2.3.                                                                                                        |
+| Routes/build         | 59 `page.tsx` route files; no dynamic entity segments; static query-param detail routes. Static output count was not remeasured in FR1/FR3.                                                                                                                                                                                                                                         |
+| Phase 0              | Scaffolding subset complete; remote CI and other non-blocking roadmap items remain; not claiming full close.                                                                                                                                                                                                                                                                        |
+| Phase 1              | **Complete:** pure tested `src/domain/`; D-09 corrections X-1…X-10; no `any`.                                                                                                                                                                                                                                                                                                       |
+| Phase 2              | **Recovery checkpoint + Checkpoint 2A/2B/2B.1/2C/2D; NOT complete.** Feature-level persistence gates remain carried forward.                                                                                                                                                                                                                                                        |
+| User-facing screens  | Several modules are partially functional with real persisted data; no module is broadly `Verified`; placeholders do not count as parity. Exact status is tracked per module in `docs/14-known-issues.md`.                                                                                                                                                                           |
+| Persistence          | Dexie schema versions + ordered migrations; `UnitOfWork`; transactional repositories/cascades; derived `events`; `scanOrphans`/`scanAmounts`/`scanEventsDrift`; `recalculateBalances`; `rebuildEvents`; AES-GCM `secrets`; backup v1 + v1-compatible + v2; one-`rw` restore with abort and no post-commit rollback; storage helper. `repairOrphans` is **not implemented**.         |
+| Payment linkage      | `linked-payments.ts` atomic recurring/investment/EMI/loan commands; safe reversal; `unresolvedLegacyLinks`; `createTransaction:false`. Ordinary linked edits, raw writes, card-payment, and lending paths still have mandatory feature-level gates.                                                                                                                                 |
+| Cloud mode           | B1–B5 code exists under `backend/`: guest/Google owner auth, owner-scoped PostgreSQL/RLS, private object storage, explicit workspace migration, ordered revisions/sync, and Financial Imports. Production authoritative cutover, full recovery objectives, and hosted acceptance remain bounded by the B2–B5 evidence/known issues.                                                 |
+| Integrations/offline | Local Google/PDF/OCR/voice/Upstox/app-lock adapters exist; optional cloud Gmail/Drive-backed import paths exist. Service-worker registration is enabled. FR6.2 passed the local smoke/offline matrix in both engines, and CL7.1 and CL8 verified local authorization cases. Installed-PWA, physical-device and hosted verification remain open. No closed-tab/background guarantee. |
+| Original parity      | Domain + persistence readiness does not count. Functional rows remain partial/unverified as recorded in `docs/13-functional-feature-checklist.md`; the 424-item checklist is unchanged.                                                                                                                                                                                             |
 
 **Current conflicts/limits preserved (not silently fixed):** `repairOrphans` remains absent; payment-state ordinary-write and linked-edit/delete fences are not complete; `cardTransactionId` X-10 is not fully verified; `CardPayment` reversal is separate from `linked-payments`; people/lending linked reversal is incomplete; remaining FI2.0 findings are tracked in known issues; and actual key retirement remains open after S1.2 containment. See `docs/13-functional-feature-checklist.md` §3.1/§5 and `docs/14-known-issues.md`.
 
@@ -77,7 +77,7 @@ Panam Web is an independent, local-first web application with an optional cloud-
 - **FR2.3 — completed (`5bc98dc`).** Removed verified unused props/exports without changing financial behavior.
 - **FI2.0 — historical source audit.** The audit made no code changes or runtime checks. Principal source-confirmed
 
-----
+---
 
 ## 3. FR1 / FR2 / FI2.0 / S1.2 checkpoint record
 
@@ -93,7 +93,7 @@ Panam Web is an independent, local-first web application with an optional cloud-
 
 ### 3.6 S1.2 — Google verification and guest recovery key
 
-----
+---
 
 ## 4. UI/UX design system
 
@@ -106,14 +106,14 @@ Panam Web is an independent, local-first web application with an optional cloud-
 - **Dark mode:** `color-scheme: dark`; `media` `(prefers-color-scheme: dark)`; `class` `dark` on `<html>`.
 - **Accessibility:** `aria-label` on interactive elements; `role` attributes where appropriate; keyboard focus management; skip links.
 
-----
+---
 
 ## 5. FP-1.2 offline and FP-1.3 app lock
 
 FP-1.2 remains open for installed-PWA and physical-device coverage. FP-1.3 uses the strict AL1
 gate in the candidate. [AL1 implementation and release status](#al1--local-app-lock-security-prerequisites)
 
-----
+---
 
 ## 6. Functional coverage gates
 
@@ -124,7 +124,7 @@ gate in the candidate. [AL1 implementation and release status](#al1--local-app-l
 - **All 566 frontend/domain tests** must pass for any browser/E2E advance
 - **S1.2 containment** gates remain active; no hosted credential or production data access
 
-----
+---
 
 ## 7. CL2 ratified product decisions
 
@@ -132,7 +132,7 @@ gate in the candidate. [AL1 implementation and release status](#al1--local-app-l
 - No behaviour change
 - Roadmap updated to reflect approved decisions
 
-----
+---
 
 ## 7a. M0.1 — Investment accounting policies (ratified)
 
@@ -196,7 +196,7 @@ eslint `globalIgnores` because its copied prebuilt vendor bundles (`public/ocr/*
 root. The worktree itself was not modified. The AL1 deployment hold remains active
 (`next.config.ts` hosted-build guard + `vercel.json` `PANAM_HOSTED_BUILD=1`).
 
-----
+---
 
 ## 8. FR6 — regression coverage
 
@@ -617,6 +617,7 @@ path was conservatively retained. No external-repository access, no push, no new
 migration architecture, no new backup format, no schema migration.
 
 **Removed (CL10.3):**
+
 - Automatic scheduled backup execution: `autoBackup` branch removed from
   `processOnOpenIntegrations` (`src/data/repositories/on-open-integrations.ts`).
   `autoBackupEnabled`/`autoBackupHour` remain as dormant compatibility fields and
@@ -635,6 +636,7 @@ migration architecture, no new backup format, no schema migration.
 - Obsolete backup status indicators/claims tied to the Drive panel.
 
 **Retained (CL10.3):**
+
 - Manual V2 portable backup export and manual V1/V2 file restore
   (`src/components/backup/backup-screen.tsx`, `src/data/repositories/backup.ts`).
 - V1 and V2 import compatibility (V1 lossy by design, D-07; V2 strict), atomic
@@ -677,6 +679,7 @@ S1.2 in ancestry). Retained helpers `discoverMobileDriveBackups` (read-only
 without restoring ordinary Google Drive backup functionality.
 
 **Added:**
+
 - `src/components/backup/legacy-ios-migration-panel.tsx` — "Import from legacy iOS app"
   section on `/backup` (`src/components/backup/backup-screen.tsx`). Reuses the
   Drive-scoped `GoogleConnectionPanel` for authorization, read-only legacy discovery,
@@ -685,6 +688,7 @@ without restoring ordinary Google Drive backup functionality.
 - `src/components/backup/legacy-ios-migration-panel.test.tsx` — 5 targeted tests.
 
 **Behavior:**
+
 - Requires an authorized Google connection (Drive scope) before any Drive call;
   discovery is gated on a valid token.
 - Inherits strict AL1 readiness + authentication (rendered inside `/backup` under
@@ -727,7 +731,6 @@ CL3–CL11 implement the flows; CL12 owns hosted acceptance and cutover gates un
 
 CR1 is documentation-only and establishes the baseline at `0df27372a0096c2bf7c0b487812da9c1a541eabc` on `reliability-cr1-baseline`; S1.2 (`6160bf1`) is an ancestor. The 424 functional checklist entries are unchanged. Targeted checks used Node 24.15.0, a Webpack static export and synthetic browser profiles. The standard Turbopack build still fails before compilation because its worker cannot bind a port, including an elevated rerun; this matches the existing environment limitation. The Webpack export completed all 64 routes. Relevant local tests passed: 11 frontend tests across `app-init`, storage and restore concurrency; 10 local backend tests across sync, workspace, quota and maintenance, with four hosted/database-gated cases skipped. The eight-case offline/theme E2E selection failed because of stale selectors and service-worker activation/cache issues; details and the hydration probe are in `docs/14-known-issues.md#fp-12-pwa--offline--not-complete-stopped-per-priority-change`. No product behavior is marked verified by this baseline alone.
 
-
 ## 17. INT2 — accepted M2 + FI2.3.2 integration (accepted locally)
 
 Integrated the two locally accepted feature branches onto the approved baseline `251559f` on a temporary
@@ -751,7 +754,7 @@ acquisition.sql` belongs to M2; FI2.3.2 introduced no migration or shared schema
 - **M2.1 independent review — accepted; read-only and produced no additional commit.**
 - **FI2.3.2 independent Gmail content and attachment classification — locally complete.** Read-only
   classification service (`backend/financial-classification.ts`) + `GET
-  /api/financial-imports/classification/:messageId`; independent content and per-attachment classification
+/api/financial-imports/classification/:messageId`; independent content and per-attachment classification
   from already-staged evidence only; stable source/attachment identities and existing rule associations;
   protected documents claim no unsupported type; ambiguous (`alsoStatementLike`) and unknown documents stay
   reviewable; review eligibility reported from the existing entry-point contracts; no classification
@@ -770,7 +773,7 @@ acquisition.sql` belongs to M2; FI2.3.2 introduced no migration or shared schema
   persistent classification cache deferred until justified; protected and ambiguous documents use the
   existing review flows.
 
-----
+---
 
 ## 18. INT3 — integrate historical valuations and unified import workflows (accepted locally)
 
@@ -813,7 +816,7 @@ deployment remain pending; the AL1 deployment hold remains active
 
 No push or remote change occurred.
 
-----
+---
 
 ## 19. INT4 — integrate investment purchases and confirmed account mappings (accepted locally)
 
@@ -1115,18 +1118,18 @@ from the approved INT7 baseline. This work uses the existing investment aggregat
 lines and workspace receipts. Migrations 001–027 are unchanged. M8 does not require migration
 028 or 029. Migration 028 is reserved for M9. Migration 029 belongs to FI2.11.
 
-| Operation | Actual approval support |
-| --- | --- |
-| Historical acquisition | Review UI and authenticated approval. Exact dated units and unit price, with individually confirmed charges and explicit completeness. |
-| Explicitly funded acquisition | Reviewable and unposted in M8. New funding requires the existing manual purchase workflow. |
-| Acquisition linked to a booked transaction | Authenticated approval API only. Requires an explicit existing debit, an available compatible account and the M4 holding/amount relationship. The booked debit stays intact. |
-| FIFO disposal | Review UI and authenticated historical approval. Requires complete direct charges, known available units and a dated sale price. A cost gap leaves realized gain unknown. |
-| Cash dividend | Review UI and authenticated historical approval. Records gross, net and actual withholding. The authenticated API can attach an explicitly booked matching receipt. |
-| Direct dividend reinvestment | Review UI and authenticated approval when the source explicitly identifies reinvestment, acquisition date, units and price. The linked lot's basis is the dividend net. |
-| Standalone fee | Review UI and authenticated historical approval of a confirmed actual charge. The API can attach a matching booked debit. |
-| Actual tax and withholding | Review UI and authenticated historical approval. Standalone taxes and dividend withholding are distinct. The API can attach a matching booked tax debit. A standalone withholding row stays in review. |
-| Same-owner transfer | Review UI and authenticated outgoing approval for exact units, matching validated ISIN and compatible source and destination holdings with distinct available accounts. |
-| Historical valuation | Existing review UI and authenticated approval. Confirmed dated evidence follows MD08, MD14 and MD15. |
+| Operation                                  | Actual approval support                                                                                                                                                                                |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Historical acquisition                     | Review UI and authenticated approval. Exact dated units and unit price, with individually confirmed charges and explicit completeness.                                                                 |
+| Explicitly funded acquisition              | Reviewable and unposted in M8. New funding requires the existing manual purchase workflow.                                                                                                             |
+| Acquisition linked to a booked transaction | Authenticated approval API only. Requires an explicit existing debit, an available compatible account and the M4 holding/amount relationship. The booked debit stays intact.                           |
+| FIFO disposal                              | Review UI and authenticated historical approval. Requires complete direct charges, known available units and a dated sale price. A cost gap leaves realized gain unknown.                              |
+| Cash dividend                              | Review UI and authenticated historical approval. Records gross, net and actual withholding. The authenticated API can attach an explicitly booked matching receipt.                                    |
+| Direct dividend reinvestment               | Review UI and authenticated approval when the source explicitly identifies reinvestment, acquisition date, units and price. The linked lot's basis is the dividend net.                                |
+| Standalone fee                             | Review UI and authenticated historical approval of a confirmed actual charge. The API can attach a matching booked debit.                                                                              |
+| Actual tax and withholding                 | Review UI and authenticated historical approval. Standalone taxes and dividend withholding are distinct. The API can attach a matching booked tax debit. A standalone withholding row stays in review. |
+| Same-owner transfer                        | Review UI and authenticated outgoing approval for exact units, matching validated ISIN and compatible source and destination holdings with distinct available accounts.                                |
+| Historical valuation                       | Existing review UI and authenticated approval. Confirmed dated evidence follows MD08, MD14 and MD15.                                                                                                   |
 
 The financial approval path shares purchase and reinvestment preparation, FIFO disposal and
 transfer calculation, distribution validation, and workspace command validators with manual
@@ -1181,7 +1184,7 @@ dependencies.
   receipt-OCR E2E. Remaining unsupported layouts: column-based debit/credit, foreign currency,
   scanned pages beyond the OCR page cap.
 
-----
+---
 
 ## 25. INT9 — integrate M9 investment-inclusive net worth (pending integration approval)
 
@@ -1278,3 +1281,43 @@ Turbopack remains blocked by `EPERM` on the PostCSS worker port, including with 
 negative test reached the expected AL1 refusal. The functional checklist remains at 424 entries.
 
 See `docs/14-known-issues.md` for the offline boundary and outstanding verification.
+
+## 27. FI2.12 — statement balance reconciliation and explicit discrepancy resolution
+
+FI2.12 adds deterministic statement balance reconciliation to the existing statement review
+architecture without introducing a parallel accounting engine, automatic balancing transactions,
+or balance adjustments.
+
+- **Domain layer:** `src/domain/import/statementArithmetic.ts` reconciles one statement account
+  section's internal arithmetic (reported opening/closing balances vs extracted credits and debits)
+  using exact integer paise. Bank: `opening + credits − debits = expected closing`. Credit card
+  (positive = debt): `opening + debits − credits = expected closing`. Missing balance evidence
+  yields an `incomplete` result; no zero or fabricated balances.
+- **Domain layer:** `src/domain/import/statementLedgerReconciliation.ts` performs statement-to-ledger
+  reconciliation by comparing the section's reported closing balance against the historical ledger
+  balance reconstructed at the statement period end (`historicalAccountBalance` from
+  `src/domain/services/aggregation.ts`). Credit card debt conventions are preserved; bank and card
+  closing balances compare directly. A historical statement is never compared against the current
+  account balance.
+- **Backend:** `POST /api/financial-imports/statements/reconcile` (new `reconcile` operation) computes
+  statement-to-ledger reconciliation read-only, validating ownership, confirmed account identity,
+  document identity and authoritative section membership. No new migration (030 remains reserved and
+  unused); no new persisted state.
+- **Frontend:** `AccountSectionReview` in `src/components/email/statement-reviews.tsx` displays
+  reported vs ledger closing balance, difference, status badge (balanced/unbalanced/incomplete),
+  and the reason when reconciliation is unavailable. Recalculates when the section's account,
+  period end, or closing balance changes. Uses existing transaction review, explicit duplicate
+  linking and separate-posting actions; no automatic merge on amount/date alone.
+- **Tests:** domain tests for exact bank arithmetic, credit card with payments/refunds, positive and
+  negative discrepancies, missing opening/closing balance, incomplete extraction, ambiguous account
+  identity, multiple accounts in one document, partial approval visibility, statement-balanced but
+  ledger-incomplete, historical period vs current balance, genuine repeated transactions, multiple
+  evidence links to one transaction, unresolved duplicates, user-edited transactions, safe-integer
+  boundaries, reload/reselection determinism, and no automatic balancing transaction or balance
+  adjustment. Backend PostgreSQL tests for owner isolation, forged section membership, and rejection
+  atomicity.
+
+No new migration: `028` remains reserved and unused; `030` remains reserved for FI2.12 only if
+genuinely required but was not needed. FI2.13 unified Sources/Review redesign remains deferred.
+
+See `docs/14-known-issues.md` for remaining limitations.

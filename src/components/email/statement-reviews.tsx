@@ -29,6 +29,7 @@ import {
   paymentMethods,
   requiresSpecializedWorkflow,
   statementLineTypes,
+  statementReconciliationSchema,
   statementStatus,
   statementsSchema,
   STATEMENT_STATUS_LABEL,
@@ -44,6 +45,7 @@ import {
   type StatementFactsInput,
   type StatementLineType,
   type StatementOutcome,
+  type StatementReconciliation,
   type StatementSectionReview,
   type StatementSourceIdentity,
   type StoredStatementLine,
@@ -1532,6 +1534,8 @@ function AccountSectionReview({
   >({});
   const [matches, setMatches] = useState<StatementMatchReview>();
   const [decisions, setDecisions] = useState<Record<string, DuplicateDecision>>({});
+  const [reconciliation, setReconciliation] = useState<StatementReconciliation | null>(null);
+  const [reconciling, setReconciling] = useState(false);
   const { institution, instrument, accountLastFour } = section;
   const canRemember = Boolean(instrument && !identityCollision && institution && accountLastFour);
   const editable = section.state === "pending" || section.state === "failed";
@@ -1562,6 +1566,33 @@ function AccountSectionReview({
       current = false;
     };
   }, [ctx, canRemember, institution, instrument, accountLastFour, accounts, editable]);
+
+  // Reconcile when the section's account, period or closing balance changes.
+  useEffect(() => {
+    if (!section.targetAccountId || section.periodEnd === null || section.closingBalance === null)
+      return;
+    void client
+      .json(statementReconciliationSchema, "/statements/reconcile", {
+        statementId,
+        sectionId: section.sectionId,
+      })
+      .then((result) => {
+        setReconciling(true);
+        setReconciliation(result);
+        setReconciling(false);
+      })
+      .catch(() => {
+        setReconciliation(null);
+        setReconciling(false);
+      });
+  }, [
+    client,
+    statementId,
+    section.sectionId,
+    section.targetAccountId,
+    section.periodEnd,
+    section.closingBalance,
+  ]);
 
   function draftFor(line: StoredStatementLine) {
     return (
@@ -1654,6 +1685,56 @@ function AccountSectionReview({
         <SummaryItem label="Opening balance" value={moneyOrNull(section.openingBalance)} />
         <SummaryItem label="Closing balance" value={moneyOrNull(section.closingBalance)} />
       </dl>
+      {reconciliation && (
+        <details className="rounded-md border p-2 text-sm">
+          <summary className="cursor-pointer font-medium">
+            Statement-to-ledger reconciliation
+          </summary>
+          <dl className="mt-2 grid gap-2 sm:grid-cols-2">
+            <SummaryItem
+              label="Reported closing"
+              value={moneyOrNull(reconciliation.reportedClosing)}
+            />
+            <SummaryItem
+              label="Ledger at period end"
+              value={moneyOrNull(reconciliation.ledgerBalanceAtPeriodEnd)}
+            />
+            <SummaryItem label="Difference" value={moneyOrNull(reconciliation.difference)} />
+          </dl>
+          <p className="mt-1 text-xs">
+            <span
+              className={
+                reconciliation.status === "balanced"
+                  ? "text-emerald-700"
+                  : reconciliation.status === "unbalanced"
+                    ? "text-amber-700"
+                    : "text-muted-foreground"
+              }
+            >
+              {reconciliation.status === "balanced"
+                ? "Balanced"
+                : reconciliation.status === "unbalanced"
+                  ? "Unbalanced"
+                  : reconciliation.status === "incomplete"
+                    ? "Incomplete — missing evidence"
+                    : "Unavailable"}
+            </span>
+            {reconciliation.reason && (
+              <span className="mt-0.5 block text-muted-foreground">{reconciliation.reason}</span>
+            )}
+          </p>
+          {reconciling && <p className="mt-1 text-xs text-muted-foreground">Recalculating…</p>}
+        </details>
+      )}
+      {!reconciliation &&
+        !reconciling &&
+        section.targetAccountId &&
+        section.periodEnd !== null &&
+        section.closingBalance !== null && (
+          <p className="text-xs text-muted-foreground">
+            Reconcile this section against the historical ledger at period end.
+          </p>
+        )}
       {section.warnings.map((warning) => (
         <p key={warning} className="text-xs text-muted-foreground">
           {warning}

@@ -68,6 +68,7 @@ build intentionally rejected by the AL1 deployment hold. Checklist remains 424 e
   identical extracted text retain distinct source identity and distinct review fingerprints; identical
   bytes with different names are safely deduplicated. Distinct PDFs with identical extracted text
   cannot silently suppress legitimate financial records. No import subsystem redesign.
+
 ## FI2.11-FIN financial identity and acceptance
 
 - **Local historical compatibility.** An earlier accepted extracted-text fingerprint prompts
@@ -178,8 +179,8 @@ time. Explicit deletion can release a source immediately while protecting any sh
   transaction links rejected at the posting boundary.
 - Reinvestment basis versus external contribution: `investedValueMinor` counts a reinvestment lot
   exactly once toward basis while `amountMinor` retains the external contribution (₹10,000 external
-  + ₹500 reinvested dividend = ₹10,500 basis, ₹12,000 market value, ₹1,500 unrealized gain, ₹500
-  distribution return, ₹2,000 economic gain, external contribution still ₹10,000).
+  - ₹500 reinvested dividend = ₹10,500 basis, ₹12,000 market value, ₹1,500 unrealized gain, ₹500
+    distribution return, ₹2,000 economic gain, external contribution still ₹10,000).
 - V1 export protection and V2 distribution relationships are preserved; M4/M5 acquisition, disposal
   and FIFO protections remain intact.
 - Not covered here: unrealized gain is never treated as income/expense (no CAGR/XIRR); `currentValue`
@@ -224,21 +225,21 @@ FI2.10 improves statement-document parsing compatibility and bounds the local OC
 
 ### Compatibility matrix (synthetic, representative; not actual issuer compatibility)
 
-| Layout | Supported | Notes |
-| --- | --- | --- |
-| Standard bank statement (native text) | Yes | Dated INR rupee rows with DR/CR, exact paise |
-| Credit-card statement (native text) | Yes | Dues, limits and dated INR rows; amounts due are evidence only |
-| Multi-page statement with repeated headers | Yes | Exact-repeat headers/footers suppressed; identical genuine rows preserved |
-| Wrapped transaction descriptions | Yes | Text fragments preceding a row are joined to its description |
-| Multi-account document | Yes | FI2.8 section attribution preserved; ambiguous sections blocked |
-| Password-protected PDF | Yes | FI2.5 saved/source-scoped passwords, bounded attempts, explicit unlock |
-| Indian currency (lakhs/crores grouping) | Yes | Via `parseRupees` Indian grouping validation |
-| Supported date formats | Yes | `YYYY-MM-DD`, `D/M/YYYY`, `D Month YYYY` |
-| Image-only scanned statement | Partial | OCR fallback only when no native text; bounded; no hosted API |
-| Mixed native-text/image document | Partial | Native pages lacking financial content are flagged `incomplete` and OCR'd alongside image-only pages; unextracted pages stay visible as incomplete |
-| Column-based debit/credit | No | Amount must be at line end with DR/CR; no fabrication |
-| Foreign currency / non-INR | No | INR only |
-| Scanned pages beyond OCR page cap | No | Capped; unprocessed pages remain unreviewed |
+| Layout                                     | Supported | Notes                                                                                                                                              |
+| ------------------------------------------ | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Standard bank statement (native text)      | Yes       | Dated INR rupee rows with DR/CR, exact paise                                                                                                       |
+| Credit-card statement (native text)        | Yes       | Dues, limits and dated INR rows; amounts due are evidence only                                                                                     |
+| Multi-page statement with repeated headers | Yes       | Exact-repeat headers/footers suppressed; identical genuine rows preserved                                                                          |
+| Wrapped transaction descriptions           | Yes       | Text fragments preceding a row are joined to its description                                                                                       |
+| Multi-account document                     | Yes       | FI2.8 section attribution preserved; ambiguous sections blocked                                                                                    |
+| Password-protected PDF                     | Yes       | FI2.5 saved/source-scoped passwords, bounded attempts, explicit unlock                                                                             |
+| Indian currency (lakhs/crores grouping)    | Yes       | Via `parseRupees` Indian grouping validation                                                                                                       |
+| Supported date formats                     | Yes       | `YYYY-MM-DD`, `D/M/YYYY`, `D Month YYYY`                                                                                                           |
+| Image-only scanned statement               | Partial   | OCR fallback only when no native text; bounded; no hosted API                                                                                      |
+| Mixed native-text/image document           | Partial   | Native pages lacking financial content are flagged `incomplete` and OCR'd alongside image-only pages; unextracted pages stay visible as incomplete |
+| Column-based debit/credit                  | No        | Amount must be at line end with DR/CR; no fabrication                                                                                              |
+| Foreign currency / non-INR                 | No        | INR only                                                                                                                                           |
+| Scanned pages beyond OCR page cap          | No        | Capped; unprocessed pages remain unreviewed                                                                                                        |
 
 ### Exact processing bounds (`src/data/pdf.ts`)
 
@@ -1530,3 +1531,31 @@ Webpack production export succeeded on Node 24.15.0 and generated the expected *
 - **Remaining restrictions:** No live prices, no XIRR/TWR, no corporate actions, no configurable
   accounting conventions, no new dashboard or settings page. Hosted verification and release remain
   gated by S1.2/CR6 and the AL1 deployment hold. This is **not** a production-readiness claim.
+
+## FI2.12 — statement balance reconciliation (known limitations)
+
+- **Statement arithmetic vs ledger reconciliation:** Statement arithmetic (opening + credits − debits
+  = closing) is reconciled independently per account section. Statement-to-ledger reconciliation
+  compares the section's reported closing balance against the historical ledger balance reconstructed
+  at the statement period end. A statement can arithmetically balance while still containing unposted
+  or incorrectly matched ledger movements; the ledger reconciliation status reflects this.
+- **Missing evidence:** Missing opening balance, closing balance, confirmed account, or statement
+  period end produces an `incomplete` result — never zero or a successful reconciliation. If the
+  historical ledger balance cannot be reconstructed (no confirmed account, no period end), the
+  limitation is explicitly reported rather than compared against the current balance.
+- **No automatic resolution:** Discrepancies are never auto-resolved. No balancing transactions are
+  created, no account balances are adjusted, no unmatched transactions are deleted, no amounts or
+  directions are changed, and unexplained differences are never marked reconciled. Corrections flow
+  through existing authorized workflows (transaction review, explicit duplicate linking, separate
+  posting).
+- **No new migration:** Migration 030 remains reserved and unused. Migration 028 remains reserved and
+  unused. Reconciliation results are derived; no new persisted review state.
+- **V2/V1 compatibility:** Reconciliation is entirely derived from statement extraction evidence and
+  ledger transactions. If raw statement or operational review evidence is absent from a restored
+  backup, reconciliation is incomplete/unavailable rather than fabricated. No raw PDFs, credentials,
+  or operational sync history are added to portable backups.
+- **Historical period vs current balance:** A historical statement's closing balance is compared
+  against the ledger as it stood at the statement period end, never against the current account
+  balance. These can legitimately differ.
+- **FI2.13 deferred:** The unified Sources/Review redesign remains deferred. FI2.12 uses existing
+  statement review surfaces only.

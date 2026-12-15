@@ -26,6 +26,7 @@ import {
   restoreDocumentSource,
   retentionService,
 } from "./import-retention";
+import { statementLedgerReconciliation } from "../src/domain/import/statementLedgerReconciliation";
 import { HttpError } from "./auth";
 import { withOwner } from "./db";
 import {
@@ -159,6 +160,15 @@ const sectionInput = z.discriminatedUnion("operation", [
     duplicateDecisions: z.record(uuid, duplicateDecisionSchema).optional(),
   }),
 ]);
+
+/** Read-only statement-to-ledger reconciliation request; no mutation. */
+const reconcileInput = z.strictObject({
+  statementId: uuid,
+  sectionId: z
+    .string()
+    .regex(/^section-[1-9]\d*$/)
+    .max(20),
+});
 
 const reviewInput = z.discriminatedUnion("operation", [
   z.object({
@@ -550,6 +560,101 @@ const passwordMetadataSql = `SELECT p.id, p.account_id AS "accountId", a.name AS
   LEFT JOIN panam.email_import_rules r ON r.owner_id=p.owner_id AND r.id=p.rule_id`;
 async function passwordMetadata(client: PoolClient, id: string) {
   return (await client.query(`${passwordMetadataSql} WHERE p.id=$1`, [id])).rows[0] ?? null;
+}
+
+/** Statement-to-ledger reconciliation for one section (read-only; no mutation). */
+async function reconcileSection(
+  client: PoolClient,
+  owner: string,
+  statementId: string,
+  sectionId: string,
+) {
+  const source = await readSourceReview(client, statementId);
+  const review = source.section_review;
+  if (!review || review.mode !== "sections")
+    throw new HttpError(409, "This statement is not organized by account sections.");
+  const section = review.sections.find((item) => item.sectionId === sectionId);
+  if (!section) throw new HttpError(404, "Statement section not found.");
+  if (!section.targetAccountId)
+    throw new HttpError(409, "Select a target account for this section before reconciling.");
+  if (section.periodEnd === null || section.closingBalance === null)
+    throw new HttpError(
+      409,
+      "Statement period end and closing balance are required for reconciliation.",
+    );
+
+  const account = await requireStatementAccount(
+    client,
+    section.targetAccountId,
+    section.instrument,
+  );
+
+  const { rows: txRows } = await client.query<{
+    id: string;
+    amount_minor: string;
+    local_date: string;
+    type: string;
+    account_id: string | null;
+    to_account_id: string | null;
+  }>(
+    `SELECT id, amount_minor::text, local_date::text, type::text, account_id, to_account_id
+     FROM panam.transactions
+     WHERE owner_id=$1::uuid AND (account_id=$2 OR to_account_id=$2)
+       AND deleted_at_ms IS NULL`,
+    [owner, account.id],
+  );
+
+  const transactions = txRows.map(
+    (row) =>
+      ({
+        id: row.id,
+        createdAt: 0,
+        updatedAt: 0,
+        deviceId: "statement-reconciliation",
+        amountMinor: Number(row.amount_minor),
+        occurredAt: 0,
+        localDate: row.local_date,
+        note: "",
+        type: row.type as TransactionType,
+        accountId: row.account_id ?? undefined,
+        toAccountId: row.to_account_id ?? undefined,
+        isSplit: false,
+        isLendingRepayment: false,
+        isCardPaymentSettlement: false,
+      }) as Transaction,
+  );
+
+  let cardPayments: {
+    readonly cardId: string;
+    readonly amountMinor: number;
+    readonly date: string;
+  }[] = [];
+  if (account.type === "creditCard") {
+    const { rows: cpRows } = await client.query<{
+      card_id: string;
+      amount_minor: string;
+      date: string;
+    }>(
+      `SELECT card_id, amount_minor::text, date::text
+       FROM panam.card_payments
+       WHERE owner_id=$1::uuid AND card_id=$2 AND deleted_at_ms IS NULL`,
+      [owner, account.id],
+    );
+    cardPayments = cpRows.map((row) => ({
+      cardId: row.card_id,
+      amountMinor: Number(row.amount_minor),
+      date: row.date,
+    }));
+  }
+
+  return statementLedgerReconciliation({
+    sectionId,
+    account,
+    periodEnd: section.periodEnd,
+    closingBalance: section.closingBalance,
+    transactions,
+    cardPayments,
+  });
 }
 
 export function statementImports(db: Pool, keys: Record<string, string>, activeKeyId: string) {
@@ -1127,6 +1232,14 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
         return { credentials: rows };
       });
     },
+    async reconcile(owner: string, request: Request) {
+      const body = await request.json().catch(() => null);
+      const parsed = reconcileInput.safeParse(body);
+      if (!parsed.success) throw new HttpError(400, "Check reconciliation request.");
+      return withOwner(db, owner, async (client) =>
+        reconcileSection(client, owner, parsed.data.statementId, parsed.data.sectionId),
+      );
+    },
   };
 }
 
@@ -1306,7 +1419,8 @@ async function approveLine(
        AND coalesce(confirmed->>'sourceLine', extracted->>'sourceLine')=$2 LIMIT 1`,
       [statementId, String(draft.sourceLine)],
     );
-    if (used.rowCount) throw new HttpError(409, "This printed statement row already has an approval.");
+    if (used.rowCount)
+      throw new HttpError(409, "This printed statement row already has an approval.");
   }
   const account = await requireStatementAccount(
     client,
@@ -1514,7 +1628,10 @@ async function decideSection(
   if (section.state !== "pending" && section.state !== "failed")
     throw new HttpError(409, "This statement section is closed or unresolved.");
   if (!review.extractionVerified && input.operation !== "section-ignore")
-    throw new HttpError(409, "Open or unlock the original statement again before approving its rows.");
+    throw new HttpError(
+      409,
+      "Open or unlock the original statement again before approving its rows.",
+    );
 
   const pending = new Map(rows.filter((row) => !row.decision).map((row) => [row.id, row]));
   const selected =
@@ -1608,13 +1725,20 @@ async function decideSection(
       activeLine = lineId;
       const draft = readDraft(lineId);
       const reference = referenceHash(lineId);
-      if (reference && posting.some(({ draft: previous, matches }) =>
-        matches.referenceHash === reference &&
-        previous.amountMinor === draft.amountMinor &&
-        previous.isCredit === draft.isCredit &&
-        Math.abs(diffDays(previous.localDate, draft.localDate)) <= DATE_TOLERANCE_DAYS,
-      )) {
-        throw new HttpError(409, "Two selected rows share the same reliable reference. Review them individually.");
+      if (
+        reference &&
+        posting.some(
+          ({ draft: previous, matches }) =>
+            matches.referenceHash === reference &&
+            previous.amountMinor === draft.amountMinor &&
+            previous.isCredit === draft.isCredit &&
+            Math.abs(diffDays(previous.localDate, draft.localDate)) <= DATE_TOLERANCE_DAYS,
+        )
+      ) {
+        throw new HttpError(
+          409,
+          "Two selected rows share the same reliable reference. Review them individually.",
+        );
       }
       const matches = await statementMatches(client, lineId, revision, draft, id, reference);
       posting.push({ lineId, draft, matches });
