@@ -1304,8 +1304,10 @@ or balance adjustments.
   document identity and authoritative section membership. No new migration (030 remains reserved and
   unused); no new persisted state.
 - **Frontend:** `AccountSectionReview` in `src/components/email/statement-reviews.tsx` displays
-  reported vs ledger closing balance, difference, status badge (balanced/unbalanced/incomplete),
-  and the reason when reconciliation is unavailable. Recalculates when the section's account,
+  reported vs ledger closing balance, difference, status badge (balanced/balanceAgreed/unbalanced/incomplete),
+  and the reason when reconciliation is unavailable. `balanceAgreed` means the reported closing balance
+  agrees with the historical ledger balance at period end — balance agreement only, not full row-level
+  reconciliation. Recalculates when the section's account,
   period end, or closing balance changes. Uses existing transaction review, explicit duplicate
   linking and separate-posting actions; no automatic merge on amount/date alone.
 - **Tests:** domain tests for exact bank arithmetic, credit card with payments/refunds, positive and
