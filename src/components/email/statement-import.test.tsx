@@ -412,4 +412,76 @@ describe("FI2.9 multiple-PDF batch import", () => {
       await test.destroy();
     }
   });
+
+  it("submits a ready local PDF to authenticated review without posting", async () => {
+    const test = await setupRepo();
+    try {
+      extractPdf.current.mockResolvedValue(pdfResult);
+      parseStatementDoc.current.mockReturnValue(parsedDocument([section()]));
+
+      const captured: { body: FormData | null; owner: string | null } = {
+        body: null,
+        owner: null,
+      };
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: string, init?: RequestInit) => {
+          if (input === "/api/financial-imports/statements/source") {
+            captured.body = init?.body as FormData;
+            const headerMap = init?.headers as unknown as Record<string, string>;
+            captured.owner = headerMap["X-Panam-Workspace-Owner"] ?? null;
+            return Response.json({ id: "stmt-1", duplicate: false, filename: "stmt.pdf" });
+          }
+          return Response.json({});
+        }),
+      );
+
+      const ownerId = "11111111-1111-4111-8111-111111111111";
+      render(<StatementImportScreen session={{ ownerId, guest: false }} />);
+      const input = screen.getByLabelText(/PDF statements/i);
+      const file = new File(["stmt"], "stmt.pdf", { type: "application/pdf" });
+      fireEvent.change(input, { target: { files: [file] } });
+
+      await waitFor(() => expect(screen.getByText(/Ready for review/)).toBeInTheDocument());
+
+      const submitButton = screen.getByRole("button", {
+        name: /Submit to authenticated review/,
+      });
+      fireEvent.click(submitButton);
+
+      await waitFor(() => expect(captured.body).not.toBeNull());
+      expect(captured.owner).toBe(ownerId);
+      const submittedFile =
+        captured.body === null ? null : (captured.body.get("file") as File | null);
+      expect(submittedFile).toBeInstanceOf(File);
+      expect(submittedFile?.name).toBe("stmt.pdf");
+      expect(submittedFile?.type).toBe("application/pdf");
+      await waitFor(() =>
+        expect(screen.getByText(/Submitted to authenticated review/)).toBeInTheDocument(),
+      );
+    } finally {
+      await test.destroy();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("does not offer authenticated submission when not signed in", async () => {
+    const test = await setupRepo();
+    try {
+      extractPdf.current.mockResolvedValue(pdfResult);
+      parseStatementDoc.current.mockReturnValue(parsedDocument([section()]));
+
+      render(<StatementImportScreen />);
+      const input = screen.getByLabelText(/PDF statements/i);
+      const file = new File(["stmt"], "stmt.pdf", { type: "application/pdf" });
+      fireEvent.change(input, { target: { files: [file] } });
+
+      await waitFor(() => expect(screen.getByText(/Ready for review/)).toBeInTheDocument());
+      expect(
+        screen.queryByRole("button", { name: /Submit to authenticated review/ }),
+      ).toBeNull();
+    } finally {
+      await test.destroy();
+    }
+  });
 });

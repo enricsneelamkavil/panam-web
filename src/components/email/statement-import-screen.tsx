@@ -27,14 +27,23 @@ import { sha256 } from "@/data/cloud/migration";
 import { transactionsRepository } from "@/data/repositories/transactions";
 import { useRepoContext } from "@/state/use-repo-context";
 
+/** Largest PDF the authenticated source endpoint accepts (mirrors backend limit). */
+const MAX_PDF_BRIDGE_BYTES = 4 * 1024 * 1024;
+
 export function StatementImportScreen({
   title = "Bank/card statement import",
   source = "statement",
+  session,
 }: {
   title?: string;
   source?: string;
+  /** Authenticated cloud session, when present. Gating the bridge on this keeps
+   *  local-only import intact when the user is not signed in. */
+  session?: { ownerId: string; guest: boolean } | null;
 }) {
   const ctx = useRepoContext();
+  const cloudSession = session ?? null;
+  const authenticated = Boolean(cloudSession && !cloudSession.guest);
   // One independent lifecycle session per selected PDF. A batch is an orchestration
   // layer only: every document keeps its own identity, extraction state, password
   // state and account selection, and posts through the existing per-document
@@ -49,6 +58,11 @@ export function StatementImportScreen({
   const [requiresConfirmation, setRequiresConfirmation] = useState<string[]>([]);
   const [confirmedSeparate, setConfirmedSeparate] = useState<string | null>(null);
   const [queueRevision, setQueueRevision] = useState(0);
+  /** Authenticated submission state keyed by local document session id. */
+  const [submission, setSubmission] = useState<Record<
+    string,
+    { status: "pending" | "done" | "failed"; statementId: string | undefined; error?: string }
+  >>({});
   const reviewLock = useRef(false);
   const [reviewBusy, setReviewBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -266,6 +280,80 @@ export function StatementImportScreen({
     await processFile(session, password);
   }
 
+  /** Explicit, one-off transfer of a locally extracted document into the
+   *  authenticated Financial Imports review workflow. Reuses the existing
+   *  authorized upload endpoint, which establishes original-byte identity from
+   *  the uploaded bytes (SHA-256), dedups identical documents, and never posts
+   *  a financial transaction. Requires an authenticated workspace; never runs
+   *  on sign-in alone and transfers no passwords or vault credentials. */
+  async function submitToAuthenticatedReview(docSession: DocumentSession) {
+    if (!authenticated) {
+      setSubmission((prev) => ({
+        ...prev,
+        [docSession.id]: {
+          status: "failed",
+          statementId: undefined,
+          error: "Sign in to an authenticated workspace before submitting.",
+        },
+      }));
+      return;
+    }
+    if (!docSession.file || docSession.status !== "ready") return;
+    if (docSession.file.size > MAX_PDF_BRIDGE_BYTES) {
+      setSubmission((prev) => ({
+        ...prev,
+        [docSession.id]: {
+          status: "failed",
+          statementId: undefined,
+          error: "PDF exceeds 4 MiB.",
+        },
+      }));
+      return;
+    }
+    setSubmission((prev) => ({
+      ...prev,
+      [docSession.id]: { status: "pending", statementId: undefined },
+    }));
+    try {
+      const form = new FormData();
+      form.append("file", docSession.file, docSession.file.name);
+      const response = await fetch("/api/financial-imports/statements/source", {
+        method: "POST",
+        headers: { "X-Panam-Workspace-Owner": cloudSession!.ownerId },
+        body: form,
+      });
+      const body = (await response.json().catch(() => null)) as {
+        id?: string;
+        duplicate?: boolean;
+        sourceRemoved?: boolean;
+        filename?: string;
+        error?: string;
+      } | null;
+      if (!response.ok) throw new Error(body?.error ?? "Could not submit to authenticated review.");
+      setSubmission((prev) => ({
+        ...prev,
+        [docSession.id]: {
+          status: "done",
+          statementId: body?.id,
+        },
+      }));
+      setMessage(
+        body?.duplicate
+          ? `${docSession.file.name} is already available in your authenticated reviews.`
+          : `Submitted ${docSession.file.name} to authenticated review.`,
+      );
+    } catch (error) {
+      setSubmission((prev) => ({
+        ...prev,
+        [docSession.id]: {
+          status: "failed",
+          statementId: undefined,
+          error: error instanceof Error ? error.message : "Submission failed. Try again.",
+        },
+      }));
+    }
+  }
+
   async function prepareDocumentSection(
     session: DocumentSession,
     section: ParsedStatementDocument["sections"][number],
@@ -435,9 +523,12 @@ export function StatementImportScreen({
               key={session.id}
               session={session}
               accounts={accounts}
+              authenticated={authenticated}
+              submission={submission}
               onRetry={() => void retryFile(session)}
               onUnlock={(password) => void unlockFile(session, password)}
               onPrepareSection={prepareDocumentSection}
+              onSubmitToAuthenticated={() => void submitToAuthenticatedReview(session)}
             />
           ))}
         </div>
@@ -575,6 +666,8 @@ interface DocumentSession {
 interface DocumentCardProps {
   session: DocumentSession;
   accounts: Account[];
+  authenticated: boolean;
+  submission: Record<string, { status: "pending" | "done" | "failed"; statementId: string | undefined; error?: string }>;
   onRetry: () => void;
   onUnlock: (password: string) => void;
   onPrepareSection: (
@@ -582,14 +675,18 @@ interface DocumentCardProps {
     section: NonNullable<DocumentSession["document"]>["sections"][number],
     accountId: string | null,
   ) => void;
+  onSubmitToAuthenticated: () => void;
 }
 
 function DocumentCard({
   session,
   accounts,
+  authenticated,
+  submission,
   onRetry,
   onUnlock,
   onPrepareSection,
+  onSubmitToAuthenticated,
 }: DocumentCardProps) {
   const [sectionAccountIds, setSectionAccountIds] = useState<Record<string, string | null>>(
     () => session.sectionAccountIds,
@@ -615,6 +712,36 @@ function DocumentCard({
           {session.status === "processing" ? "Extracting…" : "Retry"}
         </button>
       </div>
+
+      {session.status === "ready" && authenticated && (
+        <div className="rounded border border-blue-500/40 bg-blue-50 p-3 space-y-2 text-sm">
+          <p className="font-medium text-blue-900">Submit to authenticated review</p>
+          <p className="text-blue-700 text-xs">
+            Uploads the original PDF to your authenticated Financial Imports review. Nothing is
+            posted to your ledger until you explicitly approve lines there. The original document
+            identity is preserved; identical PDFs reuse the existing review. No passwords or vault
+            credentials are transferred.
+          </p>
+          {submission[session.id]?.status === "pending" ? (
+            <p className="text-xs text-muted-foreground">Submitting to authenticated review…</p>
+          ) : submission[session.id]?.status === "done" ? (
+            <p className="text-xs text-emerald-700">
+              Submitted to authenticated review. Open Financial Imports to approve its lines.
+            </p>
+          ) : submission[session.id]?.status === "failed" ? (
+            <>
+              <p className="text-xs text-destructive">{submission[session.id]?.error}</p>
+              <Button size="sm" onClick={() => void onSubmitToAuthenticated()}>
+                Retry submission
+              </Button>
+            </>
+          ) : (
+            <Button size="sm" onClick={() => void onSubmitToAuthenticated()}>
+              Submit to authenticated review
+            </Button>
+          )}
+        </div>
+      )}
 
       {session.status === "passwordRequired" && (
         <div className="rounded border border-amber-500/50 bg-amber-50 p-3 space-y-2 text-sm">

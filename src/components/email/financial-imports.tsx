@@ -755,7 +755,11 @@ export function FinancialImports() {
           reviewed independently on this device; one problem document never blocks its siblings.
           Local candidates are never silently transferred to an authenticated workspace.
         </p>
-        <StatementImportScreen title="Bank/card statement import" source="statement" />
+        <StatementImportScreen
+          title="Bank/card statement import"
+          source="statement"
+          session={session ?? null}
+        />
       </section>
       {session?.guest ? (
         <p>

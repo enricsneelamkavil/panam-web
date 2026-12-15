@@ -1323,7 +1323,7 @@ or balance adjustments.
 
 No new migration: `028` remains reserved and unused; `030` remains reserved for FI2.12 only if
 genuinely required but was not needed. FI2.13.1 unified Sources/Review is implemented
-(`fi2-unified-import-experience`, commit `78c14ca`); FI2.13.2 offline/authenticated bridge remains
-deferred.
+(`fi2-unified-import-experience`, commit `78c14ca`); FI2.13.2 offline/authenticated bridge
+is implemented on the same branch.
 
 See `docs/14-known-issues.md` for remaining limitations.
