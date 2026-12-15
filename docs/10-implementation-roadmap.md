@@ -1113,7 +1113,7 @@ integrates M6 and FI2.8).
 Scope is the local `investment-m8-demat-approval` branch. The M8 checkpoint descends directly
 from the approved INT7 baseline. This work uses the existing investment aggregates, review
 lines and workspace receipts. Migrations 001–027 are unchanged. M8 does not require migration
-028. Migration 029 remains reserved for FI2.10.
+028. Migration 029 remains reserved for FI2.11.
 
 | Operation | Actual approval support |
 | --- | --- |
@@ -1170,7 +1170,7 @@ dependencies.
   review, no readable text, failed and retryable); one failed or slow document does not invalidate ready
   siblings. FI2.8 authoritative section membership and unattributed-row blocking are preserved.
 - No new database, persistent image cache or source-file store; migrations 001–027 unchanged (028 belongs
-  to M8; 029 reserved for FI2.10 only if needed).
+  to M8; 029 reserved for FI2.11 only if needed).
 - Verified locally on Node 24.15.0: frontend suite 966 passed, coverage Statements 92.5% / Branches
   86.47% / Functions 96.92% / Lines 95.41%, canonical Turbopack static export (61 prerendered
   `index.html` files, 145 precache entries), secrets scan, and the intentional AL1 hosted-build
@@ -1183,11 +1183,14 @@ dependencies.
 
 ----
 
-## 25. INT9 — integrate M9 investment-inclusive net worth (accepted locally)
+## 25. INT9 — integrate M9 investment-inclusive net worth (pending integration approval)
 
-Integrated the accepted M9 branch (`investment-m9-net-worth`) onto the approved baseline `f02bdf5`.
-No new migration is required; Migration 028 remains reserved for M9 if a future overlap-tracking
-field is added, and Migration 029 remains reserved for FI2.10. Migrations 001–027 are unchanged.
+M9 is complete as a standalone feature on branch `investment-m9-net-worth` (checkpoint
+`60758c5`, descends from baseline `f02bdf5`). It has NOT been integrated to `main`; INT9
+integration to the approved baseline remains pending separate owner approval and the AL1
+deployment hold. No migration is required; Migration 028 remains reserved for M9 if a future
+overlap-tracking field is added, and Migration 029 remains reserved for FI2.11. Migrations
+001–027 are unchanged.
 
 **M9 investment-inclusive net worth — MD11:**
 
@@ -1230,9 +1233,9 @@ and linked proceeds, cash dividend vs direct reinvestment, transfer conservation
 conservation.
 
 **Milestone numbering M1–M9 (`docs/investment-model-integration-plan.md` §9) and all 424 functional
-checklist entries are unchanged.** M9 is now integrated locally on the `investment-m9-net-worth` branch;
-main is not advanced pending separate owner approval. `AL1.4c` and the separate integration approval gate
-deployment remain pending; the AL1 deployment hold remains active (`next.config.ts` hosted-build guard
-+ `vercel.json` `PANAM_HOSTED_BUILD=1`).
+checklist entries are unchanged.** M9 is complete locally on the standalone `investment-m9-net-worth`
+branch; main is not advanced pending separate owner approval. `AL1.4c` and the separate integration
+approval gate deployment remain pending; the AL1 deployment hold remains active (`next.config.ts`
+hosted-build guard + `vercel.json` `PANAM_HOSTED_BUILD=1`).
 
 No push or remote change occurred.

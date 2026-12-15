@@ -1501,7 +1501,7 @@ Webpack production export succeeded on Node 24.15.0 and generated the expected *
   value (MD07). Realized/unrealized gains are not added to market value. Disposals predating a
   valuation make that valuation ineligible for current value.
 - **No migration required.** Migration 028 remains reserved for M9 if a future overlap-tracking field
-  is added; Migration 029 remains reserved for FI2.10. Migrations 001–027 unchanged.
+  is added; Migration 029 remains reserved for FI2.11. Migrations 001–027 unchanged.
 - **V2/V1 compatibility:** V2 strict schema accepts new optional fields; V1 loose preserves unknown
   fields. Fresh V2 restore produces equivalent account-based and investment-inclusive values.
 - **Remaining restrictions:** No live prices, no XIRR/TWR, no corporate actions, no configurable

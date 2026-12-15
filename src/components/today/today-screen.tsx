@@ -5,8 +5,9 @@ import { FilterChip } from "../ui/filter-chip";
 import Link from "next/link";
 import { NotificationPanel } from "@/components/notifications/notification-panel";
 import { useEffect, useMemo, useState } from "react";
+import type { ReactElement } from "react";
 
-import { SlidersHorizontal, Eye, EyeOff, CalendarClock } from "lucide-react";
+import { AlertTriangle, SlidersHorizontal, Eye, EyeOff, CalendarClock } from "lucide-react";
 import {
   Accordion,
   PageHeader,
@@ -474,6 +475,41 @@ function formatPercent(value: number): string {
   return `${(Math.round(value * 10) / 10).toFixed(1)}%`;
 }
 
+/**
+ * Concise, prominent completeness indicator shown beside the primary
+ * investment-inclusive net worth metric whenever any holding value is
+ * excluded or unknown. Distinguishes reliable included value, uncertain
+ * (overlap-excluded) value, and holdings whose current value is unknown.
+ * Unknown value is never represented as zero, and the partial result is
+ * never described as a guaranteed lower bound.
+ */
+function investmentCompletenessNote(
+  inc: ReturnType<typeof investmentInclusiveNetWorth>,
+): ReactElement | null {
+  const {
+    incompleteValuation,
+    conflictingValuation,
+    uncertainInvestmentValueMinor,
+  } = inc;
+  if (!incompleteValuation && !conflictingValuation && uncertainInvestmentValueMinor === 0)
+    return null;
+  const parts: string[] = [];
+  if (conflictingValuation) parts.push("unresolved valuation conflict");
+  if (incompleteValuation) parts.push("some holdings lack current value evidence");
+  if (uncertainInvestmentValueMinor > 0) {
+    parts.push(
+      `known value excluded — account overlap not confirmed (${formatPaise(uncertainInvestmentValueMinor)})`,
+    );
+  }
+  return (
+    <p className="mt-2 text-xs text-muted-foreground flex items-center gap-1">
+      <AlertTriangle className="size-3" aria-hidden="true" />
+      Investment-inclusive net worth is partial: {parts.join("; ")}. It is not a complete
+      market-value total.
+    </p>
+  );
+}
+
 function SpendingByCategory({
   data,
   totals,
@@ -589,6 +625,8 @@ function renderSection(
               value={m(totals.investmentInclusive.investmentInclusiveMinor)}
               large
             />
+            {data.investments.length > 0 &&
+              investmentCompletenessNote(totals.investmentInclusive)}
             <FinancialMetric
               label="Safe to spend · after commitments"
               value={m(totals.burn.safeToSpendMinor)}

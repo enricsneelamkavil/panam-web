@@ -25,6 +25,7 @@ import { accountMappingsRepository, paymentMappingsRepository } from "@/data/rep
 import { accountsRepository } from "@/data/repositories/accounts";
 import { recordInvestmentDistribution } from "@/data/investment-distributions";
 import { previewInvestmentDisposal } from "@/domain/services/investment-disposals";
+import { investmentInclusiveNetWorth } from "@/domain/services/investment-net-worth";
 import { startOfLocalDayInstant } from "@/domain/dates";
 import type { DisposalEvidence, Investment } from "@/domain/models/entities";
 
@@ -261,6 +262,138 @@ describe("v2 export → import full-fidelity round-trip", () => {
         expect(
           (restored?.valuations as unknown as Array<Record<string, unknown>>)[1]!.marketValueMinor,
         ).toBe(150_000);
+      } finally {
+        await b.destroy();
+      }
+    });
+  });
+
+  it("preserves investment-inclusive net worth completeness indicators through fresh V2 restore", async () => {
+    const today = "2026-12-15";
+    await withTestDatabase(async (db) => {
+      await db.accounts.add({
+        id: "acct-1",
+        name: "Bank",
+        type: "bank",
+        balanceMinor: 100_000,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deviceId: "dev",
+      });
+      await db.accounts.add({
+        id: "acct-2",
+        name: "Card",
+        type: "creditCard",
+        balanceMinor: 30_000,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deviceId: "dev",
+      });
+      const base = (id: string, accountId: string | undefined) => ({
+        id,
+        instrumentType: "mutualFund" as const,
+        name: "Holding",
+        amountMinor: 0,
+        date: "2026-01-01",
+        note: "",
+        isRecurring: false,
+        isActive: true,
+        isPaused: false,
+        autopayEnabled: false,
+        priorAmountMinor: 0,
+        ...(accountId === undefined ? {} : { accountId }),
+        createdAt: NOW,
+        updatedAt: NOW,
+        deviceId: "dev",
+      });
+      // standalone holding with reliable confirmed value
+      await db.investments.add({
+        ...base("inv-1", undefined),
+        valuations: [
+          {
+            id: "v1",
+
+            valuationDate: "2026-01-01",
+            marketValueMinor: 150_000,
+            confirmed: true,
+            createdAt: NOW,
+          },
+        ],
+      });
+      // account-linked holding: value uncertain (overlap not confirmed)
+      await db.investments.add({
+        ...base("inv-2", "acct-1"),
+        currentValueMinor: 80_000,
+        lastValuationDate: "2026-01-01",
+        valuations: [
+          {
+            id: "v2",
+
+            valuationDate: "2026-01-01",
+            marketValueMinor: 80_000,
+            confirmed: true,
+            createdAt: NOW,
+          },
+        ],
+      });
+      // unresolved same-date valuation conflict
+      await db.investments.add({
+        ...base("inv-3", undefined),
+        valuations: [
+          {
+            id: "v3a",
+
+            valuationDate: "2026-04-01",
+            marketValueMinor: 100_000,
+            confirmed: true,
+            createdAt: NOW,
+          },
+          {
+            id: "v3b",
+
+            valuationDate: "2026-04-01",
+            marketValueMinor: 120_000,
+            confirmed: true,
+            createdAt: NOW,
+          },
+        ],
+        valuationConflict: {
+          valuationDate: "2026-04-01",
+          resolved: false,
+          conflictingAmounts: [100_000, 120_000],
+        },
+      });
+      // holding with no value evidence at all
+      await db.investments.add({ ...base("inv-4", undefined) });
+
+      const accounts = await db.accounts.toArray();
+      const investments = await db.investments.toArray();
+      const source = investmentInclusiveNetWorth(accounts, investments, today);
+      expect(source.accountBasedMinor).toBe(70_000);
+      expect(source.reliableInvestmentValueMinor).toBe(150_000);
+      expect(source.uncertainInvestmentValueMinor).toBe(80_000);
+      expect(source.investmentInclusiveMinor).toBe(220_000);
+      expect(source.incompleteValuation).toBe(true);
+      expect(source.conflictingValuation).toBe(true);
+
+      const json = await exportV2Backup(db, { now: EXPORTED_AT, deviceId: "roundtrip" });
+      const payload = JSON.parse(json) as Record<string, unknown>;
+
+      const b = await createTestDatabase();
+      try {
+        const result = await importV2Backup(b.db, payload, { now: () => NOW });
+        expect(result.ok).toBe(true);
+        if (!result.ok) return;
+
+        const restoredAccounts = await b.db.accounts.toArray();
+        const restoredInvestments = await b.db.investments.toArray();
+        const restored = investmentInclusiveNetWorth(restoredAccounts, restoredInvestments, today);
+        expect(restored.accountBasedMinor).toBe(source.accountBasedMinor);
+        expect(restored.reliableInvestmentValueMinor).toBe(source.reliableInvestmentValueMinor);
+        expect(restored.uncertainInvestmentValueMinor).toBe(source.uncertainInvestmentValueMinor);
+        expect(restored.investmentInclusiveMinor).toBe(source.investmentInclusiveMinor);
+        expect(restored.incompleteValuation).toBe(source.incompleteValuation);
+        expect(restored.conflictingValuation).toBe(source.conflictingValuation);
       } finally {
         await b.destroy();
       }
