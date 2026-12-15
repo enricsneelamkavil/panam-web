@@ -756,7 +756,7 @@ export function FinancialImports() {
       setOwnerId(undefined);
     }
     return () => controller.abort();
-  }, [session]);
+  }, [session?.ownerId]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <section className="space-y-5">
       <PageHeader title="Financial Imports" context="Integrations" />
