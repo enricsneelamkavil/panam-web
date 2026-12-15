@@ -484,4 +484,54 @@ describe("FI2.9 multiple-PDF batch import", () => {
       await test.destroy();
     }
   });
+
+  it("replaces the submit button with a done state (no double-submit via UI); server SHA-256 dedup handles re-upload", async () => {
+    const test = await setupRepo();
+    try {
+      extractPdf.current.mockResolvedValue(pdfResult);
+      parseStatementDoc.current.mockReturnValue(parsedDocument([section()]));
+
+      let submissions = 0;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: string) => {
+          if (input === "/api/financial-imports/statements/source") {
+            submissions += 1;
+            return Response.json({ id: "stmt-1", duplicate: false, filename: "stmt.pdf" });
+          }
+          return Response.json({});
+        }),
+      );
+
+      const ownerId = "11111111-1111-4111-8111-111111111111";
+      render(<StatementImportScreen session={{ ownerId, guest: false }} />);
+      const input = screen.getByLabelText(/PDF statements/i);
+      const file = new File(["stmt"], "stmt.pdf", { type: "application/pdf" });
+      fireEvent.change(input, { target: { files: [file] } });
+
+      await waitFor(() => expect(screen.getByText(/Ready for review/)).toBeInTheDocument());
+
+      const submitButton = screen.getByRole("button", {
+        name: /Submit to authenticated review/,
+      });
+      fireEvent.click(submitButton);
+
+      await waitFor(() => expect(submissions).toBe(1));
+      await waitFor(() =>
+        expect(screen.getByText(/Submitted to authenticated review/)).toBeInTheDocument(),
+      );
+
+      // After submission the submit button is replaced by the done state: no
+      // double-submit through the UI. Server-side SHA-256 dedup (existing
+      // statement_imports source endpoint) returns the existing review on any
+      // re-upload of identical bytes.
+      expect(
+        screen.queryByRole("button", { name: /Submit to authenticated review/ }),
+      ).toBeNull();
+      expect(submissions).toBe(1);
+    } finally {
+      await test.destroy();
+      vi.unstubAllGlobals();
+    }
+  });
 });

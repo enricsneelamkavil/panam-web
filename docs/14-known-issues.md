@@ -1576,7 +1576,7 @@ Webpack production export succeeded on Node 24.15.0 and generated the expected *
   multi-PDF upload (local, always), feeding transaction/statement/demat review. Local candidates are
   never silently transferred to an authenticated workspace; that bridge is FI2.13.2.
 - **FI2.13.2 implemented — offline/authenticated bridge:** Complete on branch
-  `fi2-unified-import-experience` (commit `8b6ec5a` → FI2.13.2 commit). An explicit
+  `fi2-unified-import-experience` (FI2.13.1 checkpoint `8b6ec5a` → FI2.13.2 commit). An explicit
   "Submit to authenticated review" action on each ready local PDF document uploads
   the original PDF bytes to the existing authenticated source endpoint
   (`POST /api/financial-imports/statements/source`), which establishes original-byte
@@ -1586,6 +1586,12 @@ Webpack production export succeeded on Node 24.15.0 and generated the expected *
   a client-supplied identifier); never runs on sign-in alone; transfers no passwords,
   vault credentials, or unrelated local financial data. Local-only import behavior is
   preserved when not signed in.
+  - **Actual bridge behavior (verified by audit):** the bridge re-uploads the original
+    `File` bytes for independent server extraction. It does NOT transfer local extracted
+    candidates, does NOT preserve local candidate corrections, and does NOT link the
+    authenticated review back to local IndexedDB candidates. The original `File` must
+    remain available; after reload the `File` object is gone and explicit reselection is
+    required. Server-computed SHA-256 and explicit user consent (button click) are preserved.
   - Bridge transport: `StatementImportScreen` submits `multipart/form-data` with the
     original `File` to `POST /api/financial-imports/statements/source`, including the
     `X-Panam-Workspace-Owner` header. The endpoint validates the owner via
@@ -1599,29 +1605,31 @@ Webpack production export succeeded on Node 24.15.0 and generated the expected *
     source/section/row/account references are rejected by `requireLegacyStatement`,
     `requireStatementAccount`, and RLS; cross-owner references cannot access or mutate
     another workspace (`withOwner` + `X-Panam-Workspace-Owner` header check).
-  - Persistence and retry safety: submission reuses the existing idempotent
-    `statement_imports` source endpoint (SHA-256 dedup means exact-byte retries return
-    the existing review id, no duplicate review). Lost acknowledgement is safe because
-    re-submission of identical bytes returns the existing review. Concurrent identical
-    submissions are safe (dedup by content digest). Conflicting operation identifiers
-    are rejected by existing approval revision checks. Partial failure leaves no
-    misleading approval state because the bridge never posts transactions—approval
-    happens only through the existing explicit authenticated review flow. Reload
-    restores the correct authenticated review via `GET /api/financial-imports/statements`.
-    Account switching or sign-out cannot resume submission under a different owner
-    (session validated per request). Local submission state is stored separately from
-    authenticated review state; local candidates are not marked financially approved
-    merely because review creation succeeds; local source evidence is never deleted
-    automatically.
-  - Duplicate financial-effect prevention: the bridge creates a review source, not a
-    ledger posting. Financial approval happens only through the existing explicit
-    authenticated review (`decide` → `approve`), which reuses FI2.11 explicit duplicate
-    linking, separate posting, and provenance relationships. No amount/date/merchant
-    auto-merge. Pending local financial effects cannot bypass reconciliation—edited
-    candidates invalidate stale duplicate decisions via the existing revision/duplicate
-    token checks. Original extracted evidence (`extracted`) is preserved separately
-    from confirmed candidate values (`confirmed`); original document digests and source
-    fingerprints are never altered.
+  - Persistence and retry safety (source creation only): submission reuses the existing
+    idempotent `statement_imports` source endpoint (SHA-256 dedup means exact-byte retries
+    return the existing review id, no duplicate review). Lost acknowledgement is safe
+    because re-submission of identical bytes returns the existing review. Concurrent
+    identical submissions are safe (dedup by content digest). Partial failure leaves no
+    misleading approval state because the bridge never posts transactions—approval happens
+    only through the existing explicit authenticated review flow. Reload restores the
+    correct authenticated review via `GET /api/financial-imports/statements`. Account
+    switching or sign-out cannot resume submission under a different owner (session
+    validated per request). Local submission state is stored separately from authenticated
+    review state; local candidates are not marked financially approved merely because
+    review creation succeeds; local source evidence is never deleted automatically.
+  - **Cross-mode duplicate financial effects (NOT established — escalation blocker):**
+    local candidates (IndexedDB `importCandidatesRepository` via `applyConfirmedCandidate`)
+    and authenticated statement reviews (PostgreSQL `statement_imports`/`postStatementLine`)
+    are uncoordinated systems. The bridge does not mark local candidates as submitted, so
+    after a PDF is submitted to authenticated review and approved there, the same local
+    candidates remain independently approvable and could post a duplicate financial effect.
+    Conversely, authenticated approval of a statement line from a submitted PDF has no
+    awareness of an already-posted local transaction. Within-mode duplicate prevention works
+    (FI2.11 explicit duplicate linking/separate posting, `statementMatches`/`resolveDuplicateDecision`,
+    local `PossibleStatementMatchError`), but cross-mode reconciliation cannot be established
+    safely within this timebox without a migration plus cross-repository coordination.
+    Preserved as a safe checkpoint; exact blocker reported for Codex High escalation.
+    Do not claim cross-mode duplicate posting is prevented.
   - Authenticated candidate editing: reuse of the existing authenticated statement
     review surface (`StatementReviews`) supports corrections to amount, date,
     description, type, account, category, and payment method via `section-save` /
@@ -1644,5 +1652,6 @@ Webpack production export succeeded on Node 24.15.0 and generated the expected *
     credentials, and operational synchronization history are not included in portable backups.
   - Remaining limitations: hosted deployment remains blocked (AL1 guard). Full
     row-level ledger reconciliation remains unsupported. Offline-to-authenticated
-    automatic transfer remains absent (explicit user action required). Advanced demat
-    expansion is not implemented.
+    automatic transfer remains absent (explicit user action required). Cross-mode duplicate
+    prevention between local candidates and authenticated reviews is not established
+    (escalation blocker). Advanced demat expansion is not implemented.
