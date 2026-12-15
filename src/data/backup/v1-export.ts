@@ -104,6 +104,11 @@ export async function exportV1Backup(
     db.settings.get("app"),
   ]);
 
+  if (transactions.some(({ financialImportEvidence }) => financialImportEvidence?.length))
+    throw new Error(
+      "V1 export cannot preserve approved financial import evidence. Use V2 export instead.",
+    );
+
   // V1 cannot represent M4 investment purchase provenance (`investmentPurchase`).
   // Exporting such transactions to V1 would lose the purchase link, causing the
   // funded debit to be reclassified as consumption on restore (double-counting

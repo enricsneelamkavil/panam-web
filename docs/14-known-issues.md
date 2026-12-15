@@ -30,7 +30,7 @@ remaining position. The local M8 verification does not advance main or the hoste
 Integrated accepted M7 (`investment-m7-transfers`, `af025af`) and accepted FI2.9
 (`fi2-multi-pdf-processing`, `7eb0660f`) onto baseline `505b1a9` on branch `int7-integration`
 (merge commit `1ace44f`; both feature histories preserved; no squash/rebase). Migration `027`
-(investment transfers) preserved; `028` remains unused. Verified on Node 24.15.0 with disposable
+(investment transfers) preserved; `028` is reserved for M9. Verified on Node 24.15.0 with disposable
 loopback PostgreSQL: migrations `001`–`027` apply cleanly; backend suite 210 passed / 7 skipped;
 frontend suite 956 passed; coverage Statements 92.51% / Branches 86.44% / Functions 96.89% /
 Lines 95.47%; canonical Turbopack static export with 145 precache entries; `PANAM_HOSTED_BUILD=1`
@@ -63,14 +63,37 @@ build intentionally rejected by the AL1 deployment hold. Checklist remains 424 e
   bytes with different names are safely deduplicated; digest failure is visibly reported; one
   unreadable file does not discard valid siblings; ready documents remain reviewable while others are
   queued or locked; independent account selections and per-document/per-section explicit approval;
-  fingerprint-based import dedup (`statement-section:<digest>:<sectionId>:`) preserves exact
-  duplicate-posting protection. Distinct PDFs with identical extracted text cannot silently suppress
-  legitimate financial records. No FI2.11 fuzzy matching; no import subsystem redesign.
-- **Remaining limitations:** FI2.10 OCR expansion, FI2.11 cross-source fuzzy matching and automatic
-  merging, and FI2.13 review redesign are deferred. FI2.5 password authorization, bounded attempts
-  and explicit save consent are preserved. Hosted verification and release remain gated by S1.2/CR6
-  and the AL1 deployment hold (`next.config.ts` guard + `vercel.json` `PANAM_HOSTED_BUILD=1`).
-  This is **not** a production-readiness claim.
+  fingerprint-based import dedup (`statement-section:<contentDigest>:<sectionId>:`) uses the
+  original-byte SHA-256 (`contentDigest`, not the extracted-text digest) so distinct PDFs with
+  identical extracted text retain distinct source identity and distinct review fingerprints; identical
+  bytes with different names are safely deduplicated. Distinct PDFs with identical extracted text
+  cannot silently suppress legitimate financial records. No import subsystem redesign.
+## FI2.11-FIN financial identity and acceptance
+
+- **Local historical compatibility.** An earlier accepted extracted-text fingerprint prompts
+  explicit review even when an owner edit moved its transaction outside the date window. This
+  evidence leaves the old posting and provenance intact. Different original bytes remain
+  independently reviewable, and different printed positions can record genuine repeated rows.
+- **Authenticated three-source workflow.** In Financial Imports, a Gmail alert can post once.
+  Its transaction can then receive Gmail statement evidence and a manual PDF upload relationship.
+  The approval services recheck the account, integer paise, direction, date window, and reliable
+  reference evidence. A reliable reference remains authoritative when more than ten ordinary matches
+  exist. Linking a statement requires an eligible original row with the same amount, direction and
+  date. Incomplete documents stay in review.
+- **Persistence boundary.** V2 carries the approved evidence references on the transaction. Source
+  files, credentials, import history and synchronization history are outside V2. Historical
+  decisions retain their original provenance, which was stored in operational review records.
+  The new portable references are written on new approvals. Restoring a backup preserves the
+  financial relationships but cannot resume the original review or recover an original-byte
+  digest from a historical extracted-text fingerprint.
+- **Offline boundary.** The local PDF preparation queue supports explicit separate posting. It
+  cannot link its source record to the authenticated review service. Use the manual uploader
+  inside authenticated Financial Imports for cross-source linking. A byte-identical upload and
+  attachment reuse one source review, including when their filenames differ. Hosted Gmail access,
+  unsupported PDF layouts and FI2.16 demat expansion remain outside this checkpoint.
+- **Release verification.** The canonical Turbopack static export still fails with `EPERM`
+  while binding its PostCSS worker port, including an elevated attempt. The Webpack static
+  export and intentional AL1 hosted-build rejection were verified locally.
 
 ## FR1 / FR2 cleanup status
 
@@ -176,8 +199,8 @@ time. Explicit deletion can release a source immediately while protecting any sh
   may be reused for compatible documents in the same batch. Plaintext credentials are never persisted
   and no new vault is created. Different passwords within one batch are supported.
 - Processing is bounded: documents are extracted sequentially (one at a time) to bound memory, CPU
-  and extraction attempts. Exact duplicate file selections (same name + size) are deduped into one
-  session, and existing fingerprint-based import dedup prevents duplicate ledger effects on retry.
+  and extraction attempts. Files with identical original bytes share one session, and fingerprint
+  matching prevents duplicate ledger effects on retry.
   Retry targets only the affected document; successful approvals are not repeated.
 - Reuses existing single-document and FI2.8 section review components. Each document has independent
   account selection and FI2.6 advisory mappings; one document's selected target is never propagated
@@ -186,12 +209,11 @@ time. Explicit deletion can release a source immediately while protecting any sh
   and unresolved-row blocking are preserved.
 - No new database table or migration: existing import persistence (import candidates with fingerprint
   dedup) already supports independent document records, so migrations 001–026 remain unchanged.
-  Migration 027 belongs to M7; 028 remains reserved. Owner isolation, atomic approval and existing
+  Migration 027 belongs to M7; 028 is reserved for M9. Owner isolation, atomic approval and existing
   backup boundaries are preserved.
-- Deferred: OCR expansion (FI2.10), cross-source fuzzy matching and automatic merging (FI2.11), and
-  review redesign (FI2.13). Gmail-staged attachment behavior is preserved; hosted verification and
-  release remain gated by S1.2/CR6 and the AL1 deployment hold. This is **not** a production-readiness
-  claim.
+- FI2.10 and FI2.11-FIN are tracked separately below. Cross-source matching requires explicit
+  resolution. Review redesign (FI2.13) remains deferred. Hosted verification and release remain
+  gated by S1.2/CR6 and the AL1 deployment hold.
 
 ## FI2.10 — parser compatibility and bounded OCR: implemented behavior and limits
 
@@ -253,13 +275,14 @@ account-section, balance-evidence or page header/footer boundaries.
 - Parser-derived fields remain reviewable; low-confidence or ambiguous evidence is unposted until resolved.
 - FI2.8 authoritative account-section membership is preserved; unattributed rows remain blocked from posting.
 - Original-byte SHA-256 document identity and exact duplicate-posting protection are unchanged.
-- No FI2.11 fuzzy matching, FI2.12 balance reconciliation, or FI2.13 review redesign.
+- Cross-source duplicate prevention (FI2.11) reuses the existing deterministic candidate detection and
+  explicit resolution controls; no automatic merging.
 
 ### Migration
 
 No migration is required for FI2.10 (existing extraction results and import records are reused).
-Migration 029 is reserved for FI2.10 only if a future need arises; migration 028 belongs to M8; 001–027
-are unchanged. No new OCR database, persistent image cache or source-file store is added.
+Migration 029 belongs to the FI2.11 acceptance branch. Migration 028 remains reserved for M9.
+Migrations 001–027 are unchanged. FI2.10 reuses the existing storage for its extraction results.
 
 ### Local vs hosted support
 

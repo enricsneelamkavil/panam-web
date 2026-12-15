@@ -13,8 +13,27 @@ import { extractStatementPdf } from "./pdf-text";
 import { digest } from "./workspace";
 
 export type StoredSection = StatementSectionReview & { approvalHash?: string };
-type Sections = Omit<SectionReview, "sections"> & { sections: StoredSection[] };
-type SourceReview = { mode: "single"; identity: StatementSourceIdentity } | Sections;
+type Sections = Omit<SectionReview, "sections"> & {
+  sections: StoredSection[];
+  extractionVerified?: true;
+};
+type VerifiedRow = Pick<
+  StatementLineItem,
+  "amountMinor" | "isCredit" | "localDate" | "sourceLine"
+> & {
+  referenceHash?: string;
+};
+type SourceReview =
+  { mode: "single"; identity: StatementSourceIdentity; verifiedRows?: VerifiedRow[] } | Sections;
+const incompleteWarning =
+  "Some pages could not be fully extracted. This document remains in review.";
+
+export function statementReferenceHash(text: string | undefined) {
+  const raw = text?.match(
+    /\b(?:UPI\s+(?:ref(?:erence)?|txn\s+id)|UTR|RRN)\b[ .:]*(?:no\.?|number|code|id)?[ :#=-]*([A-Z0-9][A-Z0-9/-]{3,63})\b/i,
+  )?.[1];
+  return raw ? digest(raw.toUpperCase()) : undefined;
+}
 export const maxReviewLines = 2000;
 
 export async function readStatementSource(client: PoolClient, id: string) {
@@ -50,8 +69,12 @@ export async function readSourceReview(client: PoolClient, id: string) {
   const row = (
     await client.query<{
       section_review: SourceReview | null;
+      message_id: string | null;
       source_deleted_at: Date | null;
-    }>("SELECT section_review,source_deleted_at FROM panam.statement_imports WHERE id=$1", [id])
+    }>(
+      "SELECT section_review,source_deleted_at,message_id FROM panam.statement_imports WHERE id=$1",
+      [id],
+    )
   ).rows[0];
   if (!row) throw new HttpError(404, "Statement source not found.");
   return row;
@@ -81,29 +104,67 @@ export async function persistStatementClassification(
   owner: string,
   id: string,
   text: string,
+  incomplete = false,
 ): Promise<SourceReview> {
   const source = await readSourceReview(client, id);
   if (source.source_deleted_at) throw new HttpError(404, "Statement source not found.");
-  if (source.section_review) return source.section_review;
+  if (source.section_review?.mode === "sections") {
+    const review = source.section_review;
+    if (incomplete && !review.warnings.includes(incompleteWarning)) {
+      review.warnings.push(incompleteWarning);
+      delete review.extractionVerified;
+      for (const section of review.sections) {
+        if (section.state === "pending" || section.state === "failed") {
+          section.state = "unresolved";
+          section.revision = randomUUID();
+        }
+      }
+      await writeSourceReview(client, id, review);
+    } else if (!incomplete && !review.extractionVerified) {
+      review.extractionVerified = true;
+      await writeSourceReview(client, id, review);
+    }
+    return review;
+  }
+  if (source.section_review?.verifiedRows && !incomplete) return source.section_review;
 
   const parsed = parseStatementDocument(text, [], []);
   const sections = parsed.sections;
   if (
+    !incomplete &&
     sections.length === 1 &&
     sections[0]!.boundaryReliable &&
     parsed.lines.length &&
-    !parsed.unattributed.length
+    !parsed.unattributed.length &&
+    parsed.lines.length <= maxReviewLines
   ) {
     const { institution, instrument, accountLastFour } = sections[0]!;
     const review = {
       mode: "single",
       identity: { institution, instrument, accountLastFour },
+      verifiedRows: parsed.lines.map(
+        ({ amountMinor, isCredit, localDate, sourceLine, sourceText }) => {
+          const referenceHash = statementReferenceHash(sourceText);
+          return {
+            amountMinor,
+            isCredit,
+            localDate,
+            ...(sourceLine === undefined ? {} : { sourceLine }),
+            ...(referenceHash ? { referenceHash } : {}),
+          };
+        },
+      ),
     } as const;
     await writeSourceReview(client, id, review);
     return review;
   }
 
-  const review: Sections = { mode: "sections", sections: [], warnings: [] };
+  const review: Sections = {
+    mode: "sections",
+    sections: [],
+    warnings: incomplete ? [incompleteWarning] : [],
+    ...(!incomplete ? { extractionVerified: true } : {}),
+  };
   // A historical document-wide approval cannot be reliably assigned to a new section.
   // Preserve the old ledger links and block any further posting from this document.
   const imported = await client.query(
@@ -184,7 +245,7 @@ export async function persistStatementClassification(
           closingBalance,
           warnings: sectionWarnings,
           revision: randomUUID(),
-          state: attributable && section.lines.length ? "pending" : "unresolved",
+          state: !incomplete && attributable && section.lines.length ? "pending" : "unresolved",
           targetAccountId: null,
           failure: null,
         });
@@ -203,12 +264,19 @@ export async function requireLegacyStatement(client: PoolClient, owner: string, 
   if (source.source_deleted_at)
     throw new HttpError(409, "Restore the source before reviewing this statement.");
   let review = source.section_review;
-  if (!review) {
+  if (!review || (review.mode === "single" && !review.verifiedRows)) {
     const extracted = await extractStatementPdf(await readStatementSource(client, id));
     if (extracted.status !== "ok")
       throw new HttpError(409, "Read or unlock the original statement before reviewing it.");
-    review = await persistStatementClassification(client, owner, id, extracted.text);
+    review = await persistStatementClassification(
+      client,
+      owner,
+      id,
+      extracted.text,
+      extracted.incomplete,
+    );
   }
   if (review.mode !== "single")
     throw new HttpError(409, "Review this statement by its source account sections.");
+  return review;
 }

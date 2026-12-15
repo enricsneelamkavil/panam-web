@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 
 import { parseStatementDocument } from "@/domain/import/statementDocument";
 import { parseStatementText } from "@/domain/import/statementParser";
+import { parseSmartSuggestion } from "@/domain/import/transactionParser";
 import { withTestDatabase } from "@/data/testing/harness";
 import { deleteDatabase, openDatabase } from "../db/open";
 import { PanamDatabase } from "../db/schema";
@@ -483,5 +484,246 @@ it("queues only the confirmed local section and retains routing and approval acr
     } finally {
       reopened.close();
     }
+  });
+});
+
+/* ============ FI2.11 — cross-source duplicate prevention & provenance ============ */
+
+it("keeps distinct documents with identical extracted text as separate candidates (no silent suppression)", async () => {
+  await withTestDatabase(async (db) => {
+    const { ctx, repo, account } = await setup(db);
+    const uow = createUnitOfWork(ctx);
+    await uow.categories.create({
+      name: "Food", icon: "utensils", isPreset: false, colorIndex: 0,
+    });
+
+    const lines = [
+      {
+        amountMinor: 5000, isCredit: false, localDate: "2026-12-01", description: "CAFE",
+        lastFourDigits: "1234", sourceText: "CAFE 2026-12-01 INR 50.00 DR", sourceLine: 1,
+      },
+    ];
+
+    // Two distinct PDFs (different original-byte digests) with identical extracted text
+    // must keep distinct source identity and distinct review fingerprints.
+    const first = await prepareStatementCandidates(ctx, lines, "statement", {
+      sectionId: "section-1", contentDigest: "a".repeat(64), accountId: account.id, instrument: null,
+    });
+    const second = await prepareStatementCandidates(ctx, lines, "statement", {
+      sectionId: "section-1", contentDigest: "b".repeat(64), accountId: account.id, instrument: null,
+    });
+
+    expect(first.created).toHaveLength(1);
+    expect(second.created).toHaveLength(1);
+    expect(first.created[0]).not.toBe(second.created[0]);
+    expect(await db.transactions.count()).toBe(0);
+    const candidates = await repo.list();
+    expect(candidates.map((c) => c.fingerprint)).toEqual(
+      expect.arrayContaining([
+        `statement-section:${"a".repeat(64)}:section-1:0`,
+        `statement-section:${"b".repeat(64)}:section-1:0`,
+      ]),
+    );
+  });
+});
+
+it("dedupes re-preparation of the same original document (same byte digest)", async () => {
+  await withTestDatabase(async (db) => {
+    const { ctx, account } = await setup(db);
+    const lines = [
+      {
+        amountMinor: 5000, isCredit: false, localDate: "2026-12-01", description: "CAFE",
+        lastFourDigits: "1234", sourceText: "CAFE 2026-12-01 INR 50.00 DR", sourceLine: 1,
+      },
+    ];
+    const digest = "c".repeat(64);
+    const first = await prepareStatementCandidates(ctx, lines, "statement", {
+      sectionId: "section-1", contentDigest: digest, accountId: account.id, instrument: null,
+    });
+    expect(first.created).toHaveLength(1);
+    // Exact same original document re-prepared: fingerprint dedup, no new candidates.
+    const second = await prepareStatementCandidates(ctx, lines, "statement", {
+      sectionId: "section-1", contentDigest: digest, accountId: account.id, instrument: null,
+    });
+    expect(second.created).toEqual([]);
+    expect(await db.transactions.count()).toBe(0);
+  });
+});
+
+it("preserves repeated genuine rows within the same document as separate candidates", async () => {
+  await withTestDatabase(async (db) => {
+    const { ctx, repo, account } = await setup(db);
+    const row = {
+      amountMinor: 5000, isCredit: false, localDate: "2026-12-01", description: "CAFE",
+      lastFourDigits: "1234", sourceText: "CAFE 2026-12-01 INR 50.00 DR",
+    };
+    // Two identical genuine purchases on the same statement (different source lines).
+    const lines = [
+      { ...row, sourceLine: 1 },
+      { ...row, sourceLine: 5 },
+    ];
+    const prepared = await prepareStatementCandidates(ctx, lines, "statement", {
+      sectionId: "section-1", contentDigest: "d".repeat(64), accountId: account.id, instrument: null,
+    });
+    expect(prepared.created).toHaveLength(2);
+    expect(prepared.possibleMatches).toBe(0);
+    const candidates = await repo.list();
+    expect(candidates.map((c) => c.fingerprint)).toEqual(
+      expect.arrayContaining([
+        `statement-section:${"d".repeat(64)}:section-1:0`,
+        `statement-section:${"d".repeat(64)}:section-1:1`,
+      ]),
+    );
+    expect(await db.transactions.count()).toBe(0);
+  });
+});
+
+it("posts identical-looking rows to different accounts as separate transactions", async () => {
+  await withTestDatabase(async (db) => {
+    const { ctx, uow, repo } = await setup(db);
+    const targetA = await uow.accounts.create({
+      name: "Account A", type: "bank", balanceMinor: 0, lastFourDigits: "1111",
+    });
+    const targetB = await uow.accounts.create({
+      name: "Account B", type: "bank", balanceMinor: 0, lastFourDigits: "2222",
+    });
+    const category = await uow.categories.create({
+      name: "Food", icon: "utensils", isPreset: false, colorIndex: 0,
+    });
+
+    const patch = { categoryId: category.id };
+
+    // Same financial row on account A.
+    const linesA = [
+      { amountMinor: 5000, isCredit: false, localDate: "2026-12-01", description: "CAFE",
+        lastFourDigits: "1111", sourceText: "CAFE 2026-12-01 INR 50.00 DR", sourceLine: 1 },
+    ];
+    await prepareStatementCandidates(ctx, linesA, "statement", {
+      sectionId: "section-a", contentDigest: "e".repeat(64), accountId: targetA.id, instrument: null,
+    });
+    const entryA = (await repo.list()).find((e) => e.fingerprint!.startsWith("statement-section:"))!;
+
+    // Identical amount+date+merchant but on account B: distinct legitimate purchase.
+    const linesB = [
+      { amountMinor: 5000, isCredit: false, localDate: "2026-12-01", description: "CAFE",
+        lastFourDigits: "2222", sourceText: "CAFE 2026-12-01 INR 50.00 DR", sourceLine: 1 },
+    ];
+    await prepareStatementCandidates(ctx, linesB, "statement", {
+      sectionId: "section-b", contentDigest: "f".repeat(64), accountId: targetB.id, instrument: null,
+    });
+    const entryB = (await repo.list()).find(
+      (e) => e.fingerprint!.startsWith("statement-section:") && e.fingerprint !== entryA.fingerprint,
+    )!;
+
+    const r1 = await applyConfirmedCandidate(ctx, entryA!, { ...patch, accountId: targetA.id });
+    const r2 = await applyConfirmedCandidate(ctx, entryB!, { ...patch, accountId: targetB.id });
+    expect(r1.transaction.accountId).toBe(targetA.id);
+    expect(r2.transaction.accountId).toBe(targetB.id);
+    expect(r1.transaction.id).not.toBe(r2.transaction.id);
+    expect(await db.transactions.count()).toBe(2);
+    expect((await db.accounts.get(targetA.id))?.balanceMinor).toBe(-5000);
+    expect((await db.accounts.get(targetB.id))?.balanceMinor).toBe(-5000);
+  });
+});
+
+it("keeps opposite debit and credit directions as separate transactions", async () => {
+  await withTestDatabase(async (db) => {
+    const { ctx, uow, repo } = await setup(db);
+    const account = await uow.accounts.create({
+      name: "Card", type: "creditCard", balanceMinor: 0, lastFourDigits: "1234",
+    });
+    const category = await uow.categories.create({
+      name: "Food", icon: "utensils", isPreset: false, colorIndex: 0,
+    });
+    const patch = { categoryId: category.id };
+
+    const debit = [
+      { amountMinor: 5000, isCredit: false, localDate: "2026-12-01", description: "CAFE",
+        lastFourDigits: "1234", sourceText: "CAFE 2026-12-01 INR 50.00 DR", sourceLine: 1 },
+    ];
+    await prepareStatementCandidates(ctx, debit, "statement", {
+      sectionId: "section-debit", contentDigest: "g".repeat(64), accountId: account.id, instrument: null,
+    });
+    const debitEntry = (await repo.list()).find((e) => e.fingerprint!.startsWith("statement-section:"))!;
+
+    const credit = [
+      { amountMinor: 5000, isCredit: true, localDate: "2026-12-01", description: "CAFE",
+        lastFourDigits: "1234", sourceText: "CAFE 2026-12-01 INR 50.00 CR", sourceLine: 2 },
+    ];
+    await prepareStatementCandidates(ctx, credit, "statement", {
+      sectionId: "section-credit", contentDigest: "h".repeat(64), accountId: account.id, instrument: null,
+    });
+    const creditEntry = (await repo.list()).find(
+      (e) => e.fingerprint!.startsWith("statement-section:") && e.fingerprint !== debitEntry.fingerprint,
+    )!;
+
+    const r1 = await applyConfirmedCandidate(ctx, debitEntry, { ...patch, accountId: account.id });
+    const r2 = await applyConfirmedCandidate(ctx, creditEntry, { ...patch, accountId: account.id });
+    expect(r1.transaction.type).toBe("expense");
+    expect(r2.transaction.type).toBe("income");
+    expect(r1.transaction.id).not.toBe(r2.transaction.id);
+    expect(await db.transactions.count()).toBe(2);
+  });
+});
+
+it("requires explicit confirmation when a possible ledger match exists, then allows separate posting", async () => {
+  await withTestDatabase(async (db) => {
+    const { ctx, uow, draft, candidate } = await setup(db, "statement");
+    const suggestion = parseSmartSuggestion(draft.payload);
+    const amountMinor = suggestion?.amountMinor;
+    const type = suggestion?.type;
+    const localDate = suggestion?.localDate;
+    const note = suggestion?.note ?? "";
+    const merchantName = suggestion?.merchantName;
+    const categoryId = suggestion?.categoryId;
+    const accountId = suggestion?.accountId;
+    if (!amountMinor || !type || !localDate || !categoryId || !accountId) throw new Error("invalid fixture");
+    // An existing transaction matches the candidate's account/amount/date/merchant.
+    const existing = await uow.transactions.create({
+      amountMinor,
+      type,
+      localDate,
+      occurredAt: ctx.now(),
+      note,
+      accountId,
+      categoryId,
+      ...(merchantName ? { merchantName } : {}),
+      isSplit: false,
+      isLendingRepayment: false,
+      isCardPaymentSettlement: false,
+    });
+    const existingId = existing.id;
+
+    // Without explicit confirmation, posting is blocked (possible statement match).
+    await expect(applyConfirmedCandidate(ctx, candidate)).rejects.toBeInstanceOf(
+      PossibleStatementMatchError,
+    );
+    expect(await db.transactions.count()).toBe(1);
+
+    // Explicit separate-transaction decision creates a second record, leaves the first intact.
+    const result = await applyConfirmedCandidate(
+      ctx, candidate, {}, { confirmSeparateStatementEntry: true },
+    );
+    expect(result.alreadyImported).toBe(false);
+    expect(result.transaction.id).not.toBe(existingId);
+    expect(await db.transactions.count()).toBe(2);
+    // Original transaction untouched (same amount, account, date, category).
+    const untouched = await db.transactions.get(existingId);
+    expect(untouched).toBeTruthy();
+    expect(untouched!.amountMinor).toBe(amountMinor);
+    expect(untouched!.accountId).toBe(accountId);
+    expect(untouched!.categoryId).toBe(categoryId);
+    expect(untouched!.localDate).toBe(localDate);
+  });
+});
+
+it("exact approval retry is idempotent and produces one ledger record", async () => {
+  await withTestDatabase(async (db) => {
+    const { ctx, candidate } = await setup(db);
+    const first = await applyConfirmedCandidate(ctx, candidate);
+    const second = await applyConfirmedCandidate(ctx, candidate);
+    expect(second).toMatchObject({ alreadyImported: true, transaction: { id: first.transaction.id } });
+    expect(await db.transactions.count()).toBe(1);
+    expect(await db.events.count()).toBe(1);
   });
 });

@@ -271,17 +271,30 @@ export function StatementImportScreen({
     section: ParsedStatementDocument["sections"][number],
     accountId: string | null,
   ) {
-    if (!ctx || !session.document || !session.documentDigest || !accountId) return;
+    // Authoritative cross-document identity is the SHA-256 of the ORIGINAL FILE BYTES
+    // (session.contentDigest, set when the file was added), not the SHA-256 of the
+    // extracted text (session.documentDigest). Two distinct PDFs that happen to yield
+    // identical extracted text must keep distinct source identity and distinct review
+    // fingerprints; extracted-text identity must never silently suppress a document.
+    if (
+      !ctx ||
+      !session.document ||
+      !session.contentDigest ||
+      session.pdf?.incomplete ||
+      !accountId
+    )
+      return;
     const parsedDocument = session.document;
-    const documentDigest = session.documentDigest;
+    const contentDigest = session.contentDigest;
     const run = async () => {
       const { created, possibleMatches } = await prepareLocalStatementSection(
         ctx,
         parsedDocument,
         section.sectionId,
         source,
-        documentDigest,
+        contentDigest,
         accountId,
+        session.documentDigest,
       );
       setSession(session.id, {
         message: `Prepared ${created.length} entries for section ${section.sectionId}. Possible ledger matches: ${possibleMatches}.`,
@@ -645,6 +658,11 @@ function DocumentCard({
               parsedDocument.unattributed.length === 1 ? "" : "s"
             }
           </p>
+          {session.pdf?.incomplete && (
+            <p role="alert" className="text-sm text-destructive">
+              Some pages could not be fully extracted. Use a complete copy to prepare entries.
+            </p>
+          )}
           {parsedDocument.unattributed.length > 0 && (
             <div className="mt-2 rounded border border-amber-500/50 bg-amber-50 p-2 text-sm">
               <p className="font-medium text-amber-900">Unattributed rows (cannot be posted)</p>
@@ -701,6 +719,7 @@ function DocumentCard({
               <Button
                 size="sm"
                 disabled={
+                  session.pdf?.incomplete ||
                   !sectionAccountIds[section.sectionId] ||
                   !section.boundaryReliable ||
                   !section.lines.length

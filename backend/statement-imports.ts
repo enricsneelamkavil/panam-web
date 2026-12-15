@@ -2,8 +2,14 @@ import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 
-import { startOfLocalDayInstant } from "../src/domain/dates";
-import type { Account, Transaction, TransactionType } from "../src/domain/models/entities";
+import { diffDays, startOfLocalDayInstant } from "../src/domain/dates";
+import { DATE_TOLERANCE_DAYS } from "../src/domain/import/statementReconciler";
+import type {
+  Account,
+  FinancialImportEvidence,
+  Transaction,
+  TransactionType,
+} from "../src/domain/models/entities";
 import { isPaise } from "../src/domain/money";
 import { applyTransaction } from "../src/domain/services/balance";
 import { isPaymentMethodCompatible, PAYMENT_METHODS } from "../src/domain/services/payment-method";
@@ -34,11 +40,16 @@ import {
   openVaultCredential,
   sealVaultCredential,
 } from "./vault-credentials";
-import { commitWorkspaceCommand } from "./sync";
+import {
+  checkImportApprovalReceipt,
+  commitImportEvidenceLink,
+  commitWorkspaceCommand,
+} from "./sync";
 import {
   checkApprovalRetry,
   findLedgerMatches,
   ledgerMatchLinkable,
+  networkReferenceMatches,
   requiresSpecializedWorkflow,
   resolveDuplicateDecision,
 } from "./reconciliation";
@@ -57,6 +68,7 @@ import {
   readSourceReview,
   readStatementSource,
   requireLegacyStatement,
+  statementReferenceHash,
   writeSourceReview,
 } from "./statement-sections";
 
@@ -650,10 +662,10 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
       if (!parsed.success) throw new HttpError(400, "Check the statement unlock request.");
       const { id, password, accountId, ruleId, institution } = parsed.data;
       const source = await withOwner(db, owner, (client) => readStatementSource(client, id));
-      async function classify(text: string) {
+      async function classify(text: string, incomplete?: true) {
         return withOwner(db, owner, async (client) => {
           await lockWorkspace(client, owner);
-          const review = await persistStatementClassification(client, owner, id, text);
+          const review = await persistStatementClassification(client, owner, id, text, incomplete);
           return {
             sectioned: review.mode === "sections",
             sourceIdentity: review.mode === "single" ? review.identity : null,
@@ -676,7 +688,7 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
         return {
           status: "unlocked" as const,
           text: unencrypted.text,
-          ...(await classify(unencrypted.text)),
+          ...(await classify(unencrypted.text, unencrypted.incomplete)),
           pageCount: unencrypted.pageCount,
           rememberedPasswordId: null,
           canRemember: false,
@@ -704,7 +716,7 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
           return {
             status: "unlocked" as const,
             text: result.text,
-            ...(await classify(result.text)),
+            ...(await classify(result.text, result.incomplete)),
             pageCount: result.pageCount,
             rememberedPasswordId: attempt.id,
             canRemember: true,
@@ -800,7 +812,8 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
             sectionReview:
               section_review?.mode === "sections"
                 ? {
-                    ...section_review,
+                    mode: section_review.mode,
+                    warnings: section_review.warnings,
                     sections: section_review.sections.map(({ approvalHash, ...section }) => {
                       void approvalHash;
                       return section;
@@ -824,6 +837,12 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
       if (input.operation === "delete-source")
         return retentionService(db).deleteStatementSource(owner, input.id);
       if (input.operation === "approve") {
+        const selected = new Set(input.selected);
+        if (
+          selected.size !== input.selected.length ||
+          Object.keys(input.duplicateDecisions ?? {}).some((id) => !selected.has(id))
+        )
+          throw new HttpError(409, "Choose approval decisions for the selected statement rows.");
         const outcomes = [] as {
           id: string;
           status: "imported" | "failed";
@@ -861,10 +880,20 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
       if (input.operation === "matches")
         return withOwner(db, owner, async (client) => {
           await lockWorkspace(client, owner);
-          await requireLegacyStatement(client, owner, input.id);
+          const source = await requireLegacyStatement(client, owner, input.id);
           const row = await readStatementLine(client, input.id, input.lineId);
           const draft = await approvalDraft(client, input.id, input.revision, row);
-          return statementMatches(client, input.lineId, input.revision, draft);
+          const verified = findVerifiedRow(source, draft);
+          const { duplicateToken, matches } = await statementMatches(
+            client,
+            input.lineId,
+            input.revision,
+            draft,
+            input.id,
+            verified?.referenceHash,
+            !!verified,
+          );
+          return { duplicateToken, matches };
         });
       return withOwner(db, owner, async (client) => {
         await lockWorkspace(client, owner);
@@ -1156,7 +1185,9 @@ async function statementMatches(
   lineId: string,
   revision: string,
   draft: z.infer<typeof statementDraft>,
-  sectionStatementId?: string,
+  statementId: string,
+  referenceHash?: string,
+  canLink = true,
 ) {
   const posting = {
     accountId: draft.accountId,
@@ -1164,7 +1195,31 @@ async function statementMatches(
     localDate: draft.localDate,
     direction: draft.isCredit ? ("credit" as const) : ("debit" as const),
   };
-  const rows = await findLedgerMatches(client, posting);
+  const references = await networkReferenceMatches(client, posting, referenceHash);
+  const referenceTransactions = [...references.matching].sort();
+  const rows = await findLedgerMatches(client, posting, referenceTransactions);
+  const alreadyLinked = rows.length
+    ? new Set(
+        (
+          await client.query<{ transaction_id: string }>(
+            "SELECT transaction_id FROM panam.statement_review_lines WHERE statement_id=$1 AND transaction_id=ANY($2::text[])",
+            [statementId, rows.map((row) => row.id)],
+          )
+        ).rows.map((row) => row.transaction_id),
+      )
+    : new Set<string>();
+  const matches = rows.map((row) => ({
+    id: row.id,
+    amountMinor: Number(row.amount_minor),
+    localDate: row.local_date,
+    name: row.name.slice(0, 150),
+    linkable:
+      canLink &&
+      ledgerMatchLinkable(posting, row) &&
+      !alreadyLinked.has(row.id) &&
+      !references.conflicting.has(row.id) &&
+      (!references.matching.size || references.matching.has(row.id)),
+  }));
   const duplicateToken = rows.length
     ? digest(
         sortedStringify([
@@ -1173,29 +1228,40 @@ async function statementMatches(
           draft,
           rows[0]!.count,
           rows[0]!.latest,
-          rows.map((row) => [row.id, row.revision]),
+          referenceTransactions,
+          rows.map((row, index) => [row.id, row.revision, matches[index]!.linkable]),
         ]),
       )
     : null;
-  const alreadyLinked =
-    sectionStatementId && rows.length
-      ? new Set(
-          (
-            await client.query<{ transaction_id: string }>(
-              "SELECT transaction_id FROM panam.statement_review_lines WHERE statement_id=$1 AND transaction_id=ANY($2::text[])",
-              [sectionStatementId, rows.map((row) => row.id)],
-            )
-          ).rows.map((row) => row.transaction_id),
-        )
-      : new Set<string>();
-  const matches = rows.map((row) => ({
-    id: row.id,
-    amountMinor: Number(row.amount_minor),
-    localDate: row.local_date,
-    name: row.name.slice(0, 150),
-    linkable: ledgerMatchLinkable(posting, row) && !alreadyLinked.has(row.id),
-  }));
-  return { duplicateToken, matches };
+  return {
+    duplicateToken,
+    matches,
+    referenceHash,
+    referenceTransactions,
+  };
+}
+
+function findVerifiedRow(
+  source: Awaited<ReturnType<typeof requireLegacyStatement>>,
+  draft: z.infer<typeof statementDraft>,
+) {
+  return source.verifiedRows?.find(
+    (row) =>
+      row.sourceLine !== undefined &&
+      row.sourceLine === draft.sourceLine &&
+      row.localDate === draft.localDate &&
+      row.amountMinor === draft.amountMinor &&
+      row.isCredit === draft.isCredit,
+  );
+}
+
+function approvalHash(
+  statementId: string,
+  lineId: string,
+  revision: string,
+  decision?: DuplicateDecision,
+) {
+  return digest(sortedStringify(["statement", statementId, lineId, revision, decision ?? null]));
 }
 
 async function approveLine(
@@ -1212,6 +1278,13 @@ async function approveLine(
   if (source.section_review?.mode === "sections")
     throw new HttpError(409, "Review this statement by its source account sections.");
   if (row.decision === "imported" && row.transaction_id) {
+    await checkImportApprovalReceipt(
+      client,
+      owner,
+      lineId,
+      approvalHash(statementId, lineId, revision, decision),
+      true,
+    );
     checkApprovalRetry(row.transaction_id, row.linked_existing, decision?.linkTransactionId);
     return {
       id: lineId,
@@ -1220,10 +1293,48 @@ async function approveLine(
       linkedExisting: row.linked_existing,
     };
   }
-  await requireLegacyStatement(client, owner, statementId);
+  const classified = await requireLegacyStatement(client, owner, statementId);
   const draft = await approvalDraft(client, statementId, revision, row);
-  const account = await requireStatementAccount(client, draft.accountId);
-  return postStatementLine(client, owner, statementId, lineId, revision, draft, account, decision);
+  if (
+    draft.sourceLine !== undefined &&
+    !classified.verifiedRows?.some((row) => row.sourceLine === draft.sourceLine)
+  )
+    throw new HttpError(409, "This row does not belong to the original statement.");
+  if (draft.sourceLine !== undefined) {
+    const used = await client.query(
+      `SELECT 1 FROM panam.statement_review_lines WHERE statement_id=$1 AND decision='imported'
+       AND coalesce(confirmed->>'sourceLine', extracted->>'sourceLine')=$2 LIMIT 1`,
+      [statementId, String(draft.sourceLine)],
+    );
+    if (used.rowCount) throw new HttpError(409, "This printed statement row already has an approval.");
+  }
+  const account = await requireStatementAccount(
+    client,
+    draft.accountId,
+    classified.identity.instrument,
+  );
+  const verified = findVerifiedRow(classified, draft);
+  const matches = await statementMatches(
+    client,
+    lineId,
+    revision,
+    draft,
+    statementId,
+    verified?.referenceHash,
+    !!verified,
+  );
+  return postStatementLine(
+    client,
+    owner,
+    statementId,
+    lineId,
+    revision,
+    draft,
+    account,
+    source.message_id,
+    matches,
+    decision,
+  );
 }
 
 async function requireStatementAccount(
@@ -1256,14 +1367,25 @@ async function postStatementLine(
   revision: string,
   draft: z.infer<typeof statementDraft>,
   account: Account,
+  messageId: string | null,
+  review: Awaited<ReturnType<typeof statementMatches>>,
   decision?: DuplicateDecision,
-  sectionMatches?: Awaited<ReturnType<typeof statementMatches>>,
 ) {
-  const review = sectionMatches ?? (await statementMatches(client, lineId, revision, draft));
-  const target = resolveDuplicateDecision(review.duplicateToken, review.matches, decision);
+  const hash = approvalHash(statementId, lineId, revision, decision);
+  await checkImportApprovalReceipt(client, owner, lineId, hash, false);
+  const evidence: FinancialImportEvidence = {
+    kind: messageId ? "gmail-statement" : "manual-statement",
+    sourceId: statementId,
+    rowId: lineId,
+  };
+  const target = resolveDuplicateDecision(
+    review.duplicateToken,
+    review.matches,
+    decision,
+    review.referenceTransactions,
+  );
   if (target) {
     if (
-      sectionMatches &&
       (
         await client.query(
           "SELECT 1 FROM panam.statement_review_lines WHERE statement_id=$1 AND transaction_id=$2 LIMIT 1",
@@ -1275,7 +1397,8 @@ async function postStatementLine(
         409,
         "This transaction is already linked to another row in this document.",
       );
-    await recordStatementLink(client, statementId, lineId, target, true);
+    await commitImportEvidenceLink(client, owner, target, lineId, hash, evidence);
+    await recordStatementLink(client, statementId, lineId, target, true, review.referenceHash);
     return { id: lineId, status: "imported" as const, transactionId: target, linkedExisting: true };
   }
   const category = await client.query(
@@ -1295,6 +1418,7 @@ async function postStatementLine(
     createdAt: now,
     updatedAt: now,
     deviceId: "financial-imports",
+    financialImportEvidence: [evidence],
     amountMinor: draft.amountMinor,
     type: draft.type as TransactionType,
     localDate: draft.localDate,
@@ -1320,12 +1444,12 @@ async function postStatementLine(
     client,
     owner,
     checkpoint,
-    id,
-    digest(JSON.stringify([statementId, lineId, draft])),
+    lineId,
+    hash,
     changes,
     Buffer.byteLength(JSON.stringify(changes)),
   );
-  await recordStatementLink(client, statementId, lineId, id, false);
+  await recordStatementLink(client, statementId, lineId, id, false, review.referenceHash);
   return { id: lineId, status: "imported" as const, transactionId: id, linkedExisting: false };
 }
 
@@ -1335,10 +1459,11 @@ async function recordStatementLink(
   lineId: string,
   transactionId: string,
   linkedExisting: boolean,
+  referenceHash: string | undefined,
 ) {
   await client.query(
-    "UPDATE panam.statement_review_lines SET decision='imported',transaction_id=$3,linked_existing=$4 WHERE statement_id=$1 AND id=$2",
-    [statementId, lineId, transactionId, linkedExisting],
+    "UPDATE panam.statement_review_lines SET decision='imported',transaction_id=$3,linked_existing=$4,network_reference_hash=$5 WHERE statement_id=$1 AND id=$2",
+    [statementId, lineId, transactionId, linkedExisting, referenceHash ?? null],
   );
 }
 
@@ -1388,6 +1513,8 @@ async function decideSection(
   checkReviewRevision(section.revision, revision, "Statement");
   if (section.state !== "pending" && section.state !== "failed")
     throw new HttpError(409, "This statement section is closed or unresolved.");
+  if (!review.extractionVerified && input.operation !== "section-ignore")
+    throw new HttpError(409, "Open or unlock the original statement again before approving its rows.");
 
   const pending = new Map(rows.filter((row) => !row.decision).map((row) => [row.id, row]));
   const selected =
@@ -1440,8 +1567,20 @@ async function decideSection(
       throw new HttpError(409, "Reconfirm this row for the section's selected account.");
     return draft;
   }
-  if (input.operation === "section-matches")
-    return statementMatches(client, input.lineId, revision, readDraft(input.lineId), id);
+  function referenceHash(lineId: string) {
+    return statementReferenceHash(statementLine.parse(pending.get(lineId)!.extracted).sourceText);
+  }
+  if (input.operation === "section-matches") {
+    const { duplicateToken, matches } = await statementMatches(
+      client,
+      input.lineId,
+      revision,
+      readDraft(input.lineId),
+      id,
+      referenceHash(input.lineId),
+    );
+    return { duplicateToken, matches };
+  }
 
   if (
     selected.length !== pending.size ||
@@ -1458,13 +1597,26 @@ async function decideSection(
   const outcomes: Awaited<ReturnType<typeof postStatementLine>>[] = [];
   let activeLine = selected[0]!;
   try {
-    const posting = [];
+    const posting: {
+      lineId: string;
+      draft: z.infer<typeof statementDraft>;
+      matches: Awaited<ReturnType<typeof statementMatches>>;
+    }[] = [];
     // Use the ledger as it stood before this section's atomic approval. Distinct
     // printed occurrences can have identical dates and amounts.
     for (const lineId of pending.keys()) {
       activeLine = lineId;
       const draft = readDraft(lineId);
-      const matches = await statementMatches(client, lineId, revision, draft, id);
+      const reference = referenceHash(lineId);
+      if (reference && posting.some(({ draft: previous, matches }) =>
+        matches.referenceHash === reference &&
+        previous.amountMinor === draft.amountMinor &&
+        previous.isCredit === draft.isCredit &&
+        Math.abs(diffDays(previous.localDate, draft.localDate)) <= DATE_TOLERANCE_DAYS,
+      )) {
+        throw new HttpError(409, "Two selected rows share the same reliable reference. Review them individually.");
+      }
+      const matches = await statementMatches(client, lineId, revision, draft, id, reference);
       posting.push({ lineId, draft, matches });
     }
     for (const { lineId, draft, matches } of posting) {
@@ -1484,8 +1636,9 @@ async function decideSection(
           revision,
           draft,
           currentAccount,
-          input.duplicateDecisions?.[lineId],
+          source.message_id,
           matches,
+          input.duplicateDecisions?.[lineId],
         ),
       );
     }

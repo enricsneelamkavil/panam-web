@@ -146,6 +146,43 @@ describe("FI2.9 multiple-PDF batch import", () => {
     }
   });
 
+  it("keeps partial extraction visible and blocks section preparation", async () => {
+    const test = await setupRepo();
+    try {
+      extractPdf.current.mockResolvedValue({ ...pdfResult, incomplete: true });
+      parseStatementDoc.current.mockReturnValue(
+        parsedDocument([
+          section({
+            lines: [
+              {
+                localDate: "2026-01-05",
+                amountMinor: 1_000,
+                isCredit: false,
+                description: "Cafe",
+                sourceLine: 1,
+              },
+            ],
+          }),
+        ]),
+      );
+
+      render(<StatementImportScreen />);
+      const file = new File(["partial"], "partial.pdf", { type: "application/pdf" });
+      fireEvent.change(screen.getByLabelText(/PDF statements/i), { target: { files: [file] } });
+
+      expect(
+        await screen.findByText(/Some pages could not be fully extracted/i),
+      ).toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText(/Post to account/i), {
+        target: { value: ACCOUNT_ID },
+      });
+      expect(screen.getByRole("button", { name: /prepare/i })).toBeDisabled();
+      expect(await test.db.importCandidates.count()).toBe(0);
+    } finally {
+      await test.destroy();
+    }
+  });
+
   it("processes multiple unprotected PDFs independently", async () => {
     const test = await setupRepo();
     try {

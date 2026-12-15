@@ -185,7 +185,11 @@ class FakeStatementDatabase {
           : [],
       );
     }
-    if (sql.startsWith("SELECT section_review,source_deleted_at FROM panam.statement_imports")) {
+    if (
+      sql.startsWith(
+        "SELECT section_review,source_deleted_at,message_id FROM panam.statement_imports",
+      )
+    ) {
       const row = this.sources.find((source) => source.id === p[0] && source.owner === this.owner);
       return this.result(
         row

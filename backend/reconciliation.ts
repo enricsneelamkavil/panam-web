@@ -14,8 +14,9 @@
  * refund / lending / EMI workflows).
  */
 import type { Pool, PoolClient } from "pg";
+import { diffDays } from "../src/domain/dates";
+import { DATE_TOLERANCE_DAYS } from "../src/domain/import/statementReconciler";
 import { HttpError } from "./auth";
-
 import { withOwner } from "./db";
 
 export type ReconciliationClass =
@@ -67,9 +68,16 @@ type Posting = {
   direction: "credit" | "debit";
   localDate: string;
 };
+
+const postingTypes = {
+  credit: ["income", "refund", "interest", "dividend"],
+  debit: ["expense", "taxAndFee"],
+};
+
 type LedgerPosting = {
   account_id: string | null;
   amount_minor: string;
+  local_date: string;
   type: string;
   is_special: boolean;
 };
@@ -78,17 +86,18 @@ export function ledgerMatchLinkable(posting: Posting, row: LedgerPosting) {
   if (
     row.is_special ||
     row.account_id !== posting.accountId ||
-    Number(row.amount_minor) !== posting.amountMinor
+    Number(row.amount_minor) !== posting.amountMinor ||
+    Math.abs(diffDays(row.local_date, posting.localDate)) > DATE_TOLERANCE_DAYS
   )
     return false;
-  const types =
-    posting.direction === "credit"
-      ? ["income", "refund", "interest", "dividend"]
-      : ["expense", "taxAndFee"];
-  return types.includes(row.type);
+  return postingTypes[posting.direction].includes(row.type);
 }
 
-export async function findLedgerMatches(client: PoolClient, candidate: Posting) {
+export async function findLedgerMatches(
+  client: PoolClient,
+  candidate: Posting,
+  referenceTransactions: readonly string[] = [],
+) {
   const { rows } = await client.query<
     LedgerPosting & {
       id: string;
@@ -109,27 +118,69 @@ export async function findLedgerMatches(client: PoolClient, candidate: Posting) 
         (t.is_lending_repayment OR t.is_card_payment_settlement) AS is_special
      FROM panam.transactions t
      WHERE t.deleted_at_ms IS NULL AND t.amount_minor>0
-       AND t.local_date BETWEEN $1::date-1 AND $1::date+1
+       AND t.local_date BETWEEN $1::date-${DATE_TOLERANCE_DAYS} AND $1::date+${DATE_TOLERANCE_DAYS}
        AND (t.account_id=$2 OR t.to_account_id=$2) AND t.amount_minor=$3
-       AND ((t.type IN ('income','refund','interest','dividend') AND $4::boolean)
-            OR (t.type IN ('expense','taxAndFee') AND NOT $4::boolean)
-            OR t.type IN ('selfTransfer','cashWithdrawal'))
-     ORDER BY t.local_date,t.id LIMIT 10`,
+       AND (t.type=ANY($4::panam.transaction_type[]) OR t.type IN ('selfTransfer','cashWithdrawal'))
+     ORDER BY (t.id=ANY($5::text[])) DESC,t.local_date,t.id LIMIT 10`,
     [
       candidate.localDate,
       candidate.accountId,
       candidate.amountMinor,
-      candidate.direction === "credit",
+      postingTypes[candidate.direction],
+      referenceTransactions,
     ],
   );
   return rows;
+}
+
+/** Check authoritative references before limiting the number of review suggestions. */
+export async function networkReferenceMatches(
+  client: PoolClient,
+  posting: Posting | undefined,
+  referenceHash: string | undefined,
+) {
+  const matching = new Set<string>();
+  const conflicting = new Set<string>();
+  if (!posting || !referenceHash) return { matching, conflicting };
+  const { rows } = await client.query<{ id: string; matches: boolean; conflicts: boolean }>(
+    `SELECT t.id, bool_or(e.reference_hash=$5) AS matches, bool_or(e.reference_hash<>$5) AS conflicts
+     FROM panam.transactions t
+     JOIN LATERAL (
+       SELECT encode(sha256(convert_to(r.extraction->>'reference','UTF8')),'hex') AS reference_hash
+       FROM panam.transaction_email_reviews r
+       WHERE r.owner_id=t.owner_id AND r.transaction_id=t.id AND r.decision='imported'
+         AND r.extraction->>'referenceKind'='network' AND r.extraction->>'reference' IS NOT NULL
+       UNION ALL
+       SELECT r.network_reference_hash AS reference_hash
+       FROM panam.statement_review_lines r
+       WHERE r.owner_id=t.owner_id AND r.transaction_id=t.id AND r.decision='imported'
+         AND r.network_reference_hash IS NOT NULL
+     ) e ON true
+     WHERE t.deleted_at_ms IS NULL AND t.account_id=$2 AND t.amount_minor=$3
+       AND t.local_date BETWEEN $1::date-${DATE_TOLERANCE_DAYS} AND $1::date+${DATE_TOLERANCE_DAYS}
+       AND t.type=ANY($4::panam.transaction_type[])
+       AND NOT (t.is_lending_repayment OR t.is_card_payment_settlement)
+     GROUP BY t.id`,
+    [
+      posting.localDate,
+      posting.accountId,
+      posting.amountMinor,
+      postingTypes[posting.direction],
+      referenceHash,
+    ],
+  );
+  for (const row of rows) {
+    if (row.matches) matching.add(row.id);
+    if (row.conflicts) conflicting.add(row.id);
+  }
+  return { matching, conflicting };
 }
 
 export function resolveDuplicateDecision(
   token: string | null,
   matches: readonly { id: string; linkable?: boolean | undefined }[],
   decision?: { duplicateToken?: string | undefined; linkTransactionId?: string | undefined },
-  exactTransactionId?: string,
+  referenceTransactions: readonly string[] = [],
 ) {
   if (
     (token || decision?.duplicateToken !== undefined) &&
@@ -146,12 +197,12 @@ export function resolveDuplicateDecision(
     if (
       !token ||
       !matches.some((match) => match.id === target && match.linkable) ||
-      (exactTransactionId !== undefined && exactTransactionId !== target)
+      (referenceTransactions.length > 0 && !referenceTransactions.includes(target))
     )
       throw new HttpError(409, "The selected transaction is no longer eligible for this source.");
     return target;
   }
-  if (exactTransactionId !== undefined)
+  if (referenceTransactions.length > 0)
     throw new HttpError(409, "This source reference already belongs to a ledger transaction.");
   return null;
 }

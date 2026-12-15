@@ -110,6 +110,14 @@ export interface Category extends BaseEntity {
   colorIndex: number;
 }
 
+export type FinancialImportEvidence =
+  | { readonly kind: "gmail-alert"; readonly sourceId: UUID }
+  | {
+      readonly kind: "gmail-statement" | "manual-statement";
+      readonly sourceId: UUID;
+      readonly rowId: UUID;
+    };
+
 export interface Transaction extends BaseEntity {
   /** The full bill, even when split. */
   amountMinor: Paise;
@@ -133,6 +141,8 @@ export interface Transaction extends BaseEntity {
   isLendingRepayment: boolean;
   isCardPaymentSettlement: boolean;
   refundedTransactionId?: UUID;
+  /** Portable references to approved source evidence. Review history is stored separately. */
+  financialImportEvidence?: FinancialImportEvidence[];
   /** Present on a new debit posted by a confirmed investment purchase. */
   investmentPurchase?: { readonly investmentId: UUID; readonly lotId: UUID };
   /** Reciprocal provenance for a confirmed disposal credit. */

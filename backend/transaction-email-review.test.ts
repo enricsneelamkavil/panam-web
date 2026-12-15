@@ -265,7 +265,10 @@ it.skipIf(!process.env.PANAM_B41_TEST_URL)(
         "Rs. 200.01 debited from A/c XX1234 on 2026-12-02 at 14:59:32 via UPI.\nUTR: 619000000001";
       const ids = {
         debit: await stage("Bank debit", debit),
-        repeat: await stage("Another alert for the same debit", debit),
+        repeat: await stage(
+          "Another alert for the same debit on the next day",
+          debit.replace("2026-12-02", "2026-12-03"),
+        ),
         altered: await stage(
           "Alert with the same UTR and another amount",
           debit.replace("200.01", "225.47"),
@@ -426,6 +429,12 @@ it.skipIf(!process.env.PANAM_B41_TEST_URL)(
           },
         ],
       };
+      expect(
+        await decide(two, {
+          operation: "approve",
+          candidates: [{ ...selection(duplicate), duplicateToken: duplicate.duplicateToken! }],
+        }),
+      ).toMatchObject([{ status: "failed", message: expect.stringMatching(/reference/i) }]);
       const linked = await Promise.all([
         decide(one.request, linkRepeatedAlert),
         decide(two, linkRepeatedAlert),
@@ -460,7 +469,25 @@ it.skipIf(!process.env.PANAM_B41_TEST_URL)(
       });
       const separate = byId(afterRace, ids.separate);
       expect(separate.status).toBe("possible_duplicate");
+      expect(separate.matches).toContainEqual(
+        expect.objectContaining({
+          id: linkedTransactionId,
+          linkable: false,
+        }),
+      );
       expect(await decide(two, approve(separate))).toMatchObject([{ status: "failed" }]);
+      expect(
+        await decide(two, {
+          operation: "approve",
+          candidates: [
+            {
+              ...selection(separate),
+              duplicateToken: separate.duplicateToken!,
+              linkTransactionId: linkedTransactionId,
+            },
+          ],
+        }),
+      ).toMatchObject([{ status: "failed", message: expect.stringMatching(/eligible/i) }]);
       expect(
         await decide(two, {
           operation: "approve",

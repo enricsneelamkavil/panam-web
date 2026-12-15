@@ -153,6 +153,25 @@ const categorySchema = z.strictObject({
   colorIndex: z.number().int(),
 });
 
+const financialImportEvidenceSchema = z
+  .array(
+    z.discriminatedUnion("kind", [
+      z.strictObject({ kind: z.literal("gmail-alert"), sourceId: z.uuid() }),
+      z.strictObject({
+        kind: z.enum(["gmail-statement", "manual-statement"]),
+        sourceId: z.uuid(),
+        rowId: z.uuid(),
+      }),
+    ]),
+  )
+  .min(1)
+  .refine(
+    (links) =>
+      new Set(links.map((link) => ("rowId" in link ? link.rowId : link.sourceId))).size ===
+      links.length,
+    "A source row can only be linked once.",
+  );
+
 const transactionSchema = z
   .strictObject({
     ...base,
@@ -175,6 +194,7 @@ const transactionSchema = z
     isLendingRepayment: flag,
     isCardPaymentSettlement: flag,
     refundedTransactionId: id.optional(),
+    financialImportEvidence: financialImportEvidenceSchema.exactOptional(),
     investmentPurchase: z.strictObject({ investmentId: id, lotId: id }).optional(),
     investmentDisposal: disposalProvenanceSchema.exactOptional(),
     investmentDistribution: z.strictObject({ investmentId: id, distributionId: id }).exactOptional(),
@@ -659,6 +679,16 @@ export function parseV2Backup(json: unknown): Result<ParsedV2Backup> {
     for (const dup of findDuplicateKeys(rows, (row) => row.id, key)) {
       duplicates.push({ path: `${key}.id`, message: `Duplicate id in ${key}: ${dup.id}.` });
     }
+  }
+  for (const dup of findDuplicateKeys(
+    payload.transactions.flatMap((row) => row.financialImportEvidence ?? []),
+    (link) => ("rowId" in link ? link.rowId : link.sourceId),
+    "transactions",
+  )) {
+    duplicates.push({
+      path: "transactions.financialImportEvidence",
+      message: `The same source row is linked to multiple transactions (${dup.id}).`,
+    });
   }
   if (duplicates.length > 0) return err(invalidBackup(duplicates));
 
