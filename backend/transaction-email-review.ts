@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
+import { addDays } from "../src/domain/dates";
 
 import { startOfLocalDayInstant } from "../src/domain/dates";
 import { extractEmailTransaction } from "../src/domain/import/emailTransaction";
@@ -24,10 +25,15 @@ import {
 } from "../src/lib/transaction-email-review";
 import { HttpError } from "./auth";
 import { withOwner } from "./db";
-import { commitWorkspaceCommand } from "./sync";
+import {
+  checkImportApprovalReceipt,
+  commitImportEvidenceLink,
+  commitWorkspaceCommand,
+} from "./sync";
 import {
   checkApprovalRetry,
   ledgerMatchLinkable,
+  networkReferenceMatches,
   resolveDuplicateDecision,
 } from "./reconciliation";
 import {
@@ -300,14 +306,19 @@ async function duplicates(
 ) {
   const identity = referenceIdentity(source, extraction);
   const key = referenceKey(identity, draft);
-  const exact = key
-    ? (
-        await client.query<{ transaction_id: string }>(
-          "SELECT transaction_id FROM panam.transaction_email_reviews WHERE reference_key=$1",
-          [key],
-        )
-      ).rows[0]
-    : undefined;
+  const knownReferenceTransactions =
+    key && draft.localDate
+      ? (
+          await client.query<{ transaction_id: string }>(
+            "SELECT DISTINCT transaction_id FROM panam.transaction_email_reviews WHERE reference_key=ANY($1::text[]) ORDER BY transaction_id",
+            [
+              [-1, 0, 1].map((offset) =>
+                referenceKey(identity, { ...draft, localDate: addDays(draft.localDate!, offset) }),
+              ),
+            ],
+          )
+        ).rows.map(({ transaction_id }) => transaction_id)
+      : [];
   const nearby =
     draft.accountId && draft.amountMinor && draft.localDate
       ? (
@@ -344,7 +355,7 @@ async function duplicates(
                ELSE r.extraction->>'parser' END=$6
          ))
        )
-       ORDER BY (t.id=$7::text) DESC NULLS LAST, (t.amount_minor=$3) DESC, t.local_date, t.id LIMIT 10`,
+       ORDER BY (t.id=ANY($7::text[])) DESC, (t.amount_minor=$3) DESC, t.local_date, t.id LIMIT 10`,
             [
               draft.localDate,
               draft.accountId,
@@ -352,49 +363,90 @@ async function duplicates(
               normalizeName(draft.merchantName),
               identity?.reference ?? null,
               identity?.scope ?? null,
-              exact?.transaction_id ?? null,
+              knownReferenceTransactions,
             ],
           )
         ).rows
       : [];
-  const matches = nearby.map(
-    ({ id, amountMinor, localDate, name, imported, account_id, type, is_special }) => ({
-      id,
-      amountMinor: Number(amountMinor),
-      localDate,
-      name: name.slice(0, 150),
-      imported,
-      linkable:
-        !!draft.accountId &&
-        !!draft.amountMinor &&
-        !!draft.localDate &&
-        !!draft.type &&
-        (!exact || exact.transaction_id === id) &&
-        ledgerMatchLinkable(
-          {
-            accountId: draft.accountId,
-            amountMinor: draft.amountMinor,
-            localDate: draft.localDate,
-            direction: isIncomeLike(draft.type) ? "credit" : "debit",
-          },
-          { account_id, type, is_special, amount_minor: String(amountMinor) },
-        ),
-    }),
+  const conflictingReferences =
+    identity && identity.scope !== "network" && nearby.length
+      ? new Set(
+          (
+            await client.query<{ transaction_id: string }>(
+              `SELECT DISTINCT r.transaction_id FROM panam.transaction_email_reviews r
+         JOIN panam.email_import_messages m ON m.owner_id=r.owner_id AND m.id=r.message_id
+         WHERE r.transaction_id=ANY($1::text[]) AND r.decision='imported'
+           AND r.extraction->>'reference' <> $2
+           AND CASE
+             WHEN r.extraction->>'referenceKind'='authorization' THEN NULL
+             WHEN r.extraction->>'referenceKind'='network' THEN 'network'
+             WHEN r.extraction->>'parser'='general' THEN lower(m.sender)
+             ELSE r.extraction->>'parser' END=$3`,
+              [nearby.map(({ id }) => id), identity.reference, identity.scope],
+            )
+          ).rows.map(({ transaction_id }) => transaction_id),
+        )
+      : new Set<string>();
+  const compatible = new Set(
+    nearby
+      .filter(
+        ({ account_id, amountMinor, localDate, type, is_special }) =>
+          !!draft.accountId &&
+          !!draft.amountMinor &&
+          !!draft.localDate &&
+          !!draft.type &&
+          ledgerMatchLinkable(
+            {
+              accountId: draft.accountId,
+              amountMinor: draft.amountMinor,
+              localDate: draft.localDate,
+              direction: isIncomeLike(draft.type) ? "credit" : "debit",
+            },
+            {
+              account_id,
+              type,
+              is_special,
+              amount_minor: String(amountMinor),
+              local_date: localDate,
+            },
+          ),
+      )
+      .map(({ id }) => id),
   );
+  const network = await networkReferenceMatches(
+    client,
+    [...compatible],
+    identity?.scope === "network" ? digest(identity.reference) : undefined,
+  );
+  const referenceTransactions = [
+    ...new Set([...knownReferenceTransactions, ...network.matching]),
+  ].sort();
+  const matches = nearby.map(({ id, amountMinor, localDate, name, imported }) => ({
+    id,
+    amountMinor: Number(amountMinor),
+    localDate,
+    name: name.slice(0, 150),
+    imported,
+    linkable:
+      compatible.has(id) &&
+      (!referenceTransactions.length || referenceTransactions.includes(id)) &&
+      !conflictingReferences.has(id) &&
+      !network.conflicting.has(id),
+  }));
   const { count = 0, latest = "" } = nearby[0] ?? {};
   const token = nearby.length
     ? digest(
         sortedStringify([
           source.id,
           draft,
-          exact?.transaction_id ?? null,
+          referenceTransactions,
           count,
           latest,
-          nearby.map(({ id, revision }) => [id, revision]),
+          nearby.map(({ id, revision }, index) => [id, revision, matches[index]!.linkable]),
         ]),
       )
     : null;
-  return { exact, key, matches, token, count };
+  return { referenceTransactions, key, matches, token, count };
 }
 
 export function transactionEmailReview(db: Pool) {
@@ -419,7 +471,7 @@ export function transactionEmailReview(db: Pool) {
             : await duplicates(client, source, extraction, draft);
           const status =
             stored.decision ??
-            (duplicate?.exact
+            (duplicate?.referenceTransactions.length
               ? "duplicate"
               : duplicate?.matches.length
                 ? "possible_duplicate"
@@ -445,8 +497,16 @@ export function transactionEmailReview(db: Pool) {
             matches: duplicate?.matches ?? [],
             duplicateToken: duplicate?.token ?? null,
             matchCount: duplicate?.count ?? 0,
-            transactionId: stored.transaction_id ?? duplicate?.exact?.transaction_id ?? null,
-            canApprove: !!confirmed && !problem && !stored.decision && !duplicate?.exact,
+            transactionId:
+              stored.transaction_id ??
+              (duplicate?.referenceTransactions.length === 1
+                ? duplicate.referenceTransactions[0]!
+                : null),
+            canApprove:
+              !!confirmed &&
+              !problem &&
+              !stored.decision &&
+              !duplicate?.referenceTransactions.length,
             problem: stored.decision ? null : problem,
           });
         }
@@ -515,6 +575,13 @@ export function transactionEmailReview(db: Pool) {
                 stored.decision === "imported" &&
                 stored.transaction_id
               ) {
+                await checkImportApprovalReceipt(
+                  client,
+                  owner,
+                  source.id,
+                  approvalHash(selection as Selection),
+                  true,
+                );
                 checkApprovalRetry(
                   stored.transaction_id,
                   stored.linked_existing,
@@ -562,6 +629,10 @@ export function transactionEmailReview(db: Pool) {
   };
 }
 
+function approvalHash(selection: Selection) {
+  return digest(sortedStringify(["gmail-alert", selection]));
+}
+
 async function approve(
   client: PoolClient,
   owner: string,
@@ -584,15 +655,25 @@ async function approve(
     !account
   )
     throw new HttpError(422, problem ?? "Save confirmed transaction details before approving.");
+  const hash = approvalHash(selection);
+  await checkImportApprovalReceipt(client, owner, source.id, hash, false);
+  const evidence = { kind: "gmail-alert", sourceId: source.id } as const;
   const match = await duplicates(client, source, stored.extraction, draft);
   const target = resolveDuplicateDecision(
     match.token,
     match.matches,
     selection,
-    match.exact?.transaction_id,
+    match.referenceTransactions,
   );
   if (target) {
-    await recordEmailLink(client, source.id, target, true, match.exact ? null : match.key);
+    await commitImportEvidenceLink(client, owner, target, source.id, hash, evidence);
+    await recordEmailLink(
+      client,
+      source.id,
+      target,
+      true,
+      match.referenceTransactions.length ? null : match.key,
+    );
     return { id: source.id, status: "imported", transactionId: target };
   }
   const initial = await receipt(client);
@@ -605,6 +686,7 @@ async function approve(
     createdAt: now,
     updatedAt: now,
     deviceId: "financial-imports",
+    financialImportEvidence: [evidence],
     amountMinor: draft.amountMinor,
     type: draft.type,
     localDate: draft.localDate,
@@ -632,8 +714,8 @@ async function approve(
     client,
     owner,
     checkpoint,
-    id,
-    digest(JSON.stringify([source.id, draft])),
+    source.id,
+    hash,
     changes,
     Buffer.byteLength(JSON.stringify(changes)),
   );

@@ -3,12 +3,14 @@ import { GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 
+import type { FinancialImportEvidence } from "../src/domain/models/entities";
 import { isLocalDate } from "../src/domain/dates";
 import { payloadSchema } from "../src/data/backup/v2";
 
 import { sortedStringify } from "../src/data/backup/json";
 import { portableSettings } from "../src/data/settings-boundary";
 import {
+  changeSchema,
   checkpointSchema,
   commandSchema,
   supportTables,
@@ -23,6 +25,7 @@ import { assertDisposalCommand, assertDisposalRelationships } from "./investment
 import { assertDistributionCommand, assertDistributionRelationships } from "./investment-distributions";
 import { assertPurchaseCommand, assertPurchaseLotsPreserved, assertPurchaseRelationships } from "./investment-purchases";
 import {
+  decode,
   digest,
   encode,
   insert,
@@ -368,6 +371,19 @@ export async function commitWorkspaceCommand(
   if (checkPurchases) await assertPurchaseRelationships(client, owner);
   if (checkDisposals) await assertDisposalRelationships(client, owner);
   if (checkDistributions) await assertDistributionRelationships(client, owner);
+  return publishWorkspaceCommand(client, owner, next, commandId, hash, changes, bytes);
+}
+
+/** Publish the receipt and ordered postimages inside the same SQL transaction as the command. */
+async function publishWorkspaceCommand(
+  client: PoolClient,
+  owner: string,
+  next: z.infer<typeof checkpointSchema>,
+  commandId: string,
+  hash: string,
+  changes: Change[],
+  bytes: number,
+) {
   await client.query(
     `INSERT INTO panam.owner_sync_state (owner_id,epoch,sequence) VALUES ($1,$2,$3)
      ON CONFLICT (owner_id) DO UPDATE SET sequence=EXCLUDED.sequence`,
@@ -383,6 +399,72 @@ export async function commitWorkspaceCommand(
     [owner, commandId, hash, next.revision, result],
   );
   return result;
+}
+
+export async function checkImportApprovalReceipt(
+  client: PoolClient,
+  owner: string,
+  commandId: string,
+  hash: string,
+  retry: boolean,
+) {
+  const {
+    rows: [previous],
+  } = await client.query<{ hash: string }>(
+    "SELECT encode(request_sha256,'hex') AS hash FROM panam.command_receipts WHERE owner_id=$1 AND id=$2",
+    [owner, commandId],
+  );
+  if (previous && (!retry || previous.hash !== hash))
+    throw new HttpError(409, "This source already has a different approval decision.");
+}
+
+export async function commitImportEvidenceLink(
+  client: PoolClient,
+  owner: string,
+  transactionId: string,
+  commandId: string,
+  hash: string,
+  evidence: FinancialImportEvidence,
+) {
+  const initial = await receipt(client);
+  if (!initial) throw new HttpError(409, "Set up the cloud workspace before approving imports.");
+  const current = await workspaceCheckpoint(client, initial.id);
+
+  // Change only provenance. The transaction revision used for financial matching
+  // stays stable when another independent source links to the same entry.
+  const {
+    rows: [updated],
+  } = await client.query<{ row: Record<string, unknown> }>(
+    `UPDATE panam.transactions t SET financial_import_evidence =
+       coalesce(t.financial_import_evidence, '[]'::jsonb) || $3::jsonb
+     WHERE t.owner_id=$1 AND t.id=$2 AND t.deleted_at_ms IS NULL
+     RETURNING to_jsonb(t) AS row`,
+    [owner, transactionId, JSON.stringify([evidence])],
+  );
+  if (!updated)
+    throw new HttpError(409, "The selected transaction is no longer eligible for this source.");
+  const row = decode(updated.row, ["has_additional_payment_methods"]);
+  if (updated.row.has_additional_payment_methods) {
+    const methods = await client.query<{ row: Record<string, unknown> }>(
+      `SELECT to_jsonb(m) AS row FROM panam.transaction_payment_methods m
+       WHERE owner_id=$1 AND transaction_id=$2 ORDER BY ordinal`,
+      [owner, transactionId],
+    );
+    row.additionalPaymentMethods = methods.rows.map((method) =>
+      decode(method.row, ["transaction_id", "ordinal"]),
+    );
+  }
+  payloadSchema.shape.transactions.element.parse(row);
+  const changes = [changeSchema.parse({ store: "transactions", id: transactionId, row })];
+  return publishWorkspaceCommand(
+    client,
+    owner,
+    { ...current, revision: current.revision + 1 },
+    commandId,
+    hash,
+    changes,
+    Buffer.byteLength(JSON.stringify(changes)),
+  );
 }
 
 export function syncService(db: Pool, storage: Storage) {
@@ -414,6 +496,24 @@ export function syncService(db: Pool, storage: Storage) {
         }
         if (current.epoch !== command.base.epoch || current.revision !== command.base.revision)
           return { conflict: current };
+
+        for (const change of command.changes) {
+          if (change.store !== "transactions" || !change.row) continue;
+          const {
+            rows: [previous],
+          } = await client.query<{ financial_import_evidence: unknown }>(
+            "SELECT financial_import_evidence FROM panam.transactions WHERE owner_id=$1 AND id=$2",
+            [owner, change.id],
+          );
+          if (
+            sortedStringify(previous?.financial_import_evidence ?? null) !==
+            sortedStringify(change.row.financialImportEvidence ?? null)
+          )
+            throw new HttpError(
+              422,
+              "Approved financial import evidence cannot be changed by synchronization.",
+            );
+        }
 
         const saveImage = artworkWriter(client, storage, owner);
         const changes: Change[] = [];

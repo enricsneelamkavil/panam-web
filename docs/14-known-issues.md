@@ -30,7 +30,7 @@ remaining position. The local M8 verification does not advance main or the hoste
 Integrated accepted M7 (`investment-m7-transfers`, `af025af`) and accepted FI2.9
 (`fi2-multi-pdf-processing`, `7eb0660f`) onto baseline `505b1a9` on branch `int7-integration`
 (merge commit `1ace44f`; both feature histories preserved; no squash/rebase). Migration `027`
-(investment transfers) preserved; `028` remains unused. Verified on Node 24.15.0 with disposable
+(investment transfers) preserved; `028` is reserved for M9. Verified on Node 24.15.0 with disposable
 loopback PostgreSQL: migrations `001`–`027` apply cleanly; backend suite 210 passed / 7 skipped;
 frontend suite 956 passed; coverage Statements 92.51% / Branches 86.44% / Functions 96.89% /
 Lines 95.47%; canonical Turbopack static export with 145 precache entries; `PANAM_HOSTED_BUILD=1`
@@ -68,17 +68,31 @@ build intentionally rejected by the AL1 deployment hold. Checklist remains 424 e
   identical extracted text retain distinct source identity and distinct review fingerprints; identical
   bytes with different names are safely deduplicated. Distinct PDFs with identical extracted text
   cannot silently suppress legitimate financial records. No import subsystem redesign.
-- **FI2.11 cross-source duplicate prevention (implemented):** one genuine financial transaction can
-  have multiple confirmed source evidence links without duplicate ledger effects. Exact source
-  duplicate prevention preserves original-byte SHA-256 identity; cross-source matching reuses the
-  existing deterministic candidate detection (account, exact paise, debit/credit direction, date
-  within tolerance, normalized merchant, optional reference) and never auto-merges on amount+date
-  alone. Explicit duplicate resolution supports link-to-existing, confirm-as-separate, or leave
-  unresolved. Linking a new source to an existing financial transaction creates no second ledger
-  transaction and changes no balances. Approval status, evidence link, and authorized writes commit
-  atomically under the owner workspace lock with stable operation identity and idempotent retry.
-  Existing M8 financial approval invariants are preserved. Advanced demat cross-source expansion
-  belongs to FI2.16.
+## FI2.11-FIN financial identity and acceptance
+
+- **Local historical compatibility.** An earlier accepted extracted-text fingerprint prompts
+  explicit review even when an owner edit moved its transaction outside the date window. This
+  evidence leaves the old posting and provenance intact. Different original bytes remain
+  independently reviewable, and different printed positions can record genuine repeated rows.
+- **Authenticated three-source workflow.** In Financial Imports, a Gmail alert can post once.
+  Its transaction can then receive Gmail statement evidence and a manual PDF upload relationship.
+  The approval services recheck the account, integer paise, direction, date window, and reliable
+  reference evidence. Corrected or manually entered drafts cannot claim a verified source position
+  or link without eligible original evidence. Incomplete documents stay in review.
+- **Persistence boundary.** V2 carries the approved evidence references on the transaction. Source
+  files, credentials, import history and synchronization history are outside V2. Historical
+  decisions retain their original provenance, which was stored in operational review records.
+  The new portable references are written on new approvals. Restoring a backup preserves the
+  financial relationships but cannot resume the original review or recover an original-byte
+  digest from a historical extracted-text fingerprint.
+- **Offline boundary.** The local PDF preparation queue supports explicit separate posting. It
+  cannot link its source record to the authenticated review service. Use the manual uploader
+  inside authenticated Financial Imports for cross-source linking. A byte-identical upload and
+  attachment reuse one source review, including when their filenames differ. Hosted Gmail access,
+  unsupported PDF layouts and FI2.16 demat expansion remain outside this checkpoint.
+- **Release verification.** The canonical Turbopack static export still fails with `EPERM`
+  while binding its PostCSS worker port, including an elevated attempt. The Webpack static
+  export and intentional AL1 hosted-build rejection were verified locally.
 
 ## FR1 / FR2 cleanup status
 
@@ -194,7 +208,7 @@ time. Explicit deletion can release a source immediately while protecting any sh
   and unresolved-row blocking are preserved.
 - No new database table or migration: existing import persistence (import candidates with fingerprint
   dedup) already supports independent document records, so migrations 001–026 remain unchanged.
-  Migration 027 belongs to M7; 028 remains reserved. Owner isolation, atomic approval and existing
+  Migration 027 belongs to M7; 028 is reserved for M9. Owner isolation, atomic approval and existing
   backup boundaries are preserved.
 - Deferred: OCR expansion (FI2.10), cross-source fuzzy matching and automatic merging (FI2.11), and
   review redesign (FI2.13). Gmail-staged attachment behavior is preserved; hosted verification and
@@ -267,7 +281,7 @@ account-section, balance-evidence or page header/footer boundaries.
 ### Migration
 
 No migration is required for FI2.10 (existing extraction results and import records are reused).
-Migration 029 is reserved for FI2.10 only if a future need arises; migration 028 belongs to M8; 001–027
+Migration 029 is reserved for FI2.11; migration 028 is reserved for M9; 001–027
 are unchanged. No new OCR database, persistent image cache or source-file store is added.
 
 ### Local vs hosted support

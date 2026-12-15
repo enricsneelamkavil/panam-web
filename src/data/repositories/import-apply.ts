@@ -1,7 +1,7 @@
 /** Confirmed import -> existing transaction + events; no silent partial candidate. */
 import { addDays, startOfLocalDayInstant } from "@/domain/dates";
 import type { Transaction, UUID } from "@/domain/models/entities";
-import { isIncomeLike } from "@/domain/models/enums";
+import { isExpenseLike, isIncomeLike } from "@/domain/models/enums";
 import type { ImportCandidate } from "@/domain/models/supporting";
 import { DATE_TOLERANCE_DAYS, isStatementLineMatched } from "@/domain/import/statementReconciler";
 import { parseSmartSuggestion } from "@/domain/import/transactionParser";
@@ -53,6 +53,7 @@ export async function applyConfirmedCandidate(
         "Prepare this statement section again with an explicitly selected target account.",
       );
     const sectionTarget = suggestion.sectionTargetAccountId;
+    const type = patch.type ?? suggestion.type ?? "expense";
     if (sectionTarget) {
       if (
         batch?.kind !== "statement" ||
@@ -66,6 +67,11 @@ export async function applyConfirmedCandidate(
         (patch.localDate !== undefined && patch.localDate !== suggestion.localDate)
       )
         throw new Error("Review the original amount and date for this statement row.");
+      if (
+        (!isIncomeLike(type) && !isExpenseLike(type)) ||
+        (suggestion.type && isIncomeLike(type) !== isIncomeLike(suggestion.type))
+      )
+        throw new Error("Confirm a transaction type that matches the statement direction.");
       const account = await uow.accounts.get(sectionTarget);
       if (
         !account ||
@@ -77,7 +83,6 @@ export async function applyConfirmedCandidate(
     }
     const accountId = sectionTarget ?? patch.accountId ?? suggestion.accountId;
     const categoryId = patch.categoryId ?? suggestion.categoryId;
-    const type = patch.type ?? suggestion.type ?? "expense";
     const note = patch.note ?? suggestion.note ?? "";
     const merchantName = patch.merchantName ?? suggestion.merchantName;
     const paymentMethod = patch.paymentMethod ?? suggestion.paymentMethod;
@@ -89,6 +94,14 @@ export async function applyConfirmedCandidate(
     if (!accountId) throw new Error("Candidate account missing.");
 
     if (!confirmSeparateStatementEntry && batch?.kind === "statement") {
+      const historical = suggestion.legacyStatementFingerprint;
+      if (
+        historical &&
+        (await repo.listByFingerprintPrefix(historical)).some(
+          (row) => row.fingerprint === historical && row.status === "accepted",
+        )
+      )
+        throw new PossibleStatementMatchError();
       const nearby = await uow.transactions.listByDateRange(
         addDays(localDate, -DATE_TOLERANCE_DAYS),
         addDays(localDate, DATE_TOLERANCE_DAYS + 1),

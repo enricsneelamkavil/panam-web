@@ -14,9 +14,12 @@
  * refund / lending / EMI workflows).
  */
 import type { Pool, PoolClient } from "pg";
+import { diffDays } from "../src/domain/dates";
+import { DATE_TOLERANCE_DAYS } from "../src/domain/import/statementReconciler";
 import { HttpError } from "./auth";
 
 import { withOwner } from "./db";
+import { digest } from "./workspace";
 
 export type ReconciliationClass =
   | "new-transaction"
@@ -70,6 +73,7 @@ type Posting = {
 type LedgerPosting = {
   account_id: string | null;
   amount_minor: string;
+  local_date: string;
   type: string;
   is_special: boolean;
 };
@@ -78,7 +82,8 @@ export function ledgerMatchLinkable(posting: Posting, row: LedgerPosting) {
   if (
     row.is_special ||
     row.account_id !== posting.accountId ||
-    Number(row.amount_minor) !== posting.amountMinor
+    Number(row.amount_minor) !== posting.amountMinor ||
+    Math.abs(diffDays(row.local_date, posting.localDate)) > DATE_TOLERANCE_DAYS
   )
     return false;
   const types =
@@ -125,11 +130,42 @@ export async function findLedgerMatches(client: PoolClient, candidate: Posting) 
   return rows;
 }
 
+export async function networkReferenceMatches(
+  client: PoolClient,
+  ids: string[],
+  referenceHash: string | undefined,
+) {
+  const matching = new Set<string>();
+  const conflicting = new Set<string>();
+  if (referenceHash && ids.length) {
+    const { rows } = await client.query<{
+      transaction_id: string;
+      reference: string;
+      hashed: boolean;
+    }>(
+      `SELECT transaction_id, extraction->>'reference' AS reference, false AS hashed
+       FROM panam.transaction_email_reviews
+       WHERE transaction_id=ANY($1::text[]) AND decision='imported'
+         AND extraction->>'referenceKind'='network' AND extraction->>'reference' IS NOT NULL
+       UNION ALL
+       SELECT transaction_id, network_reference_hash AS reference, true AS hashed
+       FROM panam.statement_review_lines
+       WHERE transaction_id=ANY($1::text[]) AND decision='imported' AND network_reference_hash IS NOT NULL`,
+      [ids],
+    );
+    for (const row of rows) {
+      const known = row.hashed ? row.reference : digest(row.reference);
+      (known === referenceHash ? matching : conflicting).add(row.transaction_id);
+    }
+  }
+  return { matching, conflicting };
+}
+
 export function resolveDuplicateDecision(
   token: string | null,
   matches: readonly { id: string; linkable?: boolean | undefined }[],
   decision?: { duplicateToken?: string | undefined; linkTransactionId?: string | undefined },
-  exactTransactionId?: string,
+  referenceTransactions: readonly string[] = [],
 ) {
   if (
     (token || decision?.duplicateToken !== undefined) &&
@@ -146,12 +182,12 @@ export function resolveDuplicateDecision(
     if (
       !token ||
       !matches.some((match) => match.id === target && match.linkable) ||
-      (exactTransactionId !== undefined && exactTransactionId !== target)
+      (referenceTransactions.length > 0 && !referenceTransactions.includes(target))
     )
       throw new HttpError(409, "The selected transaction is no longer eligible for this source.");
     return target;
   }
-  if (exactTransactionId !== undefined)
+  if (referenceTransactions.length > 0)
     throw new HttpError(409, "This source reference already belongs to a ledger transaction.");
   return null;
 }

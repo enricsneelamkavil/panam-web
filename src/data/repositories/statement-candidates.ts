@@ -20,6 +20,7 @@ export async function prepareLocalStatementSection(
   // text must keep distinct source identity and distinct review fingerprints.
   contentDigest: string,
   accountId: string,
+  legacyTextDigest?: string,
 ) {
   const section = document.sections.find((item) => item.sectionId === sectionId);
   if (
@@ -36,6 +37,7 @@ export async function prepareLocalStatementSection(
   return prepareStatementCandidates(ctx, section.lines, source, {
     sectionId: section.sectionId,
     contentDigest,
+    legacyTextDigest,
     accountId,
     instrument: section.instrument,
   });
@@ -49,6 +51,7 @@ export async function prepareStatementCandidates(
     sectionId: string;
     // SHA-256 of original file bytes — authoritative document identity.
     contentDigest: string;
+    legacyTextDigest?: string | undefined;
     accountId: string;
     instrument: StatementSection["instrument"];
   },
@@ -91,6 +94,17 @@ export async function prepareStatementCandidates(
       )
     )
       throw new Error("This section is already assigned to another account in the review queue.");
+    const legacyPrefix =
+      section?.legacyTextDigest && section.legacyTextDigest !== section.contentDigest
+        ? `statement-section:${section.legacyTextDigest}:${section.sectionId}:`
+        : undefined;
+    const earlier = new Set(
+      legacyPrefix
+        ? (await repo.listByFingerprintPrefix(legacyPrefix))
+            .filter((candidate) => candidate.status === "accepted")
+            .map((candidate) => candidate.fingerprint)
+        : [],
+    );
     const created: string[] = [];
     let possibleMatches = 0;
     let batch: Awaited<ReturnType<typeof repo.createBatch>> | undefined;
@@ -115,7 +129,15 @@ export async function prepareStatementCandidates(
       });
       const confidenceNotes: string[] = [];
       if (line.sourceLine !== undefined) confidenceNotes.push(`Source line ${line.sourceLine}`);
-      if (isStatementLineMatched(line, ledger, sourceAccount)) {
+      const legacyFingerprint = legacyPrefix ? `${legacyPrefix}${index}` : undefined;
+      if (legacyFingerprint && earlier.has(legacyFingerprint))
+        confidenceNotes.push(
+          "An earlier import used matching extracted text. Confirm whether this row is separate.",
+        );
+      if (
+        (legacyFingerprint && earlier.has(legacyFingerprint)) ||
+        isStatementLineMatched(line, ledger, sourceAccount)
+      ) {
         possibleMatches += 1;
         confidenceNotes.push("Possible match in the ledger. Review the source before posting.");
       }
@@ -143,6 +165,7 @@ export async function prepareStatementCandidates(
                 accountId: section.accountId,
                 sectionId: section.sectionId,
                 sectionTargetAccountId: section.accountId,
+                ...(legacyFingerprint ? { legacyStatementFingerprint: legacyFingerprint } : {}),
                 ...(section.instrument ? { sectionInstrument: section.instrument } : {}),
               }
             : account
