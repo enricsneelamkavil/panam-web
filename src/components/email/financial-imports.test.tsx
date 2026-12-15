@@ -190,3 +190,33 @@ it.each([
     expect(await screen.findByText(reviewName)).toBeInTheDocument();
   },
 );
+
+it("renders the unified Financial Imports entry point with local manual PDF and sender-only sources", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string) => {
+      if (input === ENDPOINT)
+        return Response.json({
+          email: "synthetic@example.invalid",
+          connection: "connected",
+          rules: [],
+          targets: [],
+          active: null,
+          history: [],
+          moreHistory: false,
+        });
+      return Response.json({});
+    }),
+  );
+
+  render(<FinancialImports />);
+
+  // Unified entry point: Sources (sender rules) + Review + local manual PDF.
+  expect(await screen.findByText("Manual PDF statements (local)")).toBeInTheDocument();
+  expect(await screen.findByLabelText(/PDF statements/)).toBeInTheDocument();
+  expect(await screen.findByText("Saved import rules")).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: /Add rule/ })).toBeInTheDocument();
+
+  // Local manual path is present and distinct from the cloud Gmail flow.
+  expect(screen.getByText(/Local candidates are never silently transferred/)).toBeInTheDocument();
+});

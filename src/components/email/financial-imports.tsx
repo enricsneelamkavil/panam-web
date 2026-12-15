@@ -8,6 +8,7 @@ import { TransactionEmailReviews } from "./transaction-email-reviews";
 import { StatementReviews, STAGED_STATEMENT_EVENT } from "./statement-reviews";
 import { InvestmentReviews, STAGED_INVESTMENT_EVENT } from "./investment-reviews";
 import { RetentionControls } from "./retention-controls";
+import { StatementImportScreen } from "./statement-import-screen";
 import { Button } from "@/components/ui/button";
 import { EditButton, DeleteButton } from "@/components/ui/icon-action-button";
 import { PageHeader } from "@/components/ui/finance";
@@ -744,6 +745,18 @@ export function FinancialImports() {
   return (
     <section className="space-y-5">
       <PageHeader title="Financial Imports" context="Integrations" />
+      {/* Local manual PDF import — always available on this device. Distinct from the cloud
+          Gmail flow below; local entries are never uploaded or merged into a cloud workspace
+          without explicit action (FI2.13.2 offline/authenticated bridge). */}
+      <section className="rounded-lg border bg-card p-4 space-y-3">
+        <h3 className="text-sm font-semibold">Manual PDF statements (local)</h3>
+        <p className="text-sm text-muted-foreground">
+          Upload one or more bank/card statement PDFs. Each document is extracted, unlocked and
+          reviewed independently on this device; one problem document never blocks its siblings.
+          Local candidates are never silently transferred to an authenticated workspace.
+        </p>
+        <StatementImportScreen title="Bank/card statement import" source="statement" />
+      </section>
       {session?.guest ? (
         <p>
           To connect Gmail,{" "}

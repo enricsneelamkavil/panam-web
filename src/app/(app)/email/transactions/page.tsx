@@ -1,23 +1,14 @@
-import { cloudAuthEnabled } from "@/lib/cloud-session";
 import Link from "next/link";
 import type { Metadata } from "next";
-import { GmailPanel } from "@/components/google/gmail-panel";
-import { StatementImportScreen } from "@/components/email/statement-import-screen";
-export const metadata: Metadata = { title: "Gmail transaction import" };
+export const metadata: Metadata = { title: "Financial Imports" };
 export default function Page() {
   return (
-    <>
-      {cloudAuthEnabled ? (
-        <Link className="text-sm underline" href="/email/">
-          Financial Imports
-        </Link>
-      ) : (
-        <GmailPanel mode="transaction" />
-      )}
-      <StatementImportScreen
-        title="Gmail / local transaction import"
-        source="gmail-local-fallback"
-      />
-    </>
+    <Link
+      href="/email/"
+      className="block p-4 hover:bg-muted underline"
+      title="Open the unified Financial Imports (Sources + Review)"
+    >
+      Financial Imports — open Sources &amp; Review →
+    </Link>
   );
 }
