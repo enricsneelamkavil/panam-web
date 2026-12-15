@@ -1103,15 +1103,15 @@ integrates M6 and FI2.8).
   Turbopack static export (145 precache entries), disposable loopback PostgreSQL (204 backend tests,
   7 environment-gated skips), secrets scan, and the intentional AL1 hosted-build rejection. Hosted
   verification and release remain gated by S1.2/CR6 and the AL1 deployment hold; this is **not** a
-  production-readiness claim. OCR expansion (FI2.10) and review redesign (FI2.13) are deferred;
-  FI2.11 financial acceptance evidence and the remaining gates are recorded in §25.
+  production-readiness claim. FI2.10 is recorded in §24 and FI2.11 financial acceptance in §25.
+  The FI2.13 review redesign remains deferred.
 
 ## 23. M8-FIN demat approval financial integrity
 
 Scope is the local `investment-m8-demat-approval` branch. The M8 checkpoint descends directly
 from the approved INT7 baseline. This work uses the existing investment aggregates, review
 lines and workspace receipts. Migrations 001–027 are unchanged. M8 does not require migration
-028. Migration 028 is reserved for M9 and 029 for FI2.11.
+028 or 029. Migration 028 is reserved for M9. Migration 029 belongs to FI2.11.
 
 | Operation | Actual approval support |
 | --- | --- |
@@ -1167,8 +1167,8 @@ dependencies.
 - FI2.9 independent document lifecycle is preserved (queued, extracting, password-required, ready for
   review, no readable text, failed and retryable); one failed or slow document does not invalidate ready
   siblings. FI2.8 authoritative section membership and unattributed-row blocking are preserved.
-- No new database, persistent image cache or source-file store; migrations 001–027 unchanged (028 is reserved
-  for M9 and 029 for FI2.11).
+- No new database, persistent image cache or source-file store. Migrations 001–027 are unchanged.
+  Migration 028 is reserved for M9. Migration 029 belongs to FI2.11.
 - Verified locally on Node 24.15.0: frontend suite 966 passed, coverage Statements 92.5% / Branches
   86.47% / Functions 96.92% / Lines 95.41%, canonical Turbopack static export (61 prerendered
   `index.html` files, 145 precache entries), secrets scan, and the intentional AL1 hosted-build
@@ -1192,9 +1192,12 @@ Migration 029 adds portable transaction-side evidence references and retains has
 statement network references. Authenticated approvals write the relationship, row decision and
 command receipt under the owner lock in one transaction. Evidence-only sync revisions carry the
 transaction postimage with the added relationship. Balances, financial fields and flow totals stay
-at the values established by the original posting. Regular sync commands must preserve evidence
-references. Existing approval history retains its original evidence. V2 carries the relationships
-through fresh restore. V1 refuses export when it would lose them.
+at the values established by the original posting. Both approval services check network
+references against every compatible owner posting within the date window before limiting review
+suggestions. A matching reference requires explicit linking, even when ten earlier entries share
+the amount and date. Regular sync commands must preserve evidence references. Existing approval
+history retains its original evidence. V2 carries new relationships through fresh restore. V1
+refuses export when it would lose them.
 
 The authenticated regression uses two sessions on one owner and a second isolated owner. A Gmail
 alert posts one expense, then a staged Gmail statement and a manual upload explicitly link to it.
@@ -1203,13 +1206,15 @@ review. Exact retries, stale and forged decisions, incompatible and foreign targ
 matches, conflicting references, and source-row position reuse are exercised through approval
 endpoints. The tests also exercise independent section approval, rollback after evidence and
 receipt writes, partial review reload, ordered sync, fresh hydration and retained rejected sync intent.
+The review limit regression checks both approval services with a compatible posting on the edge
+of the supported date window and a conflicting reference on another plausible transaction.
 
 Local verification on Node 24.15.0 used disposable loopback PostgreSQL 17 with synthetic
 Better Auth and vault settings, scoped runtime roles and forced owner RLS. Migrations 001–027
-and 029 applied. The backend suite passed 223 tests with the seven established skips. Frontend
+and 029 applied. The backend suite passed 224 tests with the seven established skips. Frontend
 coverage passed with 983 tests, 92.54% statements, 86.40% branches, 96.93% functions and 95.43%
-lines. Webpack produced 61 prerendered HTML routes and 189 precache entries. Canonical
-Turbopack remains blocked by the PostCSS worker-port permission error. The hosted-build
+lines. The Webpack fallback generated 64 static pages and 189 precache entries. Canonical
+Turbopack remains blocked by `EPERM` on the PostCSS worker port, including with elevated execution. The hosted-build
 negative test reached the expected AL1 refusal. The functional checklist remains at 424 entries.
 
 See `docs/14-known-issues.md` for the offline boundary and outstanding verification.

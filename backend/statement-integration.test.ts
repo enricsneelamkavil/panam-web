@@ -714,6 +714,7 @@ it("offers a duplicate decision for a saved statement row with an existing ledge
   const foreign = randomUUID();
   const sameAmountNear = randomUUID();
   const wrongDirection = randomUUID();
+  const wrongPaise = randomUUID();
   const outsideDateRange = randomUUID();
   const foreignAccount = await freshAccount(ctx.operator, other.ownerId, "bank", "1234", 0);
   await ctx.operator.query(
@@ -722,7 +723,8 @@ it("offers a duplicate decision for a saved statement row with an existing ledge
            ($4,$5,0,0,'fixture',100000,0,'2026-11-05','Another owner','expense',$6,false,false,false),
            ($1,$7,0,0,'fixture',100000,0,'2026-11-06','Second plausible expense','expense',$3,false,false,false),
            ($1,$8,0,0,'fixture',100000,0,'2026-11-05','Wrong direction','income',$3,false,false,false),
-           ($1,$9,0,0,'fixture',100000,0,'2026-11-07','Outside tolerance','expense',$3,false,false,false)`,
+           ($1,$9,0,0,'fixture',100000,0,'2026-11-07','Outside tolerance','expense',$3,false,false,false),
+           ($1,$10,0,0,'fixture',100001,0,'2026-11-05','One paise apart','expense',$3,false,false,false)`,
     [
       one.ownerId,
       manual,
@@ -733,6 +735,7 @@ it("offers a duplicate decision for a saved statement row with an existing ledge
       sameAmountNear,
       wrongDirection,
       outsideDateRange,
+      wrongPaise,
     ],
   );
   const lineId = snapshot.lines[0]!.id;
@@ -766,7 +769,7 @@ it("offers a duplicate decision for a saved statement row with an existing ledge
   expect(
     await resolveStatement(other.request, id, snapshot.revision, lineId, duplicateToken, manual),
   ).toMatchObject({ status: "failed" });
-  for (const invalid of [foreign, wrongDirection, outsideDateRange]) {
+  for (const invalid of [foreign, wrongDirection, wrongPaise, outsideDateRange]) {
     expect(
       await resolveStatement(two, id, snapshot.revision, lineId, duplicateToken, invalid),
     ).toMatchObject({ status: "failed", message: expect.stringMatching(/eligible/i) });
@@ -1239,6 +1242,36 @@ it("overlapping statement periods require explicit confirmation to record a sepa
   });
 });
 
+async function stageTransactionAlert(bank: string, body: string) {
+  const { one, operator } = ctx;
+  const run = randomUUID(),
+    rule = randomUUID(),
+    messageId = randomUUID(),
+    sender = "alerts@hdfcbank.com";
+  await operator.query(
+    `INSERT INTO panam.email_import_runs (id,owner_id,google_subject,status,finished_at) VALUES ($1,$2,$3,'complete',now())`,
+    [run, one.ownerId, randomUUID()],
+  );
+  await operator.query(
+    `INSERT INTO panam.email_import_tasks (owner_id,run_id,rule_id,rule_version,sender,subject_contains,kind,target_id,range_start,range_end,done) VALUES ($1,$2,$3,gen_random_uuid(),$4,'','transaction',$5,now()-interval '1 day',now(),true)`,
+    [one.ownerId, run, rule, sender, bank],
+  );
+  await operator.query(
+    `INSERT INTO panam.email_import_messages (owner_id,id,gmail_id,sender,subject,received_at,body,body_format) VALUES ($1,$2,$2::uuid::text,$3,'Bank debit',now(),$4,'plain')`,
+    [
+      one.ownerId,
+      messageId,
+      sender,
+      body,
+    ],
+  );
+  await operator.query(
+    `INSERT INTO panam.email_import_matches (owner_id,run_id,rule_id,message_id,newly_staged) VALUES ($1,$2,$3,$4,true)`,
+    [one.ownerId, run, rule, messageId],
+  );
+  return messageId;
+}
+
 it("posts a Gmail alert and links two distinct PDFs through authenticated approvals across devices", async () => {
   const { one, two, other, operator, categoryId, devices, controller } = ctx;
   const marker = `EMAILDUP ${randomUUID().slice(0, 8)}`;
@@ -1261,30 +1294,9 @@ it("posts a Gmail alert and links two distinct PDFs through authenticated approv
   const beforeAlert = await statementLedger(bank);
   expect(beforeAlert).toMatchObject({ balance: 1_000_000, transactions: 0 });
 
-  const run = randomUUID(),
-    rule = randomUUID(),
-    messageId = randomUUID(),
-    sender = "alerts@hdfcbank.com";
-  await operator.query(
-    `INSERT INTO panam.email_import_runs (id,owner_id,google_subject,status,finished_at) VALUES ($1,$2,$3,'complete',now())`,
-    [run, one.ownerId, randomUUID()],
-  );
-  await operator.query(
-    `INSERT INTO panam.email_import_tasks (owner_id,run_id,rule_id,rule_version,sender,subject_contains,kind,target_id,range_start,range_end,done) VALUES ($1,$2,$3,gen_random_uuid(),$4,'','transaction',$5,now()-interval '1 day',now(),true)`,
-    [one.ownerId, run, rule, sender, bank],
-  );
-  await operator.query(
-    `INSERT INTO panam.email_import_messages (owner_id,id,gmail_id,sender,subject,received_at,body,body_format) VALUES ($1,$2,$2::uuid::text,$3,'Bank debit',now(),$4,'plain')`,
-    [
-      one.ownerId,
-      messageId,
-      sender,
-      `INR 1,000.00 debited from A/c XX1234 on 2026-11-05.\nMerchant: ${marker}\nDescription: Raw alert excerpt\nUPI ref: FIR9123456`,
-    ],
-  );
-  await operator.query(
-    `INSERT INTO panam.email_import_matches (owner_id,run_id,rule_id,message_id,newly_staged) VALUES ($1,$2,$3,$4,true)`,
-    [one.ownerId, run, rule, messageId],
+  const messageId = await stageTransactionAlert(
+    bank,
+    `INR 1,000.00 debited from A/c XX1234 on 2026-11-05.\nMerchant: ${marker}\nDescription: Raw alert excerpt\nUPI ref: FIR9123456`,
   );
 
   const reviewsPath = "/api/financial-imports/reviews";
@@ -1744,10 +1756,10 @@ it("posts a Gmail alert and links two distinct PDFs through authenticated approv
     const restored = (await createTestDatabase()).db;
     try {
       expect((await restoreBackup(restored, JSON.parse(portable))).ok).toBe(true);
-      expect(await restored.transactions.get(transactionId)).toEqual(tx);
-      expect(await restored.transactions.where("accountId").equals(bank).count()).toBe(1);
+      const restoredEntries = await restored.transactions.where("accountId").equals(bank).toArray();
+      expect(restoredEntries).toEqual([tx]);
       expect((await restored.accounts.get(bank))?.balanceMinor).toBe(900_000);
-      expect(flowTotals([tx!])).toEqual(flowTotals([editedAlert!]));
+      expect(flowTotals(restoredEntries)).toEqual(flowTotals([editedAlert!]));
       expect(await restored.importCandidates.count()).toBe(0);
     } finally {
       restored.close();
@@ -1755,6 +1767,154 @@ it("posts a Gmail alert and links two distinct PDFs through authenticated approv
   } finally {
     fresh.close();
   }
+});
+
+it("requires explicit linking when a reliable reference falls beyond the normal match limit", async () => {
+  const { one, two, operator, categoryId } = ctx;
+  const accountId = await freshAccount(operator, one.ownerId, "bank", "1234", 2_000_000);
+  const reference = "FI2CAP123456";
+  async function prepare(date: string, ref: string) {
+    const lines = hdfc(`${date} UPI/CAFE UTR: ${ref} 1,000.00 DR`);
+    const uploaded = await uploadStatement(one.request, syntheticStatementPdf(lines), "cap.pdf");
+    const extracted = await unlock(one.request, uploaded.id);
+    expect(extracted.status).toBe("unlocked");
+    const parsed = parseStatementDocument(extracted.text!, [], []);
+    await saveDrafts(
+      one.request,
+      uploaded.id,
+      parsed.facts,
+      parsed.lines.map((row) => ({
+        ...row,
+        type: "expense",
+        accountId,
+        categoryId,
+        paymentMethod: null,
+      })),
+    );
+    return reviewSnapshot(uploaded.id);
+  }
+  const original = await prepare("06/11/2026", reference);
+  const [booked] = (await approve(one.request, original.id, [original.lines[0]!.id])).outcomes;
+  expect(booked?.message).toBeUndefined();
+  expect(booked).toMatchObject({ status: "imported", transactionId: expect.any(String) });
+  const conflicting = await prepare("04/11/2026", "FI2DIFFERENT");
+  const [other] = (await approve(one.request, conflicting.id, [conflicting.lines[0]!.id])).outcomes;
+  expect(other).toMatchObject({ status: "imported", transactionId: expect.any(String) });
+
+  // Fill the ordinary review page with earlier dates so the reliable match would sort last.
+  await operator.query(
+    `INSERT INTO panam.transactions(owner_id,id,created_at_ms,updated_at_ms,device_id,
+       amount_minor,occurred_at_ms,local_date,note,type,account_id,is_split,
+       is_lending_repayment,is_card_payment_settlement)
+     SELECT $1,gen_random_uuid(),0,0,'fixture',100000,0,'2026-11-04','CAFE','expense',
+       $2,false,false,false FROM generate_series(1,9)`,
+    [one.ownerId, accountId],
+  );
+  await operator.query("UPDATE panam.accounts SET balance_minor=900000 WHERE owner_id=$1 AND id=$2", [
+    one.ownerId,
+    accountId,
+  ]);
+  const before = await statementLedger(accountId);
+  expect(before).toMatchObject({ balance: 900_000, transactions: 11 });
+
+  const statement = await prepare("05/11/2026", reference);
+  const lineId = statement.lines[0]!.id;
+  const resolution = await duplicateReview(two, statement.id, statement.revision, lineId);
+  expect.soft(resolution.matches).toHaveLength(10);
+  expect.soft(resolution.matches.filter(({ linkable }) => linkable)).toEqual([
+    expect.objectContaining({ id: booked!.transactionId }),
+  ]);
+  const separate = await resolveStatement(
+    two,
+    statement.id,
+    statement.revision,
+    lineId,
+    resolution.duplicateToken,
+  );
+  expect(separate).toMatchObject({ status: "failed", message: expect.stringMatching(/reference/i) });
+  expect(await statementLedger(accountId)).toEqual(before);
+  expect(
+    await resolveStatement(
+      two,
+      statement.id,
+      statement.revision,
+      lineId,
+      resolution.duplicateToken,
+      other!.transactionId,
+    ),
+  ).toMatchObject({ status: "failed", message: expect.stringMatching(/eligible/i) });
+  expect(await statementLedger(accountId)).toEqual(before);
+
+  const messageId = await stageTransactionAlert(
+    accountId,
+    `INR 1,000.00 debited from A/c XX1234 on 2026-11-05.\nMerchant: CAFE\nUPI ref: ${reference}`,
+  );
+  const reviewsPath = "/api/financial-imports/reviews";
+  const readEmail = async () => {
+    const response = await two(reviewsPath);
+    expect(response.status).toBe(200);
+    return emailReviews.parse(await response.json()).reviews.find(({ id }) => id === messageId)!;
+  };
+  const draft = await readEmail();
+  expect(
+    (
+      await two(
+        reviewsPath,
+        post({
+          operation: "save",
+          id: messageId,
+          version: draft.version,
+          draft: { ...draft.draft, accountId, categoryId },
+        }),
+      )
+    ).status,
+  ).toBe(200);
+  const review = await readEmail();
+  const approveAlert = async (linkTransactionId?: string) => {
+    const response = await two(
+      reviewsPath,
+      post({
+        operation: "approve",
+        candidates: [
+          {
+            id: messageId,
+            version: review.version,
+            duplicateToken: review.duplicateToken,
+            linkTransactionId,
+          },
+        ],
+      }),
+    );
+    expect(response.status).toBe(200);
+    return reviewResult.parse(await response.json()).outcomes[0];
+  };
+  expect(review.matches.filter(({ linkable }) => linkable)).toEqual([
+    expect.objectContaining({ id: booked!.transactionId }),
+  ]);
+  expect(await approveAlert()).toMatchObject({
+    status: "failed",
+    message: expect.stringMatching(/reference/i),
+  });
+  expect(await statementLedger(accountId)).toEqual(before);
+  expect(await approveAlert(booked!.transactionId)).toMatchObject({
+    status: "imported",
+    transactionId: booked!.transactionId,
+  });
+  expect(
+    await resolveStatement(
+      two,
+      statement.id,
+      statement.revision,
+      lineId,
+      resolution.duplicateToken,
+      booked!.transactionId,
+    ),
+  ).toMatchObject({ status: "imported", transactionId: booked!.transactionId });
+  expect(await statementLedger(accountId)).toEqual({
+    ...before,
+    revision: before.revision + 2,
+    changes: before.changes + 2,
+  });
 });
 
 it("source deletion preserves approved transactions and deduplication evidence", async () => {

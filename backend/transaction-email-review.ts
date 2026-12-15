@@ -319,6 +319,23 @@ async function duplicates(
           )
         ).rows.map(({ transaction_id }) => transaction_id)
       : [];
+  const posting =
+    draft.accountId && draft.amountMinor && draft.localDate && draft.type
+      ? {
+          accountId: draft.accountId,
+          amountMinor: draft.amountMinor,
+          localDate: draft.localDate,
+          direction: isIncomeLike(draft.type) ? ("credit" as const) : ("debit" as const),
+        }
+      : undefined;
+  const network = await networkReferenceMatches(
+    client,
+    posting,
+    identity?.scope === "network" ? digest(identity.reference) : undefined,
+  );
+  const referenceTransactions = [
+    ...new Set([...knownReferenceTransactions, ...network.matching]),
+  ].sort();
   const nearby =
     draft.accountId && draft.amountMinor && draft.localDate
       ? (
@@ -363,7 +380,7 @@ async function duplicates(
               normalizeName(draft.merchantName),
               identity?.reference ?? null,
               identity?.scope ?? null,
-              knownReferenceTransactions,
+              referenceTransactions,
             ],
           )
         ).rows
@@ -387,51 +404,24 @@ async function duplicates(
           ).rows.map(({ transaction_id }) => transaction_id),
         )
       : new Set<string>();
-  const compatible = new Set(
-    nearby
-      .filter(
-        ({ account_id, amountMinor, localDate, type, is_special }) =>
-          !!draft.accountId &&
-          !!draft.amountMinor &&
-          !!draft.localDate &&
-          !!draft.type &&
-          ledgerMatchLinkable(
-            {
-              accountId: draft.accountId,
-              amountMinor: draft.amountMinor,
-              localDate: draft.localDate,
-              direction: isIncomeLike(draft.type) ? "credit" : "debit",
-            },
-            {
-              account_id,
-              type,
-              is_special,
-              amount_minor: String(amountMinor),
-              local_date: localDate,
-            },
-          ),
-      )
-      .map(({ id }) => id),
-  );
-  const network = await networkReferenceMatches(
-    client,
-    [...compatible],
-    identity?.scope === "network" ? digest(identity.reference) : undefined,
-  );
-  const referenceTransactions = [
-    ...new Set([...knownReferenceTransactions, ...network.matching]),
-  ].sort();
-  const matches = nearby.map(({ id, amountMinor, localDate, name, imported }) => ({
-    id,
-    amountMinor: Number(amountMinor),
-    localDate,
-    name: name.slice(0, 150),
-    imported,
+  const matches = nearby.map((row) => ({
+    id: row.id,
+    amountMinor: Number(row.amountMinor),
+    localDate: row.localDate,
+    name: row.name.slice(0, 150),
+    imported: row.imported,
     linkable:
-      compatible.has(id) &&
-      (!referenceTransactions.length || referenceTransactions.includes(id)) &&
-      !conflictingReferences.has(id) &&
-      !network.conflicting.has(id),
+      !!posting &&
+      ledgerMatchLinkable(posting, {
+        account_id: row.account_id,
+        amount_minor: String(row.amountMinor),
+        local_date: row.localDate,
+        type: row.type,
+        is_special: row.is_special,
+      }) &&
+      (!referenceTransactions.length || referenceTransactions.includes(row.id)) &&
+      !conflictingReferences.has(row.id) &&
+      !network.conflicting.has(row.id),
   }));
   const { count = 0, latest = "" } = nearby[0] ?? {};
   const token = nearby.length

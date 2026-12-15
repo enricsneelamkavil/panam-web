@@ -1195,7 +1195,9 @@ async function statementMatches(
     localDate: draft.localDate,
     direction: draft.isCredit ? ("credit" as const) : ("debit" as const),
   };
-  const rows = await findLedgerMatches(client, posting);
+  const references = await networkReferenceMatches(client, posting, referenceHash);
+  const referenceTransactions = [...references.matching].sort();
+  const rows = await findLedgerMatches(client, posting, referenceTransactions);
   const alreadyLinked = rows.length
     ? new Set(
         (
@@ -1206,11 +1208,6 @@ async function statementMatches(
         ).rows.map((row) => row.transaction_id),
       )
     : new Set<string>();
-  const references = await networkReferenceMatches(
-    client,
-    rows.filter((row) => ledgerMatchLinkable(posting, row)).map(({ id }) => id),
-    referenceHash,
-  );
   const matches = rows.map((row) => ({
     id: row.id,
     amountMinor: Number(row.amount_minor),
@@ -1231,7 +1228,7 @@ async function statementMatches(
           draft,
           rows[0]!.count,
           rows[0]!.latest,
-          [...references.matching].sort(),
+          referenceTransactions,
           rows.map((row, index) => [row.id, row.revision, matches[index]!.linkable]),
         ]),
       )
@@ -1240,7 +1237,7 @@ async function statementMatches(
     duplicateToken,
     matches,
     referenceHash,
-    referenceTransactions: [...references.matching],
+    referenceTransactions,
   };
 }
 
