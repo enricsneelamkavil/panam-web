@@ -1482,3 +1482,28 @@ Webpack production export succeeded on Node 24.15.0 and generated the expected *
 - Hosted acceptance remains subject to the existing deployment gates. M8 and M9 remain pending.
 - The canonical Turbopack static export remains unverified for M7. Its PostCSS worker port
   received `EPERM` during both standard and elevated runs. The Webpack diagnostic static export passed.
+
+## M9 — investment-inclusive net worth (integrated locally, main not advanced)
+
+- **Account-based net worth is unchanged.** `netWorthBreakdown` (bank + cash + wallet − card debt)
+  remains the canonical D-08 net worth. No existing account balance, transaction, or aggregation
+  behavior was modified.
+- **Investment-inclusive net worth is separate.** `investmentInclusiveNetWorth` adds reliable
+  confirmed market value for holdings without a linked account. Holdings linked to an account are
+  reported as uncertain — the account balance may already include the holding's value, and this
+  cannot be reliably determined from the data model. Their value is never silently added or subtracted.
+- **Uncertainty, not fabrication.** Unknown cost basis does not invalidate a confirmed market value.
+  Legacy snapshots without a confirmed date are uncertain, not reliable. Missing valuation evidence
+  is not represented as zero asset value. Future-dated confirmed valuations are excluded until eligible.
+  Unresolved same-date valuation conflicts (MD15) are reported as conflicting.
+- **No double counting.** Reinvestment lots count exactly once (M6). Disposal proceeds go to the linked
+  account (already in account-based) and remaining holding value is added only once. Transfers conserve
+  value (MD07). Realized/unrealized gains are not added to market value. Disposals predating a
+  valuation make that valuation ineligible for current value.
+- **No migration required.** Migration 028 remains reserved for M9 if a future overlap-tracking field
+  is added; Migration 029 remains reserved for FI2.10. Migrations 001–027 unchanged.
+- **V2/V1 compatibility:** V2 strict schema accepts new optional fields; V1 loose preserves unknown
+  fields. Fresh V2 restore produces equivalent account-based and investment-inclusive values.
+- **Remaining restrictions:** No live prices, no XIRR/TWR, no corporate actions, no configurable
+  accounting conventions, no new dashboard or settings page. Hosted verification and release remain
+  gated by S1.2/CR6 and the AL1 deployment hold. This is **not** a production-readiness claim.

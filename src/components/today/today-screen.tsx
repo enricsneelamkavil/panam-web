@@ -51,6 +51,7 @@ import {
   type NetWorthBreakdown,
   type SevenDayChange,
 } from "@/domain/services/aggregation";
+import { investmentInclusiveNetWorth } from "@/domain/services/investment-net-worth";
 import {
   upcomingDueItems,
   unpaidCommitmentsThroughMonthEnd,
@@ -236,6 +237,7 @@ export function TodayScreen() {
     const cats = categoryTotals(t, p);
     const uncat = uncategorizedTotal(t, p);
     const net = netWorthBreakdown(data.accounts);
+    const investmentInclusive = investmentInclusiveNetWorth(data.accounts, data.investments, safeToday);
     const seven = sevenDayChange(data.accounts, t, safeToday, data.cardPayments, 7);
     const duesInput: DuesInput = {
       recurringOccurrences: data.recurringOccurrences,
@@ -257,6 +259,7 @@ export function TodayScreen() {
       cats,
       uncat,
       net,
+      investmentInclusive,
       seven,
       dues,
       monthEnd,
@@ -452,6 +455,7 @@ type Totals = {
   totalNonCard: number;
   cardDue: number;
   net: NetWorthBreakdown;
+  investmentInclusive: ReturnType<typeof investmentInclusiveNetWorth>;
   flow: FlowTotals;
   seven: SevenDayChange;
   dues: DueItem[];
@@ -579,7 +583,12 @@ function renderSection(
       return (
         <div className="space-y-5">
           <dl className="flex flex-wrap items-end justify-between gap-4 border-b pb-5">
-            <FinancialMetric label="Net worth" value={m(totals.net.netWorthMinor)} large />
+            <FinancialMetric label="Net worth · accounts" value={m(totals.net.netWorthMinor)} large />
+            <FinancialMetric
+              label="Net worth · including investments"
+              value={m(totals.investmentInclusive.investmentInclusiveMinor)}
+              large
+            />
             <FinancialMetric
               label="Safe to spend · after commitments"
               value={m(totals.burn.safeToSpendMinor)}
@@ -620,6 +629,36 @@ function renderSection(
               />
             </dl>
           </Accordion>
+          {data.investments.length > 0 && (
+            <Accordion title="Investment-inclusive net worth breakdown">
+              <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+                <FinancialMetric label="Account-based net worth" value={m(totals.net.netWorthMinor)} />
+                <FinancialMetric
+                  label="Reliable investment value"
+                  value={m(totals.investmentInclusive.reliableInvestmentValueMinor)}
+                />
+                <FinancialMetric
+                  label="Uncertain investment value · overlap not confirmed"
+                  value={m(totals.investmentInclusive.uncertainInvestmentValueMinor)}
+                />
+                <FinancialMetric
+                  label="Investment-inclusive net worth"
+                  value={m(totals.investmentInclusive.investmentInclusiveMinor)}
+                />
+              </dl>
+              {totals.investmentInclusive.incompleteValuation || totals.investmentInclusive.conflictingValuation ? (
+                <p className="mt-3 text-xs text-muted-foreground">
+                  {totals.investmentInclusive.conflictingValuation
+                    ? "Some holdings have unresolved valuation conflicts."
+                    : ""}
+                  {totals.investmentInclusive.incompleteValuation
+                    ? " Some holdings lack current valuation evidence."
+                    : ""}
+                  Uncertain values are not added to investment-inclusive net worth.
+                </p>
+              ) : null}
+            </Accordion>
+          )}
         </div>
       );
     case "dues":
