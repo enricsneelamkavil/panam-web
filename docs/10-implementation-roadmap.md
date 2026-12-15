@@ -1145,3 +1145,36 @@ tests with seven environment-gated skips. The frontend gate passed 960 tests wit
 statement, 86.38% branch, 96.90% function and 95.50% line coverage. The canonical Turbopack
 export completed 64 routes with 145 precache entries. The negative hosted build reached the
 expected AL1 rejection. The functional checklist remains at 424 entries.
+
+## 24. FI2.10 — parser compatibility and bounded OCR
+
+FI2.10 improves statement-document parsing compatibility and bounds the local OCR path, on branch
+`fi2-parser-ocr-compatibility`, based on baseline `5e6e65d` (which already integrates FI2.9). It reuses
+existing FI2.1–FI2.9 infrastructure (`pdfjs-dist`, vendored Tesseract.js worker under `public/ocr`,
+`statementParser`, `statementDocument`, `statementReconciler`, `StatementImportScreen`) and adds no
+dependencies.
+
+- Native-text compatibility: repeated headers/footers are detected (exact repeats suppressed) and
+  wrapped transaction description fragments are joined to their following row; exact paise arithmetic,
+  date conventions (`YYYY-MM-DD`, `D/M/YYYY`, `D Month YYYY`), Indian rupee grouping (lakhs/crores via
+  `parseRupees`), DR/CR direction and opening/closing balance evidence are preserved. Amounts, dates and
+  direction are taken only from the source row; nothing is fabricated.
+- Bounded OCR: `MAX_DOCUMENT_SIZE_BYTES = 25 MiB`, `MAX_PAGES = 50`, `MAX_OCR_PAGES = 20`,
+  `OCR_RENDER_SCALE = 2`, `MAX_EXTRACTION_ATTEMPTS = 5`. Native text is extracted first per page; OCR
+  runs only on image-only pages (mixed-content documents are not silently partial) and is capped.
+- Per-page OCR failure is isolated (worker termination and document cleanup preserved); cancellation via
+  `AbortSignal` stops further pages; OCR confidence is reported only when genuinely returned.
+- FI2.9 independent document lifecycle is preserved (queued, extracting, password-required, ready for
+  review, no readable text, failed and retryable); one failed or slow document does not invalidate ready
+  siblings. FI2.8 authoritative section membership and unattributed-row blocking are preserved.
+- No new database, persistent image cache or source-file store; migrations 001–027 unchanged (028 belongs
+  to M8; 029 reserved for FI2.10 only if needed).
+- Verified locally on Node 24.15.0: frontend suite 966 passed, coverage Statements 92.5% / Branches
+  86.47% / Functions 96.92% / Lines 95.41%, canonical Turbopack static export (61 prerendered
+  `index.html` files, 145 precache entries), secrets scan, and the intentional AL1 hosted-build
+  rejection (`PANAM_HOSTED_BUILD=1`). Hosted verification and release remain gated by S1.2/CR6 and the
+  AL1 deployment hold; this is **not** a production-readiness claim.
+- Actual OCR execution (canvas/Tesseract) is not exercised in jsdom unit tests (no canvas 2D context /
+  pdfjs worker); the OCR path is covered by bounded-logic unit tests plus the existing browser
+  receipt-OCR E2E. Remaining unsupported layouts: column-based debit/credit, foreign currency,
+  scanned pages beyond the OCR page cap.

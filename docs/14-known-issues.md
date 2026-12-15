@@ -193,6 +193,89 @@ time. Explicit deletion can release a source immediately while protecting any sh
   release remain gated by S1.2/CR6 and the AL1 deployment hold. This is **not** a production-readiness
   claim.
 
+## FI2.10 — parser compatibility and bounded OCR: implemented behavior and limits
+
+FI2.10 improves statement-document parsing compatibility and bounds the local OCR path on branch
+`fi2-parser-ocr-compatibility` (baseline `5e6e65d`). It reuses existing FI2.1–FI2.9 infrastructure
+(`pdfjs-dist`, vendored Tesseract.js worker under `public/ocr`, `statementParser`,
+`statementDocument`, `statementReconciler`, `StatementImportScreen`) and adds no dependencies.
+
+### Compatibility matrix (synthetic, representative; not actual issuer compatibility)
+
+| Layout | Supported | Notes |
+| --- | --- | --- |
+| Standard bank statement (native text) | Yes | Dated INR rupee rows with DR/CR, exact paise |
+| Credit-card statement (native text) | Yes | Dues, limits and dated INR rows; amounts due are evidence only |
+| Multi-page statement with repeated headers | Yes | Exact-repeat headers/footers suppressed; identical genuine rows preserved |
+| Wrapped transaction descriptions | Yes | Text fragments preceding a row are joined to its description |
+| Multi-account document | Yes | FI2.8 section attribution preserved; ambiguous sections blocked |
+| Password-protected PDF | Yes | FI2.5 saved/source-scoped passwords, bounded attempts, explicit unlock |
+| Indian currency (lakhs/crores grouping) | Yes | Via `parseRupees` Indian grouping validation |
+| Supported date formats | Yes | `YYYY-MM-DD`, `D/M/YYYY`, `D Month YYYY` |
+| Image-only scanned statement | Partial | OCR fallback only when no native text; bounded; no hosted API |
+| Mixed native-text/image document | Partial | Native pages lacking financial content are flagged `incomplete` and OCR'd alongside image-only pages; unextracted pages stay visible as incomplete |
+| Column-based debit/credit | No | Amount must be at line end with DR/CR; no fabrication |
+| Foreign currency / non-INR | No | INR only |
+| Scanned pages beyond OCR page cap | No | Capped; unprocessed pages remain unreviewed |
+
+### Exact processing bounds (`src/data/pdf.ts`)
+
+- `MAX_DOCUMENT_SIZE_BYTES = 25 MiB` — documents larger than this are rejected before parsing.
+- `MAX_PAGES = 50` — documents with more pages are rejected.
+- `MAX_OCR_PAGES = 20` — at most 20 pages per document are sent to the OCR worker.
+- `OCR_RENDER_SCALE = 2` — render resolution ceiling for OCR page renders.
+- `MAX_OCR_RENDER_PIXELS = 4,000,000` — absolute render pixel ceiling so an oversized page cannot allocate a memory-exhausting OCR canvas; oversized pages are marked failed, not processed.
+- `MAX_EXTRACTION_ATTEMPTS = 5` — credential unlock attempts (applied by the caller across saved passwords).
+- Extraction is sequential (one document at a time); one OCR failure or slow document does not invalidate ready siblings.
+- Per-page OCR failure is isolated (that page marked failed, others continue); worker termination and document cleanup are preserved in `finally`.
+- Cancellation via `AbortSignal` stops further OCR pages and returns what was extracted.
+- OCR confidence is reported only when genuinely returned by the engine; no confidence is invented.
+
+### Native text first, OCR only where needed
+
+`extractPdfText` extracts native text per page and records which pages are image-only. `extractPdfWithOcr`
+returns the native result when every page has extractable text. For mixed-content or image-only documents,
+OCR runs only on the image-only pages (capped at `MAX_OCR_PAGES`); image-only transaction pages are not
+silently ignored. Native pages that carry text but no financial content are flagged `incomplete` and OCR'd
+in case they hold unextracted image-based content; pages that remain unextracted stay visible as
+incomplete and are never treated as a fully extracted statement.
+
+Repeated-line suppression now requires reliable structural context (a page/header-footer marker, an
+institution running header, an account section line, or balance evidence). Repetition alone never
+discards a line: repeated legitimate wrapped-description fragments, account identifiers and genuine
+transaction rows are preserved for review; only structural headers/footers are suppressed. Original line
+provenance is retained, and wrapped description fragments cannot be attached across transaction,
+account-section, balance-evidence or page header/footer boundaries.
+
+### Financial uncertainty safeguards
+
+- Amounts, dates and debit/credit direction are taken only from the source row; nothing is fabricated.
+- Parser-derived fields remain reviewable; low-confidence or ambiguous evidence is unposted until resolved.
+- FI2.8 authoritative account-section membership is preserved; unattributed rows remain blocked from posting.
+- Original-byte SHA-256 document identity and exact duplicate-posting protection are unchanged.
+- No FI2.11 fuzzy matching, FI2.12 balance reconciliation, or FI2.13 review redesign.
+
+### Migration
+
+No migration is required for FI2.10 (existing extraction results and import records are reused).
+Migration 029 is reserved for FI2.10 only if a future need arises; migration 028 belongs to M8; 001–027
+are unchanged. No new OCR database, persistent image cache or source-file store is added.
+
+### Local vs hosted support
+
+OCR and parsing run locally in the browser; no financial documents are uploaded to third parties and no
+hosted OCR/LLM API is used. The hosted build (`PANAM_HOSTED_BUILD=1`) is intentionally rejected by the
+AL1 deployment hold. If hosted OCR cannot safely fit existing runtime restrictions, scanned documents
+retain an explicit unsupported/scanned status rather than pretending hosted OCR is implemented.
+
+### Verification
+
+Frontend suite 966 passed; coverage Statements 92.5% / Branches 86.47% / Functions 96.92% / Lines 95.41%;
+canonical Turbopack static export passes with 61 prerendered `index.html` files and 145 precache entries;
+`PANAM_HOSTED_BUILD=1` build is intentionally rejected. Actual OCR execution (canvas/Tesseract) is not
+exercised in jsdom unit tests (no canvas 2D context / pdfjs worker), so the OCR path is covered by
+bounded-logic unit tests plus the existing browser receipt-OCR E2E; this limitation is tracked here.
+
 ## FIR10 local acceptance and open gates
 
 - Cross-source linking requires the cloud review. Byte-identical PDFs share one owner-scoped document identity within
