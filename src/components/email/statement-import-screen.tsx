@@ -271,16 +271,21 @@ export function StatementImportScreen({
     section: ParsedStatementDocument["sections"][number],
     accountId: string | null,
   ) {
-    if (!ctx || !session.document || !session.documentDigest || !accountId) return;
+    // Authoritative cross-document identity is the SHA-256 of the ORIGINAL FILE BYTES
+    // (session.contentDigest, set when the file was added), not the SHA-256 of the
+    // extracted text (session.documentDigest). Two distinct PDFs that happen to yield
+    // identical extracted text must keep distinct source identity and distinct review
+    // fingerprints; extracted-text identity must never silently suppress a document.
+    if (!ctx || !session.document || !session.contentDigest || !accountId) return;
     const parsedDocument = session.document;
-    const documentDigest = session.documentDigest;
+    const contentDigest = session.contentDigest;
     const run = async () => {
       const { created, possibleMatches } = await prepareLocalStatementSection(
         ctx,
         parsedDocument,
         section.sectionId,
         source,
-        documentDigest,
+        contentDigest,
         accountId,
       );
       setSession(session.id, {

@@ -63,14 +63,22 @@ build intentionally rejected by the AL1 deployment hold. Checklist remains 424 e
   bytes with different names are safely deduplicated; digest failure is visibly reported; one
   unreadable file does not discard valid siblings; ready documents remain reviewable while others are
   queued or locked; independent account selections and per-document/per-section explicit approval;
-  fingerprint-based import dedup (`statement-section:<digest>:<sectionId>:`) preserves exact
-  duplicate-posting protection. Distinct PDFs with identical extracted text cannot silently suppress
-  legitimate financial records. No FI2.11 fuzzy matching; no import subsystem redesign.
-- **Remaining limitations:** FI2.10 OCR expansion, FI2.11 cross-source fuzzy matching and automatic
-  merging, and FI2.13 review redesign are deferred. FI2.5 password authorization, bounded attempts
-  and explicit save consent are preserved. Hosted verification and release remain gated by S1.2/CR6
-  and the AL1 deployment hold (`next.config.ts` guard + `vercel.json` `PANAM_HOSTED_BUILD=1`).
-  This is **not** a production-readiness claim.
+  fingerprint-based import dedup (`statement-section:<contentDigest>:<sectionId>:`) uses the
+  original-byte SHA-256 (`contentDigest`, not the extracted-text digest) so distinct PDFs with
+  identical extracted text retain distinct source identity and distinct review fingerprints; identical
+  bytes with different names are safely deduplicated. Distinct PDFs with identical extracted text
+  cannot silently suppress legitimate financial records. No import subsystem redesign.
+- **FI2.11 cross-source duplicate prevention (implemented):** one genuine financial transaction can
+  have multiple confirmed source evidence links without duplicate ledger effects. Exact source
+  duplicate prevention preserves original-byte SHA-256 identity; cross-source matching reuses the
+  existing deterministic candidate detection (account, exact paise, debit/credit direction, date
+  within tolerance, normalized merchant, optional reference) and never auto-merges on amount+date
+  alone. Explicit duplicate resolution supports link-to-existing, confirm-as-separate, or leave
+  unresolved. Linking a new source to an existing financial transaction creates no second ledger
+  transaction and changes no balances. Approval status, evidence link, and authorized writes commit
+  atomically under the owner workspace lock with stable operation identity and idempotent retry.
+  Existing M8 financial approval invariants are preserved. Advanced demat cross-source expansion
+  belongs to FI2.16.
 
 ## FR1 / FR2 cleanup status
 
@@ -253,7 +261,8 @@ account-section, balance-evidence or page header/footer boundaries.
 - Parser-derived fields remain reviewable; low-confidence or ambiguous evidence is unposted until resolved.
 - FI2.8 authoritative account-section membership is preserved; unattributed rows remain blocked from posting.
 - Original-byte SHA-256 document identity and exact duplicate-posting protection are unchanged.
-- No FI2.11 fuzzy matching, FI2.12 balance reconciliation, or FI2.13 review redesign.
+- Cross-source duplicate prevention (FI2.11) reuses the existing deterministic candidate detection and
+  explicit resolution controls; no automatic merging.
 
 ### Migration
 

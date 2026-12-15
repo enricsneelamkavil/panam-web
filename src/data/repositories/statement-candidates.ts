@@ -15,7 +15,10 @@ export async function prepareLocalStatementSection(
   document: ParsedStatementDocument,
   sectionId: string,
   source: string,
-  documentDigest: string,
+  // contentDigest is the SHA-256 of the ORIGINAL FILE BYTES (authoritative document
+  // identity), not the SHA-256 of extracted text. Distinct PDFs with identical extracted
+  // text must keep distinct source identity and distinct review fingerprints.
+  contentDigest: string,
   accountId: string,
 ) {
   const section = document.sections.find((item) => item.sectionId === sectionId);
@@ -32,7 +35,7 @@ export async function prepareLocalStatementSection(
     throw new Error("Only rows attributed to this account section can be prepared.");
   return prepareStatementCandidates(ctx, section.lines, source, {
     sectionId: section.sectionId,
-    documentDigest,
+    contentDigest,
     accountId,
     instrument: section.instrument,
   });
@@ -44,7 +47,8 @@ export async function prepareStatementCandidates(
   source: string,
   section?: {
     sectionId: string;
-    documentDigest: string;
+    // SHA-256 of original file bytes — authoritative document identity.
+    contentDigest: string;
     accountId: string;
     instrument: StatementSection["instrument"];
   },
@@ -67,7 +71,7 @@ export async function prepareStatementCandidates(
     )
       throw new Error("Choose an existing account compatible with this section.");
     const fingerprintPrefix = section
-      ? `statement-section:${section.documentDigest}:${section.sectionId}:`
+      ? `statement-section:${section.contentDigest}:${section.sectionId}:`
       : null;
     const existing = fingerprintPrefix
       ? new Map(

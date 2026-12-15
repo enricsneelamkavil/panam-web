@@ -1103,8 +1103,8 @@ integrates M6 and FI2.8).
   Turbopack static export (145 precache entries), disposable loopback PostgreSQL (204 backend tests,
   7 environment-gated skips), secrets scan, and the intentional AL1 hosted-build rejection. Hosted
   verification and release remain gated by S1.2/CR6 and the AL1 deployment hold; this is **not** a
-  production-readiness claim. OCR expansion (FI2.10), cross-source fuzzy matching (FI2.11), and
-  review redesign (FI2.13) are deferred.
+  production-readiness claim. OCR expansion (FI2.10) and review redesign (FI2.13) are deferred;
+  cross-source duplicate prevention (FI2.11) is implemented on branch `fi2-cross-source-deduplication`.
 
 ## 23. M8-FIN demat approval financial integrity
 
