@@ -1693,31 +1693,27 @@ Webpack production export succeeded on Node 24.15.0 and generated the expected *
   stale in-flight responses abort on unmount. No real credentials, hosted services, or production
   data; synthetic fixtures only in tests (`import-history-panel.test.tsx`, 11 cases).
 
-## FI2.16 — advanced demat posting through the existing investment engine (implemented)
+## FI2.16 — advanced demat posting (financial acceptance)
 
-- **Implemented:** Connected eligible imported investment evidence to existing acquisition/disposal/
-  distribution operations through the existing M1–M9 investment engine and FI2 financial import
-  infrastructure (`src/components/email/investment-reviews.tsx`, `TransactionLine`). No second
-  investment accounting engine, no new migration, no funded posting through import approval.
-- **Verified backend contract:** `backend/investment-approval.ts` (`prepareInvestmentOperation`)
-  confirms authenticated import approvals never create newly posted ledger transactions — purchases
-  link existing debits or are historical, sales use `historical` proceeds, distributions link
-  existing payments or are historical, transfers move holdings without transactions. Confirms FI2.15's
-  investment counting (`imported: 0`, `linked` when `transactionId` is set).
-- **Frontend gap fixed:** `TransactionLine` had full UI for purchase/sale/transfer/distribution
-  approval but never passed `existingTransactionId`. Added `existingTransactionId` selection for
-  purchase and dividend/charge/tax kinds, filtering eligible local transactions by type, amount, and
-  date, passing it through `financialApprovals`. Sale proceeds remain `historical`.
-- **Documented limitation:** domain layer supports `kind: "funded"` (new cash movement) but backend
-  `prepareInvestmentOperation` does not route to it. Funded acquisitions/distribution proceeds use
-  manual workflows per M8; adding funded mode through import approval would create new ledger
-  transactions, contradicting FI2.15.
-- **Duplicate prevention:** workspace lock, operation receipts (`command_receipts`), idempotent
-  exact retries, conflicting operation ID rejection, overlap prevention, atomic commit.
-- **Local/authenticated boundaries:** standalone local approval preserved; downloaded cloud
-  workspaces do not gain an independent local posting path; authenticated approvals owner-authorized;
-  no passwords/drafts/OCR evidence silently transferred; no new sync protocol.
-- Local verification: `verify:fast`, `verify:frontend` (coverage 85/80/85/85 met), canonical static
-  export (143 precache entries), export secret scan, `PANAM_HOSTED_BUILD=1` AL1 refusal,
-  `secrets:staged`, `git diff --check` all pass. Backend unchanged; migrations unchanged; 028/030
-  unused. 1084 frontend tests across 113 files pass; functional checklist remains at 424 entries.
+- Authenticated import records historical acquisitions, FIFO disposals, distributions (including
+  direct reinvestment), outgoing holding transfers and valuations. It can link qualifying booked
+  acquisition and distribution payments. Funded purchases, sales and distributions and linked
+  sale proceeds remain available through the manual M4–M6 workflows. See the roadmap §30.
+- **Exact overlap boundary.** Same-owner, same-holding matches use the exact normalized extracted
+  row and masked account. A different wording, different or missing masked account, or a different
+  holding mapping can still create a second lot, disposal or distribution. Distinct labeled trade
+  references preserve genuine repeated movements. Indistinguishable repeated rows remain ambiguous.
+  Previously redacted reviews that predate the new fingerprint lack the exact line identity.
+- **Cash and unit evidence.** FI2.11 reconciles bank/card cash evidence. A matching cash entry
+  alone cannot identify a unique trade lot, sale or distribution across differently formatted
+  demat records. A manual holding command can also record evidence from the same movement
+  without a shared import review identity. Portable V2 backups restore the financial
+  relationship and linked payment.
+  They omit operational approvals and cross-source line fingerprints, so re-importing historical
+  PDFs in a freshly restored workspace can apply the same evidence again.
+- **Local boundary.** Standalone local PDF approval is for bank/card statements. Local demat
+  pages are placeholders. Downloaded cloud workspaces use authenticated import approvals, and
+  older conflicting local statement commands remain available through the existing sync review.
+- **Export gate.** Turbopack's PostCSS worker failed to bind its port in standard and elevated
+  runs. The Webpack diagnostic export and intentional AL1 refusal passed. Canonical Turbopack
+  export acceptance remains open.

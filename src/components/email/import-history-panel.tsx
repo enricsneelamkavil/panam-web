@@ -62,8 +62,8 @@ function countsFromStatementLines(lines: Statement["lines"]): HistoryCounts {
   let pending = 0;
   for (const line of lines) {
     if (line.decision === "imported") {
-      imported += 1;
       if (line.linkedExisting) linked += 1;
+      else if (line.linkedExisting === false) imported += 1;
     } else if (line.decision === "ignored") {
       rejected += 1;
     } else {

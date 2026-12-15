@@ -477,6 +477,13 @@ async function requireUnappliedReview(client: PoolClient, id: string) {
     );
 }
 
+/** Keep exact overlap evidence available after the source text is redacted. */
+function financialLineFingerprint(source: Record<string, unknown>) {
+  return digest(sortedStringify([
+    "investment-financial-line", source.kind, source.sourceText, source.accountMasked ?? null,
+  ]));
+}
+
 /** Called under the workspace lock after checking the source, revision and applied lines. */
 async function replaceExtraction(
   client: PoolClient,
@@ -502,17 +509,17 @@ async function replaceExtraction(
   const retained = new Set<string>();
   const next = [];
   for (const candidate of candidates) {
-    const fingerprint = digest(
-      JSON.stringify([
-        candidate.kind ?? null,
-        candidate.securityName ?? null,
-        candidate.isin ?? null,
-        candidate.date ?? candidate.valuationDate ?? null,
-        candidate.quantity ?? null,
-      ]),
-    );
-    const key = sourcePositionKey(candidate);
     const financial = candidate.kind === "investment-transaction" || candidate.kind === "cash-flow-event";
+    const fingerprint = financial
+      ? financialLineFingerprint(candidate)
+      : digest(JSON.stringify([
+          candidate.kind ?? null,
+          candidate.securityName ?? null,
+          candidate.isin ?? null,
+          candidate.date ?? candidate.valuationDate ?? null,
+          candidate.quantity ?? null,
+        ]));
+    const key = sourcePositionKey(candidate);
     if (financial ? key && seenLocations.has(key) : seen.has(fingerprint)) continue;
     if (key) seenLocations.add(key);
     seen.add(fingerprint);
@@ -654,11 +661,14 @@ async function approveLine(
   if (kind === "investment-transaction" || kind === "cash-flow-event") {
     if (!financialApproval || !mappedInvestmentId)
       throw new HttpError(422, "Confirm the financial operation and choose its holding explicitly.");
+    const financialFingerprint = financialLineFingerprint(row.extracted);
     const overlap = await client.query(
       `SELECT 1 FROM panam.investment_review_lines
        WHERE owner_id=$1 AND investment_id=$2 AND decision='applied'
-         AND extracted->>'sourceText'=$3 AND extracted->>'accountMasked' IS NOT DISTINCT FROM $4 LIMIT 1`,
-      [owner, investmentId, row.extracted.sourceText, row.extracted.accountMasked ?? null],
+         AND (fingerprint=$3 OR (extracted->>'sourceText'=$4
+           AND extracted->>'accountMasked' IS NOT DISTINCT FROM $5)) LIMIT 1`,
+      [owner, investmentId, financialFingerprint,
+        row.extracted.sourceText, row.extracted.accountMasked ?? null],
     );
     if (overlap.rowCount)
       throw new HttpError(409, "Matching source evidence has already been approved for this holding.");
@@ -668,7 +678,7 @@ async function approveLine(
     });
     return publishApproval(client, owner, importId, lineId, investmentId, hash, changes, {
       ...row.extracted, financialApproval,
-    }, transactionId);
+    }, transactionId, financialFingerprint);
   }
   if (financialApproval)
     throw new HttpError(422, "This source line is eligible only for valuation review.");
@@ -676,7 +686,7 @@ async function approveLine(
   // Only valuation updates / holding snapshots with explicit market value apply in B4.3a.
   // Investment transactions + cash-flow events are handled above; nothing here
   // infers a purchase history or fabricates cash flow.
-  const marketValue = pickMoney(cand.marketValueMinor) ?? pickMoney(cand.amountMinor);
+  const marketValue = pickMoney(cand.marketValueMinor);
   if (marketValue === null)
     throw new HttpError(422, "No explicit market value to apply; cannot fabricate valuation.");
 
@@ -768,6 +778,7 @@ async function publishApproval(
   changes: Change[],
   evidence: Record<string, unknown>,
   transactionId?: string,
+  financialFingerprint?: string,
 ) {
   const initial = await receipt(client);
   if (!initial) throw new HttpError(409, "Set up the cloud workspace before applying imports.");
@@ -777,9 +788,9 @@ async function publishApproval(
   );
   const result = await client.query(
     `UPDATE panam.investment_review_lines
-     SET decision='applied',investment_id=$4,confirmed=$5,transaction_id=$6
+     SET decision='applied',investment_id=$4,confirmed=$5,transaction_id=$6,fingerprint=coalesce($7,fingerprint)
      WHERE owner_id=$1 AND import_id=$2 AND id=$3 AND decision IS NULL AND transaction_id IS NULL`,
-    [owner, importId, lineId, investmentId, evidence, transactionId ?? null],
+    [owner, importId, lineId, investmentId, evidence, transactionId ?? null, financialFingerprint ?? null],
   );
   if (result.rowCount !== 1)
     throw new HttpError(409, "The investment line changed during approval.");

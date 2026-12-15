@@ -193,7 +193,7 @@ export function canApproveValuation(line: InvestmentLine): boolean {
   if (line.decision) return false;
   const c = line.confirmed ?? line.extracted;
   if (line.kind !== "holding-snapshot" && line.kind !== "valuation-update") return false;
-  const mv = c.marketValueMinor?.minor ?? c.amountMinor?.minor ?? null;
+  const mv = c.marketValueMinor?.minor ?? null;
   return typeof mv === "number" && mv >= 0;
 }
 

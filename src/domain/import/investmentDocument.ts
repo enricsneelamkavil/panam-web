@@ -148,8 +148,10 @@ function firstDate(text: string): LocalDate | null {
   return null;
 }
 
-const TRANSFER = /\b(?:transfer(?:red)?(?:\s+(?:in|out|inward|outward))?|(?:inward|outward) transfer)\b/i;
-export const OUTGOING_INVESTMENT_TRANSFER = /\b(?:transfer(?:red)?\s+(?:out|outward)|outward transfer)\b/i;
+const TRANSFER =
+  /\b(?:transfer(?:red)?(?:\s+(?:in|out|inward|outward))?|(?:inward|outward) transfer)\b/i;
+export const OUTGOING_INVESTMENT_TRANSFER =
+  /\b(?:transfer(?:red)?\s+(?:out|outward)|outward transfer)\b/i;
 const PURCHASE = /\b(purchase|bought|buy|subscription|allotment|switch.?in|SIP|inward|buy\b)\b/i;
 const SALE = /\b(sale|sold|sell|redemption|switch.?out|outward|redeemed)\b/i;
 const DIVIDEND = /\b(dividend|interest payout|bonus)\b/i;
@@ -159,9 +161,10 @@ const VALUATION =
   /\b(valuation|market value|closing value|current value|net asset value|NAV|market price)\b/i;
 
 /** A statement movement must name the financial event before it can be posted. */
-export function hasExplicitInvestmentOperation(
-  { transactionKind, sourceText }: Pick<InvestmentCandidate, "transactionKind" | "sourceText">,
-): boolean {
+export function hasExplicitInvestmentOperation({
+  transactionKind,
+  sourceText,
+}: Pick<InvestmentCandidate, "transactionKind" | "sourceText">): boolean {
   switch (transactionKind) {
     case "purchase":
       return /\b(?:purchase|purchased|bought|buy|subscription|SIP)\b/i.test(sourceText);
@@ -183,6 +186,26 @@ export function dematReinvestmentDate(sourceText: string): string | undefined {
   return sourceText.match(
     /\b(?:acquired on|acquisition date|reinvested on)\s*[:=]?\s*(\d{4}-\d{2}-\d{2})\b/i,
   )?.[1];
+}
+
+export function dematTradeGross(sourceText: string): string | undefined {
+  return sourceText.match(
+    /\bgross(?:\s+(?:purchase|sale|trade))?\s+amount\s*[:=-]?\s*(?:₹|INR|Rs\.?)?\s*([\d,]+\.\d{2})(?![\d.])/i,
+  )?.[1];
+}
+
+export function dematDividendAmounts(sourceText: string) {
+  return {
+    gross: sourceText.match(
+      /\bgross(?:\s+dividend)?(?:\s+amount)?\s*[:=-]?\s*(?:₹|INR|Rs\.?)?\s*([\d,]+\.\d{2})(?![\d.])/i,
+    )?.[1],
+    net: sourceText.match(
+      /\bnet(?:\s+dividend|\s+receipt)?(?:\s+amount)?\s*[:=-]?\s*(?:₹|INR|Rs\.?)?\s*([\d,]+\.\d{2})(?![\d.])/i,
+    )?.[1],
+    withholding: sourceText.match(
+      /\b(?:tds|withholding|withheld)(?:\s+amount)?\s*[:=-]?\s*(?:₹|INR|Rs\.?)?\s*([\d,]+\.\d{2})(?![\d.])/i,
+    )?.[1],
+  };
 }
 
 /**
@@ -264,7 +287,13 @@ export function extractInvestmentDocument(
     const finalAmbiguous =
       !reliable && (match.similarity === 0.5 || (match.similarity === 0 && !!securityNameValue));
 
-    const fp = `${kind}|${securityNameValue ?? ""}|${isin ?? ""}|${date ?? ""}|${quantity?.value ?? ""}|${marketValue?.minor ?? amount?.minor ?? cashFlow?.minor ?? ""}`;
+    const financial = kind === "investment-transaction" || kind === "cash-flow-event";
+    const operation = financial ? transactionKind(line) : null;
+    // A distinct explicitly labeled movement ID can distinguish otherwise equal rows.
+    const reference = financial
+      ? line.match(/\b(?:trade|order|transaction)\s+(?:id|no\.?|number|ref(?:erence)?)\s*[:=#-]?\s*([A-Z0-9-]*\d[A-Z0-9-]*)\b/i)?.[1]
+      : undefined;
+    const fp = `${kind}|${operation ?? ""}|${securityNameValue ?? ""}|${isin ?? ""}|${date ?? ""}|${quantity?.value ?? ""}|${marketValue?.minor ?? amount?.minor ?? cashFlow?.minor ?? ""}|${reference ?? ""}`;
     const possibleDuplicate = seen.has(fp);
     if (!possibleDuplicate) seen.add(fp);
 
@@ -272,12 +301,7 @@ export function extractInvestmentDocument(
 
     candidates.push({
       kind,
-      transactionKind:
-        kind === "investment-transaction"
-          ? transactionKind(line)
-          : kind === "cash-flow-event"
-            ? transactionKind(line)
-            : null,
+      transactionKind: operation,
       securityName: securityNameValue,
       isin,
       assetType: assetTypeOf(line, wholeFormat === "mutual-fund-cas" ? "mutualFund" : null),

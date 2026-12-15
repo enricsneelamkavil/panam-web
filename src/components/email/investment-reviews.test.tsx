@@ -4,17 +4,22 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { InvestmentReviews } from "./investment-reviews";
 import type { FinancialImportsClient } from "./financial-imports";
 import { investment } from "@/domain/testing/factories";
-import type { Investment, Transaction } from "@/domain/models/entities";
+import type { Account, Investment, Transaction } from "@/domain/models/entities";
 import type { InvestmentImportView, InvestmentLine } from "@/lib/investment-review";
 
 const testState = vi.hoisted(() => ({
   holdings: [] as Investment[],
+  accounts: [] as Account[],
   transactions: [] as Transaction[],
   ctx: {},
 }));
 vi.mock("@/state/use-repo-context", () => ({ useRepoContext: () => testState.ctx }));
 vi.mock("@/data/repositories/investments", () => ({
   investmentsRepository: () => ({ list: async () => testState.holdings }),
+  investmentOccurrencesRepository: () => ({ listByParent: async () => [] }),
+}));
+vi.mock("@/data/repositories/accounts", () => ({
+  accountsRepository: () => ({ list: async () => testState.accounts }),
 }));
 vi.mock("@/data/repositories/transactions", () => ({
   transactionsRepository: () => ({ list: async () => testState.transactions }),
@@ -111,6 +116,7 @@ const originalFetch = globalThis.fetch;
 afterEach(() => {
   globalThis.fetch = originalFetch;
   testState.holdings = [];
+  testState.accounts = [];
   testState.transactions = [];
   vi.restoreAllMocks();
 });
@@ -306,15 +312,18 @@ describe("InvestmentReviews", () => {
     const source = investment({
       id: INVESTMENT_ID,
       accountId: "source-account",
+      linkedTransactionId: "txn-existing",
+      amountMinor: 22000,
       name: "Source equity",
       isin: "INE009A01029",
     });
     testState.holdings = [source];
+    testState.accounts = [{ id: "bank-account", type: "bank", name: "Booked bank" } as Account];
     testState.transactions = [
       {
         id: "txn-existing",
         type: "expense",
-        amountMinor: 500000,
+        amountMinor: 22000,
         localDate: "2026-10-31",
         accountId: "bank-account",
         occurredAt: Date.parse("2026-10-31"),
@@ -332,8 +341,8 @@ describe("InvestmentReviews", () => {
         sourceProof: "a".repeat(64),
         sourceText: "Purchase of Source equity INE009A01029 2026-10-31 quantity 2.500",
         quantity: { value: "2.500", source: "2.500" },
-        unitPriceDecimal: { value: "200000.00", source: "200000.00" },
-        amountMinor: { minor: 500000, source: "500000.00" },
+        unitPriceDecimal: { value: "80.00", source: "80.00" },
+        amountMinor: null,
         possibleDuplicate: false,
         quantityDiscrepancy: false,
       },
@@ -343,14 +352,19 @@ describe("InvestmentReviews", () => {
     await waitFor(() =>
       expect(screen.getByRole("button", { name: /Approve historical purchase/ })).toBeTruthy(),
     );
-    // Select investment mapping
-    fireEvent.change(screen.getByLabelText("Confirm investment mapping"), {
-      target: { value: source.id },
+    expect(screen.queryByRole("button", { name: /Link investment evidence/ })).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox", { name: /All direct charges/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Add charge" }));
+    fireEvent.change(screen.getByLabelText("Charge description"), {
+      target: { value: "Brokerage" },
     });
-    // Link existing transaction
+    fireEvent.change(screen.getByLabelText("Charge amount (INR)"), { target: { value: "20.00" } });
+
     await waitFor(() =>
       expect(
-        screen.getByRole("button", { name: /Link investment evidence to existing booked transaction/ }),
+        screen.getByRole("button", {
+          name: /Link investment evidence to existing booked transaction/,
+        }),
       ).toBeTruthy(),
     );
     fireEvent.click(
@@ -358,8 +372,8 @@ describe("InvestmentReviews", () => {
         name: /Link investment evidence to existing booked transaction/,
       }),
     );
-    fireEvent.click(await screen.findByText(/expense/));
-    fireEvent.click(await screen.findByRole("button", { name: /Approve historical purchase/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Booked bank/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Approve and link purchase/ }));
     await waitFor(() =>
       expect(
         vi.mocked(api.json).mock.calls.find(([, path]) => path === "/investments/decide")?.[2],
@@ -374,11 +388,98 @@ describe("InvestmentReviews", () => {
           [LINE_ID]: {
             kind: "purchase",
             existingTransactionId: "txn-existing",
-            directCharges: { complete: false, items: [] },
+            directCharges: {
+              complete: true,
+              items: [{ description: "Brokerage", amountMinor: 2000 }],
+            },
           },
         },
       }),
     );
+  });
+
+  it("selects only the booked net dividend and clears the link when confirmation changes", async () => {
+    mockPasswords();
+    const source = investment({ id: INVESTMENT_ID, name: "Source equity" });
+    testState.holdings = [source];
+    testState.accounts = [
+      { id: "bank", name: "Booked bank", type: "bank" } as Account,
+      { id: "card", name: "Card", type: "creditCard" } as Account,
+    ];
+    const credit = {
+      id: "net-credit",
+      type: "income",
+      amountMinor: 870,
+      localDate: "2026-10-31",
+      accountId: "bank",
+      note: "Net receipt",
+    } as Transaction;
+    testState.transactions = [
+      credit,
+      { ...credit, id: "gross-credit", amountMinor: 1000, note: "Gross receipt" },
+      { ...credit, id: "other-date", localDate: "2026-10-30", note: "Earlier receipt" },
+      { ...credit, id: "card-credit", accountId: "card", note: "Card receipt" },
+      { ...credit, id: "debit", type: "expense", note: "Expense debit" },
+      {
+        ...credit,
+        id: "used-credit",
+        investmentDistribution: { investmentId: source.id, distributionId: "prior" },
+        note: "Used receipt",
+      },
+    ];
+    const line = holdingLine({
+      kind: "cash-flow-event",
+      extracted: {
+        ...holdingLine().extracted,
+        kind: "cash-flow-event",
+        transactionKind: "dividend",
+        securityName: source.name,
+        date: "2026-10-31",
+        sourceText: "Dividend gross INR 10.00 net INR 8.70 TDS INR 1.30 2026-10-31",
+        cashFlowMinor: { minor: 1000, source: "10.00" },
+        sourceProof: "a".repeat(64),
+      },
+    });
+    const api = client([imp({ lines: [line] })]);
+    render(<InvestmentReviews client={api} ownerId={INVESTMENT_ID} />);
+    fireEvent.change(await screen.findByLabelText("Gross dividend (INR)"), {
+      target: { value: "10.00" },
+    });
+    fireEvent.change(screen.getByLabelText("Net dividend (INR)"), { target: { value: "8.70" } });
+    fireEvent.change(screen.getByLabelText("Actual withholding (INR)"), {
+      target: { value: "1.30" },
+    });
+    const picker = await screen.findByRole("button", {
+      name: "Link investment evidence to existing booked transaction",
+    });
+    fireEvent.click(picker);
+    expect(
+      screen.queryByRole("button", {
+        name: /Gross receipt|Earlier receipt|Card receipt|Expense debit|Used receipt/,
+      }),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Net receipt/ }));
+    expect(screen.getByRole("button", { name: "Approve and link dividend" })).toBeEnabled();
+    fireEvent.change(screen.getByLabelText("Net dividend (INR)"), { target: { value: "8.71" } });
+    expect(screen.getByRole("button", { name: "Approve historical dividend" })).toBeEnabled();
+    fireEvent.change(screen.getByLabelText("Net dividend (INR)"), { target: { value: "8.70" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Approve historical dividend" }));
+    expect(
+      vi.mocked(api.json).mock.calls.find(([, path]) => path === "/investments/decide")?.[2],
+    ).toMatchObject({
+      financialApprovals: {
+        [LINE_ID]: {
+          kind: "dividend",
+          grossAmountMinor: 1000,
+          netAmountMinor: 870,
+          withheldAmountMinor: 130,
+        },
+      },
+    });
+    const body = vi
+      .mocked(api.json)
+      .mock.calls.find(([, path]) => path === "/investments/decide")?.[2];
+    expect(body).not.toHaveProperty(`financialApprovals.${LINE_ID}.existingTransactionId`);
   });
 
   it("explicit investment matching + ambiguous/duplicate/quantity indicators", async () => {

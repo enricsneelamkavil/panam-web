@@ -1400,45 +1400,57 @@ frontend/domain tests across 113 files pass; functional checklist remains at 424
 
 ## 30. FI2.16 — advanced demat posting through the existing investment engine
 
-FI2.16 connects eligible imported investment evidence to existing acquisition/disposal/distribution
-operations through the existing M1–M9 investment engine and FI2 financial import infrastructure. It
-adds no second investment accounting engine, no new migration, and no funded (new cash movement)
-posting through import approval.
+The approved M4–M9 plan and §23 define the in-repository import contracts. Imported dated
+acquisitions, FIFO sales, dividends, direct reinvestments, fees, actual taxes, outgoing holding
+transfers and valuations use the existing investment engine. Existing booked payments are
+eligible for purchase and distribution links under their established payment rules. Manual
+M4–M6 commands provide new cash postings and linked sale proceeds. The authenticated import
+contract needs an explicit source and account design before adding those modes. History reports
+the effects of the approval contract.
 
-- **Verified backend contract** (`backend/investment-approval.ts`, `prepareInvestmentOperation`):
-  authenticated import approvals apply evidence to holdings and may link an existing booked
-  transaction (`existingTransactionId`) or use `kind: "historical"` (no cash movement). They
-  **never create newly posted ledger transactions** — purchases link to existing debits or are
-  historical, sales use `historical` proceeds, distributions link existing payments or are
-  historical, transfers move holdings without transactions. This confirms FI2.15's investment
-  counting assumption (`imported: 0`, `linked` when `transactionId` is set).
-- **Frontend gap fixed** (`src/components/email/investment-reviews.tsx`, `TransactionLine`):
-  the frontend had full UI for purchase/sale/transfer/distribution approval but never passed
-  `existingTransactionId`, so purchases and distributions could never link to existing booked
-  transactions. Added `existingTransactionId` selection for purchase and dividend/charge/tax
-  kinds, filtering eligible local transactions by type, amount, and date, and passing it through
-  to the backend `financialApprovals`. Sale proceeds remain `historical` (no existing-linked or
-  funded proceeds in the backend contract).
-- **Demonstrated gap**: domain layer (`investment-purchase-evidence.ts`,
-  `investment-distributions.ts`) supports `kind: "funded"` (new cash movement/debit), but the
-  backend `prepareInvestmentOperation` does not route to it. Adding funded mode through import
-  approval would create new ledger transactions, contradicting FI2.15 and requiring account
-  selection + new transaction creation. Documented as a limitation; funded acquisitions and
-  distribution proceeds use manual workflows per M8.
-- **Duplicate prevention**: reuse existing workspace lock, operation receipts
-  (`command_receipts`), idempotent exact retries, conflicting operation ID rejection, overlap
-  prevention (same source evidence not approved twice for a holding), and atomic commit of
-  financial effects + evidence + approval decisions.
-- **Local/authenticated boundaries**: standalone local approval preserved; downloaded cloud
-  workspaces do not gain an independent local posting path; authenticated approvals remain
-  owner-authorized (server-side `withOwner` + `X-Panam-Workspace-Owner` header); no passwords,
-  drafts, or OCR-derived evidence silently transferred; no new sync protocol.
-- **Import history counting**: FI2.15 `imported: 0` for investments remains correct — investment
-  approvals apply evidence (neutral `applied` count) and link existing transactions (`linked`
-  count when `transactionId` is set). No newly posted transactions are created.
-- Local verification used Node 24.15.0 and npm 11.18.0. `verify:fast`, `verify:frontend`
-  (coverage 85/80/85/85 floors met), canonical static export (143 precache entries), export
-  secret scan, `PANAM_HOSTED_BUILD=1` AL1 refusal, `secrets:staged`, `git diff --check` all
-  pass. Backend unchanged (0-line diff vs baseline); migrations 001–027 and 029 unchanged;
-  028/030 unused. 1084 frontend tests across 113 files pass; functional checklist remains at
-  424 entries.
+FI2.16-FIN applies MD01–MD15 to the new picker and verifies the authoritative payment preimage.
+Acquisition links use confirmed total cost, a matching booked debit and existing same-holding
+provenance. Distribution links use exact net cash and date. A contribution cannot also satisfy
+a standalone charge, and direct reinvestment has no booked cash payment.
+
+| Operation | Domain | Manual workflow | Authenticated import API | Authenticated import UI |
+| --- | --- | --- | --- | --- |
+| Purchase | Historical, linked, funded | Historical, linked, funded | Historical, linked | Historical, linked |
+| FIFO sale | Historical, linked, funded | Historical, linked, funded | Historical | Historical |
+| Cash dividend | Historical, linked, funded | Historical, linked, funded | Historical, linked | Historical, linked |
+| Direct reinvestment | Historical acquisition from dividend net | Explicit direct reinvestment | Explicit source and acquisition confirmation | Explicit source and acquisition confirmation |
+| Standalone fee / actual tax | Historical, linked, funded | Historical, linked, funded | Historical, linked | Historical, linked |
+| Same-owner holding transfer | Unit and basis movement | Source and destination holdings | Verified outgoing row and mapped holdings | Verified outgoing row and mapped holdings |
+| Valuation | Dated history and MD14/MD15 precedence | Valuation editing and explicit conflict resolution | Confirmed market value, subject to MD14/MD15 | Confirmed market value, subject to MD14/MD15 |
+
+The M8 acceptance contract in §23 covers these historical, linked and valuation paths. No
+separate original FI2.16 implementation plan is tracked in the baseline. The approved plan
+defines funded accounting for manual commands. The import scope in §23 explicitly leaves new
+funding to the manual workflow. Import-funded posting and linked sale proceeds need an explicit
+import cash account and settlement mapping, plus reconciliation against booked cash evidence.
+
+The approval path distinguishes labeled dividend gross, net and actual withholding. The picker
+uses M4 acquisition cost and M6 cash eligibility. It drops selections when confirmation changes
+and requires a new choice if a selected payment becomes ineligible. The owner-scoped server
+revalidates date, direction, amount and relationship against the current transaction. Approval,
+payment provenance, review decision, receipts and the sync checkpoint commit atomically. History
+counts linked existing cash alongside applied investment evidence. Statement evidence links are
+excluded from the new-posting count.
+
+FI2.11 and FI2.13 still govern bank/card cash evidence. Authenticated demat uploads and staged
+attachments converge on the same owner-scoped review path. The financial line fingerprint
+preserves exact overlap detection across distinct PDFs after source deletion. See
+[known issues](14-known-issues.md#fi216--advanced-demat-posting-financial-acceptance) for the
+boundaries of matching and portable restore.
+
+Verification used Node 24.15.0 and npm 11.12.1. The frontend suite passed 1,086 tests across 113
+files. Disposable PostgreSQL 17 with scoped roles and forced RLS passed 239 tests, with zero
+failures and seven established hosted skips. The tests exercise source and operation retries,
+competing payment links and disposals, rollback, chronological and conflicting valuations,
+authenticated pull, fresh V2 restore and the V1 loss safeguard. Coverage was 92.71% statements, 86.86% branches, 96.81% functions and 95.53% lines.
+`verify:fast` passed with six pre-existing lint warnings. The canonical Turbopack build failed
+to bind its PostCSS worker port, including elevated attempts. The diagnostic Webpack export
+processed 64 prerender jobs, listed 63 static routes and emitted 61 index HTML files. Its offline fallback, 185-entry
+precache, matching shell version, 19 OCR runtime files and export secret scan were verified.
+The hosted-build check reached the intentional AL1 refusal. Migrations 001–027 and 029 and the
+424 functional checklist entries are unchanged. Numbers 028 and 030 are unused.

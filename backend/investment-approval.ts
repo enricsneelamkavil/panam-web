@@ -7,6 +7,7 @@ import {
   prepareInvestmentPurchase,
   appendInvestmentPurchase,
 } from "../src/data/investment-purchase-evidence";
+import { compatibleDematPurchaseDebit } from "../src/data/investment-purchase-links";
 import { normalizeTransferEvidence } from "../src/data/investment-transfers";
 import { normalizeDisposalEvidence } from "../src/data/repositories/investment-disposals";
 import {
@@ -24,6 +25,8 @@ import {
   extractInvestmentDocument,
   hasExplicitInvestmentOperation,
   dematReinvestmentDate,
+  dematTradeGross,
+  dematDividendAmounts,
 } from "../src/domain/import/investmentDocument";
 import {
   previewInvestmentDisposal,
@@ -268,9 +271,7 @@ export async function prepareInvestmentOperation({
       invalid("The source must state exact units and a positive unit price.");
     // The generic extractor also matches "purchase price" and bare "amount".
     // Only a distinctly labeled gross is safe to reconcile against units x price.
-    const grossAmountMinor = source.sourceText.match(
-      /\bgross(?:\s+(?:purchase|sale|trade))?\s+amount\s*[:=-]?\s*(?:INR|Rs\.?)?\s*([\d,]+\.\d{2})\b/i,
-    )?.[1];
+    const grossAmountMinor = dematTradeGross(source.sourceText);
     const gross =
       grossAmountMinor === undefined
         ? undefined
@@ -289,7 +290,6 @@ export async function prepareInvestmentOperation({
     };
     if (approval.kind === "purchase") {
       transactionId = approval.existingTransactionId;
-      if (transactionId) await ownerCashPayment(client, owner, transactionId);
       const { lot, costMinor } = validated(
         prepareInvestmentPurchase({
           ...evidence,
@@ -298,6 +298,11 @@ export async function prepareInvestmentOperation({
           payment: transactionId ? { kind: "linked", transactionId } : { kind: "historical" },
         }),
       );
+      if (transactionId) {
+        const payment = await ownerCashPayment(client, owner, transactionId);
+        if (costMinor === undefined || !compatibleDematPurchaseDebit(payment, costMinor, source.date))
+          invalid("Choose an eligible booked debit with the exact purchase cost and date.");
+      }
       const acquisition = validated(appendInvestmentPurchase(investment, lot, costMinor));
       updated = { ...investment, acquisition };
     } else {
@@ -324,18 +329,21 @@ export async function prepareInvestmentOperation({
     if (reinvestedOn && existingTransactionId)
       invalid("Direct reinvestment cannot also claim a booked cash movement.");
     const amount = (source.cashFlowMinor ?? source.amountMinor)?.minor;
-    if (amount === undefined || (amount !== grossAmountMinor && amount !== netAmountMinor))
+    const reported = dematDividendAmounts(approval.kind === "dividend" ? source.sourceText : "");
+    const matches = (label: string | undefined, confirmed: number | undefined) =>
+      label === undefined || validated(parseRupees(label, { allowZero: true })) === confirmed;
+    if (!matches(reported.gross, grossAmountMinor) || !matches(reported.net, netAmountMinor))
+      invalid("The confirmed gross and net must match their respective amounts in the source.");
+    if (
+      reported.gross === undefined &&
+      reported.net === undefined &&
+      (amount === undefined || (amount !== grossAmountMinor && amount !== netAmountMinor))
+    )
       invalid("The confirmed gross or net must match the stated distribution, fee or tax amount.");
     const withholds = /\b(?:tds|withhold\w*|withheld)\b/i.test(source.sourceText);
     if (withholds && (approval.kind !== "dividend" || withheldAmountMinor === undefined))
       invalid("Confirm actual withholding on its originating dividend.");
-    const withholding = source.sourceText.match(
-      /\b(?:tds|withholding|withheld)(?: amount)?\s*[:=-]?\s*(?:INR|Rs\.?)?\s*([\d,]+\.\d{2})\b/i,
-    )?.[1];
-    if (
-      withholding !== undefined &&
-      validated(parseRupees(withholding, { allowZero: true })) !== withheldAmountMinor
-    )
+    if (!matches(reported.withholding, withheldAmountMinor))
       invalid("The confirmed withholding must match the source.");
     const reinvested = /\breinvest\w*\b/i.test(source.sourceText);
     if (reinvested !== (reinvestedOn !== undefined))
@@ -368,6 +376,16 @@ export async function prepareInvestmentOperation({
     const payment = transactionId
       ? await ownerCashPayment(client, owner, transactionId)
       : undefined;
+    if (payment) {
+      const claimed = await client.query(
+        `SELECT 1 FROM panam.investments WHERE owner_id=$1 AND linked_transaction_id=$2
+         UNION ALL
+         SELECT 1 FROM panam.investment_occurrences WHERE owner_id=$1 AND linked_transaction_id=$2
+         LIMIT 1`,
+        [owner, payment.id],
+      );
+      if (claimed.rowCount) invalid("This booked transaction already belongs to an investment contribution.");
+    }
     const distribution = validated(
       previewInvestmentDistribution(
         investment,

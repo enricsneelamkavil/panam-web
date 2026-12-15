@@ -292,10 +292,26 @@ it("counts new postings separately from evidence links without inflating transac
   render(
     <ImportHistoryPanel client={client} ownerId={OWNER} gmailHistory={[]} localSessions={[]} />,
   );
-  await waitFor(() => expect(screen.getByText(/HDFC Bank statement/)).toBeInTheDocument());
-  // Two newly posted transactions and one linked to an existing transaction appear in the statement row.
+  const row = (await screen.findByText(/HDFC Bank statement/)).closest("li");
+  expect(row).toHaveTextContent(/Imported2Linked1/);
   await waitFor(() => expect(screen.getByText(/linked to existing transactions/)).toBeInTheDocument());
   await waitFor(() => expect(screen.getByText(/1 line awaiting review/)).toBeInTheDocument());
+});
+
+it("counts booked investment links within applied records and preserves pending and ignored lines", async () => {
+  const investment = investmentFixture();
+  const line = investment.lines[0]!;
+  investment.lines = [
+    { ...line, id: "linked", decision: "applied", transactionId: "booked-payment" },
+    { ...line, id: "historical", decision: "applied" },
+    { ...line, id: "ignored", decision: "ignored" },
+    { ...line, id: "pending" },
+  ];
+  const { client } = buildClient({ investments: [investment] });
+  render(<ImportHistoryPanel client={client} ownerId={OWNER} gmailHistory={[]} localSessions={[]} />);
+  const row = (await screen.findByText("Demat statement")).closest("li");
+  expect(row).toHaveTextContent(/Imported0Linked1Applied2Rejected1Pending1/);
+  expect(row).toHaveTextContent("1 linked to an existing cash payment.");
 });
 
 it("preserves genuine repeated transactions as distinct pending items", async () => {

@@ -7,12 +7,30 @@ import {
   extractInvestmentDocument,
   hasExplicitInvestmentOperation,
   dematReinvestmentDate,
+  dematTradeGross,
 } from "@/domain/import/investmentDocument";
 import { newId } from "@/lib/ids";
 import { formatPaise, parseRupees } from "@/domain/money";
 import { compatibleTransferHoldings } from "@/domain/services/investment-disposals";
-import type { Investment, Transaction } from "@/domain/models/entities";
-import { investmentsRepository } from "@/data/repositories/investments";
+import { acquisitionGrossMinor } from "@/domain/investment-decimal";
+import type {
+  Account,
+  Investment,
+  InvestmentOccurrence,
+  Transaction,
+} from "@/domain/models/entities";
+import { accountsRepository } from "@/data/repositories/accounts";
+import {
+  compatibleDistributionCredit,
+  compatibleDistributionDebit,
+  eligibleDistributionAccount,
+} from "@/data/investment-distributions";
+import { prepareInvestmentPurchase } from "@/data/investment-purchase-evidence";
+import { compatibleDematPurchaseDebit, lotPaymentId } from "@/data/investment-purchase-links";
+import {
+  investmentOccurrencesRepository,
+  investmentsRepository,
+} from "@/data/repositories/investments";
 import { transactionsRepository } from "@/data/repositories/transactions";
 import { importReviewProgress } from "@/lib/import-review-progress";
 import { savedPasswordsSchema, type SavedPassword } from "@/lib/statement-review";
@@ -47,6 +65,14 @@ const PASSWORDS_ENDPOINT = "/api/financial-imports/statements/passwords";
 export const STAGED_INVESTMENT_EVENT = "panam:add-staged-investment";
 
 type Client = FinancialImportsClient;
+
+type BookedPayments = {
+  accounts: Account[];
+  transactions: Transaction[];
+  contributions: InvestmentOccurrence[];
+};
+
+const noBookedPayments: BookedPayments = { accounts: [], transactions: [], contributions: [] };
 
 function Badge({
   tone,
@@ -85,7 +111,15 @@ export function InvestmentReviews({ client, ownerId }: { client: Client; ownerId
   const [busy, setBusy] = useState(false);
   const [page, setPage] = useState(0);
   const [localInvestments, setLocalInvestments] = useState<Investment[]>([]);
-  const [localTransactions, setLocalTransactions] = useState<Transaction[]>([]);
+  const [paymentSnapshot, setPaymentSnapshot] = useState<{
+    context: typeof ctx;
+    ownerId: string;
+    payments: BookedPayments;
+  }>();
+  const bookedPayments =
+    paymentSnapshot?.context === ctx && paymentSnapshot?.ownerId === ownerId
+      ? paymentSnapshot.payments
+      : noBookedPayments;
   const [savedPasswords, setSavedPasswords] = useState<SavedPassword[] | undefined>(undefined);
   const [passwordsError, setPasswordsError] = useState("");
 
@@ -125,20 +159,29 @@ export function InvestmentReviews({ client, ownerId }: { client: Client; ownerId
     };
   }, [ctx, imports]);
 
-  // local synced transactions for existing-transaction linking on purchase/distribution approval
+  // Local payments are picker suggestions. Approval checks the current server ledger.
   useEffect(() => {
     if (!ctx) return;
     let alive = true;
-    void transactionsRepository(ctx)
-      .list()
-      .then((list) => {
-        if (alive) setLocalTransactions(list.filter((t) => !t.deletedAt));
+    const occurrences = investmentOccurrencesRepository(ctx);
+    void Promise.all([
+      accountsRepository(ctx).list(),
+      transactionsRepository(ctx).list(),
+      Promise.all(localInvestments.map(({ id }) => occurrences.listByParent(id))),
+    ])
+      .then(([accounts, transactions, contributions]) => {
+        if (alive)
+          setPaymentSnapshot({
+            context: ctx,
+            ownerId,
+            payments: { accounts, transactions, contributions: contributions.flat() },
+          });
       })
       .catch(() => {});
     return () => {
       alive = false;
     };
-  }, [ctx]);
+  }, [ctx, imports, localInvestments, ownerId]);
 
   // reuse existing saved-password management (B4.2); authoritative server list
   const loadPasswords = useCallback(async () => {
@@ -263,7 +306,7 @@ export function InvestmentReviews({ client, ownerId }: { client: Client; ownerId
           key={imp.id}
           imp={imp}
           investments={localInvestments}
-          linkedTransactions={localTransactions}
+          bookedPayments={bookedPayments}
           busy={busy}
           onChanged={reloadNow}
           onError={setError}
@@ -339,7 +382,7 @@ export function InvestmentReviews({ client, ownerId }: { client: Client; ownerId
 function InvestmentCard({
   imp,
   investments,
-  linkedTransactions,
+  bookedPayments,
   busy,
   onChanged,
   onError,
@@ -348,7 +391,7 @@ function InvestmentCard({
 }: {
   imp: InvestmentImportView;
   investments: Investment[];
-  linkedTransactions: Transaction[];
+  bookedPayments: BookedPayments;
   busy: boolean;
   onChanged: () => void;
   onError: (m: string) => void;
@@ -678,10 +721,15 @@ function InvestmentCard({
             )}
             {transactions.map((l) => (
               <TransactionLine
-                key={l.id}
+                key={JSON.stringify([
+                  l.id,
+                  l.extracted.sourceProof,
+                  l.extracted.transactionKind,
+                  l.extracted.date,
+                ])}
                 line={l}
                 investments={investments}
-                linkedTransactions={linkedTransactions}
+                bookedPayments={bookedPayments}
                 mapping={mapping}
                 setMapping={setMapping}
                 onApprove={(id, investmentId, approval) =>
@@ -788,7 +836,7 @@ function HoldingLine({
   const kind = line.kind;
   const chosen = mapping[line.id] ?? match.investment?.id ?? "";
   const asset = c.assetType ? (ASSET_LABEL[c.assetType] ?? c.assetType) : UNKNOWN;
-  const value = c.marketValueMinor ?? c.amountMinor ?? null;
+  const value = c.marketValueMinor ?? null;
   return (
     <article className="space-y-1 rounded-md border p-2 text-sm">
       <div className="flex flex-wrap items-center gap-1">
@@ -866,7 +914,7 @@ function HoldingLine({
 function TransactionLine({
   line,
   investments,
-  linkedTransactions,
+  bookedPayments,
   mapping,
   setMapping,
   onApprove,
@@ -874,7 +922,7 @@ function TransactionLine({
 }: {
   line: InvestmentLine;
   investments: Investment[];
-  linkedTransactions: Transaction[];
+  bookedPayments: BookedPayments;
   mapping: Record<string, string>;
   setMapping: (fn: (m: Record<string, string>) => Record<string, string>) => void;
   onApprove: (lineId: string, investmentId: string, approval: InvestmentApproval) => void;
@@ -920,37 +968,124 @@ function TransactionLine({
   const [net, setNet] = useState("");
   const [withheld, setWithheld] = useState("");
   const [error, setError] = useState("");
-  const [existingTransactionId, setExistingTransactionId] = useState("");
-  const amountMinor = amt?.minor ?? null;
-  const dateValue = c.date ?? null;
-  const linkable = transactionKind === "purchase" || transactionKind === "dividend" || transactionKind === "charge" || transactionKind === "tax";
-  const eligibleTransactions = linkable && amountMinor !== null && dateValue !== null
-    ? linkedTransactions.filter((tx) => {
-        if (tx.deletedAt !== undefined) return false;
-        if (tx.amountMinor !== amountMinor) return false;
-        if (tx.localDate !== dateValue) return false;
-        if (transactionKind === "dividend") return tx.type === "income" || tx.type === "dividend";
-        if (transactionKind === "charge" || transactionKind === "tax")
-          return tx.type === "expense" || tx.type === "taxAndFee";
-        return tx.type === "expense" || tx.type === "taxAndFee"; // purchase
-      })
-    : [];
+  const [paymentSelection, setPaymentSelection] = useState<{
+    id: string;
+    accountId: string | undefined;
+    holdingId: string;
+  }>();
+  const existingTransactionId = paymentSelection?.id;
+  const [grossChoice, setGrossChoice] = useState("");
+  const reportedGross = dematTradeGross(c.sourceText);
+  const sourceGross = reportedGross ? parseRupees(reportedGross, { allowZero: true }) : undefined;
+  const calculatedGross = acquisitionGrossMinor(
+    c.quantity?.value ?? "",
+    c.unitPriceDecimal?.value ?? "",
+  );
+  const grossDisagrees =
+    trade && sourceGross?.ok && calculatedGross.ok && sourceGross.value !== calculatedGross.value;
+  const grossEvidence =
+    grossDisagrees && grossChoice ? { confirmedGrossAmountMinor: Number(grossChoice) } : {};
+
+  const directCharges = charges.flatMap((charge) => {
+    const amount = parseRupees(charge.amount, { allowZero: true });
+    return charge.description.trim() && amount.ok && amount.value >= 0
+      ? [{ description: charge.description.trim(), amountMinor: amount.value }]
+      : [];
+  });
+  const chargesValid = directCharges.length === charges.length;
+  const purchase =
+    transactionKind === "purchase" && supported && complete && chargesValid
+      ? prepareInvestmentPurchase({
+          id: line.id,
+          acquiredOn: c.date!,
+          quantity: c.quantity!.value,
+          unitPriceDecimal: c.unitPriceDecimal!.value,
+          ...(sourceGross?.ok ? { grossAmountMinor: sourceGross.value } : {}),
+          ...grossEvidence,
+          directCharges: { complete, items: directCharges },
+          payment: { kind: "historical" },
+        })
+      : undefined;
+  const paymentProvenance = new Set(
+    bookedPayments.contributions
+      .filter(
+        ({ parentId, isContributed, deletedAt }) =>
+          parentId === chosen && isContributed && deletedAt === undefined,
+      )
+      .map(({ linkedTransactionId }) => linkedTransactionId),
+  );
+  if (sourceHolding && !sourceHolding.isRecurring)
+    paymentProvenance.add(sourceHolding.linkedTransactionId);
+  const usedPurchasePayments = new Set(
+    investments.flatMap(({ acquisition }) => (acquisition?.lots ?? []).map(lotPaymentId)),
+  );
+  const contributedPayments = new Set([
+    ...investments.map(({ linkedTransactionId }) => linkedTransactionId),
+    ...bookedPayments.contributions.map(({ linkedTransactionId }) => linkedTransactionId),
+  ]);
+  const cashAccounts = new Map(
+    bookedPayments.accounts
+      .filter(eligibleDistributionAccount)
+      .map((account) => [account.id, account]),
+  );
+  const grossAmount = parseRupees(gross);
+  const netAmount = transactionKind === "dividend" ? parseRupees(net) : grossAmount;
+  const distributionPayment =
+    transactionKind === "dividend" ? compatibleDistributionCredit : compatibleDistributionDebit;
+  const linkable =
+    !reinvest &&
+    (transactionKind === "purchase" ||
+      transactionKind === "dividend" ||
+      transactionKind === "charge" ||
+      transactionKind === "tax");
+  const eligibleTransactions =
+    linkable && c.date
+      ? bookedPayments.transactions.filter((tx) => {
+          if (!tx.accountId || !cashAccounts.has(tx.accountId) || usedPurchasePayments.has(tx.id))
+            return false;
+          if (transactionKind === "purchase") {
+            const cost = purchase?.ok ? purchase.value.costMinor : undefined;
+            return (
+              cost !== undefined &&
+              paymentProvenance.has(tx.id) &&
+              compatibleDematPurchaseDebit(tx, cost, c.date!)
+            );
+          }
+          return (
+            netAmount.ok &&
+            netAmount.value > 0 &&
+            !contributedPayments.has(tx.id) &&
+            distributionPayment(tx, tx.accountId, netAmount.value, c.date!)
+          );
+        })
+      : [];
+  const linkInvalid =
+    paymentSelection &&
+    (paymentSelection.holdingId !== chosen ||
+      !eligibleTransactions.some(
+        ({ id, accountId }) =>
+          id === paymentSelection.id && accountId === paymentSelection.accountId,
+      ));
+  const paymentLink = existingTransactionId ? { existingTransactionId } : {};
 
   function submit() {
     if (!supported || !chosen) return;
     setError("");
+    if (linkInvalid) {
+      setError("Choose an eligible booked transaction or select historical evidence only.");
+      return;
+    }
     if (transactionKind === "transfer") {
       if (destination)
         onApprove(line.id, chosen, { kind: "transfer", destinationId: destination.id });
     } else if (transactionKind === "purchase" || transactionKind === "sale") {
-      const directCharges = [];
-      for (const charge of charges) {
-        const amount = parseRupees(charge.amount, { allowZero: true });
-        if (!charge.description.trim() || !amount.ok || amount.value < 0) {
-          setError("Enter a description and a nonnegative amount for each charge.");
-          return;
-        }
-        directCharges.push({ description: charge.description.trim(), amountMinor: amount.value });
+      if (!chargesValid) {
+        setError("Enter a description and a nonnegative amount for each charge.");
+        return;
+      }
+      if (grossDisagrees && !grossChoice) {
+        setError("Choose the gross amount to use for accounting.");
+        return;
       }
       if (transactionKind === "sale" && !complete) return;
       onApprove(
@@ -960,17 +1095,16 @@ function TransactionLine({
           ? {
               kind: "purchase",
               directCharges: { complete, items: directCharges },
-              ...(existingTransactionId ? { existingTransactionId } : {}),
+              ...grossEvidence,
+              ...paymentLink,
             }
-          : { kind: "sale", directCharges, chargesComplete: true },
+          : { kind: "sale", directCharges, chargesComplete: true, ...grossEvidence },
       );
     } else if (
       transactionKind === "dividend" ||
       transactionKind === "charge" ||
       transactionKind === "tax"
     ) {
-      const grossAmount = parseRupees(gross);
-      const netAmount = transactionKind === "dividend" ? parseRupees(net) : grossAmount;
       const withholding = withheld.trim() ? parseRupees(withheld, { allowZero: true }) : undefined;
       if (
         !grossAmount.ok ||
@@ -987,7 +1121,7 @@ function TransactionLine({
         kind: transactionKind,
         grossAmountMinor: grossAmount.value,
         netAmountMinor: netAmount.value,
-        ...(existingTransactionId ? { existingTransactionId } : {}),
+        ...paymentLink,
         ...(withholding ? { withheldAmountMinor: withholding.value } : {}),
         ...(reinvest && acquisitionDate ? { reinvestedOn: acquisitionDate } : {}),
       });
@@ -1037,7 +1171,10 @@ function TransactionLine({
             className={controlClass}
             value={chosen}
             disabled={decided}
-            onChange={(e) => setMapping((m) => ({ ...m, [line.id]: e.target.value }))}
+            onChange={(e) => {
+              setPaymentSelection(undefined);
+              setMapping((m) => ({ ...m, [line.id]: e.target.value }));
+            }}
           >
             <option value="">Choose an existing investment…</option>
             {investments.map((inv) => (
@@ -1046,24 +1183,6 @@ function TransactionLine({
               </option>
             ))}
           </select>
-        </label>
-      )}
-      {!decided && supported && chosen && linkable && eligibleTransactions.length > 0 && (
-        <label className="block">
-          Link to existing booked transaction
-          <TransactionSelect
-            id={`link-txn-${line.id}`}
-            value={existingTransactionId}
-            onChange={(event) => setExistingTransactionId(event.target.value)}
-            aria-label="Link investment evidence to existing booked transaction"
-          >
-            <option value="">None — historical evidence only</option>
-            {eligibleTransactions.map((tx) => (
-              <option key={tx.id} value={tx.id}>
-                {tx.localDate} · {tx.type} · {formatPaise(tx.amountMinor)}
-              </option>
-            ))}
-          </TransactionSelect>
         </label>
       )}
       {!decided && supported && chosen && (
@@ -1086,6 +1205,27 @@ function TransactionLine({
             </label>
           ) : trade ? (
             <>
+              {grossDisagrees && (
+                <label className="block">
+                  Confirm gross amount
+                  <select
+                    className={controlClass}
+                    value={grossChoice}
+                    onChange={(event) => {
+                      setPaymentSelection(undefined);
+                      setGrossChoice(event.target.value);
+                    }}
+                  >
+                    <option value="">Choose a gross amount…</option>
+                    <option value={sourceGross.value}>
+                      Source · {formatPaise(sourceGross.value)}
+                    </option>
+                    <option value={calculatedGross.value}>
+                      Calculated · {formatPaise(calculatedGross.value)}
+                    </option>
+                  </select>
+                </label>
+              )}
               {charges.map((charge) => (
                 <div className="flex flex-wrap items-end gap-2" key={charge.id}>
                   <label>
@@ -1093,15 +1233,16 @@ function TransactionLine({
                     <input
                       className={controlClass}
                       value={charge.description}
-                      onChange={(event) =>
+                      onChange={(event) => {
+                        setPaymentSelection(undefined);
                         setCharges(
                           charges.map((row) =>
                             row.id === charge.id
                               ? { ...row, description: event.target.value }
                               : row,
                           ),
-                        )
-                      }
+                        );
+                      }}
                     />
                   </label>
                   <label>
@@ -1110,19 +1251,23 @@ function TransactionLine({
                       className={controlClass}
                       inputMode="decimal"
                       value={charge.amount}
-                      onChange={(event) =>
+                      onChange={(event) => {
+                        setPaymentSelection(undefined);
                         setCharges(
                           charges.map((row) =>
                             row.id === charge.id ? { ...row, amount: event.target.value } : row,
                           ),
-                        )
-                      }
+                        );
+                      }}
                     />
                   </label>
                   <Button
                     size="sm"
                     variant="ghost"
-                    onClick={() => setCharges(charges.filter((row) => row.id !== charge.id))}
+                    onClick={() => {
+                      setPaymentSelection(undefined);
+                      setCharges(charges.filter((row) => row.id !== charge.id));
+                    }}
                   >
                     Remove charge
                   </Button>
@@ -1132,9 +1277,10 @@ function TransactionLine({
                 size="sm"
                 variant="outline"
                 disabled={charges.length >= 50}
-                onClick={() =>
-                  setCharges([...charges, { id: newId(), description: "", amount: "" }])
-                }
+                onClick={() => {
+                  setPaymentSelection(undefined);
+                  setCharges([...charges, { id: newId(), description: "", amount: "" }]);
+                }}
               >
                 Add charge
               </Button>
@@ -1142,7 +1288,10 @@ function TransactionLine({
                 <input
                   type="checkbox"
                   checked={complete}
-                  onChange={(event) => setComplete(event.target.checked)}
+                  onChange={(event) => {
+                    setPaymentSelection(undefined);
+                    setComplete(event.target.checked);
+                  }}
                 />
                 All direct charges are listed, including when there were none
               </label>
@@ -1155,7 +1304,10 @@ function TransactionLine({
                   className={controlClass}
                   inputMode="decimal"
                   value={gross}
-                  onChange={(event) => setGross(event.target.value)}
+                  onChange={(event) => {
+                    setPaymentSelection(undefined);
+                    setGross(event.target.value);
+                  }}
                 />
               </label>
               {transactionKind === "dividend" && (
@@ -1167,7 +1319,10 @@ function TransactionLine({
                       className={controlClass}
                       inputMode="decimal"
                       value={net}
-                      onChange={(event) => setNet(event.target.value)}
+                      onChange={(event) => {
+                        setPaymentSelection(undefined);
+                        setNet(event.target.value);
+                      }}
                     />
                   </label>
                   <label>
@@ -1176,12 +1331,40 @@ function TransactionLine({
                       className={controlClass}
                       inputMode="decimal"
                       value={withheld}
-                      onChange={(event) => setWithheld(event.target.value)}
+                      onChange={(event) => {
+                        setPaymentSelection(undefined);
+                        setWithheld(event.target.value);
+                      }}
                     />
                   </label>
                 </>
               )}
             </div>
+          )}
+          {linkable && (eligibleTransactions.length > 0 || existingTransactionId) && (
+            <label className="block">
+              Link to existing booked transaction
+              <TransactionSelect
+                id={`link-txn-${line.id}`}
+                value={existingTransactionId ?? ""}
+                onChange={({ target }) => {
+                  const tx = eligibleTransactions.find(({ id }) => id === target.value);
+                  setPaymentSelection(
+                    tx ? { id: tx.id, accountId: tx.accountId, holdingId: chosen } : undefined,
+                  );
+                }}
+                aria-label="Link investment evidence to existing booked transaction"
+              >
+                <option value="">None — historical evidence only</option>
+                {eligibleTransactions.map((tx) => (
+                  <option key={tx.id} value={tx.id}>
+                    {tx.localDate} · {cashAccounts.get(tx.accountId!)?.name} ·{" "}
+                    {formatPaise(tx.amountMinor)}
+                    {tx.note ? ` · ${tx.note}` : ""}
+                  </option>
+                ))}
+              </TransactionSelect>
+            </label>
           )}
           {error && (
             <p role="alert" className="text-destructive">
@@ -1197,7 +1380,9 @@ function TransactionLine({
               ? "Approve transfer"
               : reinvest
                 ? "Approve direct reinvestment"
-                : `Approve historical ${tk.toLowerCase()}`}
+                : existingTransactionId
+                  ? `Approve and link ${tk.toLowerCase()}`
+                  : `Approve historical ${tk.toLowerCase()}`}
           </Button>
         </fieldset>
       )}

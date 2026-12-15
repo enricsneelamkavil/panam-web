@@ -34,6 +34,22 @@ export function isInvestmentPurchaseDebit(transaction: Transaction): boolean {
   );
 }
 
+/** Imported purchases require an exact booked debit on the stated trade date. */
+export function compatibleDematPurchaseDebit(
+  transaction: Transaction,
+  costMinor: number,
+  acquiredOn: string,
+): boolean {
+  return (
+    isInvestmentPurchaseDebit(transaction) &&
+    !transaction.investmentPurchase &&
+    !transaction.investmentDistribution &&
+    !transaction.investmentDisposal &&
+    transaction.amountMinor === costMinor &&
+    transaction.localDate === acquiredOn
+  );
+}
+
 export function lotPaymentId(lot: InvestmentLot): string | undefined {
   return lot.purchase?.kind === "funded" || lot.purchase?.kind === "linked"
     ? lot.purchase.transactionId
