@@ -11,8 +11,9 @@ import {
 import { newId } from "@/lib/ids";
 import { formatPaise, parseRupees } from "@/domain/money";
 import { compatibleTransferHoldings } from "@/domain/services/investment-disposals";
-import type { Investment } from "@/domain/models/entities";
+import type { Investment, Transaction } from "@/domain/models/entities";
 import { investmentsRepository } from "@/data/repositories/investments";
+import { transactionsRepository } from "@/data/repositories/transactions";
 import { importReviewProgress } from "@/lib/import-review-progress";
 import { savedPasswordsSchema, type SavedPassword } from "@/lib/statement-review";
 import {
@@ -33,6 +34,7 @@ import {
 } from "@/lib/investment-review";
 import { Button } from "@/components/ui/button";
 import { DeleteButton } from "@/components/ui/icon-action-button";
+import { TransactionSelect } from "@/components/transactions/transaction-select";
 import { controlClass } from "@/components/ui/finance";
 import { useRepoContext } from "@/state/use-repo-context";
 import { workspaceSyncRequestedEvent } from "@/state/use-workspace-sync";
@@ -83,6 +85,7 @@ export function InvestmentReviews({ client, ownerId }: { client: Client; ownerId
   const [busy, setBusy] = useState(false);
   const [page, setPage] = useState(0);
   const [localInvestments, setLocalInvestments] = useState<Investment[]>([]);
+  const [localTransactions, setLocalTransactions] = useState<Transaction[]>([]);
   const [savedPasswords, setSavedPasswords] = useState<SavedPassword[] | undefined>(undefined);
   const [passwordsError, setPasswordsError] = useState("");
 
@@ -121,6 +124,21 @@ export function InvestmentReviews({ client, ownerId }: { client: Client; ownerId
       alive = false;
     };
   }, [ctx, imports]);
+
+  // local synced transactions for existing-transaction linking on purchase/distribution approval
+  useEffect(() => {
+    if (!ctx) return;
+    let alive = true;
+    void transactionsRepository(ctx)
+      .list()
+      .then((list) => {
+        if (alive) setLocalTransactions(list.filter((t) => !t.deletedAt));
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [ctx]);
 
   // reuse existing saved-password management (B4.2); authoritative server list
   const loadPasswords = useCallback(async () => {
@@ -245,6 +263,7 @@ export function InvestmentReviews({ client, ownerId }: { client: Client; ownerId
           key={imp.id}
           imp={imp}
           investments={localInvestments}
+          linkedTransactions={localTransactions}
           busy={busy}
           onChanged={reloadNow}
           onError={setError}
@@ -320,6 +339,7 @@ export function InvestmentReviews({ client, ownerId }: { client: Client; ownerId
 function InvestmentCard({
   imp,
   investments,
+  linkedTransactions,
   busy,
   onChanged,
   onError,
@@ -328,6 +348,7 @@ function InvestmentCard({
 }: {
   imp: InvestmentImportView;
   investments: Investment[];
+  linkedTransactions: Transaction[];
   busy: boolean;
   onChanged: () => void;
   onError: (m: string) => void;
@@ -660,6 +681,7 @@ function InvestmentCard({
                 key={l.id}
                 line={l}
                 investments={investments}
+                linkedTransactions={linkedTransactions}
                 mapping={mapping}
                 setMapping={setMapping}
                 onApprove={(id, investmentId, approval) =>
@@ -844,6 +866,7 @@ function HoldingLine({
 function TransactionLine({
   line,
   investments,
+  linkedTransactions,
   mapping,
   setMapping,
   onApprove,
@@ -851,6 +874,7 @@ function TransactionLine({
 }: {
   line: InvestmentLine;
   investments: Investment[];
+  linkedTransactions: Transaction[];
   mapping: Record<string, string>;
   setMapping: (fn: (m: Record<string, string>) => Record<string, string>) => void;
   onApprove: (lineId: string, investmentId: string, approval: InvestmentApproval) => void;
@@ -896,6 +920,21 @@ function TransactionLine({
   const [net, setNet] = useState("");
   const [withheld, setWithheld] = useState("");
   const [error, setError] = useState("");
+  const [existingTransactionId, setExistingTransactionId] = useState("");
+  const amountMinor = amt?.minor ?? null;
+  const dateValue = c.date ?? null;
+  const linkable = transactionKind === "purchase" || transactionKind === "dividend" || transactionKind === "charge" || transactionKind === "tax";
+  const eligibleTransactions = linkable && amountMinor !== null && dateValue !== null
+    ? linkedTransactions.filter((tx) => {
+        if (tx.deletedAt !== undefined) return false;
+        if (tx.amountMinor !== amountMinor) return false;
+        if (tx.localDate !== dateValue) return false;
+        if (transactionKind === "dividend") return tx.type === "income" || tx.type === "dividend";
+        if (transactionKind === "charge" || transactionKind === "tax")
+          return tx.type === "expense" || tx.type === "taxAndFee";
+        return tx.type === "expense" || tx.type === "taxAndFee"; // purchase
+      })
+    : [];
 
   function submit() {
     if (!supported || !chosen) return;
@@ -918,7 +957,11 @@ function TransactionLine({
         line.id,
         chosen,
         transactionKind === "purchase"
-          ? { kind: "purchase", directCharges: { complete, items: directCharges } }
+          ? {
+              kind: "purchase",
+              directCharges: { complete, items: directCharges },
+              ...(existingTransactionId ? { existingTransactionId } : {}),
+            }
           : { kind: "sale", directCharges, chargesComplete: true },
       );
     } else if (
@@ -944,6 +987,7 @@ function TransactionLine({
         kind: transactionKind,
         grossAmountMinor: grossAmount.value,
         netAmountMinor: netAmount.value,
+        ...(existingTransactionId ? { existingTransactionId } : {}),
         ...(withholding ? { withheldAmountMinor: withholding.value } : {}),
         ...(reinvest && acquisitionDate ? { reinvestedOn: acquisitionDate } : {}),
       });
@@ -1002,6 +1046,24 @@ function TransactionLine({
               </option>
             ))}
           </select>
+        </label>
+      )}
+      {!decided && supported && chosen && linkable && eligibleTransactions.length > 0 && (
+        <label className="block">
+          Link to existing booked transaction
+          <TransactionSelect
+            id={`link-txn-${line.id}`}
+            value={existingTransactionId}
+            onChange={(event) => setExistingTransactionId(event.target.value)}
+            aria-label="Link investment evidence to existing booked transaction"
+          >
+            <option value="">None — historical evidence only</option>
+            {eligibleTransactions.map((tx) => (
+              <option key={tx.id} value={tx.id}>
+                {tx.localDate} · {tx.type} · {formatPaise(tx.amountMinor)}
+              </option>
+            ))}
+          </TransactionSelect>
         </label>
       )}
       {!decided && supported && chosen && (

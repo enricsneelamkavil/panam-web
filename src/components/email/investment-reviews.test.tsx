@@ -4,13 +4,20 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { InvestmentReviews } from "./investment-reviews";
 import type { FinancialImportsClient } from "./financial-imports";
 import { investment } from "@/domain/testing/factories";
-import type { Investment } from "@/domain/models/entities";
+import type { Investment, Transaction } from "@/domain/models/entities";
 import type { InvestmentImportView, InvestmentLine } from "@/lib/investment-review";
 
-const testState = vi.hoisted(() => ({ holdings: [] as Investment[], ctx: {} }));
+const testState = vi.hoisted(() => ({
+  holdings: [] as Investment[],
+  transactions: [] as Transaction[],
+  ctx: {},
+}));
 vi.mock("@/state/use-repo-context", () => ({ useRepoContext: () => testState.ctx }));
 vi.mock("@/data/repositories/investments", () => ({
   investmentsRepository: () => ({ list: async () => testState.holdings }),
+}));
+vi.mock("@/data/repositories/transactions", () => ({
+  transactionsRepository: () => ({ list: async () => testState.transactions }),
 }));
 
 const IMPORT_ID = "11111111-1111-4111-8111-111111111111";
@@ -104,6 +111,7 @@ const originalFetch = globalThis.fetch;
 afterEach(() => {
   globalThis.fetch = originalFetch;
   testState.holdings = [];
+  testState.transactions = [];
   vi.restoreAllMocks();
 });
 
@@ -289,6 +297,86 @@ describe("InvestmentReviews", () => {
         confirmed: true,
         investmentMapping: { [LINE_ID]: source.id },
         financialApprovals: { [LINE_ID]: { kind: "transfer", destinationId: destination.id } },
+      }),
+    );
+  });
+
+  it("links a purchase to an existing booked transaction via existingTransactionId", async () => {
+    mockPasswords();
+    const source = investment({
+      id: INVESTMENT_ID,
+      accountId: "source-account",
+      name: "Source equity",
+      isin: "INE009A01029",
+    });
+    testState.holdings = [source];
+    testState.transactions = [
+      {
+        id: "txn-existing",
+        type: "expense",
+        amountMinor: 500000,
+        localDate: "2026-10-31",
+        accountId: "bank-account",
+        occurredAt: Date.parse("2026-10-31"),
+      } as Transaction,
+    ];
+    const line = holdingLine({
+      kind: "investment-transaction",
+      extracted: {
+        ...holdingLine().extracted,
+        kind: "investment-transaction",
+        transactionKind: "purchase",
+        securityName: "Source equity",
+        isin: source.isin!,
+        date: "2026-10-31",
+        sourceProof: "a".repeat(64),
+        sourceText: "Purchase of Source equity INE009A01029 2026-10-31 quantity 2.500",
+        quantity: { value: "2.500", source: "2.500" },
+        unitPriceDecimal: { value: "200000.00", source: "200000.00" },
+        amountMinor: { minor: 500000, source: "500000.00" },
+        possibleDuplicate: false,
+        quantityDiscrepancy: false,
+      },
+    });
+    const api = client([imp({ lines: [line] })]);
+    render(<InvestmentReviews client={api} ownerId={INVESTMENT_ID} />);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /Approve historical purchase/ })).toBeTruthy(),
+    );
+    // Select investment mapping
+    fireEvent.change(screen.getByLabelText("Confirm investment mapping"), {
+      target: { value: source.id },
+    });
+    // Link existing transaction
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /Link investment evidence to existing booked transaction/ }),
+      ).toBeTruthy(),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: /Link investment evidence to existing booked transaction/,
+      }),
+    );
+    fireEvent.click(await screen.findByText(/expense/));
+    fireEvent.click(await screen.findByRole("button", { name: /Approve historical purchase/ }));
+    await waitFor(() =>
+      expect(
+        vi.mocked(api.json).mock.calls.find(([, path]) => path === "/investments/decide")?.[2],
+      ).toMatchObject({
+        operation: "approve",
+        id: IMPORT_ID,
+        revision: IMPORT_ID,
+        selected: [LINE_ID],
+        confirmed: true,
+        investmentMapping: { [LINE_ID]: source.id },
+        financialApprovals: {
+          [LINE_ID]: {
+            kind: "purchase",
+            existingTransactionId: "txn-existing",
+            directCharges: { complete: false, items: [] },
+          },
+        },
       }),
     );
   });

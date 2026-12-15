@@ -1397,3 +1397,48 @@ multi-document outcomes, partial sections, new-posting vs evidence-link distinct
 transactions, recovery/review navigation, reload continuity, local/authenticated separation, owner
 switching, stable session dependencies, and no financial mutation from viewing/filtering. All 1082
 frontend/domain tests across 113 files pass; functional checklist remains at 424 entries.
+
+## 30. FI2.16 — advanced demat posting through the existing investment engine
+
+FI2.16 connects eligible imported investment evidence to existing acquisition/disposal/distribution
+operations through the existing M1–M9 investment engine and FI2 financial import infrastructure. It
+adds no second investment accounting engine, no new migration, and no funded (new cash movement)
+posting through import approval.
+
+- **Verified backend contract** (`backend/investment-approval.ts`, `prepareInvestmentOperation`):
+  authenticated import approvals apply evidence to holdings and may link an existing booked
+  transaction (`existingTransactionId`) or use `kind: "historical"` (no cash movement). They
+  **never create newly posted ledger transactions** — purchases link to existing debits or are
+  historical, sales use `historical` proceeds, distributions link existing payments or are
+  historical, transfers move holdings without transactions. This confirms FI2.15's investment
+  counting assumption (`imported: 0`, `linked` when `transactionId` is set).
+- **Frontend gap fixed** (`src/components/email/investment-reviews.tsx`, `TransactionLine`):
+  the frontend had full UI for purchase/sale/transfer/distribution approval but never passed
+  `existingTransactionId`, so purchases and distributions could never link to existing booked
+  transactions. Added `existingTransactionId` selection for purchase and dividend/charge/tax
+  kinds, filtering eligible local transactions by type, amount, and date, and passing it through
+  to the backend `financialApprovals`. Sale proceeds remain `historical` (no existing-linked or
+  funded proceeds in the backend contract).
+- **Demonstrated gap**: domain layer (`investment-purchase-evidence.ts`,
+  `investment-distributions.ts`) supports `kind: "funded"` (new cash movement/debit), but the
+  backend `prepareInvestmentOperation` does not route to it. Adding funded mode through import
+  approval would create new ledger transactions, contradicting FI2.15 and requiring account
+  selection + new transaction creation. Documented as a limitation; funded acquisitions and
+  distribution proceeds use manual workflows per M8.
+- **Duplicate prevention**: reuse existing workspace lock, operation receipts
+  (`command_receipts`), idempotent exact retries, conflicting operation ID rejection, overlap
+  prevention (same source evidence not approved twice for a holding), and atomic commit of
+  financial effects + evidence + approval decisions.
+- **Local/authenticated boundaries**: standalone local approval preserved; downloaded cloud
+  workspaces do not gain an independent local posting path; authenticated approvals remain
+  owner-authorized (server-side `withOwner` + `X-Panam-Workspace-Owner` header); no passwords,
+  drafts, or OCR-derived evidence silently transferred; no new sync protocol.
+- **Import history counting**: FI2.15 `imported: 0` for investments remains correct — investment
+  approvals apply evidence (neutral `applied` count) and link existing transactions (`linked`
+  count when `transactionId` is set). No newly posted transactions are created.
+- Local verification used Node 24.15.0 and npm 11.18.0. `verify:fast`, `verify:frontend`
+  (coverage 85/80/85/85 floors met), canonical static export (143 precache entries), export
+  secret scan, `PANAM_HOSTED_BUILD=1` AL1 refusal, `secrets:staged`, `git diff --check` all
+  pass. Backend unchanged (0-line diff vs baseline); migrations 001–027 and 029 unchanged;
+  028/030 unused. 1084 frontend tests across 113 files pass; functional checklist remains at
+  424 entries.
