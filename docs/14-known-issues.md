@@ -1662,3 +1662,33 @@ Webpack production export succeeded on Node 24.15.0 and generated the expected *
     submission requires the original file and explicit consent. The server uses its own text
     extraction, which can differ from browser OCR. Protected files may require a separate unlock
     in authenticated review. Advanced demat expansion remains deferred.
+
+## FI2.15 — unified financial import history and progress (implemented)
+
+- **Implemented:** Unified import-history surface inside Financial Imports
+  (`src/components/email/import-history-panel.tsx`), wired into `src/components/email/financial-imports.tsx`
+  alongside Sources, Review and Passwords navigation. Local manual-PDF sessions are exposed via a new
+  `onSessionsChange` callback on `StatementImportScreen` (`DocumentSession` type exported).
+- **Scope:** Observational history only. No new import engine, processing queue, speculative history
+  subsystem, alternative posting path, or new migration (migrations 001–027 and 029 unchanged; 028
+  and 030 unused). All 1082 frontend/domain tests pass across 113 files; coverage thresholds
+  unchanged; canonical static export produces 143 precache entries; AL1 hosted-build refusal intact.
+- **States reused:** Gmail `runStatus` (pending/retry/rate_limited/reauthorize/stopped/complete),
+  `STATEMENT_STATUS_LABEL` (source-added/password-required/unlocked/malformed/needs-review/
+  incomplete-extraction/partially-reviewed/review-complete/ignored/approved/source-removed),
+  `importReviewProgress`, and local `DocumentSession.status` (idle/processing/ready/noExtractableText/
+  passwordRequired/failed). Extraction success is never equated with financial approval.
+- **Counting semantics:** newly posted transactions vs evidence links to existing transactions vs
+  pending vs rejected vs extraction failures are counted separately; a linked evidence record is not
+  counted as a newly posted transaction; multiple evidence links to one transaction do not inflate
+  counts; genuine repeated movements remain distinct. Investment approvals report applied evidence
+  (not transactions) since none are newly posted ledger transactions.
+- **Limitations:** Local manual-PDF extraction sessions are transient — `File` objects and in-flight
+  extraction do not survive reload, and local-device history entries are labeled as such; persisted
+  review candidates are recovered separately via the existing local review queue. Local drafts,
+  passwords, and OCR-derived candidates are never silently transferred to authenticated history.
+  Gmail staged sources expand to add to review (existing `STAGED_STATEMENT_EVENT`/`STAGED_INVESTMENT_EVENT`
+  flow); no history deletion, bulk reversal, or automatic financial-approval retry is offered. Owner
+  changes re-fetch history via the stable `ownerId` primitive (no unstable session-object identity);
+  stale in-flight responses abort on unmount. No real credentials, hosted services, or production
+  data; synthetic fixtures only in tests (`import-history-panel.test.tsx`, 11 cases).

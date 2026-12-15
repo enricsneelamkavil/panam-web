@@ -1345,3 +1345,55 @@ matches and never implies automatic linking or that distinct rows represent the 
 The approving device must use its downloaded owner workspace and resolve its pending or parked
 sync intent first. PostgreSQL cannot see untransmitted intent from another offline device. The
 sync boundary prevents that older statement approval from adding a second authoritative posting.
+
+## 29. FI2.15 — unified financial import history and progress
+
+FI2.15 adds a unified import-history surface inside Financial Imports alongside existing Sources,
+Review and Passwords navigation, reusing existing persisted records and lifecycle contracts. It adds
+no import engine, processing queue, speculative history subsystem, or new migration.
+
+- **Unified History surface** (`src/components/email/import-history-panel.tsx`): chronological import
+  activity across local-device manual PDF sessions and authenticated records (Gmail fetch runs,
+  statements, investment statements), each with source and document identification, actual
+  processing/review status, timestamps, and imported/linked/rejected/pending counts where supported.
+  Document-level and section-level summaries appear in expandable details. Loading, empty, error and
+  retry states are provided, with simple source and status filters. Entries link to existing
+  unresolved reviews (Gmail staged sources expand to add to review). Local-device history is clearly
+  distinguished from authenticated history; records are never combined solely on filename or sender.
+- **Processing progress**: actual supported lifecycle states — queued/processing (extraction),
+  password required, extraction failed, ready for review, partially reviewed/approved, complete —
+  adapted from `STATEMENT_STATUS_LABEL`, `importReviewProgress`, Gmail `runStatus`, and local
+  `DocumentSession.status`. Extraction success is never equated with financial approval; no invented
+  percentages or completion times; determinate counts only where actual totals exist; independent
+  document outcomes preserved in multi-PDF batches.
+- **Financial outcome accuracy**: distinguishes newly posted transactions, evidence links to existing
+  transactions, pending review items, rejected/unresolved items, extraction failures, and partially
+  approved account sections. A linked evidence record is not counted as a newly posted transaction;
+  multiple evidence links to one transaction do not inflate counts; genuine repeated movements remain
+  distinct. History is observational — viewing/filtering never mutates financial records.
+- **Recovery and navigation**: reuse existing actions (resume pending review, unlock protected
+  document, retry failed extraction where supported, inspect completed review details). No
+  unrestricted retries, no automatic financial-approval retry, no destructive history deletion or
+  bulk reversal. Completed approvals remain locked per existing rules.
+- **Persistence and workspace boundaries**: recovers authenticated history from existing
+  server-persisted records after reload; local manual-PDF sessions are transient (File objects and
+  extraction sessions do not survive reload) and are clearly labeled as such; local drafts/passwords
+  are never silently transferred to authenticated history. FI2.13 restrictions preserved (standalone
+  local workspaces retain local approval; downloaded cloud workspaces keep offline drafts but reject
+  unsafe local posting; authenticated review owns statement approval). V1/V2 backup contracts
+  preserved; no new migration required (migrations 001–027 and 029 unchanged; 028 and 030 unused).
+- **Security and lifecycle**: server-side owner authorization and existing RLS preserved; owner changes
+  re-fetch history via stable `ownerId` primitive (no unstable session-object identity, addressing the
+  FI2.14 render-loop regression); stale async responses aborted on unmount/owner change. No passwords,
+  unlock tokens, or raw document contents exposed; synthetic fixtures only in tests.
+
+Local verification used Node 24.15.0 and npm 11.18.0. `verify:fast` (typecheck, lint, docs:check,
+secrets:tracked) passed; `verify:frontend` passed coverage thresholds 85/80/85/85 and produced the
+canonical static export (143 precache entries); the `PANAM_HOSTED_BUILD=1` build is intentionally
+refused by the AL1 deployment hold. New focused regressions in
+`src/components/email/import-history-panel.test.tsx` (11 cases) cover history navigation/empty states,
+source identification, processing and review status, extraction-without-approval, independent
+multi-document outcomes, partial sections, new-posting vs evidence-link distinction, repeated
+transactions, recovery/review navigation, reload continuity, local/authenticated separation, owner
+switching, stable session dependencies, and no financial mutation from viewing/filtering. All 1082
+frontend/domain tests across 113 files pass; functional checklist remains at 424 entries.

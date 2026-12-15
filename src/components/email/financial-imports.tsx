@@ -8,7 +8,9 @@ import { StatementReviews, STAGED_STATEMENT_EVENT } from "./statement-reviews";
 import { InvestmentReviews, STAGED_INVESTMENT_EVENT } from "./investment-reviews";
 import { RetentionControls } from "./retention-controls";
 import { StatementImportScreen } from "./statement-import-screen";
+import type { DocumentSession } from "./statement-import-screen";
 import { PasswordsPanel } from "./passwords-panel";
+import { ImportHistoryPanel } from "./import-history-panel";
 import { Button } from "@/components/ui/button";
 import { EditButton, DeleteButton } from "@/components/ui/icon-action-button";
 import { PageHeader } from "@/components/ui/finance";
@@ -51,6 +53,11 @@ type Rule = z.infer<typeof ruleFields>;
 export type FinancialImportsClient = ReturnType<typeof importsClient>;
 type Client = FinancialImportsClient;
 
+const stagedReviews = [
+  { kind: "statement", event: STAGED_STATEMENT_EVENT, label: "statement" },
+  { kind: "demat", event: STAGED_INVESTMENT_EVENT, label: "investment" },
+] as const;
+
 function importsClient(ownerId: string, signal: AbortSignal) {
   async function request(path = "", body?: object) {
     const multipart = body instanceof FormData;
@@ -78,11 +85,6 @@ function importsClient(ownerId: string, signal: AbortSignal) {
     },
   };
 }
-
-const stagedReviews = [
-  { kind: "statement", event: STAGED_STATEMENT_EVENT, label: "statement" },
-  { kind: "demat", event: STAGED_INVESTMENT_EVENT, label: "investment" },
-] as const;
 
 function RuleEditor({
   existing,
@@ -187,7 +189,7 @@ function RuleEditor({
   );
 }
 
-function Results({
+export function Results({
   client,
   runId,
   targets,
@@ -355,7 +357,13 @@ function Pagination({
   );
 }
 
-function ImportsWorkspace({ ownerId }: { ownerId: string }) {
+function ImportsWorkspace({
+  ownerId,
+  localSessions,
+}: {
+  ownerId: string;
+  localSessions: DocumentSession[];
+}) {
   const [state, setState] = useState<Overview>();
   const [client, setClient] = useState<Client>();
   const [error, setError] = useState("");
@@ -366,7 +374,6 @@ function ImportsWorkspace({ ownerId }: { ownerId: string }) {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [page, setPage] = useState(0);
-  const [selected, setSelected] = useState<string>();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -456,7 +463,6 @@ function ImportsWorkspace({ ownerId }: { ownerId: string }) {
         await refresh(0);
         if (status === "busy")
           setFetchError("A fetch step is running on another device. Refresh for its progress.");
-        if (status === "complete") setSelected(id);
         return;
       }
       if (++step % 4 === 0) await refresh(0);
@@ -701,39 +707,15 @@ function ImportsWorkspace({ ownerId }: { ownerId: string }) {
           {client && <StatementReviews client={client} ownerId={ownerId} />}
           {client && <InvestmentReviews client={client} ownerId={ownerId} />}
           {client && <RetentionControls client={client} />}
-          <section className="admin-section space-y-3" aria-labelledby="financial-history">
-            <h2 className="font-semibold" id="financial-history">
-              Import history
-            </h2>
-            {!state.history.length && <p>No finished fetches yet.</p>}
-            <ul className="divide-y">
-              {state.history.map((entry) => (
-                <li className="space-y-3 py-3" key={entry.id}>
-                  <button
-                    className="text-left underline"
-                    type="button"
-                    aria-expanded={selected === entry.id}
-                    onClick={() => setSelected(selected === entry.id ? undefined : entry.id)}
-                  >
-                    {dateTime.format(new Date(entry.startedAt))} · {statuses[entry.status]}
-                  </button>
-                  <p className="text-muted-foreground">
-                    {entry.matched} matched · {entry.staged} new · {entry.finishedRules} of{" "}
-                    {entry.totalRules} rules checked
-                    {entry.omitted > 0 && ` · ${entry.omitted} with omitted content`}
-                  </p>
-                  {selected === entry.id && client && (
-                    <Results client={client} runId={entry.id} targets={state.targets} />
-                  )}
-                </li>
-              ))}
-            </ul>
-            <Pagination
-              page={page}
-              more={state.moreHistory}
-              change={(next) => void act(() => refresh(next))}
+          {client && (
+            <ImportHistoryPanel
+              client={client}
+              ownerId={ownerId}
+              gmailHistory={state.history ?? []}
+              targets={state.targets ?? []}
+              localSessions={localSessions}
             />
-          </section>
+          )}
         </>
       )}
     </div>
@@ -744,6 +726,8 @@ export function FinancialImports() {
   const session = useCloudSession();
   const [client, setClient] = useState<FinancialImportsClient>();
   const [ownerId, setOwnerId] = useState<string>();
+  // Local manual-PDF document sessions (transient, this device only), surfaced in unified history.
+  const [localSessions, setLocalSessions] = useState<DocumentSession[]>([]);
   useEffect(() => {
     const controller = new AbortController();
     if (session) {
@@ -775,6 +759,7 @@ export function FinancialImports() {
           title="Bank/card statement import"
           source="statement"
           session={session ?? null}
+          onSessionsChange={setLocalSessions}
         />
       </section>
       {/* Unified password management entry point: local device vault and authenticated cloud
@@ -792,7 +777,13 @@ export function FinancialImports() {
           .
         </p>
       ) : (
-        session && <ImportsWorkspace key={session.ownerId} ownerId={session.ownerId} />
+        session && (
+          <ImportsWorkspace
+            key={session.ownerId}
+            ownerId={session.ownerId}
+            localSessions={localSessions}
+          />
+        )
       )}
     </section>
   );

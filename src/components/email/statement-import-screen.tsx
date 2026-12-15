@@ -37,11 +37,15 @@ export function StatementImportScreen({
   title = "Bank/card statement import",
   source = "statement",
   session,
+  onSessionsChange,
 }: {
   title?: string;
   source?: string;
   /** Authenticated cloud session, when present. */
   session?: { ownerId: string; guest: boolean } | null;
+  /** Notifies the parent (Financial Imports) of the current local document sessions so
+   *  local-device import history can be surfaced alongside authenticated history. */
+  onSessionsChange?: (sessions: DocumentSession[]) => void;
 }) {
   const ctx = useRepoContext();
   const cloudSession = session ?? null;
@@ -54,6 +58,13 @@ export function StatementImportScreen({
   // state and account selection, and posts through the existing per-document
   // review boundary. The batch itself is never a financial approval authority.
   const [sessions, setSessions] = useState<DocumentSession[]>([]);
+  // Surface local-device document sessions as transient local import history.
+  // These sessions do not survive reload (File objects and in-flight extraction
+  // are not persisted); persisted review candidates are recovered separately by
+  // the local review queue.
+  useEffect(() => {
+    onSessionsChange?.(sessions);
+  }, [sessions, onSessionsChange]);
   const [batchStatus, setBatchStatus] = useState<"idle" | "processing">("idle");
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -673,7 +684,7 @@ export function StatementImportScreen({
   );
 }
 
-interface DocumentSession {
+export interface DocumentSession {
   id: string;
   file: File;
   status: "idle" | "processing" | "ready" | "noExtractableText" | "passwordRequired" | "failed";
