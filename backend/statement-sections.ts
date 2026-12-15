@@ -23,8 +23,9 @@ type VerifiedRow = Pick<
 > & {
   referenceHash?: string;
 };
-type SourceReview =
-  { mode: "single"; identity: StatementSourceIdentity; verifiedRows?: VerifiedRow[] } | Sections;
+type SourceReview = { textDigest?: string } & (
+  { mode: "single"; identity: StatementSourceIdentity; verifiedRows?: VerifiedRow[] } | Sections
+);
 const incompleteWarning =
   "Some pages could not be fully extracted. This document remains in review.";
 
@@ -108,11 +109,15 @@ export async function persistStatementClassification(
 ): Promise<SourceReview> {
   const source = await readSourceReview(client, id);
   if (source.source_deleted_at) throw new HttpError(404, "Statement source not found.");
+  // Match the earlier browser fingerprint for advisory review only. The bytes
+  // still identify the document, and identical text can occur in distinct PDFs.
+  const textDigest = incomplete ? undefined : digest(text.replace(/\r\n/g, "\n").trim());
   if (source.section_review?.mode === "sections") {
     const review = source.section_review;
     if (incomplete && !review.warnings.includes(incompleteWarning)) {
       review.warnings.push(incompleteWarning);
       delete review.extractionVerified;
+      delete review.textDigest;
       for (const section of review.sections) {
         if (section.state === "pending" || section.state === "failed") {
           section.state = "unresolved";
@@ -120,13 +125,20 @@ export async function persistStatementClassification(
         }
       }
       await writeSourceReview(client, id, review);
-    } else if (!incomplete && !review.extractionVerified) {
+    } else if (textDigest && (!review.extractionVerified || !review.textDigest)) {
       review.extractionVerified = true;
+      review.textDigest ??= textDigest;
       await writeSourceReview(client, id, review);
     }
     return review;
   }
-  if (source.section_review?.verifiedRows && !incomplete) return source.section_review;
+  if (source.section_review?.verifiedRows && textDigest) {
+    if (!source.section_review.textDigest) {
+      source.section_review.textDigest = textDigest;
+      await writeSourceReview(client, id, source.section_review);
+    }
+    return source.section_review;
+  }
 
   const parsed = parseStatementDocument(text, [], []);
   const sections = parsed.sections;
@@ -141,6 +153,7 @@ export async function persistStatementClassification(
     const { institution, instrument, accountLastFour } = sections[0]!;
     const review = {
       mode: "single",
+      ...(textDigest && { textDigest }),
       identity: { institution, instrument, accountLastFour },
       verifiedRows: parsed.lines.map(
         ({ amountMinor, isCredit, localDate, sourceLine, sourceText }) => {
@@ -159,11 +172,11 @@ export async function persistStatementClassification(
     return review;
   }
 
-  const review: Sections = {
+  const review: Sections & Pick<SourceReview, "textDigest"> = {
     mode: "sections",
     sections: [],
     warnings: incomplete ? [incompleteWarning] : [],
-    ...(!incomplete ? { extractionVerified: true } : {}),
+    ...(textDigest && { extractionVerified: true, textDigest }),
   };
   // A historical document-wide approval cannot be reliably assigned to a new section.
   // Preserve the old ledger links and block any further posting from this document.

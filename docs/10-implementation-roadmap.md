@@ -1327,3 +1327,21 @@ genuinely required but was not needed. FI2.13.1 unified Sources/Review is implem
 is implemented on the same branch.
 
 See `docs/14-known-issues.md` for remaining limitations.
+
+## 28. FI2.13-SAFETY — statement posting authority
+
+Local workspaces continue to post approved statement candidates in IndexedDB. In a downloaded
+cloud workspace, browser extraction and local drafts remain available, and authenticated review
+owns statement posting. Generic transaction entry must not consume cloud statement drafts.
+
+The existing PostgreSQL workspace lock serializes authenticated import posting with legacy
+statement approval commands received by sync. Replay an acknowledged command using its existing
+receipt. A first-time legacy statement posting may reach the owner ledger before authenticated
+financial import activity. After that boundary, keep the legacy approval pending for resolution
+instead of applying a second financial effect. Legacy approvals already synchronized remain
+available for explicit, evidence-only linking. Original-byte source identity adds possible ledger
+matches and never implies automatic linking or that distinct rows represent the same movement.
+
+The approving device must use its downloaded owner workspace and resolve its pending or parked
+sync intent first. PostgreSQL cannot see untransmitted intent from another offline device. The
+sync boundary prevents that older statement approval from adding a second authoritative posting.

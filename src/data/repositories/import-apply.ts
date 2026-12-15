@@ -9,6 +9,7 @@ import { parseSmartSuggestion } from "@/domain/import/transactionParser";
 import { approvedTransactionId, importCandidatesRepository } from "./import-candidates";
 import { runUnitOfWork } from "./unit-of-work";
 import type { RepoContext } from "./run";
+import { isCloudDatabase } from "./sync-outbox";
 
 export type ConfirmedImportResult = {
   transaction: Transaction;
@@ -48,6 +49,9 @@ export async function applyConfirmedCandidate(
     const amountMinor = patch.amountMinor ?? suggestion.amountMinor;
     const localDate = patch.localDate ?? suggestion.localDate;
     const batch = await repo.getBatch(candidate.batchId);
+    if (!batch) throw new Error("Candidate source is unavailable.");
+    if (batch.kind === "statement" && isCloudDatabase(ctx.db))
+      throw new Error("Approve cloud statement entries in authenticated review.");
     if (suggestion.sectionId && !suggestion.sectionTargetAccountId)
       throw new Error(
         "Prepare this statement section again with an explicitly selected target account.",

@@ -31,6 +31,7 @@ import {
   statementLineTypes,
   statementReconciliationSchema,
   statementStatus,
+  statementSourceSubmittedEvent,
   statementsSchema,
   STATEMENT_STATUS_LABEL,
   typeAllowedForDirection,
@@ -2590,6 +2591,16 @@ export function StatementReviews({
 
   const reloadStatements = useCallback(() => setReload((n) => n + 1), []);
 
+  useEffect(() => {
+    function onSubmitted(event: Event) {
+      if ((event as CustomEvent<string>).detail !== ownerId) return;
+      setPage(0);
+      reloadStatements();
+    }
+    window.addEventListener(statementSourceSubmittedEvent, onSubmitted);
+    return () => window.removeEventListener(statementSourceSubmittedEvent, onSubmitted);
+  }, [ownerId, reloadStatements]);
+
   // Server-authoritative accounts + categories for mapping; approval is re-checked server-side.
   useEffect(() => {
     let alive = true;
@@ -2714,9 +2725,12 @@ export function StatementReviews({
 
   // Guard approval on pending local changes, like B4.1.
   const guardApproval = useCallback(async (): Promise<boolean> => {
-    if (!ctx) return true;
+    if (!ctx || !isDownloadedWorkspace(ctx, ownerId)) {
+      setError("Open your authenticated cloud workspace to approve statement entries.");
+      return false;
+    }
     try {
-      if (isDownloadedWorkspace(ctx, ownerId) && (await hasQueuedWorkspaceChanges(ctx))) {
+      if (await hasQueuedWorkspaceChanges(ctx)) {
         window.dispatchEvent(new Event(workspaceSyncRequestedEvent));
         setError(
           "This device has pending ledger changes. Once they sync or are resolved, review matches and try again.",
@@ -2724,7 +2738,8 @@ export function StatementReviews({
         return false;
       }
     } catch {
-      // server re-checks authoritatively
+      setError("Could not check pending ledger changes. Reopen your cloud workspace and retry.");
+      return false;
     }
     return true;
   }, [ctx, ownerId]);

@@ -30,7 +30,10 @@ function firstQueued(db: PanamDatabase) {
   return db.meta.where(":id").startsWith(queuePrefix).first();
 }
 
-const conflict = z.object({ conflict: checkpointSchema });
+const conflict = z.object({
+  conflict: checkpointSchema,
+  statementApprovalRejected: z.literal(true).optional(),
+});
 const acknowledgement = z.object({ acknowledged: checkpointSchema });
 
 type Transport = typeof fetch;
@@ -162,9 +165,19 @@ export async function syncWorkspace(
       signal.throwIfAborted();
       const current = checkpointSchema.parse((await db.meta.get(checkpointKey))?.value);
       if (current.epoch !== base.epoch || current.revision !== base.revision) return "pending";
+      if (state.kind === "push") {
+        const item = await db.meta.get(state.key);
+        if ((item?.value as QueuedCommand | undefined)?.id !== state.command.id) return "pending";
+      }
       if (rejected.success) {
+        if (state.kind === "push" && rejected.data.statementApprovalRejected)
+          await db.meta.put({
+            key: state.key,
+            value: { ...state.command, statementApprovalRejected: true },
+          });
         const ownerSettings =
           state.kind === "push" &&
+          !rejected.data.statementApprovalRejected &&
           rejected.data.conflict.epoch === base.epoch &&
           rejected.data.conflict.revision > base.revision &&
           state.command.changes.every(({ store }) => store === "settings");

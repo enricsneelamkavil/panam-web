@@ -35,6 +35,7 @@ import {
 } from "@/data/repositories/import-candidates";
 import { runUnitOfWork } from "@/data/repositories/unit-of-work";
 import { settingsRepository } from "@/data/repositories/settings";
+import { isCloudDatabase } from "@/data/repositories/sync-outbox";
 import { transactionsRepository } from "@/data/repositories/transactions";
 import type { RepoContext } from "@/data/repositories/run";
 import { newId } from "@/lib/ids";
@@ -507,7 +508,7 @@ export function TransactionNew() {
           <StatementReconciliation
             transactions={transactions}
             accounts={accounts}
-            applySuggestion={applySuggestion}
+            applySuggestion={ctx && !isCloudDatabase(ctx.db) ? applySuggestion : undefined}
           />
         ) : null}
         <PersistedCandidateReview key={persistedKey} ctx={ctx} applySuggestion={applySuggestion} />
@@ -537,8 +538,12 @@ function PersistedCandidateReview({
     async function load() {
       if (!ctx) return;
       try {
-        const rows = await importCandidatesRepository(ctx).list();
-        if (!cancelled) setItems(rows);
+        const repository = importCandidatesRepository(ctx);
+        const rows = await repository.list();
+        const statementIds = new Set(
+          isCloudDatabase(ctx.db) ? (await repository.listStatementCandidates()).map(({ id }) => id) : [],
+        );
+        if (!cancelled) setItems(rows.filter(({ id }) => !statementIds.has(id)));
       } catch {}
     }
     void load();
@@ -614,7 +619,7 @@ function StatementReconciliation({
 }: {
   transactions: readonly Transaction[];
   accounts: readonly Account[];
-  applySuggestion: (suggestion: SmartTransactionSuggestion) => void;
+  applySuggestion: ((suggestion: SmartTransactionSuggestion) => void) | undefined;
 }) {
   const [amount, setAmount] = useState("");
   const [localDate, setLocalDate] = useState("");
@@ -638,8 +643,9 @@ function StatementReconciliation({
     <section className="rounded border p-3 text-sm">
       <h2 className="font-semibold">Match a statement line</h2>
       <p className="text-xs">
-        Check an entry against existing transactions by amount, date and account. Review unmatched
-        entries before saving.
+        Check an entry against existing transactions by amount, date and account. {applySuggestion
+          ? "Review unmatched entries before saving."
+          : "Use Financial Imports to review unmatched statement entries."}
       </p>
       <div className="grid gap-2 sm:grid-cols-2">
         <input
@@ -682,7 +688,7 @@ function StatementReconciliation({
               <span>
                 {u.rawDescription} {u.parsed.type} {u.parsed.amountMinor}
               </span>
-              <button
+              {applySuggestion && <button
                 type="button"
                 className="underline"
                 onClick={() =>
@@ -702,7 +708,7 @@ function StatementReconciliation({
                 }
               >
                 Review unmatched
-              </button>
+              </button>}
             </div>
           ))}
         </div>

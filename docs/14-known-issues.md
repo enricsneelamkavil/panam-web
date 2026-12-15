@@ -1576,7 +1576,7 @@ Webpack production export succeeded on Node 24.15.0 and generated the expected *
   multi-PDF upload (local, always), feeding transaction/statement/demat review. Local candidates are
   never silently transferred to an authenticated workspace; that bridge is FI2.13.2.
 - **FI2.13.2 implemented — offline/authenticated bridge:** Complete on branch
-  `fi2-unified-import-experience` (FI2.13.1 checkpoint `8b6ec5a` → FI2.13.2 commit). An explicit
+  `fi2-unified-import-experience` (foundation `78c14ca`, documentation `8b6ec5a`, bridge `1b2a0be`). An explicit
   "Submit to authenticated review" action on each ready local PDF document uploads
   the original PDF bytes to the existing authenticated source endpoint
   (`POST /api/financial-imports/statements/source`), which establishes original-byte
@@ -1617,41 +1617,48 @@ Webpack production export succeeded on Node 24.15.0 and generated the expected *
     validated per request). Local submission state is stored separately from authenticated
     review state; local candidates are not marked financially approved merely because
     review creation succeeds; local source evidence is never deleted automatically.
-  - **Cross-mode duplicate financial effects (NOT established — escalation blocker):**
-    local candidates (IndexedDB `importCandidatesRepository` via `applyConfirmedCandidate`)
-    and authenticated statement reviews (PostgreSQL `statement_imports`/`postStatementLine`)
-    are uncoordinated systems. The bridge does not mark local candidates as submitted, so
-    after a PDF is submitted to authenticated review and approved there, the same local
-    candidates remain independently approvable and could post a duplicate financial effect.
-    Conversely, authenticated approval of a statement line from a submitted PDF has no
-    awareness of an already-posted local transaction. Within-mode duplicate prevention works
-    (FI2.11 explicit duplicate linking/separate posting, `statementMatches`/`resolveDuplicateDecision`,
-    local `PossibleStatementMatchError`), but cross-mode reconciliation cannot be established
-    safely within this timebox without a migration plus cross-repository coordination.
-    Preserved as a safe checkpoint; exact blocker reported for Codex High escalation.
-    Do not claim cross-mode duplicate posting is prevented.
+  - **FI2.13-SAFETY posting authority:** Downloaded owner workspaces keep browser statement
+    drafts for offline review. New statement approvals use PostgreSQL. The IndexedDB approval
+    repository rejects cloud statement candidates, and generic transaction entry does not prefill
+    those drafts. Standalone local workspaces keep the existing local approval path. A signed-in
+    user who opens a preserved local workspace must switch to the downloaded cloud workspace
+    before submitting or approving there. The bridge UI remains available to linked Google owners.
+  - **Legacy approvals and synchronization:** The owner-scoped PostgreSQL workspace lock covers
+    both approval and sync. An earlier statement approval can synchronize before the owner's first
+    authenticated financial import. After an authenticated import, unacknowledged legacy statement
+    approvals require explicit sync review, even at the current revision. The full pending command
+    stays visible, can be parked, and is archived when the owner keeps the cloud version.
+    Identical acknowledged commands still replay their original receipts. A synchronized local
+    posting is eligible for explicit linking. The original-byte digest and the legacy extracted-text
+    fingerprint can suggest earlier transactions even after a review correction. Linking still
+    requires an eligible ledger match and an explicit decision.
+  - **Remaining cross-device limit:** An authenticated approval can proceed while another offline
+    device holds an older, untransmitted approval. PostgreSQL cannot observe that pending intent
+    until the device reconnects. The sync boundary prevents its second authoritative posting and
+    leaves the intent for the owner's review. A transaction created as an ordinary manual entry
+    in an older client has no statement provenance to enforce this rule. Separately maintained
+    local-only ledgers are independent. No cross-device cutover acceptance is claimed for these cases.
   - Authenticated candidate editing: reuse of the existing authenticated statement
-    review surface (`StatementReviews`) supports corrections to amount, date,
-    description, type, account, category, and payment method via `section-save` /
-    `rewriteReviewLines` with server-side validation (`validateApprovalDraft`,
-    `requireStatementAccount`, `statementMatches`). Already-booked lines are locked
-    (`decision === "imported"`). Unsupported edits are unavailable, not simulated.
+    review surface supports amount, date, description, type, account, category, and payment-method
+    corrections for single-account reviews. Multi-account sections retain verified amount, date
+    and description and support target account, type, category and payment method. Source references
+    and extracted evidence stay unchanged. Matching decisions are versioned and booked rows remain locked.
   - Existing financial review integration: transferred documents route into the
     existing authenticated `StatementReviews` surface. Reuses account/payment-method
     mappings, multi-account section membership, explicit duplicate linking, explicit
     separate posting, atomic approval, partial approval, independent section completion,
     FI2.12 balance agreement, and missing-evidence states. `balanceAgreed` does not
     imply full row-level reconciliation. No balancing transactions.
-  - UI: bridge button shown per ready document when authenticated; states for local
-    extraction ready, submission pending, submission failed, review created/reused,
-    awaiting explicit approval, and existing effects requiring resolution. Retry
-    without duplicate effects (SHA-256 dedup). Mobile responsive, privacy masking,
-    accessible controls retained.
+  - UI: from the downloaded cloud workspace, the bridge shows per-document submission status and
+    refreshes that owner's statement reviews after success. The original file stays available in
+    the browser session for retry. Reload requires explicit file reselection.
   - Synchronization and backup: existing sync.pull/sync.push and V2 restore preserve
-    approved financial effects and portable evidence relationships. Raw PDFs, passwords,
-    credentials, and operational synchronization history are not included in portable backups.
+    approved financial effects and portable evidence relationships. V2 restores the relationships
+    and ledger effects. Operational review restoration is unsupported. Portable backups exclude raw
+    PDFs, passwords, credentials, and operational synchronization history. V1 export retains its
+    evidence-loss safeguard.
   - Remaining limitations: hosted deployment remains blocked (AL1 guard). Full
     row-level ledger reconciliation remains unsupported. Offline-to-authenticated
-    automatic transfer remains absent (explicit user action required). Cross-mode duplicate
-    prevention between local candidates and authenticated reviews is not established
-    (escalation blocker). Advanced demat expansion is not implemented.
+    submission requires the original file and explicit consent. The server uses its own text
+    extraction, which can differ from browser OCR. Protected files may require a separate unlock
+    in authenticated review. Advanced demat expansion remains deferred.

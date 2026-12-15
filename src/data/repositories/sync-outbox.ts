@@ -26,6 +26,7 @@ export type QueuedCommand = {
   changes: Change[];
   before?: Change[];
   staleDependency?: boolean;
+  statementApprovalRejected?: true;
   base?: Checkpoint;
 };
 

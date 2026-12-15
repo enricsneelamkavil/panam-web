@@ -97,6 +97,7 @@ export async function findLedgerMatches(
   client: PoolClient,
   candidate: Posting,
   referenceTransactions: readonly string[] = [],
+  sourceTransactions: readonly string[] = [],
 ) {
   const { rows } = await client.query<
     LedgerPosting & {
@@ -117,17 +118,23 @@ export async function findLedgerMatches(
          OR EXISTS (SELECT 1 FROM panam.statement_review_lines r WHERE r.owner_id=t.owner_id AND r.transaction_id=t.id)) AS imported,
         (t.is_lending_repayment OR t.is_card_payment_settlement) AS is_special
      FROM panam.transactions t
-     WHERE t.deleted_at_ms IS NULL AND t.amount_minor>0
-       AND t.local_date BETWEEN $1::date-${DATE_TOLERANCE_DAYS} AND $1::date+${DATE_TOLERANCE_DAYS}
-       AND (t.account_id=$2 OR t.to_account_id=$2) AND t.amount_minor=$3
-       AND (t.type=ANY($4::panam.transaction_type[]) OR t.type IN ('selfTransfer','cashWithdrawal'))
-     ORDER BY (t.id=ANY($5::text[])) DESC,t.local_date,t.id LIMIT 10`,
+     WHERE t.deleted_at_ms IS NULL AND t.amount_minor>0 AND (
+       t.id=ANY($6::text[]) OR (
+         t.local_date BETWEEN $1::date-${DATE_TOLERANCE_DAYS} AND $1::date+${DATE_TOLERANCE_DAYS}
+         AND (t.account_id=$2 OR t.to_account_id=$2) AND t.amount_minor=$3
+         AND (t.type=ANY($4::panam.transaction_type[]) OR t.type IN ('selfTransfer','cashWithdrawal'))
+       ))
+     ORDER BY (t.id=ANY($5::text[])) DESC,
+       (cardinality($6::text[])=0 OR (t.account_id=$2 AND t.amount_minor=$3
+         AND t.local_date BETWEEN $1::date-${DATE_TOLERANCE_DAYS} AND $1::date+${DATE_TOLERANCE_DAYS})) DESC NULLS LAST,
+       (t.id=ANY($6::text[])) DESC,t.local_date,t.id LIMIT 10`,
     [
       candidate.localDate,
       candidate.accountId,
       candidate.amountMinor,
       postingTypes[candidate.direction],
       referenceTransactions,
+      sourceTransactions,
     ],
   );
   return rows;

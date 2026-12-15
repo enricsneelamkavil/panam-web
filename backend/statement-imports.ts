@@ -997,6 +997,7 @@ export function statementImports(db: Pool, keys: Record<string, string>, activeK
             input.id,
             verified?.referenceHash,
             !!verified,
+            await syncedStatementTransactions(client, input.id),
           );
           return { duplicateToken, matches };
         });
@@ -1301,6 +1302,7 @@ async function statementMatches(
   statementId: string,
   referenceHash?: string,
   canLink = true,
+  sourceTransactions: readonly string[] = [],
 ) {
   const posting = {
     accountId: draft.accountId,
@@ -1310,7 +1312,7 @@ async function statementMatches(
   };
   const references = await networkReferenceMatches(client, posting, referenceHash);
   const referenceTransactions = [...references.matching].sort();
-  const rows = await findLedgerMatches(client, posting, referenceTransactions);
+  const rows = await findLedgerMatches(client, posting, referenceTransactions, sourceTransactions);
   const alreadyLinked = rows.length
     ? new Set(
         (
@@ -1352,6 +1354,26 @@ async function statementMatches(
     referenceHash,
     referenceTransactions,
   };
+}
+
+/** Local approval provenance is advisory. Original bytes establish document
+ * identity. The earlier extracted-text fingerprint can only suggest a match. */
+async function syncedStatementTransactions(client: PoolClient, statementId: string) {
+  const { rows } = await client.query<{ id: string }>(
+    `SELECT DISTINCT c.payload->>'approvedTransactionId' AS id
+     FROM panam.statement_imports s
+     JOIN panam.import_candidates c ON c.owner_id=s.owner_id
+     JOIN panam.import_batches b ON b.owner_id=c.owner_id AND b.id=c.batch_id
+     WHERE s.id=$1 AND b.kind='statement' AND c.status='accepted'
+       AND jsonb_typeof(c.payload->'approvedTransactionId')='string'
+       AND (
+         starts_with(c.fingerprint, 'statement-section:' || encode(s.sha256,'hex') || ':') OR
+         starts_with(c.fingerprint, 'statement-section:' || (s.section_review->>'textDigest') || ':')
+       )
+     ORDER BY id`,
+    [statementId],
+  );
+  return rows.map(({ id }) => id);
 }
 
 function findVerifiedRow(
@@ -1436,6 +1458,7 @@ async function approveLine(
     statementId,
     verified?.referenceHash,
     !!verified,
+    await syncedStatementTransactions(client, statementId),
   );
   return postStatementLine(
     client,
@@ -1695,6 +1718,8 @@ async function decideSection(
       readDraft(input.lineId),
       id,
       referenceHash(input.lineId),
+      true,
+      await syncedStatementTransactions(client, id),
     );
     return { duplicateToken, matches };
   }
@@ -1719,6 +1744,7 @@ async function decideSection(
       draft: z.infer<typeof statementDraft>;
       matches: Awaited<ReturnType<typeof statementMatches>>;
     }[] = [];
+    const sourceTransactions = await syncedStatementTransactions(client, id);
     // Use the ledger as it stood before this section's atomic approval. Distinct
     // printed occurrences can have identical dates and amounts.
     for (const lineId of pending.keys()) {
@@ -1740,7 +1766,9 @@ async function decideSection(
           "Two selected rows share the same reliable reference. Review them individually.",
         );
       }
-      const matches = await statementMatches(client, lineId, revision, draft, id, reference);
+      const matches = await statementMatches(
+        client, lineId, revision, draft, id, reference, true, sourceTransactions,
+      );
       posting.push({ lineId, draft, matches });
     }
     for (const { lineId, draft, matches } of posting) {

@@ -6,6 +6,8 @@ import type { StatementFacts } from "@/domain/import/statementDocument";
 import type { StatementLineItem } from "@/domain/import/statementReconciler";
 import type { PaymentMethod, TransactionType } from "@/domain/models/entities";
 
+export const statementSourceSubmittedEvent = "panam:statement-source-submitted";
+
 /** Transaction types the statement backend accepts on an approved line. */
 export const statementLineTypes = [
   "income",

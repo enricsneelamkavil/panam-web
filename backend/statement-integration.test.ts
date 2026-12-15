@@ -39,6 +39,10 @@ import { runUnitOfWork } from "../src/data/repositories/unit-of-work";
 import { createTestDatabase } from "../src/data/testing/harness";
 import { parseStatementDocument } from "../src/domain/import/statementDocument";
 import { flowTotals } from "../src/domain/services/aggregation";
+import { investmentInclusiveNetWorth } from "../src/domain/services/investment-net-worth";
+import { startOfLocalDayInstant } from "../src/domain/dates";
+import { archivePrefix, queuePrefix } from "../src/data/repositories/sync-outbox";
+import type { RepoContext } from "../src/data/repositories/run";
 import { emailReviews, reviewResult } from "../src/lib/transaction-email-review";
 import { statementSchema } from "../src/lib/statement-review";
 import type { Workspace } from "../src/data/cloud/workspace";
@@ -258,6 +262,30 @@ async function hydrateAuthenticatedReplica(request: typeof fetch, ownerId: strin
   }
 }
 
+async function guest(target: ReturnType<typeof createApi>, operator: ReturnType<typeof pool>) {
+  const response = await transport(
+    "",
+    "",
+    target,
+  )("/api/auth/sign-in/anonymous", {
+    method: "POST",
+  });
+  expect(response.status).toBe(204);
+  const cookie = response.headers
+    .getSetCookie()
+    .find((value) => value.includes("session_token="))!
+    .split(";")[0]!;
+  const session = await transport(cookie, "", target)("/api/session");
+  const { ownerId } = (await session.json()) as { ownerId: string };
+  const user = (
+    await operator.query<{ auth_user_id: string }>(
+      "SELECT auth_user_id FROM panam.owner_identities WHERE owner_id=$1",
+      [ownerId],
+    )
+  ).rows[0]!.auth_user_id;
+  return { cookie, ownerId, user, request: transport(cookie, ownerId, target) };
+}
+
 beforeAll(async () => {
   const url = new URL(process.env.PANAM_B42_TEST_URL!);
   if (
@@ -307,33 +335,9 @@ beforeAll(async () => {
   )).rows).toEqual(["statement_review_lines", "transaction_email_reviews", "transactions"]
     .map((relname) => ({ relname, relrowsecurity: true, relforcerowsecurity: true })));
 
-  async function guest(target: ReturnType<typeof createApi>) {
-    const response = await transport(
-      "",
-      "",
-      target,
-    )("/api/auth/sign-in/anonymous", {
-      method: "POST",
-    });
-    expect(response.status).toBe(204);
-    const cookie = response.headers
-      .getSetCookie()
-      .find((value) => value.includes("session_token="))!
-      .split(";")[0]!;
-    const session = await transport(cookie, "", target)("/api/session");
-    const { ownerId } = (await session.json()) as { ownerId: string };
-    const user = (
-      await operator.query<{ auth_user_id: string }>(
-        "SELECT auth_user_id FROM panam.owner_identities WHERE owner_id=$1",
-        [ownerId],
-      )
-    ).rows[0]!.auth_user_id;
-    return { cookie, ownerId, user, request: transport(cookie, ownerId, target) };
-  }
-
-  const one = await guest(api);
+  const one = await guest(api, operator);
   // Second independent authenticated session on the same owner (separate device).
-  const separateSession = await guest(otherApi);
+  const separateSession = await guest(otherApi, operator);
   await operator.query('UPDATE public.session SET "userId"=$1 WHERE "userId"=$2', [
     one.user,
     separateSession.user,
@@ -341,7 +345,7 @@ beforeAll(async () => {
   const two = transport(separateSession.cookie, one.ownerId, otherApi);
   expect(await (await two("/api/session")).json()).toMatchObject({ ownerId: one.ownerId });
   expect(separateSession.cookie).not.toEqual(one.cookie);
-  const other = await guest(otherApi);
+  const other = await guest(otherApi, operator);
 
   // Link Google on owner one so B4.1 transaction-email reviews are available.
   const subject = randomUUID();
@@ -4091,4 +4095,536 @@ it("posts identical printed rows separately while rejecting a second claim on th
   expect(await statementLedger(accountId)).toEqual({
     balance: 800_000, transactions: 2, revision: afterFirst.revision + 1, changes: afterFirst.changes + 1,
   });
+  const workspace = await hydrateAuthenticatedReplica(two, one.ownerId);
+  try {
+    const entries = await workspace.transactions.where("accountId").equals(accountId).toArray();
+    expect(entries).toMatchObject(Array(2).fill({
+      accountId, categoryId, localDate: "2026-11-05", amountMinor: 100_000, type: "expense",
+    }));
+    expect(flowTotals(entries)).toEqual({
+      incomeMinor: 0, grossExpenseMinor: 200_000, refundMinor: 0, netExpenseMinor: 200_000,
+    });
+  } finally {
+    workspace.close();
+  }
+});
+
+it("FI2.13 reconciles one PDF when authenticated correction differs from the local draft", async () => {
+  const { one, two, operator, categoryId } = ctx;
+  const accountId = await freshAccount(operator, one.ownerId, "bank", "1234", 1_000_000);
+  const db = await hydrateAuthenticatedReplica(one.request, one.ownerId);
+  try {
+    const local = createRepoContext(db);
+    const sync = () => syncWorkspace(local, one.ownerId, AbortSignal.timeout(15_000), one.request);
+    const bytes = syntheticStatementPdf(hdfc("05/11/2026 BRIDGE CAFE 1,000.00 DR"));
+    const pdf = await extractStatementPdf(bytes);
+    if (pdf.status !== "ok") throw new Error("Fixture PDF did not extract.");
+    const document = parseStatementDocument(pdf.text, [], []);
+    const draft = await prepareLocalStatementSection(
+      local,
+      document,
+      document.sections[0]!.sectionId,
+      "bridge-cafe.pdf",
+      createHash("sha256").update(bytes).digest("hex"),
+      accountId,
+    );
+    expect(draft.created).toHaveLength(1);
+    const [candidateId] = draft.created;
+    expect(await sync()).toBe("synced");
+    const before = await statementLedger(accountId);
+    const source = await uploadStatement(one.request, bytes, "bridge-cafe.pdf");
+    expect(await statementLedger(accountId)).toEqual(before);
+    expect(await uploadStatement(two, bytes, "bridge-cafe-reselected.pdf")).toMatchObject({
+      id: source.id,
+      duplicate: true,
+    });
+    const unlocked = await unlock(two, source.id, { accountId });
+    const parsed = parseStatementDocument(unlocked.text!, [], []);
+    await saveDrafts(
+      two,
+      source.id,
+      parsed.facts,
+      parsed.lines.map((line) => ({
+        ...line,
+        amountMinor: 99_999,
+        type: "expense",
+        accountId,
+        categoryId,
+        paymentMethod: "upi",
+      })),
+    );
+    const review = await reviewSnapshot(source.id, two);
+    const approveOnce = (request: typeof fetch) =>
+      approve(request, source.id, [review.lines[0]!.id], review.revision);
+    const [approved, retried] = await Promise.all([approveOnce(one.request), approveOnce(two)]);
+    expect(approved.outcomes[0]).toMatchObject({ status: "imported" });
+    expect(retried).toEqual(approved);
+    expect(await sync()).toBe("synced");
+    const cloudTransactionId = approved.outcomes[0]!.transactionId!;
+    expect(await db.transactions.get(cloudTransactionId)).toMatchObject({
+      amountMinor: 99_999,
+      localDate: "2026-11-05",
+      accountId,
+      categoryId,
+      paymentMethod: "upi",
+      financialImportEvidence: [
+        { kind: "manual-statement", sourceId: source.id, rowId: review.lines[0]!.id },
+      ],
+    });
+    const reimport = await prepareLocalStatementSection(
+      local,
+      document,
+      document.sections[0]!.sectionId,
+      "reimport.pdf",
+      createHash("sha256").update(bytes).digest("hex"),
+      accountId,
+    );
+    expect(reimport.created).toEqual([]);
+    const reloaded = await hydrateAuthenticatedReplica(two, one.ownerId);
+    try {
+      const attempts = await Promise.allSettled([
+        applyConfirmedCandidate(local, { id: candidateId! }, { categoryId }),
+        applyConfirmedCandidate(
+          createRepoContext(reloaded),
+          { id: candidateId! },
+          { categoryId },
+          { confirmSeparateStatementEntry: true },
+        ),
+      ]);
+      expect(attempts).toEqual(
+        Array(2).fill({
+          status: "rejected",
+          reason: new Error("Approve cloud statement entries in authenticated review."),
+        }),
+      );
+    } finally {
+      reloaded.close();
+    }
+    expect(await hasQueuedWorkspaceChanges(local)).toBe(false);
+    expect(await db.importCandidates.get(candidateId!)).toMatchObject({ status: "pending" });
+    const entries = await db.transactions.where("accountId").equals(accountId).toArray();
+    expect(entries.map(({ id }) => id)).toEqual([cloudTransactionId]);
+    expect(flowTotals(entries)).toEqual({
+      incomeMinor: 0,
+      grossExpenseMinor: 99_999,
+      refundMinor: 0,
+      netExpenseMinor: 99_999,
+    });
+    expect(await statementLedger(accountId)).toEqual({
+      balance: 900_001,
+      transactions: 1,
+      revision: before.revision + 1,
+      changes: before.changes + 1,
+    });
+  } finally {
+    db.close();
+  }
+});
+
+async function pendingLegacyStatement(
+  local: RepoContext,
+  bytes: Uint8Array,
+  accountId: string,
+  categoryId: string,
+  syncDraft: () => Promise<string>,
+  useTextFingerprint = false,
+) {
+  const pdf = await extractStatementPdf(bytes);
+  if (pdf.status !== "ok") throw new Error("Fixture PDF did not extract.");
+  const document = parseStatementDocument(pdf.text, [], []);
+  const {
+    created: [id],
+  } = await prepareLocalStatementSection(
+    local,
+    document,
+    document.sections[0]!.sectionId,
+    "legacy-pending.pdf",
+    createHash("sha256")
+      .update(useTextFingerprint ? pdf.text.replace(/\r\n/g, "\n").trim() : bytes)
+      .digest("hex"),
+    accountId,
+  );
+  if (!id) throw new Error("Expected one legacy draft.");
+  expect(await syncDraft()).toBe("synced");
+  const line = document.lines[0]!;
+  // Recreate the pre-safety IndexedDB command using its actual transaction and
+  // candidate writes. The current public approval repository rejects this on a replica.
+  const transaction = await runUnitOfWork(local, async (uow) => {
+    const booked = await uow.transactions.create({
+      accountId,
+      categoryId,
+      paymentMethod: "upi",
+      amountMinor: line.amountMinor,
+      occurredAt: startOfLocalDayInstant(line.localDate),
+      localDate: line.localDate,
+      note: line.description,
+      merchantName: line.description,
+      type: "expense",
+      isSplit: false,
+      isLendingRepayment: false,
+      isCardPaymentSettlement: false,
+    });
+    await uow.rebuildEvents();
+    await importCandidatesRepository(uow.ctx).recordApproval(id, booked.id);
+    return booked;
+  });
+  return { id, transaction };
+}
+
+async function reviewBridgePdf(
+  request: typeof fetch,
+  bytes: Uint8Array,
+  accountId: string,
+  categoryId: string,
+  options: { amountMinor?: number } = {},
+) {
+  const source = await uploadStatement(request, bytes, "legacy-pending.pdf");
+  const extracted = await unlock(request, source.id, { accountId });
+  expect(extracted.status).toBe("unlocked");
+  const document = parseStatementDocument(extracted.text!, [], []);
+  await saveDrafts(
+    request,
+    source.id,
+    document.facts,
+    document.lines.map((line) => ({
+      ...line,
+      ...(options.amountMinor !== undefined && { amountMinor: options.amountMinor }),
+      accountId,
+      categoryId,
+      paymentMethod: "upi",
+      type: "expense",
+    })),
+  );
+  return reviewSnapshot(source.id, request);
+}
+
+async function financialSnapshot(request: typeof fetch) {
+  const result = await request("/api/workspace");
+  expect(result.status).toBe(200);
+  const {
+    workspace: { backup },
+  } = (await result.json()) as { workspace: Workspace };
+  return {
+    accounts: backup.accounts,
+    transactions: backup.transactions.map(({ financialImportEvidence, ...value }) => {
+      void financialImportEvidence;
+      return value;
+    }),
+    flow: flowTotals(backup.transactions),
+    investments: backup.investments,
+    netWorth: investmentInclusiveNetWorth(backup.accounts, backup.investments, "2026-12-15"),
+  };
+}
+
+it.each([false, true])(
+  "FI2.13 syncs an earlier local approval and links without financial mutation (legacy text fingerprint: %s)",
+  async (useTextFingerprint) => {
+    const { api, operator, other } = ctx;
+    const { ownerId, request } = await guest(api, operator);
+    const source = await createTestDatabase();
+    const fixture = await runUnitOfWork(createRepoContext(source.db), async (uow) => ({
+      account: await uow.accounts.create({
+        name: "FI2.13 isolated bank",
+        type: "bank",
+        balanceMinor: 1_000_000,
+        lastFourDigits: "1234",
+      }),
+      category: await uow.categories.create({
+        name: "Fixture food",
+        icon: "Tag",
+        colorIndex: 1,
+        isPreset: false,
+      }),
+      investment: await uow.investments.create({
+        instrumentType: "stock",
+        name: "Fixture holding",
+        amountMinor: 40_000,
+        date: "2026-10-01",
+        note: "",
+        isRecurring: false,
+        isActive: true,
+        isPaused: false,
+        autopayEnabled: false,
+        priorAmountMinor: 0,
+        currentValueMinor: 55_000,
+        lastValuationDate: "2026-11-05",
+        valuations: [
+          {
+            id: randomUUID(),
+            valuationDate: "2026-11-05",
+            marketValueMinor: 55_000,
+            confirmed: true,
+          },
+        ],
+      }),
+    }));
+    const { account, category, investment } = fixture;
+    expect(
+      (await request("/api/workspace", post(await captureWorkspace(createRepoContext(source.db)))))
+        .status,
+    ).toBe(200);
+    const cache = await hydrateAuthenticatedReplica(request, ownerId);
+    const local = createRepoContext(cache);
+    const bytes = syntheticStatementPdf(hdfc("05/11/2026 SYNC AND LINK CAFE 1,000.00 DR"));
+    const sync = (send = request) =>
+      syncWorkspace(local, ownerId, AbortSignal.timeout(15_000), send);
+    try {
+      const before = await financialSnapshot(request);
+      expect(before.transactions).toEqual([]);
+      expect(before.netWorth).toMatchObject({
+        accountBasedMinor: 1_000_000,
+        reliableInvestmentValueMinor: 55_000,
+        investmentInclusiveMinor: 1_055_000,
+      });
+      const legacy = await pendingLegacyStatement(
+        local,
+        bytes,
+        account.id,
+        category.id,
+        sync,
+        useTextFingerprint,
+      );
+      const review = await reviewBridgePdf(request, bytes, account.id, category.id);
+      expect(await hasQueuedWorkspaceChanges(local)).toBe(true);
+      expect(await financialSnapshot(request)).toEqual(before);
+
+      const switched = transport(other.cookie, ownerId, ctx.otherApi);
+      expect(await sync(switched)).toBe("session");
+      expect(await hasQueuedWorkspaceChanges(local)).toBe(true);
+      let lost = false;
+      const dropAck: typeof fetch = async (path, init) => {
+        const response = await request(path, init);
+        if (
+          String(path) === "/api/sync/push" &&
+          response.ok &&
+          (JSON.parse(String(init?.body)) as { changes: { store: string }[] }).changes.some(
+            ({ store }) => store === "transactions",
+          )
+        ) {
+          lost = true;
+          throw new Error("Lost acknowledgement");
+        }
+        return response;
+      };
+      await expect(sync(dropAck)).rejects.toThrow("Lost acknowledgement");
+      expect(lost).toBe(true);
+      expect(await hasQueuedWorkspaceChanges(local)).toBe(true);
+      const booked = await financialSnapshot(request);
+      expect(booked.transactions).toEqual([legacy.transaction]);
+      expect(booked.accounts.find(({ id }) => id === account.id)?.balanceMinor).toBe(900_000);
+      expect(booked.flow).toEqual({
+        incomeMinor: 0,
+        grossExpenseMinor: 100_000,
+        refundMinor: 0,
+        netExpenseMinor: 100_000,
+      });
+      expect(booked.investments).toEqual([investment]);
+      expect(booked.netWorth).toMatchObject({
+        accountBasedMinor: 900_000,
+        reliableInvestmentValueMinor: 55_000,
+        investmentInclusiveMinor: 955_000,
+      });
+      expect(await sync()).toBe("synced");
+      expect(await hasQueuedWorkspaceChanges(local)).toBe(false);
+
+      const line = review.lines[0]!;
+      const possible = await duplicateReview(request, review.id, review.revision, line.id);
+      expect(possible.matches).toMatchObject([{ id: legacy.transaction.id, linkable: true }]);
+      const implicit = await approve(request, review.id, [line.id], review.revision);
+      expect(implicit.outcomes[0]).toMatchObject({
+        status: "failed",
+        message: expect.stringMatching(/possible matching ledger/i),
+      });
+      expect(await financialSnapshot(request)).toEqual(booked);
+
+      // A financial correction invalidates the old decision. Original extracted fields survive.
+      await saveDrafts(request, review.id, review.metadata!, [
+        {
+          ...line.confirmed,
+          sourceLineId: line.id,
+          amountMinor: 99_999,
+        },
+      ]);
+      const edited = await reviewSnapshot(review.id, request);
+      expect(edited.lines[0]).toMatchObject({
+        extracted: line.extracted,
+        confirmed: { amountMinor: 99_999 },
+      });
+      const advisory = await duplicateReview(request, edited.id, edited.revision, line.id);
+      expect(advisory.matches).toMatchObject([{ id: legacy.transaction.id, linkable: false }]);
+      expect(advisory.duplicateToken).not.toBe(possible.duplicateToken);
+      expect(
+        await resolveStatement(
+          request,
+          edited.id,
+          edited.revision,
+          line.id,
+          possible.duplicateToken,
+          legacy.transaction.id,
+        ),
+      ).toMatchObject({ status: "failed" });
+      expect(await financialSnapshot(request)).toEqual(booked);
+      await saveDrafts(request, review.id, review.metadata!, [
+        { ...line.confirmed, sourceLineId: line.id },
+      ]);
+      const confirmed = await reviewSnapshot(review.id, request);
+      const matches = await duplicateReview(request, confirmed.id, confirmed.revision, line.id);
+      const link = await resolveStatement(
+        request,
+        review.id,
+        confirmed.revision,
+        line.id,
+        matches.duplicateToken,
+        legacy.transaction.id,
+      );
+      expect(link).toMatchObject({
+        status: "imported",
+        linkedExisting: true,
+        transactionId: legacy.transaction.id,
+      });
+      expect(await financialSnapshot(request)).toEqual(booked);
+      expect(await sync()).toBe("synced");
+      const evidence = [{ kind: "manual-statement", sourceId: review.id, rowId: line.id }];
+      expect(await cache.transactions.toArray()).toEqual([
+        { ...legacy.transaction, financialImportEvidence: evidence },
+      ]);
+
+      const fresh = await hydrateAuthenticatedReplica(request, ownerId);
+      const restored = await createTestDatabase();
+      try {
+        const entries = await fresh.transactions.toArray();
+        expect(entries).toEqual(await cache.transactions.toArray());
+        const portable = await exportV2Backup(fresh);
+        expect(portable).not.toMatch(
+          /%PDF-|sourceBytes|password|importCandidates|commandReceipts|syncChanges|legacy-pending\.pdf/i,
+        );
+        await expect(exportV1Backup(fresh)).rejects.toThrow(/use v2 export/i);
+        expect((await restoreBackup(restored.db, JSON.parse(portable))).ok).toBe(true);
+        expect(await restored.db.transactions.toArray()).toEqual(entries);
+        expect(await restored.db.accounts.get(account.id)).toEqual(
+          await fresh.accounts.get(account.id),
+        );
+        expect(await restored.db.investments.toArray()).toEqual([investment]);
+        expect(flowTotals(await restored.db.transactions.toArray())).toEqual(booked.flow);
+        expect(
+          investmentInclusiveNetWorth(
+            await restored.db.accounts.toArray(),
+            await restored.db.investments.toArray(),
+            "2026-12-15",
+          ),
+        ).toEqual(booked.netWorth);
+        expect(await restored.db.importCandidates.count()).toBe(0);
+      } finally {
+        fresh.close();
+        await restored.destroy();
+      }
+    } finally {
+      cache.close();
+      await source.destroy();
+    }
+  },
+);
+
+it("FI2.13 preserves a late legacy approval in explicit sync review when authenticated approval wins", async () => {
+  const { one, two, operator, categoryId } = ctx;
+  const accountId = await freshAccount(operator, one.ownerId, "bank", "1234", 1_000_000);
+  const cache = await hydrateAuthenticatedReplica(one.request, one.ownerId);
+  const local = createRepoContext(cache);
+  const bytes = syntheticStatementPdf(hdfc("05/11/2026 LATE LEGACY CAFE 1,000.00 DR"));
+  const sync = () => syncWorkspace(local, one.ownerId, AbortSignal.timeout(15_000), one.request);
+  try {
+    const legacy = await pendingLegacyStatement(local, bytes, accountId, categoryId, sync);
+    expect(await hasQueuedWorkspaceChanges(local)).toBe(true);
+    const review = await reviewBridgePdf(two, bytes, accountId, categoryId, {
+      amountMinor: 99_999,
+    });
+    const before = await statementLedger(accountId);
+    expect(before).toMatchObject({ transactions: 0, balance: 1_000_000 });
+    const [approval] = (await approve(two, review.id, [review.lines[0]!.id], review.revision))
+      .outcomes;
+    expect(approval).toMatchObject({ status: "imported" });
+    const expected = {
+      balance: 900_001,
+      transactions: 1,
+      revision: before.revision + 1,
+      changes: before.changes + 1,
+    };
+    expect(await statementLedger(accountId)).toEqual(expected);
+    const queued = await cache.meta.where(":id").startsWith(queuePrefix).first();
+    expect(JSON.stringify(queued)).toContain(legacy.transaction.id);
+    const { checkpoint } = (await (await one.request("/api/workspace")).json()) as {
+      checkpoint: Checkpoint;
+    };
+    const command = queued!.value as { version: 1; id: string; changes: unknown[] };
+    const push = await one.request(
+      "/api/sync/push",
+      post({
+        version: command.version,
+        id: command.id,
+        changes: command.changes,
+        base: checkpoint,
+      }),
+    );
+    expect(await push.json()).toEqual({ conflict: checkpoint, statementApprovalRejected: true });
+    let notifyHeld!: () => void;
+    let releaseResponse!: () => void;
+    const held = new Promise<void>((resolve) => {
+      notifyHeld = resolve;
+    });
+    const deliver = new Promise<void>((resolve) => {
+      releaseResponse = resolve;
+    });
+    const delayedResponse: typeof fetch = async (path, init) => {
+      const response = await one.request(path, init);
+      if (String(path) === "/api/sync/push") {
+        notifyHeld();
+        await deliver;
+      }
+      return response;
+    };
+    const delayedSync = syncWorkspace(
+      local,
+      one.ownerId,
+      AbortSignal.timeout(15_000),
+      delayedResponse,
+    );
+    try {
+      await held;
+      expect(await sync()).toBe("conflict");
+      expect(await cache.transactions.get(legacy.transaction.id)).toEqual(legacy.transaction);
+      expect((await cache.accounts.get(accountId))?.balanceMinor).toBe(900_000);
+      const pending = await reviewWorkspaceChanges(local, one.ownerId, one.request);
+      expect(pending.groups).toMatchObject([
+        {
+          requiresChoice: true,
+          reason: expect.stringMatching(/authenticated Financial Imports/),
+        },
+      ]);
+      expect(JSON.stringify(pending.groups[0]!.items)).toContain(legacy.transaction.id);
+      expect(await statementLedger(accountId)).toEqual(expected);
+      await applyWorkspaceReview(local, one.ownerId, pending, {});
+      expect(await hasQueuedWorkspaceChanges(local)).toBe(true);
+      const parked = await reviewWorkspaceChanges(local, one.ownerId, one.request);
+      expect(parked.groups[0]!.items[0]).toMatchObject({ parked: true });
+      expect(JSON.stringify(parked.groups[0]!.items)).toContain(legacy.transaction.id);
+      await applyWorkspaceReview(local, one.ownerId, parked, { [parked.groups[0]!.id]: "cloud" });
+      expect(await hasQueuedWorkspaceChanges(local)).toBe(false);
+      expect(
+        JSON.stringify(await cache.meta.where(":id").startsWith(archivePrefix).toArray()),
+      ).toContain(legacy.transaction.id);
+    } finally {
+      releaseResponse();
+      expect(await delayedSync).toBe("synced");
+    }
+    expect(await hasQueuedWorkspaceChanges(local)).toBe(false);
+    expect(await sync()).toBe("synced");
+    const ledger = await cache.transactions.where("accountId").equals(accountId).toArray();
+    expect(ledger).toMatchObject([
+      { id: approval!.transactionId, amountMinor: 99_999, categoryId, accountId },
+    ]);
+    expect(flowTotals(ledger)).toMatchObject({ incomeMinor: 0, netExpenseMinor: 99_999 });
+    expect(await statementLedger(accountId)).toEqual(expected);
+  } finally {
+    cache.close();
+  }
 });

@@ -24,7 +24,10 @@ import {
 } from "@/domain/import/statementDocument";
 import { accountsRepository } from "@/data/repositories/accounts";
 import { sha256 } from "@/data/cloud/migration";
+import { statementSourceSubmittedEvent } from "@/lib/statement-review";
 import { transactionsRepository } from "@/data/repositories/transactions";
+import { isDownloadedWorkspace } from "@/data/repositories/cloud-workspace";
+import { isCloudDatabase } from "@/data/repositories/sync-outbox";
 import { useRepoContext } from "@/state/use-repo-context";
 
 /** Largest PDF the authenticated source endpoint accepts (mirrors backend limit). */
@@ -37,13 +40,15 @@ export function StatementImportScreen({
 }: {
   title?: string;
   source?: string;
-  /** Authenticated cloud session, when present. Gating the bridge on this keeps
-   *  local-only import intact when the user is not signed in. */
+  /** Authenticated cloud session, when present. */
   session?: { ownerId: string; guest: boolean } | null;
 }) {
   const ctx = useRepoContext();
   const cloudSession = session ?? null;
-  const authenticated = Boolean(cloudSession && !cloudSession.guest);
+  const localApproval = Boolean(ctx && !isCloudDatabase(ctx.db));
+  const authenticated = Boolean(
+    ctx && cloudSession && !cloudSession.guest && isDownloadedWorkspace(ctx, cloudSession.ownerId),
+  );
   // One independent lifecycle session per selected PDF. A batch is an orchestration
   // layer only: every document keeps its own identity, extraction state, password
   // state and account selection, and posts through the existing per-document
@@ -71,8 +76,9 @@ export function StatementImportScreen({
   useEffect(() => {
     if (!ctx) return;
     let active = true;
-    importCandidatesRepository(ctx)
-      .list()
+    const repository = importCandidatesRepository(ctx);
+    const rows = localApproval ? repository.list() : repository.listStatementCandidates();
+    rows
       .then((rows) => {
         if (active)
           setCandidates(
@@ -87,7 +93,7 @@ export function StatementImportScreen({
     return () => {
       active = false;
     };
-  }, [ctx, queueRevision]);
+  }, [ctx, localApproval, queueRevision]);
 
   useEffect(() => {
     if (!ctx) return;
@@ -293,7 +299,7 @@ export function StatementImportScreen({
         [docSession.id]: {
           status: "failed",
           statementId: undefined,
-          error: "Sign in to an authenticated workspace before submitting.",
+          error: "Open your authenticated cloud workspace before submitting.",
         },
       }));
       return;
@@ -330,18 +336,22 @@ export function StatementImportScreen({
         error?: string;
       } | null;
       if (!response.ok) throw new Error(body?.error ?? "Could not submit to authenticated review.");
+      if (!body?.id) throw new Error("Submission could not be confirmed. Retry with this PDF.");
       setSubmission((prev) => ({
         ...prev,
         [docSession.id]: {
           status: "done",
-          statementId: body?.id,
+          statementId: body.id,
         },
       }));
       setMessage(
-        body?.duplicate
+        body.sourceRemoved
+          ? "This source was removed. Use Restore source in its authenticated review when available."
+          : body.duplicate
           ? `${docSession.file.name} is already available in your authenticated reviews.`
           : `Submitted ${docSession.file.name} to authenticated review.`,
       );
+      window.dispatchEvent(new CustomEvent(statementSourceSubmittedEvent, { detail: cloudSession!.ownerId }));
     } catch (error) {
       setSubmission((prev) => ({
         ...prev,
@@ -405,7 +415,7 @@ export function StatementImportScreen({
   }
 
   async function accept(candidate: ImportCandidate) {
-    if (!ctx) return;
+    if (!ctx || !localApproval) return;
     await runReviewAction(async () => {
       try {
         const result = await applyConfirmedCandidate(
@@ -429,7 +439,7 @@ export function StatementImportScreen({
   }
 
   async function acceptAll() {
-    if (!ctx) return;
+    if (!ctx || !localApproval) return;
     await runReviewAction(async () => {
       const ready = candidates.filter((candidate) => {
         const draft = parseSmartSuggestion(candidate.payload);
@@ -477,6 +487,17 @@ export function StatementImportScreen({
         Select one or more PDFs. Each document is extracted, unlocked and reviewed
         independently; one problem document never blocks its siblings.
       </p>
+      {ctx && !localApproval && (
+        <p className="text-sm text-muted-foreground">
+          Drafts remain available offline. Approve cloud statements in authenticated review when online.
+        </p>
+      )}
+      {localApproval && cloudSession && !cloudSession.guest && (
+        <p className="text-sm text-muted-foreground">
+          You are reviewing the local workspace. To submit a PDF for cloud review, open your cloud
+          workspace and select the original file there.
+        </p>
+      )}
       {message ? <p role="status">{message}</p> : null}
       {error ? <p role="alert">{error}</p> : null}
       <label className="block">
@@ -594,13 +615,13 @@ export function StatementImportScreen({
                     <p className="text-xs">
                       Prepare this section again to assign its target account.
                     </p>
-                  ) : (
+                  ) : localApproval ? (
                     <EditButton
                       label="Edit in transaction review"
                       href="/flow/new/?mode=statement"
                     />
-                  )}
-                  {requiresConfirmation.includes(c.id) && (
+                  ) : null}
+                  {localApproval && requiresConfirmation.includes(c.id) && (
                     <label className="mr-2">
                       <input
                         type="checkbox"
@@ -612,7 +633,7 @@ export function StatementImportScreen({
                       Import separately from possible ledger match
                     </label>
                   )}
-                  <button
+                  {localApproval && <button
                     className="underline"
                     disabled={
                       reviewBusy ||
@@ -624,24 +645,30 @@ export function StatementImportScreen({
                     onClick={() => void accept(c)}
                   >
                     Confirm entry
-                  </button>
+                  </button>}
                 </span>
               </div>
             );
           })}
-          <Button disabled={reviewBusy} onClick={() => void acceptAll()}>
-            Confirm and import all reviewed entries
-          </Button>
-          <p className="text-xs">
-            Entries that need an account or category must be edited before import.
-          </p>
+          {localApproval && (
+            <>
+              <Button disabled={reviewBusy} onClick={() => void acceptAll()}>
+                Confirm and import all reviewed entries
+              </Button>
+              <p className="text-xs">
+                Entries that need an account or category must be edited before import.
+              </p>
+            </>
+          )}
         </div>
       ) : null}
-      <p>
-        <Link className="underline" href="/flow/new/?mode=statement">
-          Manual transaction review
-        </Link>
-      </p>
+      {localApproval && (
+        <p>
+          <Link className="underline" href="/flow/new/?mode=statement">
+            Manual transaction review
+          </Link>
+        </p>
+      )}
     </section>
   );
 }
@@ -717,16 +744,16 @@ function DocumentCard({
         <div className="rounded border border-blue-500/40 bg-blue-50 p-3 space-y-2 text-sm">
           <p className="font-medium text-blue-900">Submit to authenticated review</p>
           <p className="text-blue-700 text-xs">
-            Uploads the original PDF to your authenticated Financial Imports review. Nothing is
-            posted to your ledger until you explicitly approve lines there. The original document
-            identity is preserved; identical PDFs reuse the existing review. No passwords or vault
-            credentials are transferred.
+            Uploads the original PDF for independent server extraction, which may differ from browser
+            OCR. The upload carries the PDF only. Select the original PDF again after reloading.
+            Protected PDFs may need to be unlocked separately in authenticated review. Posting requires
+            explicit approval there.
           </p>
           {submission[session.id]?.status === "pending" ? (
             <p className="text-xs text-muted-foreground">Submitting to authenticated review…</p>
           ) : submission[session.id]?.status === "done" ? (
             <p className="text-xs text-emerald-700">
-              Submitted to authenticated review. Open Financial Imports to approve its lines.
+              Submitted to authenticated review. Open Statement review below to read or unlock the source.
             </p>
           ) : submission[session.id]?.status === "failed" ? (
             <>

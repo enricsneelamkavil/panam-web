@@ -35,7 +35,7 @@ export type TestDatabase = {
 /** Opens a fresh, uniquely named database with schema v1 + seeded settings. */
 export async function createTestDatabase(options: OpenOptions = {}): Promise<TestDatabase> {
   sequence += 1;
-  const name = `panam-test-${sequence}-${Math.random().toString(36).slice(2, 8)}`;
+  const name = options.name ?? `panam-test-${sequence}-${Math.random().toString(36).slice(2, 8)}`;
   const opened = await openDatabase({ ...options, name });
   if (!opened.ok) {
     throw new Error(`test database failed to open: ${opened.error.message}`);

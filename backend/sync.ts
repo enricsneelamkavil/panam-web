@@ -467,6 +467,39 @@ export async function commitImportEvidenceLink(
   );
 }
 
+/** An older client can still send a locally approved statement and its ledger effects.
+ * Once authenticated imports have booked for this owner, the old command cannot
+ * establish whether it is a separate movement. Keep it for explicit sync review. */
+async function rejectLegacyStatementApproval(client: PoolClient, owner: string, changes: Change[]) {
+  const batches = new Set<string>();
+  for (const { store, row } of changes) {
+    if (store !== "importCandidates" || row?.status !== "accepted") continue;
+    const { payload, batchId } = row;
+    if (
+      typeof batchId === "string" && payload && typeof payload === "object" &&
+      "approvedTransactionId" in payload && typeof payload.approvedTransactionId === "string"
+    ) batches.add(batchId);
+  }
+  if (!batches.size) return false;
+
+  const includesStatementBatch = changes.some(({ store, id, row }) =>
+    store === "importBatches" && batches.has(id) && row?.kind === "statement",
+  );
+  if (!includesStatementBatch && !(await client.query(
+    "SELECT 1 FROM panam.import_batches WHERE owner_id=$1 AND id=ANY($2::text[]) AND kind='statement' LIMIT 1",
+    [owner, [...batches]],
+  )).rowCount) return false;
+
+  const { rows: [row] } = await client.query<{ used: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM panam.statement_review_lines WHERE owner_id=$1 AND decision='imported')
+         OR EXISTS (SELECT 1 FROM panam.transaction_email_reviews WHERE owner_id=$1 AND decision='imported')
+         OR EXISTS (SELECT 1 FROM panam.transactions WHERE owner_id=$1 AND financial_import_evidence <> '[]'::jsonb)
+      AS used`,
+    [owner],
+  );
+  return row?.used === true;
+}
+
 export function syncService(db: Pool, storage: Storage) {
   return {
     async push(owner: string, request: Request) {
@@ -494,6 +527,8 @@ export function syncService(db: Pool, storage: Storage) {
           if (received.hash !== hash) throw new HttpError(422, "Sync command ID was already used.");
           return received.result;
         }
+        if (await rejectLegacyStatementApproval(client, owner, command.changes))
+          return { conflict: current, statementApprovalRejected: true };
         if (current.epoch !== command.base.epoch || current.revision !== command.base.revision)
           return { conflict: current };
 

@@ -7,6 +7,7 @@ import type { StatementSection } from "@/domain/import/statementDocument";
 import type { RepoContext } from "@/data/repositories/run";
 
 import { createTestDatabase } from "@/data/testing/harness";
+import { cloudDatabaseName } from "@/data/repositories/sync-outbox";
 import { createRepoContext } from "@/data/repositories/run";
 
 const repoContext = vi.hoisted(() => ({ current: null as RepoContext | null }));
@@ -28,8 +29,8 @@ vi.mock(
 const ACCOUNT_ID = "bank-1";
 const ACCOUNT_ID2 = "bank-2";
 
-async function setupRepo() {
-  const test = await createTestDatabase();
+async function setupRepo(ownerId?: string) {
+  const test = await createTestDatabase(ownerId ? { name: cloudDatabaseName(ownerId) } : {});
   const db = test.db;
   await db.accounts.add({
     id: ACCOUNT_ID,
@@ -414,7 +415,8 @@ describe("FI2.9 multiple-PDF batch import", () => {
   });
 
   it("submits a ready local PDF to authenticated review without posting", async () => {
-    const test = await setupRepo();
+    const ownerId = "11111111-1111-4111-8111-111111111111";
+    const test = await setupRepo(ownerId);
     try {
       extractPdf.current.mockResolvedValue(pdfResult);
       parseStatementDoc.current.mockReturnValue(parsedDocument([section()]));
@@ -436,7 +438,6 @@ describe("FI2.9 multiple-PDF batch import", () => {
         }),
       );
 
-      const ownerId = "11111111-1111-4111-8111-111111111111";
       render(<StatementImportScreen session={{ ownerId, guest: false }} />);
       const input = screen.getByLabelText(/PDF statements/i);
       const file = new File(["stmt"], "stmt.pdf", { type: "application/pdf" });
@@ -451,6 +452,8 @@ describe("FI2.9 multiple-PDF batch import", () => {
 
       await waitFor(() => expect(captured.body).not.toBeNull());
       expect(captured.owner).toBe(ownerId);
+      expect([...(captured.body as FormData | null)?.keys() ?? []]).toEqual(["file"]);
+      expect(await test.db.transactions.count()).toBe(0);
       const submittedFile =
         captured.body === null ? null : (captured.body.get("file") as File | null);
       expect(submittedFile).toBeInstanceOf(File);
@@ -486,7 +489,8 @@ describe("FI2.9 multiple-PDF batch import", () => {
   });
 
   it("replaces the submit button with a done state (no double-submit via UI); server SHA-256 dedup handles re-upload", async () => {
-    const test = await setupRepo();
+    const ownerId = "11111111-1111-4111-8111-111111111111";
+    const test = await setupRepo(ownerId);
     try {
       extractPdf.current.mockResolvedValue(pdfResult);
       parseStatementDoc.current.mockReturnValue(parsedDocument([section()]));
@@ -503,7 +507,6 @@ describe("FI2.9 multiple-PDF batch import", () => {
         }),
       );
 
-      const ownerId = "11111111-1111-4111-8111-111111111111";
       render(<StatementImportScreen session={{ ownerId, guest: false }} />);
       const input = screen.getByLabelText(/PDF statements/i);
       const file = new File(["stmt"], "stmt.pdf", { type: "application/pdf" });

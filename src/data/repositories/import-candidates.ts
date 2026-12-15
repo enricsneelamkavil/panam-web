@@ -13,6 +13,7 @@ export type ImportCandidatesRepository = {
   get(id: string): Promise<ImportCandidate | undefined>;
   getBatch(id: string): Promise<ImportBatch | undefined>;
   list(): Promise<ImportCandidate[]>;
+  listStatementCandidates(): Promise<ImportCandidate[]>;
   listByFingerprintPrefix(prefix: string): Promise<ImportCandidate[]>;
   listByBatch(batchId: string): Promise<ImportCandidate[]>;
   createBatch(batch: Omit<ImportBatch, "id"> & { id?: string }): Promise<ImportBatch>;
@@ -36,6 +37,11 @@ export function importCandidatesRepository(ctx: RepoContext): ImportCandidatesRe
     get: (id) => ctx.db.importCandidates.get(id),
     getBatch: (id) => ctx.db.importBatches.get(id),
     list: () => ctx.db.importCandidates.toArray(),
+    listStatementCandidates: () =>
+      ctx.db.transaction("r", ctx.db.importBatches, ctx.db.importCandidates, async () => {
+        const batches = await ctx.db.importBatches.filter(({ kind }) => kind === "statement").primaryKeys();
+        return ctx.db.importCandidates.where("batchId").anyOf(batches).toArray();
+      }),
     listByFingerprintPrefix: (prefix) =>
       ctx.db.importCandidates.where("fingerprint").startsWith(prefix).toArray(),
     listByBatch: (batchId) => ctx.db.importCandidates.where("batchId").equals(batchId).toArray(),

@@ -3,9 +3,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { StatementReviews } from "./statement-reviews";
 import type { FinancialImportsClient } from "./financial-imports";
-import { statementSchema, type Statement } from "@/lib/statement-review";
+import { statementSchema, statementSourceSubmittedEvent, type Statement } from "@/lib/statement-review";
+import { cloudDatabaseName, parkedPrefix, queuePrefix } from "@/data/repositories/sync-outbox";
 
-import { withTestDatabase } from "@/data/testing/harness";
+import { createTestDatabase, withTestDatabase } from "@/data/testing/harness";
 import { createRepoContext, type RepoContext } from "@/data/repositories/run";
 import { accountsRepository } from "@/data/repositories/accounts";
 import { accountMappingsRepository } from "@/data/repositories/account-mappings";
@@ -107,8 +108,16 @@ function makeClient(
   } as unknown as FinancialImportsClient;
 }
 
-afterEach(() => {
+async function useOwnerCache(ownerId = "owner-1") {
+  const { db } = await createTestDatabase({ name: cloudDatabaseName(ownerId) });
+  repoContext.current = createRepoContext(db);
+  return db;
+}
+
+afterEach(async () => {
+  const db = repoContext.current?.db;
   repoContext.current = null;
+  if (db?.name.startsWith("panam-cloud-")) await db.delete();
   vi.clearAllMocks();
 });
 
@@ -265,6 +274,7 @@ describe("StatementReviews", () => {
               ],
             },
     });
+    const db = await useOwnerCache();
     render(<StatementReviews client={client} ownerId="owner-1" />);
     fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
     const choose = await screen.findByRole("button", { name: action });
@@ -274,6 +284,16 @@ describe("StatementReviews", () => {
         { operation: "matches", id: STATEMENT_ID, revision: statement.revision, lineId: LINE_ID },
       ],
     ]);
+    const pending = { key: queuePrefix + "1", value: { version: 1, changes: [] } };
+    await db.meta.put(pending);
+    fireEvent.click(choose);
+    expect(await screen.findByText(/pending ledger changes/)).toBeVisible();
+    expect(posts).toHaveBeenCalledTimes(1);
+    await db.meta.delete(pending.key);
+    await db.meta.put({ ...pending, key: parkedPrefix + "1" });
+    fireEvent.click(choose);
+    expect(posts).toHaveBeenCalledTimes(1);
+    await db.meta.delete(parkedPrefix + "1");
     fireEvent.click(choose);
     await waitFor(() =>
       expect(posts).toHaveBeenLastCalledWith("/statements/decide", {
@@ -455,6 +475,7 @@ describe("StatementReviews", () => {
         return {};
       },
     });
+    await useOwnerCache();
     render(<StatementReviews client={client} ownerId="owner-1" />);
     await waitFor(() => expect(screen.getByDisplayValue("Synthetic cafe")).toBeInTheDocument());
     const approveButtons = screen.getAllByRole("button", { name: /^approve$/i });
@@ -613,6 +634,7 @@ it("routes a staged protected PDF through section review and reloads durable par
     staged.push(syntheticStatement({ metadata: {}, lines: [] }));
     return new Response(JSON.stringify({ id: STATEMENT_ID }));
   });
+  await useOwnerCache();
   const { unmount } = render(<StatementReviews client={client} ownerId="owner-1" />);
   window.dispatchEvent(
     new CustomEvent("panam:add-staged-statement", {
@@ -777,4 +799,16 @@ it("offers independent remembered targets and treats a different section choice 
       unmount();
     }
   });
+});
+
+it("refreshes the submitted source only in the owning statement review", async () => {
+  const rows: Statement[] = [];
+  const client = makeClient({ statements: rows });
+  render(<StatementReviews client={client} ownerId="owner-1" />);
+  await waitFor(() => expect(client.json).toHaveBeenCalledWith(expect.anything(), "/statements?offset=0"));
+  rows.push(syntheticStatement());
+  window.dispatchEvent(new CustomEvent(statementSourceSubmittedEvent, { detail: "other-owner" }));
+  expect(screen.queryByText("synthetic-statement.pdf")).toBeNull();
+  window.dispatchEvent(new CustomEvent(statementSourceSubmittedEvent, { detail: "owner-1" }));
+  expect(await screen.findByText("synthetic-statement.pdf")).toBeVisible();
 });

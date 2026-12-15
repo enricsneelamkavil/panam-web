@@ -756,6 +756,7 @@ export function FinancialImports() {
           Local candidates are never silently transferred to an authenticated workspace.
         </p>
         <StatementImportScreen
+          key={session?.ownerId ?? "local"}
           title="Bank/card statement import"
           source="statement"
           session={session ?? null}

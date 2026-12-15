@@ -236,6 +236,8 @@ function analyzeGroup(
       reason = "The combined changes would leave invalid financial records or references.";
     }
   }
+  if (items.some(({ command }) => command.statementApprovalRejected))
+    reason = "Review this statement in authenticated Financial Imports. Keeping the cloud version archives the earlier local approval.";
   const differences = new Map<string, { local: Change; cloud: Row | null }>();
   for (const { command } of items) {
     for (const local of command.changes) {
