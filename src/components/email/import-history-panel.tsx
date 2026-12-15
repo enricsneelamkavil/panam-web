@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { z } from "zod";
 
@@ -33,6 +34,10 @@ type HistoryCounts = {
   rejected: number;
   pending: number;
   total: number;
+  // Investment approvals apply evidence to holdings; they do not create newly posted
+  // ledger transactions. Applied evidence without a linked cash payment is neutral
+  // holding evidence, reported separately from imported/linked transaction counts.
+  applied: number;
 };
 
 type HistoryItem = {
@@ -65,21 +70,29 @@ function countsFromStatementLines(lines: Statement["lines"]): HistoryCounts {
       pending += 1;
     }
   }
-  return { imported, linked, rejected, pending, total: lines.length };
+  return { imported, linked, rejected, pending, total: lines.length, applied: 0 };
 }
 
 function countsFromInvestmentLines(lines: InvestmentImportView["lines"]): HistoryCounts {
   let applied = 0;
+  let linked = 0;
   let rejected = 0;
   let pending = 0;
   for (const line of lines) {
-    if (line.decision === "applied") applied += 1;
-    else if (line.decision === "ignored") rejected += 1;
-    else pending += 1;
+    if (line.decision === "applied") {
+      applied += 1;
+      if (line.transactionId) linked += 1;
+    } else if (line.decision === "ignored") {
+      rejected += 1;
+    } else {
+      pending += 1;
+    }
   }
   // Investment approvals apply evidence to existing investments: none are newly posted
-  // transactions and none are linked ledger transactions. Report as applied/imported.
-  return { imported: applied, linked: 0, rejected, pending, total: lines.length };
+  // ledger transactions. Applied evidence linked to an existing cash payment is reported
+  // as linked; applied evidence without a linked cash payment is neutral holding evidence,
+  // not a new posting.
+  return { imported: 0, linked, rejected, pending, total: lines.length, applied };
 }
 
 function statementItem(statement: Statement): HistoryItem {
@@ -149,7 +162,7 @@ function investmentItem(importView: InvestmentImportView): HistoryItem {
   if (counts.pending > 0) {
     group = "needs-review";
     tone = "warning";
-  } else if (counts.imported > 0) {
+  } else if (counts.applied > 0) {
     tone = "success";
   }
   return {
@@ -168,6 +181,14 @@ function investmentItem(importView: InvestmentImportView): HistoryItem {
         <p>
           Format: {importView.metadata?.format ?? importView.metadata?.currency ?? "Unknown"}
         </p>
+        {counts.applied > 0 && (
+          <p>{counts.applied} applied investment record{counts.applied === 1 ? "" : "s"}.</p>
+        )}
+        {counts.linked > 0 && (
+          <p>
+            {counts.linked} linked to an existing cash payment{counts.linked === 1 ? "" : "s"}.
+          </p>
+        )}
         {counts.pending > 0 && (
           <p>{counts.pending} line{counts.pending === 1 ? "" : "s"} awaiting approval.</p>
         )}
@@ -224,6 +245,7 @@ function gmailItem(run: z.infer<typeof fetchRun>): HistoryItem {
       rejected: 0,
       pending: run.staged,
       total: run.matched,
+      applied: 0,
     },
     detail: (
       <div className="text-sm space-y-2">
@@ -286,7 +308,7 @@ function localItem(session: DocumentSession): HistoryItem {
     statusLabel: label,
     statusTone: tone,
     statusGroup: group,
-    counts: { imported: 0, linked: 0, rejected: 0, pending: lines, total: lines },
+    counts: { imported: 0, linked: 0, rejected: 0, pending: lines, total: lines, applied: 0 },
     detail: (
       <div className="text-sm space-y-2">
         <p>
@@ -299,6 +321,9 @@ function localItem(session: DocumentSession): HistoryItem {
           Local-device session only. Extraction sessions do not survive reload; prepare and review
           sections to persist candidates to the local review queue.
         </p>
+        <Link href="/flow/new/?mode=statement" className="text-xs underline text-sm">
+          Open local review queue
+        </Link>
       </div>
     ),
   };
@@ -511,10 +536,11 @@ export function ImportHistoryPanel({
                 <p className="text-xs text-muted-foreground">
                   {item.source} · {item.subtitle}
                 </p>
-                <div className="grid gap-2 text-xs sm:grid-cols-4">
+                <div className="grid gap-2 text-xs sm:grid-cols-5">
                   {([
                     ["Imported", item.counts.imported],
                     ["Linked", item.counts.linked],
+                    ["Applied", item.counts.applied],
                     ["Rejected", item.counts.rejected],
                     ["Pending", item.counts.pending],
                   ] as const).map(([label, value]) => (

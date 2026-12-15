@@ -6,6 +6,7 @@ import type { FinancialImportsClient } from "./financial-imports";
 import type { DocumentSession } from "./statement-import-screen";
 import type { Statement } from "@/lib/statement-review";
 import type { InvestmentImportView } from "@/lib/investment-review";
+import type { InvestmentLine } from "@/lib/investment-review";
 import { fetchRun } from "@/lib/financial-imports";
 import { z } from "zod";
 type FetchRun = z.infer<typeof fetchRun>;
@@ -387,6 +388,40 @@ it("recovers authenticated history on owner-scoped fetch and re-fetches on owner
     />,
   );
   await waitFor(() => expect(calls.length).toBeGreaterThan(first));
+});
+
+it("does not misclassify applied investment evidence as newly posted transactions", async () => {
+  const base = investmentFixture().lines[0];
+  const line = (overrides: Partial<InvestmentLine>): InvestmentLine =>
+    ({ ...base, ...overrides }) as InvestmentLine;
+  const { client } = buildClient({
+    statements: [],
+    investments: [
+      investmentFixture({
+        lines: [
+          // Applied evidence linked to an existing cash payment → linked, not imported.
+          line({ decision: "applied", transactionId: "txn-existing" }),
+          // Applied evidence without a cash payment → neutral holding evidence.
+          line({ id: "inv-line-2", fingerprint: "ifp-2", decision: "applied" }),
+          // Ignored line → rejected.
+          line({ id: "inv-line-3", fingerprint: "ifp-3", decision: "ignored" }),
+          // Pending line → pending.
+          line({ id: "inv-line-4", fingerprint: "ifp-4", decision: null }),
+        ],
+      }),
+    ],
+  });
+  render(
+    <ImportHistoryPanel client={client} ownerId={OWNER} gmailHistory={[]} localSessions={[]} />,
+  );
+  await waitFor(() => expect(screen.getByText(/Demat statement/)).toBeInTheDocument());
+  const dematRow = screen.getByText(/Demat statement/).closest("li");
+  expect(dematRow).not.toBeNull();
+  expect(dematRow).toHaveTextContent(/Linked1/);
+  expect(dematRow).toHaveTextContent(/Applied2/);
+  expect(dematRow).toHaveTextContent(/Imported0/);
+  expect(dematRow).toHaveTextContent(/Rejected1/);
+  expect(dematRow).toHaveTextContent(/Pending1/);
 });
 
 it("aborts stale responses on unmount (no repeated fetch loop)", async () => {
