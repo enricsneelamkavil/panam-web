@@ -1023,7 +1023,7 @@ owner and SHA-256. The review shows up to ten ledger candidates per source row.
 
 **Matching + reconciliation:** explicit confirmation to LINK (`duplicateToken`, acknowledged checkbox, `investmentMapping`-style confirmed mapping; `accountSuggestion` incl `ambiguous`); **preserve existing ledger transaction unless explicit supported correction; link source evidence without creating another transaction; no silent overwrite** of description/category/amount/date; multiple independent sources same event; **reconciliation effective after source deletion** (retained `reference_key`+`fingerprint`+`sha256`+`transaction_id`).
 
-**Statement reconciliation (B4.2 + `statementDocument` + `reconcileStatement` + `matchRefund`):** opening+closing `openingBalance+credits−debits==closingBalance`, period coverage, missing transactions, overlapping periods, duplicate statement txns, balance discrepancies surfaced, account mapping corrections, pending-vs-posted (`unsuccessful` incl pending/pre-auth/scheduled not posted; B4.1 `restriction`), refunds + reversals (`matchRefund`, `refund` income-like reduces expense not income), fees/interest (`taxAndFee`/`interest`, parser-supported). **No automatic balance adjustments to hide discrepancies; no parser expansion.**
+**Statement reconciliation (B4.2 + `statementDocument` + `reconcileStatement` + `matchRefund`):** opening+closing `openingBalance+credits−debits==closingBalance` (statement arithmetic), statement-to-ledger balance agreement at period end (`statementLedgerReconciliation` → `balanceAgreed` when difference is zero; balance agreement only, not full row-level reconciliation; `unbalanced` when ledger differs; `incomplete` for missing evidence / account created after period end / unsafe integer arithmetic), period coverage, missing transactions, overlapping periods, duplicate statement txns, balance discrepancies surfaced, account mapping corrections, pending-vs-posted (`unsuccessful` incl pending/pre-auth/scheduled not posted; B4.1 `restriction`), refunds + reversals (`matchRefund`, `refund` income-like reduces expense not income), fees/interest (`taxAndFee`/`interest`, parser-supported). **No automatic balance adjustments to hide discrepancies; no parser expansion. Zero difference does not authorize fully reconciled.**
 
 **Specialized workflows retained** (not ordinary income/expense): credit-card payments (`cardPayments`/`isCardPaymentSettlement`), internal transfers (`selfTransfer`/`applyTransfer`), ATM/cash withdrawals (`cashWithdrawal`), refunds, lending repayments (`isLendingRepayment`), EMI (`creditCardEMIs`); `SPECIALIZED_PATTERN` + `settlements` + `requiresSpecializedWorkflow` + backend 422 routing; if a specialized workflow can't be safely connected, manual review. Investment outside.
 
@@ -1110,9 +1110,22 @@ Synthetic staged transaction emails require synthetic **Google-linked** owner + 
 PASSED hosted: manual PDF upload; **staged attachment entry path exists** (not hosted-seeded); non-PDF rejected; **duplicate source detection** (sha256); `source` `Prior` idempotent; password-required flow reachable; `x-panam-workspace-owner` + RLS; saved-password metadata-only list; **credential field rejection**; **explicit-consent requirement** (`confirmedUnlocked`); no secret leakage; **retention of dedup evidence after source deletion**; individual + bulk source deletion; dry-run. NOTE saved-password remember/delete **not reached hosted** because successful unlock didn't occur (see defect D-B53B-1).
 BLOCKED hosted: staged-attachment seeding; `saveExtraction` + `fieldProvenance`; `decide save`; individual + bulk `approve`; repeated-approval idempotency; exact bank balance / credit-card debt; specialized safeguards; cross-device convergence **of statement imports**; **saved-password remember + replacement + reuse + deletion hosted**. Backed locally by `statement-imports`, `statement-integration`, `unlock-proofs`, `reconciliation` (not re-run). `approveLine` requires cloud workspace + synthetic bank/creditCard account + category + confirmed `statementDraft`.
 
-### Section 4 — reconciliation acceptance: PARTIAL
+### Section 4 — reconciliation acceptance: PARTIAL (FI2.12-FIN)
 
-`POST /api/financial-imports/reconcile` reachable + auth-checked (not 404/401). BLOCKED hosted: manual + staged-email + overlapping-statement reconciliation, explicit linking, ambiguous matches, stale decisions, balance discrepancies, no-silent-overwrite/no-balance-adjustment — needs synthetic Google-linked owner + seeded staged emails + approved overlapping statements; local `backend/reconciliation.test.ts` + `transaction-email-review` two-device not hosted. `approveLine` duplicate check + `transaction_id` idempotency; `statement_passwords` separate. Not marked passed. Baseline exact-balance convergence proven hosted (B2 sync).
+`POST /api/financial-imports/reconcile` reachable + auth-checked (not 404/401).
+FI2.12-FIN: statement-to-ledger balance reconciliation returns `balanceAgreed` (zero difference) when the reported
+closing balance equals the historical ledger balance at period end — this is balance agreement ONLY, not full
+row-level reconciliation. A `balanceAgreed` status with missing statement movements (e.g. opening 2,000,000,
+statement credit 1,000,000 + debit 1,000,000, both missing from ledger, closing 2,000,000) does NOT authorize a
+fully reconciled claim. `unbalanced` when ledger differs from closing. `incomplete` for missing account/period/
+closing evidence, account created after period end, or unsafe integer arithmetic. Read-only: no financial state
+mutation (transaction count, account balances, income, expenses, investment values, net worth unchanged).
+BLOCKED hosted: manual + staged-email + overlapping-statement reconciliation, explicit linking, ambiguous matches,
+stale decisions, balance discrepancies, no-silent-overwrite/no-balance-adjustment — needs synthetic Google-linked
+owner + seeded staged emails + approved overlapping statements; local `backend/statement-reconciliation.test.ts`
++ `backend/reconciliation.test.ts` + `transaction-email-review` not hosted. `approveLine` duplicate check +
+`transaction_id` idempotency; `statement_passwords` separate. Regression: zero-difference missing-transactions
+(tested locally + real isolated PG). Not marked passed. Baseline exact-balance convergence proven hosted (B2 sync).
 
 ### Section 5 — retention acceptance: PASSED (hosted, synthetic) + partial
 

@@ -117,7 +117,7 @@ it("bank statement reconciles when ledger balance at period end equals closing",
   expect(res.ledgerBalanceAtPeriodEnd).toBe(110_000);
   expect(res.reportedClosing).toBe(110_000);
   expect(res.difference).toBe(0);
-  expect(res.status).toBe("balanced");
+  expect(res.status).toBe("balanceAgreed");
 });
 
 it("bank statement reports unbalanced when ledger differs from closing", async () => {
@@ -150,7 +150,7 @@ it("credit card reconciles debt with post-period purchase", async () => {
     [owner, randomUUID(), cardAccount],
   );
   const res = await stmts.reconcile(owner, req({ statementId: id, sectionId: "section-3" }));
-  expect(res.status).toBe("balanced");
+  expect(res.status).toBe("balanceAgreed");
   expect(res.ledgerBalanceAtPeriodEnd).toBe(45_000);
   expect(res.difference).toBe(0);
 });
@@ -181,4 +181,50 @@ it("isolates owners: cannot reconcile another owner's statement", async () => {
     appStmts.reconcile(other, req({ statementId: id, sectionId: "section-1" })),
   ).rejects.toThrow();
   await appPool.end();
+});
+
+it("reconciliation is read-only: no financial state mutation", async () => {
+  const id = randomUUID();
+  await insertStatement(id, owner, "section-1", secondBankAccount, "bank", 110_000, "2026-12-10");
+  await op.query("UPDATE panam.accounts SET balance_minor=$1 WHERE id=$2", [100_000, secondBankAccount]);
+  await op.query("DELETE FROM panam.transactions WHERE account_id=$1 OR to_account_id=$1", [secondBankAccount]);
+  await op.query(
+    `INSERT INTO panam.transactions(owner_id,id,created_at_ms,updated_at_ms,device_id,amount_minor,occurred_at_ms,local_date,note,type,account_id,is_split,is_lending_repayment,is_card_payment_settlement)
+     VALUES($1,$2,0,0,'t',10000,0,'2026-12-15','Post-period expense','expense',$3,false,false,false)`,
+    [owner, randomUUID(), secondBankAccount],
+  );
+
+  // Snapshot financial state before reconciliation.
+  const beforeTx = await op.query("SELECT count(*) AS c FROM panam.transactions WHERE owner_id=$1", [owner]);
+  const beforeBalance = await op.query("SELECT balance_minor FROM panam.accounts WHERE id=$1", [secondBankAccount]);
+
+  const res = await stmts.reconcile(owner, req({ statementId: id, sectionId: "section-1" }));
+  expect(res.status).toBe("balanceAgreed");
+
+  // Snapshot financial state after reconciliation.
+  const afterTx = await op.query("SELECT count(*) AS c FROM panam.transactions WHERE owner_id=$1", [owner]);
+  const afterBalance = await op.query("SELECT balance_minor FROM panam.accounts WHERE id=$1", [secondBankAccount]);
+
+  expect(afterTx.rows[0].c).toBe(beforeTx.rows[0].c);
+  expect(afterBalance.rows[0].balance_minor).toBe(beforeBalance.rows[0].balance_minor);
+});
+
+it("zero difference with missing statement movements is balanceAgreed not balanced", async () => {
+  // Opening 2,000,000; statement credit 1,000,000 + debit 1,000,000 internally
+  // balanced to closing 2,000,000. Both movements missing from ledger (no
+  // transactions). Historical ledger balance at period end is also 2,000,000.
+  // Difference is zero but this is balance agreement only — NOT fully
+  // reconciled because no statement row has a matching posted ledger txn.
+  const id = randomUUID();
+  await insertStatement(id, owner, "section-1", bankAccount, "bank", 2_000_000, "2026-12-31");
+  await op.query("UPDATE panam.accounts SET balance_minor=$1 WHERE id=$2", [2_000_000, bankAccount]);
+
+  const res = await stmts.reconcile(owner, req({ statementId: id, sectionId: "section-1" }));
+  expect(res.ledgerBalanceAtPeriodEnd).toBe(2_000_000);
+  expect(res.reportedClosing).toBe(2_000_000);
+  expect(res.difference).toBe(0);
+  expect(res.status).toBe("balanceAgreed");
+  expect(res.status).not.toBe("balanced");
+  expect(res.reason).not.toBeNull();
+  expect(res.reason).toContain("balance agreement");
 });

@@ -337,8 +337,15 @@ export const statementReconciliationSchema = z.object({
   sectionId: z.string(),
   reportedClosing: z.int().nullable(),
   ledgerBalanceAtPeriodEnd: z.int().nullable(),
+  /** ledgerBalanceAtPeriodEnd - reportedClosing. Zero means balance agreed. */
   difference: z.int().nullable(),
-  status: z.enum(["balanced", "unbalanced", "incomplete", "unavailable"]),
+  status: z.enum([
+    "balanced",
+    "balanceAgreed",
+    "unbalanced",
+    "incomplete",
+    "unavailable",
+  ]),
   reason: z.string().nullable(),
   evidence: z.object({
     account: z.enum(["confirmed", "missing"]),

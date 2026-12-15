@@ -1706,18 +1706,22 @@ function AccountSectionReview({
               className={
                 reconciliation.status === "balanced"
                   ? "text-emerald-700"
-                  : reconciliation.status === "unbalanced"
-                    ? "text-amber-700"
-                    : "text-muted-foreground"
+                  : reconciliation.status === "balanceAgreed"
+                    ? "text-blue-700"
+                    : reconciliation.status === "unbalanced"
+                      ? "text-amber-700"
+                      : "text-muted-foreground"
               }
             >
               {reconciliation.status === "balanced"
                 ? "Balanced"
-                : reconciliation.status === "unbalanced"
-                  ? "Unbalanced"
-                  : reconciliation.status === "incomplete"
-                    ? "Incomplete — missing evidence"
-                    : "Unavailable"}
+                : reconciliation.status === "balanceAgreed"
+                  ? "Balance agreed"
+                  : reconciliation.status === "unbalanced"
+                    ? "Unbalanced"
+                    : reconciliation.status === "incomplete"
+                      ? "Incomplete — missing evidence"
+                      : "Unavailable"}
             </span>
             {reconciliation.reason && (
               <span className="mt-0.5 block text-muted-foreground">{reconciliation.reason}</span>
