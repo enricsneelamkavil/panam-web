@@ -1,14 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type FormEvent } from "react";
-import { z } from "zod";
+import { useEffect, useState, type FormEvent } from "react";import { z } from "zod";
 
 import { TransactionEmailReviews } from "./transaction-email-reviews";
 import { StatementReviews, STAGED_STATEMENT_EVENT } from "./statement-reviews";
 import { InvestmentReviews, STAGED_INVESTMENT_EVENT } from "./investment-reviews";
 import { RetentionControls } from "./retention-controls";
 import { StatementImportScreen } from "./statement-import-screen";
+import { PasswordsPanel } from "./passwords-panel";
 import { Button } from "@/components/ui/button";
 import { EditButton, DeleteButton } from "@/components/ui/icon-action-button";
 import { PageHeader } from "@/components/ui/finance";
@@ -742,6 +742,21 @@ function ImportsWorkspace({ ownerId }: { ownerId: string }) {
 
 export function FinancialImports() {
   const session = useCloudSession();
+  const [client, setClient] = useState<FinancialImportsClient>();
+  const [ownerId, setOwnerId] = useState<string>();
+  useEffect(() => {
+    const controller = new AbortController();
+    if (session) {
+      const api = importsClient(session.ownerId, controller.signal);
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setClient(api);
+      setOwnerId(session.ownerId);
+    } else {
+      setClient(undefined);
+      setOwnerId(undefined);
+    }
+    return () => controller.abort();
+  }, [session]);
   return (
     <section className="space-y-5">
       <PageHeader title="Financial Imports" context="Integrations" />
@@ -761,6 +776,12 @@ export function FinancialImports() {
           source="statement"
           session={session ?? null}
         />
+      </section>
+      {/* Unified password management entry point: local device vault and authenticated cloud
+          vault. Credentials are encrypted, metadata-only in listings, and never shown in
+          plaintext. */}
+      <section className="rounded-lg border bg-card p-4 space-y-3">
+        <PasswordsPanel client={client} ownerId={ownerId ?? null} />
       </section>
       {session?.guest ? (
         <p>
