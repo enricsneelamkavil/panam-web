@@ -1570,5 +1570,20 @@ Webpack production export succeeded on Node 24.15.0 and generated the expected *
 - **Historical period vs current balance:** A historical statement's closing balance is compared
   against the ledger as it stood at the statement period end, never against the current account
   balance. These can legitimately differ.
-- **FI2.13 deferred:** The unified Sources/Review redesign remains deferred. FI2.12 uses existing
-  statement review surfaces only.
+- **FI2.13.1 implemented:** Unified Sources/Review foundation for Financial Imports is complete on
+  branch `fi2-unified-import-experience` (commit `78c14ca`). `/email/` is the single Sources +
+  Review hub: sender-only Gmail rules + Fetch Everything (cloud, when session exists) and manual
+  multi-PDF upload (local, always), feeding transaction/statement/demat review. Local candidates are
+  never silently transferred to an authenticated workspace; that bridge is FI2.13.2.
+- **FI2.13.2 deferred — offline/authenticated bridge:** Not implemented in FI2.13.1. Exact
+  requirements (recorded from inspected code, no implementation):
+  - Local candidate identity: `ImportCandidate.id` + `fingerprint` (`<source>|<messageId>|<attachmentId>|<index>` for Gmail; `<contentDigest>` SHA-256 of original PDF bytes for manual PDFs).
+  - Original-byte document identity: `contentDigest` / `documentDigest` (SHA-256 of original file bytes, never extracted text) so distinct PDFs with identical text keep distinct source identity.
+  - Source and section membership: statement `sectionId` + `AccountSection` boundaries preserved per section; independent account sections within multi-account documents never combined.
+  - Current local persistence: `importCandidatesRepository` (Dexie/IndexedDB) `pending`/`edited` status, `ImportCandidate.payload`, `sectionAccountIds`, `sectionTargetAccountId`, `categoryId`.
+  - Authenticated source review creation contracts: `TransactionEmailReviews`/`StatementReviews`/`InvestmentReviews` via `/api/financial-imports`, `X-Panam-Workspace-Owner` header, explicit approve/link/duplicate decisions.
+  - Owner identity and authorization: `CloudSession.ownerId`, same-subject Google Gmail consent, server-side session validation, RLS, private object storage; no tokens in `localStorage`.
+  - Existing approval idempotency: explicit duplicate linking and separate posting (FI2.11); no silent merging based on amount/date/merchant.
+  - Retry and interruption behavior: fetch run `status` (`pending`/`complete`/`busy`/`retry`), `resume` on fetch interruption, one `rw` transaction with abort and no rollback.
+  - Duplicate financial effect risks: edits to amount/direction/account/date/reference invalidate stale duplicate decisions and require re-evaluation; already-booked transactions are never silently updated.
+  - Required FI2.13.2 changes: authenticated source-review creation from local candidates, owner-scoped transfer contract, duplicate re-evaluation on edit, no auto-upload on sign-in, no client-only imitation of authenticated approval.

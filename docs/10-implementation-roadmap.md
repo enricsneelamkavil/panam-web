@@ -1109,7 +1109,9 @@ integrates M6 and FI2.8).
   7 environment-gated skips), secrets scan, and the intentional AL1 hosted-build rejection. Hosted
   verification and release remain gated by S1.2/CR6 and the AL1 deployment hold; this is **not** a
   production-readiness claim. FI2.10 is recorded in §24 and FI2.11 financial acceptance in §25.
-  The FI2.13 review redesign remains deferred.
+  The FI2.13.1 unified Sources/Review foundation is implemented on branch
+  `fi2-unified-import-experience` (commit `78c14ca`); the offline/authenticated bridge remains
+  FI2.13.2.
 
 ## 23. M8-FIN demat approval financial integrity
 
@@ -1320,6 +1322,8 @@ or balance adjustments.
   atomicity.
 
 No new migration: `028` remains reserved and unused; `030` remains reserved for FI2.12 only if
-genuinely required but was not needed. FI2.13 unified Sources/Review redesign remains deferred.
+genuinely required but was not needed. FI2.13.1 unified Sources/Review is implemented
+(`fi2-unified-import-experience`, commit `78c14ca`); FI2.13.2 offline/authenticated bridge remains
+deferred.
 
 See `docs/14-known-issues.md` for remaining limitations.
