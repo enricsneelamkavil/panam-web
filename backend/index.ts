@@ -211,7 +211,7 @@ export function createApi(env: BackendEnvironment) {
         ? path.match(/^\/api\/financial-imports\/statements$/)
         : method === "POST"
           ? path.match(
-              /^\/api\/financial-imports\/statements\/(source|extract|decide|source-info|unlock|passwords)$/,
+              /^\/api\/financial-imports\/statements\/(source|extract|decide|source-info|unlock|passwords|reconcile)$/,
             )
           : null;
     const statementPasswordsList =
@@ -292,6 +292,7 @@ export function createApi(env: BackendEnvironment) {
         if (operation === "decide") return json(await statements.decide(ownerId, request));
         if (operation === "unlock") return json(await statements.unlock(ownerId, request));
         if (operation === "passwords") return json(await statements.passwords(ownerId, request));
+        if (operation === "reconcile") return json(await statements.reconcile(ownerId, request));
       }
       const subject = await linkedSubject(authDb, session.user.id);
       const action = financialImport?.[1];
