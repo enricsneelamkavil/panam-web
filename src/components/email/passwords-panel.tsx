@@ -195,6 +195,21 @@ export function PasswordsPanel({ client, ownerId = null }: PasswordsPanelProps) 
         future unlock attempts — it does not delete imported financial records.
       </p>
 
+      {/* Replacement guidance */}
+      <details className="rounded-md border p-3 text-sm">
+        <summary className="cursor-pointer font-medium">Credential replacement</summary>
+        <div className="mt-2 space-y-2 text-muted-foreground">
+          <p>
+            Authenticated (cloud) credentials are replaced through the document unlock flow in
+            Statement review: unlock the statement with the new password, then choose to remember
+            it. Replacement requires a successful unlock and an unlock token — it cannot be bypassed
+            for arbitrary password editing. Local (device) credentials are added as new entries
+            through the add flow below; existing local credentials remain until explicitly removed.
+            No plaintext is ever revealed, and no credential is silently overwritten.
+          </p>
+        </div>
+      </details>
+
       {/* Local device vault */}
       <Accordion title="On this device (local)">
         <div className="mt-3 space-y-3 text-sm">

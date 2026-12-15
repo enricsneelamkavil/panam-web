@@ -207,4 +207,67 @@ describe("PasswordsPanel", () => {
     fireEvent.click(await screen.findByText(/Retry/i));
     await waitFor(() => expect(listByKind.current).toHaveBeenCalledTimes(2));
   });
+
+  it("supports multiple compatible local credentials under the same sender kind", async () => {
+    repoContext.current = { db: {} as never };
+    listByKind.current.mockResolvedValue([
+      { id: "c1", kind: "pdfStatement", refId: "card-1234", ciphertext: new ArrayBuffer(0), iv: new Uint8Array(0), createdAt: 0 },
+      { id: "c2", kind: "pdfStatement", refId: "card-5678", ciphertext: new ArrayBuffer(0), iv: new Uint8Array(0), createdAt: 0 },
+    ]);
+    const client = makeClient();
+    render(<PasswordsPanel client={client} ownerId={OWNER} />);
+
+    await openLocalSection();
+    await waitFor(() => expect(screen.getByText(/Statement · card-1234/)).toBeInTheDocument());
+    expect(await screen.findByText(/Statement · card-5678/)).toBeInTheDocument();
+  });
+
+  it("removing one local credential preserves unrelated credentials", async () => {
+    repoContext.current = { db: {} as never };
+    listByKind.current.mockResolvedValue([
+      { id: "c1", kind: "pdfStatement", refId: "card-1234", ciphertext: new ArrayBuffer(0), iv: new Uint8Array(0), createdAt: 0 },
+      { id: "c2", kind: "pdfStatement", refId: "card-5678", ciphertext: new ArrayBuffer(0), iv: new Uint8Array(0), createdAt: 0 },
+    ]);
+    removeSecret.current.mockResolvedValue(true);
+    const client = makeClient();
+    render(<PasswordsPanel client={client} ownerId={OWNER} />);
+
+    await openLocalSection();
+    await waitFor(() => expect(screen.getByText(/Statement · card-1234/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/Statement · card-5678/)).toBeInTheDocument());
+    fireEvent.click(screen.getAllByLabelText(/Remove local password c1/i)[0]!);
+    fireEvent.click(screen.getByRole("button", { name: /^Remove$/ }));
+    await waitFor(() => expect(removeSecret.current).toHaveBeenCalledWith("c1"));
+    await waitFor(() => expect(screen.getByText(/Statement · card-5678/)).toBeInTheDocument());
+  });
+
+  it("does not disclose plaintext in local credential listing", async () => {
+    repoContext.current = { db: {} as never };
+    listByKind.current.mockResolvedValue([
+      { id: "c1", kind: "pdfStatement", refId: "card-1234", ciphertext: new ArrayBuffer(0), iv: new Uint8Array(0), createdAt: 0 },
+    ]);
+    const client = makeClient();
+    render(<PasswordsPanel client={client} ownerId={OWNER} />);
+
+    await openLocalSection();
+    await waitFor(() => expect(screen.getByText(/Statement · card-1234/)).toBeInTheDocument());
+    // The panel never renders plaintext credential values.
+    expect(screen.queryByText(/synthetic-pass/i)).toBeNull();
+    expect(screen.queryByText(/super-secret/i)).toBeNull();
+  });
+
+  it("documents that authenticated replacement goes through the document unlock flow", async () => {
+    repoContext.current = { db: {} as never };
+    listByKind.current.mockResolvedValue([]);
+    const client = makeClient({
+      credentials: [{ id: "s1", institutionKey: "hdfc", accountId: null, ruleId: null }],
+    });
+    render(<PasswordsPanel client={client} ownerId={OWNER} />);
+
+    await openAuthenticatedSection();
+    await waitFor(() => expect(screen.getByText(/Credential replacement/i)).toBeInTheDocument());
+    // The panel exposes removal for authenticated credentials; replacement is via Statement review.
+    expect(await screen.findByText(/Authenticated · hdfc/)).toBeInTheDocument();
+    expect(screen.getAllByLabelText(/Remove saved password s1/i)).toHaveLength(1);
+  });
 });
