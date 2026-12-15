@@ -5,8 +5,9 @@ import { FilterChip } from "../ui/filter-chip";
 import Link from "next/link";
 import { NotificationPanel } from "@/components/notifications/notification-panel";
 import { useEffect, useMemo, useState } from "react";
+import type { ReactElement } from "react";
 
-import { SlidersHorizontal, Eye, EyeOff, CalendarClock } from "lucide-react";
+import { AlertTriangle, SlidersHorizontal, Eye, EyeOff, CalendarClock } from "lucide-react";
 import {
   Accordion,
   PageHeader,
@@ -51,6 +52,7 @@ import {
   type NetWorthBreakdown,
   type SevenDayChange,
 } from "@/domain/services/aggregation";
+import { investmentInclusiveNetWorth } from "@/domain/services/investment-net-worth";
 import {
   upcomingDueItems,
   unpaidCommitmentsThroughMonthEnd,
@@ -236,6 +238,7 @@ export function TodayScreen() {
     const cats = categoryTotals(t, p);
     const uncat = uncategorizedTotal(t, p);
     const net = netWorthBreakdown(data.accounts);
+    const investmentInclusive = investmentInclusiveNetWorth(data.accounts, data.investments, safeToday);
     const seven = sevenDayChange(data.accounts, t, safeToday, data.cardPayments, 7);
     const duesInput: DuesInput = {
       recurringOccurrences: data.recurringOccurrences,
@@ -257,6 +260,7 @@ export function TodayScreen() {
       cats,
       uncat,
       net,
+      investmentInclusive,
       seven,
       dues,
       monthEnd,
@@ -452,6 +456,7 @@ type Totals = {
   totalNonCard: number;
   cardDue: number;
   net: NetWorthBreakdown;
+  investmentInclusive: ReturnType<typeof investmentInclusiveNetWorth>;
   flow: FlowTotals;
   seven: SevenDayChange;
   dues: DueItem[];
@@ -468,6 +473,41 @@ function stableCategoryKey(categoryId: string | null): string {
 
 function formatPercent(value: number): string {
   return `${(Math.round(value * 10) / 10).toFixed(1)}%`;
+}
+
+/**
+ * Concise, prominent completeness indicator shown beside the primary
+ * investment-inclusive net worth metric whenever any holding value is
+ * excluded or unknown. Distinguishes reliable included value, uncertain
+ * (overlap-excluded) value, and holdings whose current value is unknown.
+ * Unknown value is never represented as zero, and the partial result is
+ * never described as a guaranteed lower bound.
+ */
+function investmentCompletenessNote(
+  inc: ReturnType<typeof investmentInclusiveNetWorth>,
+): ReactElement | null {
+  const {
+    incompleteValuation,
+    conflictingValuation,
+    uncertainInvestmentValueMinor,
+  } = inc;
+  if (!incompleteValuation && !conflictingValuation && uncertainInvestmentValueMinor === 0)
+    return null;
+  const parts: string[] = [];
+  if (conflictingValuation) parts.push("unresolved valuation conflict");
+  if (incompleteValuation) parts.push("some holdings lack current value evidence");
+  if (uncertainInvestmentValueMinor > 0) {
+    parts.push(
+      `known value excluded — account overlap not confirmed (${formatPaise(uncertainInvestmentValueMinor)})`,
+    );
+  }
+  return (
+    <p className="mt-2 text-xs text-muted-foreground flex items-center gap-1">
+      <AlertTriangle className="size-3" aria-hidden="true" />
+      Investment-inclusive net worth is partial: {parts.join("; ")}. It is not a complete
+      market-value total.
+    </p>
+  );
 }
 
 function SpendingByCategory({
@@ -579,7 +619,14 @@ function renderSection(
       return (
         <div className="space-y-5">
           <dl className="flex flex-wrap items-end justify-between gap-4 border-b pb-5">
-            <FinancialMetric label="Net worth" value={m(totals.net.netWorthMinor)} large />
+            <FinancialMetric label="Net worth · accounts" value={m(totals.net.netWorthMinor)} large />
+            <FinancialMetric
+              label="Net worth · including investments"
+              value={m(totals.investmentInclusive.investmentInclusiveMinor)}
+              large
+            />
+            {data.investments.length > 0 &&
+              investmentCompletenessNote(totals.investmentInclusive)}
             <FinancialMetric
               label="Safe to spend · after commitments"
               value={m(totals.burn.safeToSpendMinor)}
@@ -620,6 +667,36 @@ function renderSection(
               />
             </dl>
           </Accordion>
+          {data.investments.length > 0 && (
+            <Accordion title="Investment-inclusive net worth breakdown">
+              <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+                <FinancialMetric label="Account-based net worth" value={m(totals.net.netWorthMinor)} />
+                <FinancialMetric
+                  label="Reliable investment value"
+                  value={m(totals.investmentInclusive.reliableInvestmentValueMinor)}
+                />
+                <FinancialMetric
+                  label="Uncertain investment value · overlap not confirmed"
+                  value={m(totals.investmentInclusive.uncertainInvestmentValueMinor)}
+                />
+                <FinancialMetric
+                  label="Investment-inclusive net worth"
+                  value={m(totals.investmentInclusive.investmentInclusiveMinor)}
+                />
+              </dl>
+              {totals.investmentInclusive.incompleteValuation || totals.investmentInclusive.conflictingValuation ? (
+                <p className="mt-3 text-xs text-muted-foreground">
+                  {totals.investmentInclusive.conflictingValuation
+                    ? "Some holdings have unresolved valuation conflicts."
+                    : ""}
+                  {totals.investmentInclusive.incompleteValuation
+                    ? " Some holdings lack current valuation evidence."
+                    : ""}
+                  Uncertain values are not added to investment-inclusive net worth.
+                </p>
+              ) : null}
+            </Accordion>
+          )}
         </div>
       );
     case "dues":

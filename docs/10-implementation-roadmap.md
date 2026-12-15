@@ -757,10 +757,12 @@ acquisition.sql` belongs to M2; FI2.3.2 introduced no migration or shared schema
   reviewable; review eligibility reported from the existing entry-point contracts; no classification
   persistence; owner isolation; vault, proofs and authorization unchanged; retrieval deduplication and retry
   behavior unchanged.
-- **Pending on the integrated baseline:** M8–M9 and FI2.10 onward. M8 branch verification is recorded in §23. M7 investment transfers and FI2.9 multi-PDF processing are
-  integrated locally (see §21–§22). M6 investment distributions and FI2.8 multi-account document
-  approval are integrated locally on branch `int6-integration` (see §20b). M5 investment disposals and
-  FI2.7 payment-method mappings are integrated locally on branch `int5-integration` (see §20). FI2.16 remains dependent on investment accounting completion (M2–M9).
+- **Pending on the integrated baseline:** M8 and FI2.10 onward. M8 branch verification is recorded in §23.
+  M9 investment-inclusive net worth is integrated locally (see §25). M7 investment transfers and FI2.9
+  multi-PDF processing are integrated locally (see §21–§22). M6 investment distributions and FI2.8
+  multi-account document approval are integrated locally on branch `int6-integration` (see §20b). M5
+  investment disposals and FI2.7 payment-method mappings are integrated locally on branch `int5-integration`
+  (see §20). FI2.16 remains dependent on investment accounting completion (M2–M9).
   Hosted security and deployment acceptance remain blocked (S1.2/CR6 + AL1 deployment hold).
 - **Carried forward:** explicit authoritative source-gross reconciliation in M4; partial-disposal cost
   allocation and residual handling in M5; no older-app compatibility claim for new M2 V2 backups; existing
@@ -1111,7 +1113,7 @@ integrates M6 and FI2.8).
 Scope is the local `investment-m8-demat-approval` branch. The M8 checkpoint descends directly
 from the approved INT7 baseline. This work uses the existing investment aggregates, review
 lines and workspace receipts. Migrations 001–027 are unchanged. M8 does not require migration
-028. Migration 029 remains reserved for FI2.10.
+028. Migration 029 remains reserved for FI2.11.
 
 | Operation | Actual approval support |
 | --- | --- |
@@ -1168,7 +1170,7 @@ dependencies.
   review, no readable text, failed and retryable); one failed or slow document does not invalidate ready
   siblings. FI2.8 authoritative section membership and unattributed-row blocking are preserved.
 - No new database, persistent image cache or source-file store; migrations 001–027 unchanged (028 belongs
-  to M8; 029 reserved for FI2.10 only if needed).
+  to M8; 029 reserved for FI2.11 only if needed).
 - Verified locally on Node 24.15.0: frontend suite 966 passed, coverage Statements 92.5% / Branches
   86.47% / Functions 96.92% / Lines 95.41%, canonical Turbopack static export (61 prerendered
   `index.html` files, 145 precache entries), secrets scan, and the intentional AL1 hosted-build
@@ -1178,3 +1180,62 @@ dependencies.
   pdfjs worker); the OCR path is covered by bounded-logic unit tests plus the existing browser
   receipt-OCR E2E. Remaining unsupported layouts: column-based debit/credit, foreign currency,
   scanned pages beyond the OCR page cap.
+
+----
+
+## 25. INT9 — integrate M9 investment-inclusive net worth (pending integration approval)
+
+M9 is complete as a standalone feature on branch `investment-m9-net-worth` (checkpoint
+`60758c5`, descends from baseline `f02bdf5`). It has NOT been integrated to `main`; INT9
+integration to the approved baseline remains pending separate owner approval and the AL1
+deployment hold. No migration is required; Migration 028 remains reserved for M9 if a future
+overlap-tracking field is added, and Migration 029 remains reserved for FI2.11. Migrations
+001–027 are unchanged.
+
+**M9 investment-inclusive net worth — MD11:**
+
+- **Account-based net worth preserved.** `netWorthBreakdown` (bank + cash + wallet − card debt) is
+  unchanged and remains the canonical D-08 net worth. No existing account balance, transaction, or
+  aggregation behavior was modified.
+- **Investment-inclusive view added.** `investmentInclusiveNetWorth` (`src/domain/services/investment-net-worth.ts`)
+  computes `accountBasedMinor + reliableInvestmentValueMinor − overlapAdjustmentMinor` where:
+  - Reliable investment value = confirmed, dated, non-conflicting valuation (MD08 chronological
+    precedence) for holdings without a linked account (no overlap risk).
+  - Holdings linked to an account (`Investment.accountId`) are reported as **uncertain** — the account
+    balance may already include the holding's value, and this cannot be reliably determined from the
+    data model. Their value is never silently added or subtracted.
+  - Legacy snapshots without a confirmed date are uncertain, not reliable.
+  - Holdings with no valuation evidence make the result `incompleteValuation = true`.
+  - Unresolved same-date valuation conflicts (MD15) make the result `conflictingValuation = true`.
+  - Future-dated confirmed valuations are excluded until eligible.
+  - Disposals and transfers are respected: `investmentMarketValue` already excludes valuations
+    predating the latest disposal/transfer/acquisition, and fully disposed holdings contribute no value.
+- **No double counting.** Reinvestment lots count exactly once (M6). Disposal proceeds go to the linked
+  account (already in account-based) and remaining holding value is added only once. Transfers conserve
+  value (MD07). Realized/unrealized gains are not added to market value.
+- **Integer paise arithmetic** throughout; safe-integer constraints preserved; no floating money.
+
+**UI integration:** Today/Overview screen (`src/components/today/today-screen.tsx`) shows both
+"Net worth · accounts" (account-based, unchanged) and "Net worth · including investments"
+(investment-inclusive) as clearly distinguished large metrics, plus an accordion breakdown with
+reliable investment value, uncertain investment value, and completeness/conflict warnings. No new
+dashboard, settings page, or configurable accounting convention.
+
+**Verification (Node 24.15.0):** `verify:fast` passed (typecheck, lint, docs:check 38 documents 0
+unresolved, secrets:tracked). `verify:frontend` passed 1003 tests with coverage Statements 92.59% /
+Branches 86.48% / Functions 96.94% / Lines 95.45% vs 85/80/85/85 thresholds; canonical Turbopack static
+export completed; `PANAM_HOSTED_BUILD=1 npm run build` is intentionally rejected by the AL1 deployment
+hold. 28 new domain tests cover: no investments, standalone confirmed value, linked account uncertainty,
+multiple holdings in one account, uninvested cash, missing/conflicting valuation, future valuation
+exclusion, historical valuation precedence, unknown cost with reliable market value, credit card debt
+and negative net worth, legacy and recurring investments, safe-integer boundaries, partial/full disposal
+and linked proceeds, cash dividend vs direct reinvestment, transfer conservation, funded acquisition
+conservation.
+
+**Milestone numbering M1–M9 (`docs/investment-model-integration-plan.md` §9) and all 424 functional
+checklist entries are unchanged.** M9 is complete locally on the standalone `investment-m9-net-worth`
+branch; main is not advanced pending separate owner approval. `AL1.4c` and the separate integration
+approval gate deployment remain pending; the AL1 deployment hold remains active (`next.config.ts`
+hosted-build guard + `vercel.json` `PANAM_HOSTED_BUILD=1`).
+
+No push or remote change occurred.
