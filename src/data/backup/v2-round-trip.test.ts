@@ -17,7 +17,7 @@ import { ENTITY_STORES, type StoreName } from "@/data/db/schema";
 import { createTestDatabase, loadFixture, withTestDatabase } from "@/data/testing/harness";
 
 import { diffRows, eventKey, V1_ROUND_TRIP_IGNORES } from "./diff";
-import { importV1Backup, importV2Backup } from "./restore";
+import { importV1Backup, importV2Backup, snapshotDatabase } from "./restore";
 import { exportV2Backup } from "./v2";
 
 import { createRepoContext } from "@/data/repositories/run";
@@ -1160,6 +1160,41 @@ describe("v2 strictness — corrupted backups rejected before any write", () => 
       }
     });
 
+    it("rejects duplicate, dangling, inactive, non-card and empty group relationships before writes", async () => {
+      const { db: fixture, json } = await seedSource();
+      try {
+        const group = { id: "group", name: "Shared", deviceId: "test",
+          creditLimitMinor: 25_000, createdAt: NOW, updatedAt: NOW };
+        const account = { ...JSON.parse(json).accounts[0], id: "group-card", type: "creditCard",
+          creditLimitGroupId: group.id };
+        const original = JSON.parse(json);
+        const invalidConfigurations = [
+          { accounts: [account], creditLimitGroups: [] },
+          { accounts: [account], creditLimitGroups: [group, group] },
+          { accounts: [account, account], creditLimitGroups: [group] },
+          { accounts: [{ ...account, type: "bank" }], creditLimitGroups: [group] },
+          { accounts: [{ ...account, deletedAt: NOW }], creditLimitGroups: [group] },
+          { accounts: [account], creditLimitGroups: [{ ...group, deletedAt: NOW }] },
+          { accounts: [], creditLimitGroups: [group] },
+          { accounts: [account], creditLimitGroups: [{ ...group, creditLimitMinor: 0.5 }] },
+        ];
+        const before = await snapshotDatabase(fixture.db);
+        let writeStarted = false;
+        for (const invalid of invalidConfigurations) {
+          const result = await importV2Backup(fixture.db, {
+            ...original,
+            ...invalid,
+            accounts: [...original.accounts, ...invalid.accounts],
+          }, { onProgress: () => { writeStarted = true; } });
+          expect(result.ok).toBe(false);
+          expect(await snapshotDatabase(fixture.db)).toEqual(before);
+        }
+        expect(writeStarted).toBe(false);
+      } finally {
+        await fixture.destroy();
+      }
+    });
+
     it("legacy V2 backup without creditLimitGroups restores as independent cards", async () => {
       const a = await createTestDatabase();
       const b = await createTestDatabase();
@@ -1209,10 +1244,10 @@ describe("v2 strictness — corrupted backups rejected before any write", () => 
 
         const json = await exportV2Backup(a.db, { now: EXPORTED_AT, deviceId: "roundtrip" });
         const payload = JSON.parse(json) as Record<string, unknown>;
-        // Legacy V2 payload has creditLimitGroups as an empty array (no groups)
         expect(payload.creditLimitGroups).toEqual([]);
+        delete payload.creditLimitGroups;
 
-        const result = await importV2Backup(b.db, JSON.parse(json) as Record<string, unknown>, {
+        const result = await importV2Backup(b.db, payload, {
           now: () => NOW_,
           deviceId: "roundtrip",
         });

@@ -1579,3 +1579,18 @@ The CC1 representation is simpler (CC-P14) and is reconciled here as the propose
 - **Atomic membership and group lifecycle operations** — group creation, member assignment, removal, and dissolution commit atomically via `UnitOfWork`/repository pattern; cascade semantics per `docs/03-data-models.md` §4.
 
 This design is **proposed for CC2 and subject to explicit product approval**. No persistence, schema, migration, backup codec, or application code is implemented by this checkpoint.
+
+### 32.8 CC2-FIN integrity contract
+
+- Group creation commits with at least one explicit credit-card member. Removing the last member
+  deletes the group in the same command. Dissolution clears each member's independent limit.
+  Individual removal requires an explicit independent limit or an explicit unknown value.
+- Dexie v4 adds group storage and the membership index. Migrations 031 and 032 use owner-scoped
+  keys and forced RLS. Migration 032 checks card membership on the account row and validates
+  group membership at the end of the transaction. The migration runner retains 031's checksum.
+- The CL11 command contains the previous membership and the explicit limit selection when leaving
+  a group. Pull publishes the resulting records and deletions. Conflicted requests remain
+  recoverable and a reapplied operation receives a new ID.
+- V2 includes group and membership data and accepts older V2 files without groups. V1 refuses
+  shared-limit data. Initial workspace checksums remain compatible with workspaces published
+  before shared limits. Authenticated restore remains outside this checkpoint.

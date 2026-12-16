@@ -53,9 +53,7 @@ export const DB_NAME = "panam";
 
 /** Store definition strings exactly as Dexie expects them. */
 export const V1_STORES = {
-  accounts: "id, type, name, createdAt, deletedAt, creditLimitGroupId",
-  creditLimitGroups:
-    "id, name, createdAt, updatedAt, deviceId, deletedAt, creditLimitMinor",
+  accounts: "id, type, name, createdAt, deletedAt",
   categories: "id, name, groupName, isPreset",
   transactions:
     "id, localDate, type, accountId, toAccountId, categoryId, paidByPersonId, " +
@@ -90,10 +88,17 @@ export const V1_STORES = {
   syncLog: "id, at, entity, entityId",
 } as const;
 
-export type StoreName = keyof typeof V1_STORES;
+const V4_STORES = {
+  ...V1_STORES,
+  accounts: "id, type, name, createdAt, deletedAt, creditLimitGroupId",
+  creditLimitGroups: "id, name, createdAt, updatedAt, deviceId, deletedAt, creditLimitMinor",
+  investments: "id, instrumentType, name, isRecurring, isActive, isPaused, isin, symbol",
+} as const;
+
+export type StoreName = keyof typeof V4_STORES;
 
 /** Every table in declaration order (transaction scopes are built from this). */
-export const ALL_STORES: readonly StoreName[] = Object.keys(V1_STORES) as StoreName[];
+export const ALL_STORES: readonly StoreName[] = Object.keys(V4_STORES) as StoreName[];
 
 /** Tables that hold user financial data and are cleared/replaced by restore. */
 export const ENTITY_STORES = [
@@ -159,10 +164,7 @@ export const SCHEMA_VERSIONS: readonly SchemaDefinition[] = [
   },
   {
     version: 4,
-    stores: {
-      ...V1_STORES,
-      investments: "id, instrumentType, name, isRecurring, isActive, isPaused, isin, symbol",
-    },
+    stores: V4_STORES,
     // CC2-A: additive `creditLimitGroups` store for shared credit-limit groups.
     // Existing rows are unaffected; the new store is empty until groups are created.
     // No data transformation, no fabrication, no financial effect.

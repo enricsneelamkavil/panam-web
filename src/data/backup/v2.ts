@@ -29,7 +29,7 @@ import { defaultSettings, type Settings } from "@/domain/models/supporting";
 import { portableSettings } from "../settings-boundary";
 import { err, ok, type AppError, type Result } from "@/lib/result";
 
-import type { PanamDatabase } from "../db/schema";
+import { ENTITY_STORES, type PanamDatabase } from "../db/schema";
 import { findDuplicateKeys } from "../repositories/integrity";
 import { investmentAcquisitionSchema } from "../investment-acquisition";
 import { investmentPurchaseLinksError } from "../investment-purchase-links";
@@ -576,7 +576,7 @@ export const payloadSchema = z.strictObject({
 type EntityKey = keyof BackupEntities;
 
 const FK_FIELDS: Record<EntityKey, ReadonlyArray<{ field: string; target: EntityKey }>> = {
-  accounts: [{ field: "creditLimitGroupId", target: "creditLimitGroups" }],
+  accounts: [],
   categories: [],
   creditLimitGroups: [],
   people: [],
@@ -653,6 +653,33 @@ function invalidBackup(issues: readonly Issue[]): AppError {
   };
 }
 
+type MembershipAccount = Pick<z.infer<typeof accountSchema>, "type" | "deletedAt" | "creditLimitGroupId">;
+type MembershipGroup = Pick<z.infer<typeof creditLimitGroupSchema>, "id" | "deletedAt">;
+
+function creditLimitMembershipIssue(
+  accounts: readonly MembershipAccount[],
+  groups: readonly MembershipGroup[],
+): Issue | undefined {
+  const groupIds = new Set(groups.map(({ id }) => id));
+  const memberGroups = new Set<string>();
+  for (const [index, account] of accounts.entries()) {
+    if (account.creditLimitGroupId === undefined) continue;
+    if (account.type !== "creditCard" || account.deletedAt !== undefined || !groupIds.has(account.creditLimitGroupId))
+      return {
+        path: `accounts[${index}].creditLimitGroupId`,
+        message: "A shared limit must reference an existing group from an active credit card.",
+      };
+    memberGroups.add(account.creditLimitGroupId);
+  }
+  for (const [index, group] of groups.entries()) {
+    if (group.deletedAt !== undefined || !memberGroups.has(group.id))
+      return {
+        path: `creditLimitGroups[${index}]`,
+        message: "A shared credit-limit group must have an active member.",
+      };
+  }
+}
+
 /**
  * Validates a v2 file end to end. Any unknown key, duplicate id or dangling
  * reference returns `err` with field-level issues; nothing touches the
@@ -668,7 +695,7 @@ export function parseV2Backup(json: unknown): Result<ParsedV2Backup> {
     });
   }
 
-  const parsed = payloadSchema.safeParse(json);
+  const parsed = payloadSchema.safeParse({ creditLimitGroups: [], ...json });
   if (!parsed.success) {
     return err(
       invalidBackup(
@@ -725,6 +752,9 @@ export function parseV2Backup(json: unknown): Result<ParsedV2Backup> {
     }
   }
   if (dangling.length > 0) return err(invalidBackup(dangling));
+
+  const membershipIssue = creditLimitMembershipIssue(payload.accounts, payload.creditLimitGroups);
+  if (membershipIssue) return err(invalidBackup([membershipIssue]));
 
   // Schema-mirrored shapes: the round-trip only drops `undefined` keys.
   const entities = JSON.parse(
@@ -811,7 +841,7 @@ export async function exportV2Backup(
     loanInstallments,
     creditLimitGroups,
     settings,
-  ] = await Promise.all([
+  ] = await db.transaction("r", [...ENTITY_STORES, "settings"], () => Promise.all([
     db.accounts.toArray(),
     db.categories.toArray(),
     db.transactions.toArray(),
@@ -829,7 +859,9 @@ export async function exportV2Backup(
     db.loanInstallments.toArray(),
     db.creditLimitGroups.toArray(),
     db.settings.get("app"),
-  ]);
+  ]));
+  const membershipIssue = creditLimitMembershipIssue(accounts, creditLimitGroups);
+  if (membershipIssue) throw new Error(membershipIssue.message);
 
   const payload = {
     schemaVersion: 2,

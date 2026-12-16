@@ -44,7 +44,7 @@ import type {
 } from "@/domain/models/entities";
 import { defaultSettings, type Settings } from "@/domain/models/supporting";
 
-import type { PanamDatabase } from "../db/schema";
+import { ENTITY_STORES, type PanamDatabase } from "../db/schema";
 import { sortedStringify } from "./json";
 import {
   TO_V1_ACCOUNT_TYPE,
@@ -70,6 +70,7 @@ export async function exportV1Backup(
   const exportedAt = options.now ?? Date.now();
   const [
     accounts,
+    creditLimitGroups,
     categories,
     transactions,
     people,
@@ -85,8 +86,9 @@ export async function exportV1Backup(
     loans,
     loanInstallments,
     settings,
-  ] = await Promise.all([
+  ] = await db.transaction("r", [...ENTITY_STORES, "settings"], () => Promise.all([
     db.accounts.toArray(),
+    db.creditLimitGroups.count(),
     db.categories.toArray(),
     db.transactions.toArray(),
     db.people.toArray(),
@@ -102,7 +104,7 @@ export async function exportV1Backup(
     db.loans.toArray(),
     db.loanInstallments.toArray(),
     db.settings.get("app"),
-  ]);
+  ]));
 
   if (transactions.some(({ financialImportEvidence }) => financialImportEvidence?.length))
     throw new Error(
@@ -152,7 +154,7 @@ export async function exportV1Backup(
   // Exporting such accounts to V1 would lose the group membership, silently
   // converting shared facilities into independent limits and corrupting
   // portfolio utilisation. Refuse V1 export and direct the user to V2.
-  if (accounts.some((account) => account.creditLimitGroupId !== undefined)) {
+  if (creditLimitGroups || accounts.some((account) => account.creditLimitGroupId !== undefined)) {
     throw new Error(
       "V1 export is not available for shared credit-limit groups. Use V2 export instead.",
     );

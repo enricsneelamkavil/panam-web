@@ -19,6 +19,8 @@
  * forbids.
  */
 
+import type { SyncStore } from "../cloud/sync";
+
 import type { Draft, MoneyEvent, UUID } from "@/domain/models/entities";
 import {
   projectCardPayment,
@@ -126,6 +128,17 @@ export async function collectEventDrafts(ctx: RepoContext): Promise<Draft<MoneyE
   }
 
   return drafts;
+}
+
+/** These stores supply fields or parent rows to the projection above. */
+const projectionSources = new Set<SyncStore>([
+  "transactions", "categories", "recurringPayments", "recurringOccurrences",
+  "investments", "investmentOccurrences", "creditCardEMIs", "emiInstallments",
+  "loans", "loanInstallments", "lendingEntries", "cardPayments",
+]);
+
+export function isEventProjectionSource(store: SyncStore) {
+  return projectionSources.has(store);
 }
 
 /** Clears and regenerates the projection. Running it twice is a no-op. */

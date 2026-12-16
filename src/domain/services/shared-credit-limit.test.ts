@@ -377,13 +377,13 @@ describe("sharedCreditCardLimitSummary — dangling group references", () => {
     const b = card({ id: "b", creditLimitGroupId: "nonexistent", creditLimitMinor: 10_000, balanceMinor: 5_000 });
     const cards = [a, b];
     const summary = sharedCreditCardLimitSummary(cards, []);
-    // both dangling cards are independent facilities; "a" missing, "b" known
     expect(summary.facilityCount).toBe(2);
     expect(summary.sharedGroupCount).toBe(0);
-    expect(summary.missingLimitCount).toBe(1);
+    expect(summary.missingLimitCount).toBe(2);
     expect(summary.invalidLimitCount).toBe(0);
-    expect(summary.totalCreditLimitMinor).toBe(10_000);
+    expect(summary.totalCreditLimitMinor).toBe(0);
     expect(summary.aggregateUtilisedCreditMinor).toBe(10_000);
+    expect(summary.excludedUtilisedCreditMinor).toBe(10_000);
     expect(isDanglingGroupReference(a, [])).toBe(true);
   });
 });
@@ -498,10 +498,37 @@ describe("sharedCreditCardLimitSummary — calculation integrity", () => {
     const summary = sharedCreditCardLimitSummary(cards, []);
     expect(summary.sharedGroupCount).toBe(0);
     expect(summary.facilityCount).toBe(1);
-    expect(summary.missingLimitCount).toBe(0);
-    expect(summary.totalCreditLimitMinor).toBe(50_000);
-    expect(summary.overallUtilization).toBe(0.1);
+    expect(summary.missingLimitCount).toBe(1);
+    expect(summary.totalCreditLimitMinor).toBe(0);
+    expect(summary.totalCreditLimitKnown).toBe(false);
+    expect(summary.excludedUtilisedCreditMinor).toBe(5_000);
+    expect(summary.overallUtilization).toBeNull();
     expect(isDanglingGroupReference(cards[0]!, [])).toBe(true);
+  });
+
+  it("excludes ambiguous group limits and deduplicates cards by ID", () => {
+    const first = group({ id: "shared", creditLimitMinor: 100_000 });
+    const second = { ...first, creditLimitMinor: 200_000 };
+    const member = card({ creditLimitGroupId: first.id, balanceMinor: 10_000, creditLimitMinor: 1 });
+    expect(sharedCreditCardLimitSummary([member, member], [first, second])).toMatchObject({
+      aggregateUtilisedCreditMinor: 10_000,
+      excludedUtilisedCreditMinor: 10_000,
+      totalCreditLimitKnown: false,
+      incompleteLimitData: true,
+      overallUtilization: null,
+    });
+    expect(() => sharedCreditCardLimitSummary([member, { ...member, balanceMinor: 1 }], [first]))
+      .toThrow(/Conflicting credit card/);
+  });
+
+  it("flags a subtotal with invalid card balances as unreliable", () => {
+    const facility = group({ creditLimitMinor: 25_000 });
+    const shared = [card({ creditLimitGroupId: facility.id, balanceMinor: 2.5 })];
+    expect(sharedCreditCardLimitSummary(shared, [facility])).toMatchObject({
+      totalCreditLimitKnown: true,
+      overallUtilizationReliable: false,
+      incompleteLimitData: true,
+    });
   });
 
   it("keeps invalid group limits unknown and excludes their debt from known utilisation", () => {
@@ -529,6 +556,7 @@ describe("sharedCreditCardLimitSummary — calculation integrity", () => {
       availableCreditMinor(100_000, 30_000) + availableCreditMinor(200_000, 50_000);
     // 70_000 + 150_000 = 220_000
     expect(expectedAvailable).toBe(220_000);
+    expect(summary.estimatedAvailableCreditMinor).toBe(expectedAvailable);
     expect(summary.aggregateApplicableCreditLimitMinor).toBe(300_000);
     expect(summary.aggregateApplicableUtilisedCreditMinor).toBe(80_000);
   });
@@ -545,7 +573,9 @@ describe("sharedCreditCardLimitSummary — calculation integrity", () => {
     const healthyAvailable = availableCreditMinor(100_000, 10_000); // 90_000
     expect(overAvailable).toBe(0);
     expect(healthyAvailable).toBe(90_000);
-    expect(overAvailable + healthyAvailable).toBe(90_000); // no negative offset
+    expect(overAvailable + healthyAvailable).toBe(90_000);
+    expect(summary.estimatedAvailableCreditMinor).toBe(90_000);
+    expect(summary.overLimitMinor).toBe(30_000); // no negative offset
     expect(summary.aggregateApplicableCreditLimitMinor).toBe(150_000);
     expect(summary.aggregateApplicableUtilisedCreditMinor).toBe(90_000);
   });

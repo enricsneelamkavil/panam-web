@@ -7,12 +7,12 @@
 
 import { describe, expect, it } from "vitest";
 
-import { PanamDatabase } from "@/data/db/schema";
+import { type PanamDatabase } from "@/data/db/schema";
 import { withTestDatabase } from "@/data/testing/harness";
 
 import { exportV1Backup } from "@/data/backup/v1-export";
 
-import { account } from "@/domain/testing/factories";
+import { account, transaction } from "@/domain/testing/factories";
 
 import {
   addMember,
@@ -38,63 +38,80 @@ const card = (overrides: Parameters<typeof account>[0] = {}) =>
 
 async function seed(db: PanamDatabase) {
   const accounts = accountsRepository(ctxFor(db));
-  const groups = creditLimitGroupsRepository(ctxFor(db));
   const bank = await accounts.create(account({ id: "bank", type: "bank", balanceMinor: 50_000 }));
-  const c1 = await accounts.create(card({ id: "c1", balanceMinor: 30_000 }));
+  const c1 = await accounts.create(
+    card({ id: "c1", balanceMinor: 30_000, creditLimitMinor: 44_000 }),
+  );
   const c2 = await accounts.create(card({ id: "c2", balanceMinor: 20_000 }));
-  const g = await groups.create({ name: "Shared", creditLimitMinor: 100_000 });
+  const g = await newGroup(db, c1.id);
   return { bank, c1, c2, g };
 }
 
+async function newGroup(db: PanamDatabase, accountId: string, name = "Shared") {
+  const result = await createGroup(ctxFor(db), {
+    name,
+    creditLimitMinor: 100_000,
+    memberAccountIds: [accountId],
+  });
+  if (!result.ok) throw new Error(result.error.message);
+  return result.value;
+}
+
 describe("creditLimitGroups repository", () => {
-  it("creates and lists groups", async () => {
-    await withTestDatabase(async (db) => {
-      const groups = creditLimitGroupsRepository(ctxFor(db));
-      const g = await groups.create({ name: "Shared", creditLimitMinor: 100_000 });
-      expect(g.name).toBe("Shared");
-      expect(g.creditLimitMinor).toBe(100_000);
-      const list = await groups.list();
-      expect(list).toHaveLength(1);
-    });
-  });
-
-  it("rejects an invalid limit", async () => {
-    await withTestDatabase(async (db) => {
-      const groups = creditLimitGroupsRepository(ctxFor(db));
-      await expect(
-        groups.create({ name: "Bad", creditLimitMinor: -1 }),
-      ).rejects.toMatchObject({ code: "creditLimitGroup.invalid-limit" });
-    });
-  });
-
-  it("refuses to remove a non-empty group", async () => {
+  it("lists groups and members added through the lifecycle command", async () => {
     await withTestDatabase(async (db) => {
       const { g, c1 } = await seed(db);
-      const accounts = accountsRepository(ctxFor(db));
-      await accounts.update(c1.id, { creditLimitGroupId: g.id });
       const groups = creditLimitGroupsRepository(ctxFor(db));
-      await expect(groups.remove(g.id)).rejects.toMatchObject({
-        code: "creditLimitGroup.not-empty",
-      });
+      expect(await groups.list()).toEqual([g]);
+      expect((await groups.members(g.id)).map(({ id }) => id)).toEqual([c1.id]);
     });
   });
 
-  it("returns members of a group", async () => {
+  it("rejects membership changes through generic account mutations", async () => {
     await withTestDatabase(async (db) => {
+      const { g, c1, c2, bank } = await seed(db);
       const accounts = accountsRepository(ctxFor(db));
-      const groups = creditLimitGroupsRepository(ctxFor(db));
-      const g = await groups.create({ name: "Shared", creditLimitMinor: 100_000 });
-      const c1 = await accounts.create(card({ id: "c1", creditLimitGroupId: g.id }));
-      const members = await groups.members(g.id);
-      expect(members.map((m) => m.id)).toEqual([c1.id]);
+      for (const attempt of [
+        () => accounts.update(bank.id, { creditLimitGroupId: g.id }),
+        () => accounts.update(c2.id, { creditLimitGroupId: g.id }),
+        () => accounts.put(c1),
+        () => accounts.update(c1.id, { type: "bank" }),
+        () => accounts.update(c1.id, { deletedAt: NOW }),
+        () => accounts.update(c1.id, { creditLimitMinor: 1 }),
+        () => accounts.create(card({ creditLimitGroupId: g.id })),
+        () => accounts.put({ ...c2, creditLimitGroupId: g.id }),
+      ])
+        await expect(attempt()).rejects.toMatchObject({
+          code: "creditLimitGroup.lifecycle-required",
+        });
+      expect((await accounts.get(c1.id))?.creditLimitGroupId).toBe(g.id);
+      expect((await accounts.get(c2.id))?.creditLimitGroupId).toBeUndefined();
     });
   });
 });
 
 describe("createGroup", () => {
+  it("rejects empty groups and duplicate initial members", async () => {
+    await withTestDatabase(async (db) => {
+      const ctx = ctxFor(db);
+      const member = await accountsRepository(ctx).create(card());
+      for (const memberAccountIds of [[], [member.id, member.id]]) {
+        const result = await createGroup(ctx, {
+          name: "Shared",
+          creditLimitMinor: 100_000,
+          memberAccountIds,
+        });
+        expect(result).toMatchObject({ ok: false, error: { code: "creditLimitGroup.members" } });
+      }
+      expect(await db.creditLimitGroups.count()).toBe(0);
+      expect(await db.accounts.get(member.id)).toEqual(member);
+    });
+  });
+
   it("creates a group with an explicitly confirmed limit", async () => {
     await withTestDatabase(async (db) => {
       const result = await createGroup(ctxFor(db), {
+        memberAccountIds: [(await accountsRepository(ctxFor(db)).create(card())).id],
         name: "Family cards",
         creditLimitMinor: 150_000,
       });
@@ -108,6 +125,7 @@ describe("createGroup", () => {
   it("rejects an invalid limit", async () => {
     await withTestDatabase(async (db) => {
       const result = await createGroup(ctxFor(db), {
+        memberAccountIds: [(await accountsRepository(ctxFor(db)).create(card())).id],
         name: "Bad",
         creditLimitMinor: -5_000,
       });
@@ -119,6 +137,7 @@ describe("createGroup", () => {
   it("rejects a non-safe-integer limit", async () => {
     await withTestDatabase(async (db) => {
       const result = await createGroup(ctxFor(db), {
+        memberAccountIds: [(await accountsRepository(ctxFor(db)).create(card())).id],
         name: "Bad",
         creditLimitMinor: Number.MAX_SAFE_INTEGER + 1000,
       });
@@ -131,20 +150,19 @@ describe("createGroup", () => {
 describe("addMember / removeMember / moveMember", () => {
   it("adds a member and preserves its balance", async () => {
     await withTestDatabase(async (db) => {
-      const { g, c1 } = await seed(db);
-      const result = await addMember(ctxFor(db), g.id, c1.id);
+      const { g, c2 } = await seed(db);
+      const result = await addMember(ctxFor(db), g.id, c2.id);
       expect(result.ok).toBe(true);
       const accounts = accountsRepository(ctxFor(db));
-      const updated = await accounts.get(c1.id);
+      const updated = await accounts.get(c2.id);
       expect(updated?.creditLimitGroupId).toBe(g.id);
-      expect(updated?.balanceMinor).toBe(30_000); // preserved
+      expect(updated?.balanceMinor).toBe(20_000); // preserved
     });
   });
 
   it("rejects adding an already-member card", async () => {
     await withTestDatabase(async (db) => {
       const { g, c1 } = await seed(db);
-      await addMember(ctxFor(db), g.id, c1.id);
       const result = await addMember(ctxFor(db), g.id, c1.id);
       expect(result.ok).toBe(false);
       if (!result.ok) expect(result.error.code).toBe("creditLimitGroup.already-member");
@@ -162,8 +180,8 @@ describe("addMember / removeMember / moveMember", () => {
 
   it("rejects removing a card that is not a member", async () => {
     await withTestDatabase(async (db) => {
-      const { g, c1 } = await seed(db);
-      const result = await removeMember(ctxFor(db), g.id, c1.id, {});
+      const { g, c2 } = await seed(db);
+      const result = await removeMember(ctxFor(db), g.id, c2.id, { independentLimitMinor: null });
       expect(result.ok).toBe(false);
       if (!result.ok) expect(result.error.code).toBe("creditLimitGroup.not-member");
     });
@@ -172,7 +190,6 @@ describe("addMember / removeMember / moveMember", () => {
   it("removes a member with an explicitly confirmed independent limit", async () => {
     await withTestDatabase(async (db) => {
       const { g, c1 } = await seed(db);
-      await addMember(ctxFor(db), g.id, c1.id);
       const result = await removeMember(ctxFor(db), g.id, c1.id, {
         independentLimitMinor: 60_000,
       });
@@ -188,8 +205,7 @@ describe("addMember / removeMember / moveMember", () => {
   it("removes a member with an unknown limit (no independent limit confirmed)", async () => {
     await withTestDatabase(async (db) => {
       const { g, c1 } = await seed(db);
-      await addMember(ctxFor(db), g.id, c1.id);
-      const result = await removeMember(ctxFor(db), g.id, c1.id, {});
+      const result = await removeMember(ctxFor(db), g.id, c1.id, { independentLimitMinor: null });
       expect(result.ok).toBe(true);
       const accounts = accountsRepository(ctxFor(db));
       const updated = await accounts.get(c1.id);
@@ -202,8 +218,7 @@ describe("addMember / removeMember / moveMember", () => {
   it("removes the final member and deletes the empty group atomically", async () => {
     await withTestDatabase(async (db) => {
       const { g, c1 } = await seed(db);
-      await addMember(ctxFor(db), g.id, c1.id);
-      const result = await removeMember(ctxFor(db), g.id, c1.id, {});
+      const result = await removeMember(ctxFor(db), g.id, c1.id, { independentLimitMinor: null });
       expect(result.ok).toBe(true);
       const groups = creditLimitGroupsRepository(ctxFor(db));
       expect(await groups.get(g.id)).toBeNull();
@@ -213,15 +228,13 @@ describe("addMember / removeMember / moveMember", () => {
 
   it("moves a member between groups and preserves its balance", async () => {
     await withTestDatabase(async (db) => {
-      const { g, c1 } = await seed(db);
-      const g2 = await createGroup(ctxFor(db), { name: "Second", creditLimitMinor: 200_000 });
-      if (!g2.ok) return;
-      await addMember(ctxFor(db), g.id, c1.id);
-      const result = await moveMember(ctxFor(db), c1.id, g.id, g2.value.id);
+      const { g, c1, c2 } = await seed(db);
+      const g2 = await newGroup(db, c2.id, "Second");
+      const result = await moveMember(ctxFor(db), c1.id, g.id, g2.id);
       expect(result.ok).toBe(true);
       const accounts = accountsRepository(ctxFor(db));
       const updated = await accounts.get(c1.id);
-      expect(updated?.creditLimitGroupId).toBe(g2.value.id);
+      expect(updated?.creditLimitGroupId).toBe(g2.id);
       expect(updated?.balanceMinor).toBe(30_000); // preserved
       // source group removed when empty
       expect(await creditLimitGroupsRepository(ctxFor(db)).get(g.id)).toBeNull();
@@ -230,10 +243,9 @@ describe("addMember / removeMember / moveMember", () => {
 
   it("rejects moving a card that is not in the source group", async () => {
     await withTestDatabase(async (db) => {
-      const { g, c1 } = await seed(db);
-      const g2 = await createGroup(ctxFor(db), { name: "Second", creditLimitMinor: 200_000 });
-      if (!g2.ok) return;
-      const result = await moveMember(ctxFor(db), c1.id, g.id, g2.value.id);
+      const { g, c2 } = await seed(db);
+      const g2 = await newGroup(db, c2.id, "Second");
+      const result = await moveMember(ctxFor(db), c2.id, g.id, g2.id);
       expect(result.ok).toBe(false);
       if (!result.ok) expect(result.error.code).toBe("creditLimitGroup.not-member");
     });
@@ -244,12 +256,12 @@ describe("dissolveGroup", () => {
   it("clears all member references and deletes the group without redistributing its limit", async () => {
     await withTestDatabase(async (db) => {
       const { g, c1, c2 } = await seed(db);
-      await addMember(ctxFor(db), g.id, c1.id);
       await addMember(ctxFor(db), g.id, c2.id);
       const result = await dissolveGroup(ctxFor(db), g.id);
       expect(result.ok).toBe(true);
       const accounts = accountsRepository(ctxFor(db));
       expect((await accounts.get(c1.id))?.creditLimitGroupId).toBeUndefined();
+      expect((await accounts.get(c1.id))?.creditLimitMinor).toBeUndefined();
       expect((await accounts.get(c2.id))?.creditLimitGroupId).toBeUndefined();
       // balances untouched; limit not redistributed
       expect((await accounts.get(c1.id))?.balanceMinor).toBe(30_000);
@@ -271,7 +283,6 @@ describe("deleteCard", () => {
   it("deletes a card and removes the empty group when it was the final member", async () => {
     await withTestDatabase(async (db) => {
       const { g, c1 } = await seed(db);
-      await addMember(ctxFor(db), g.id, c1.id);
       const result = await deleteCard(ctxFor(db), c1.id);
       expect(result.ok).toBe(true);
       const accounts = accountsRepository(ctxFor(db));
@@ -283,7 +294,6 @@ describe("deleteCard", () => {
   it("deletes a card but keeps a multi-member group", async () => {
     await withTestDatabase(async (db) => {
       const { g, c1, c2 } = await seed(db);
-      await addMember(ctxFor(db), g.id, c1.id);
       await addMember(ctxFor(db), g.id, c2.id);
       const result = await deleteCard(ctxFor(db), c1.id);
       expect(result.ok).toBe(true);
@@ -296,10 +306,7 @@ describe("deleteCard", () => {
 describe("updateGroup", () => {
   it("updates name and limit", async () => {
     await withTestDatabase(async (db) => {
-      const g = await creditLimitGroupsRepository(ctxFor(db)).create({
-        name: "Old",
-        creditLimitMinor: 100_000,
-      });
+      const { g } = await seed(db);
       const result = await updateGroup(ctxFor(db), g.id, {
         name: "Renamed",
         creditLimitMinor: 250_000,
@@ -320,57 +327,22 @@ describe("updateGroup", () => {
   });
 });
 
-describe("cloud workspace restriction", () => {
-  it("rejects all lifecycle mutations on a cloud database", async () => {
-    const cloudDb = new PanamDatabase("panam-cloud-owner-123");
-    try {
-      const ctx = createRepoContext(cloudDb, { deviceId: "test", now: () => NOW });
-
-      const createResult = await createGroup(ctx, {
-        name: "Shared",
-        creditLimitMinor: 100_000,
-      });
-      expect(createResult.ok).toBe(false);
-      if (!createResult.ok)
-        expect(createResult.error.code).toBe("creditLimitGroup.cloud-unsupported");
-
-      const updateResult = await updateGroup(ctx, "any-group", { name: "X" });
-      expect(updateResult.ok).toBe(false);
-      if (!updateResult.ok)
-        expect(updateResult.error.code).toBe("creditLimitGroup.cloud-unsupported");
-
-      const addResult = await addMember(ctx, "any-group", "any-card");
-      expect(addResult.ok).toBe(false);
-      if (!addResult.ok)
-        expect(addResult.error.code).toBe("creditLimitGroup.cloud-unsupported");
-
-      const removeResult = await removeMember(ctx, "any-group", "any-card", {});
-      expect(removeResult.ok).toBe(false);
-      if (!removeResult.ok)
-        expect(removeResult.error.code).toBe("creditLimitGroup.cloud-unsupported");
-
-      const moveResult = await moveMember(ctx, "any-card", "g1", "g2");
-      expect(moveResult.ok).toBe(false);
-      if (!moveResult.ok)
-        expect(moveResult.error.code).toBe("creditLimitGroup.cloud-unsupported");
-
-      const dissolveResult = await dissolveGroup(ctx, "any-group");
-      expect(dissolveResult.ok).toBe(false);
-      if (!dissolveResult.ok)
-        expect(dissolveResult.error.code).toBe("creditLimitGroup.cloud-unsupported");
-
-      const deleteResult = await deleteCard(ctx, "any-card");
-      expect(deleteResult.ok).toBe(false);
-      if (!deleteResult.ok)
-        expect(deleteResult.error.code).toBe("creditLimitGroup.cloud-unsupported");
-    } finally {
-      cloudDb.close();
-    }
+describe("account deletion", () => {
+  it("uses Accounts cleanup for the last card and keeps the transaction", async () => {
+    await withTestDatabase(async (db) => {
+      const { g, c1 } = await seed(db);
+      const tx = transaction({ accountId: c1.id });
+      await db.transactions.add(tx);
+      expect(await accountsRepository(ctxFor(db)).remove(c1.id)).toBe(true);
+      expect(await db.creditLimitGroups.get(g.id)).toBeUndefined();
+      expect(await db.transactions.get(tx.id)).toMatchObject({ amountMinor: tx.amountMinor });
+      expect((await db.transactions.get(tx.id))?.accountId).toBeUndefined();
+    });
   });
 });
 
 describe("financial neutrality", () => {
-  it("preserves account balances after add/remove/move/dissolve/delete", async () => {
+  it("preserves account balances after adding and removing membership", async () => {
     await withTestDatabase(async (db) => {
       const { g, c1, c2 } = await seed(db);
 
@@ -379,7 +351,6 @@ describe("financial neutrality", () => {
         c2: (await accountsRepository(ctxFor(db)).get(c2.id))!.balanceMinor,
       };
 
-      await addMember(ctxFor(db), g.id, c1.id);
       await addMember(ctxFor(db), g.id, c2.id);
 
       expect((await accountsRepository(ctxFor(db)).get(c1.id))!.balanceMinor).toBe(
@@ -389,13 +360,10 @@ describe("financial neutrality", () => {
         balancesBefore.c2,
       );
 
-      const gLimitBefore = (
-        await creditLimitGroupsRepository(ctxFor(db)).get(g.id)
-      )!.creditLimitMinor;
+      const gLimitBefore = (await creditLimitGroupsRepository(ctxFor(db)).get(g.id))!
+        .creditLimitMinor;
 
-      await moveMember(ctxFor(db), c1.id, g.id, g.id); // same group is rejected, so use a different approach
-      // Instead, just verify remove preserves balance
-      await removeMember(ctxFor(db), g.id, c1.id, {});
+      await removeMember(ctxFor(db), g.id, c1.id, { independentLimitMinor: null });
       expect((await accountsRepository(ctxFor(db)).get(c1.id))!.balanceMinor).toBe(
         balancesBefore.c1,
       );
@@ -404,20 +372,21 @@ describe("financial neutrality", () => {
       );
 
       // Group limit unchanged throughout
-      expect(
-        (await creditLimitGroupsRepository(ctxFor(db)).get(g.id))!.creditLimitMinor,
-      ).toBe(gLimitBefore);
+      expect((await creditLimitGroupsRepository(ctxFor(db)).get(g.id))!.creditLimitMinor).toBe(
+        gLimitBefore,
+      );
     });
   });
 
   it("preserves group limit after update and member removal", async () => {
     await withTestDatabase(async (db) => {
-      const { g, c1 } = await seed(db);
-      await addMember(ctxFor(db), g.id, c1.id);
+      const { g, c1, c2 } = await seed(db);
+      await addMember(ctxFor(db), g.id, c2.id);
       await updateGroup(ctxFor(db), g.id, { creditLimitMinor: 250_000 });
-      expect(
-        (await creditLimitGroupsRepository(ctxFor(db)).get(g.id))!.creditLimitMinor,
-      ).toBe(250_000);
+      await removeMember(ctxFor(db), g.id, c2.id, { independentLimitMinor: null });
+      expect((await creditLimitGroupsRepository(ctxFor(db)).get(g.id))!.creditLimitMinor).toBe(
+        250_000,
+      );
       expect((await accountsRepository(ctxFor(db)).get(c1.id))!.balanceMinor).toBe(30_000);
     });
   });
@@ -436,7 +405,9 @@ describe("invalid references", () => {
   it("rejects removing a member from a nonexistent group", async () => {
     await withTestDatabase(async (db) => {
       const { c1 } = await seed(db);
-      const result = await removeMember(ctxFor(db), "missing-group", c1.id, {});
+      const result = await removeMember(ctxFor(db), "missing-group", c1.id, {
+        independentLimitMinor: null,
+      });
       expect(result.ok).toBe(false);
       if (!result.ok) expect(result.error.code).toBe("creditLimitGroup.not-found");
     });
@@ -464,26 +435,31 @@ describe("atomic rollback", () => {
     await withTestDatabase(async (db) => {
       const { g, c1, c2 } = await seed(db);
 
-      // Add c1 to group first (succeeds)
-      await addMember(ctxFor(db), g.id, c1.id);
-
-      // Try to add c2 to a nonexistent group - this should fail and roll back
-      const result = await addMember(ctxFor(db), "missing-group", c2.id);
+      await addMember(ctxFor(db), g.id, c2.id);
+      const before = await db.accounts.toArray();
+      let firstWrite = false;
+      db.accounts.hook("updating", (_patch, key) => {
+        if (key === before.filter(({ creditLimitGroupId }) => creditLimitGroupId === g.id)[1]!.id)
+          throw new Error("Synthetic write failure");
+        firstWrite = true;
+      });
+      const result = await dissolveGroup(ctxFor(db), g.id);
       expect(result.ok).toBe(false);
+      expect(firstWrite).toBe(true);
+      expect(await db.accounts.toArray()).toEqual(before);
 
-      // c2 should still be independent (no partial changes persisted)
-      expect((await accountsRepository(ctxFor(db)).get(c2.id))?.creditLimitGroupId).toBeUndefined();
+      // Both members and the facility survive the failed dissolution.
+      expect((await accountsRepository(ctxFor(db)).get(c2.id))?.creditLimitGroupId).toBe(g.id);
       // c1 should still be in the group
       expect((await accountsRepository(ctxFor(db)).get(c1.id))?.creditLimitGroupId).toBe(g.id);
       // group should still exist
-      expect((await creditLimitGroupsRepository(ctxFor(db)).get(g.id))).not.toBeNull();
+      expect(await creditLimitGroupsRepository(ctxFor(db)).get(g.id)).not.toBeNull();
     });
   });
 
   it("rolls back when moving to a nonexistent destination group", async () => {
     await withTestDatabase(async (db) => {
       const { g, c1 } = await seed(db);
-      await addMember(ctxFor(db), g.id, c1.id);
 
       const result = await moveMember(ctxFor(db), c1.id, g.id, "missing-group");
       expect(result.ok).toBe(false);
@@ -491,7 +467,7 @@ describe("atomic rollback", () => {
       // c1 should still be in the source group
       expect((await accountsRepository(ctxFor(db)).get(c1.id))?.creditLimitGroupId).toBe(g.id);
       // source group should still exist
-      expect((await creditLimitGroupsRepository(ctxFor(db)).get(g.id))).not.toBeNull();
+      expect(await creditLimitGroupsRepository(ctxFor(db)).get(g.id)).not.toBeNull();
     });
   });
 });
@@ -500,6 +476,7 @@ describe("safe integer limits", () => {
   it("rejects MAX_SAFE_INTEGER + 1 as a group limit", async () => {
     await withTestDatabase(async (db) => {
       const result = await createGroup(ctxFor(db), {
+        memberAccountIds: [(await accountsRepository(ctxFor(db)).create(card())).id],
         name: "Unsafe",
         creditLimitMinor: Number.MAX_SAFE_INTEGER + 1000,
       });
@@ -511,6 +488,7 @@ describe("safe integer limits", () => {
   it("rejects NaN as a group limit", async () => {
     await withTestDatabase(async (db) => {
       const result = await createGroup(ctxFor(db), {
+        memberAccountIds: [(await accountsRepository(ctxFor(db)).create(card())).id],
         name: "NaN",
         creditLimitMinor: NaN,
       });
@@ -522,6 +500,7 @@ describe("safe integer limits", () => {
   it("accepts MAX_SAFE_INTEGER as a valid limit", async () => {
     await withTestDatabase(async (db) => {
       const result = await createGroup(ctxFor(db), {
+        memberAccountIds: [(await accountsRepository(ctxFor(db)).create(card())).id],
         name: "Max",
         creditLimitMinor: Number.MAX_SAFE_INTEGER,
       });
@@ -532,6 +511,7 @@ describe("safe integer limits", () => {
   it("accepts zero as a valid limit", async () => {
     await withTestDatabase(async (db) => {
       const result = await createGroup(ctxFor(db), {
+        memberAccountIds: [(await accountsRepository(ctxFor(db)).create(card())).id],
         name: "Zero",
         creditLimitMinor: 0,
       });
@@ -545,18 +525,15 @@ describe("safe integer limits", () => {
 describe("V1 export refusal", () => {
   it("refuses V1 export when any account has a creditLimitGroupId", async () => {
     await withTestDatabase(async (db) => {
-      const { g, c1 } = await seed(db);
-      await addMember(ctxFor(db), g.id, c1.id);
+      await seed(db);
 
-      await expect(exportV1Backup(db)).rejects.toThrow(
-        /shared credit-limit groups/,
-      );
+      await expect(exportV1Backup(db)).rejects.toThrow(/shared credit-limit groups/);
     });
   });
 
   it("allows V1 export when no account has a creditLimitGroupId", async () => {
     await withTestDatabase(async (db) => {
-      await seed(db); // no members added
+      await accountsRepository(ctxFor(db)).create(card({ creditLimitMinor: 100_000 }));
       // Should not throw
       const json = await exportV1Backup(db);
       expect(typeof json).toBe("string");
@@ -565,13 +542,17 @@ describe("V1 export refusal", () => {
     });
   });
 
-  it("allows V1 export when group exists but no members", async () => {
+  it("refuses to erase a group with no members in pre-closure data", async () => {
     await withTestDatabase(async (db) => {
-      await seed(db); // group exists but no cards reference it
-      const json = await exportV1Backup(db);
-      expect(typeof json).toBe("string");
-      const payload = JSON.parse(json);
-      expect(payload.version).toBe(1);
+      await db.creditLimitGroups.add({
+        id: "legacy-empty",
+        name: "Legacy empty",
+        createdAt: NOW,
+        updatedAt: NOW,
+        deviceId: "test",
+        creditLimitMinor: 200_000,
+      });
+      await expect(exportV1Backup(db)).rejects.toThrow(/shared credit-limit groups/);
     });
   });
 });

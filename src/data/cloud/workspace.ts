@@ -205,8 +205,18 @@ export function ownerWorkspace(workspace: Workspace): Workspace {
   };
 }
 
-export function workspaceText(workspace: Workspace) {
-  return sortedStringify(ownerWorkspace(workspace));
+/** Preserve revision-zero checksums for workspaces created before shared limits. */
+export function workspaceText(workspace: Workspace, legacyJobs = false) {
+  const { creditLimitGroups = [], ...backup } = workspace.backup;
+  const portable = legacyJobs ? workspace : ownerWorkspace(workspace);
+  return sortedStringify({
+    ...portable,
+    backup: {
+      ...backup,
+      settings: portable.backup.settings,
+      ...(creditLimitGroups.length && { creditLimitGroups }),
+    },
+  });
 }
 
 export function workspaceReport(workspace: Workspace) {

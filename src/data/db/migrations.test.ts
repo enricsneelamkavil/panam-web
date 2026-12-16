@@ -179,8 +179,15 @@ describe("Dexie v1→v2 investment security identity migration", () => {
   });
 
   describe("CC2-A: creditLimitGroups migration", () => {
-    it("adds the creditLimitGroups store on upgrade from an older schema", async () => {
-      const older = await createTestDatabase({ versions: OLD_VERSIONS, now: () => NOW });
+    it("adds only v4 shared-limit storage and preserves v3 independent cards", async () => {
+      for (const { stores } of SCHEMA_VERSIONS.slice(0, 3)) {
+        expect(stores).not.toHaveProperty("creditLimitGroups");
+        expect(stores.accounts).toBe("id, type, name, createdAt, deletedAt");
+      }
+      const older = await createTestDatabase({ versions: SCHEMA_VERSIONS.slice(0, 3), now: () => NOW });
+      const legacyCard = account({ type: "creditCard", balanceMinor: -3_000, creditLimitMinor: 45_000 });
+      await older.db.accounts.add(legacyCard);
+      expect(older.db.tables.map(({ name }) => name)).not.toContain("creditLimitGroups");
       older.close();
 
       const upgraded = await openDatabase({
@@ -190,9 +197,9 @@ describe("Dexie v1→v2 investment security identity migration", () => {
       });
       if (!upgraded.ok) throw new Error(upgraded.error.message);
       const { db, migration } = upgraded.value;
-
       expect(migration.currentVersion).toBe(4);
       expect(await db.creditLimitGroups.count()).toBe(0);
+      expect(await db.accounts.get(legacyCard.id)).toEqual(legacyCard);
 
       // Write a group through the new store.
       await db.creditLimitGroups.put({

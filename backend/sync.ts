@@ -44,6 +44,8 @@ function validateChanges(changes: Change[]) {
     const key = JSON.stringify([store, id]);
     if (seen.has(key)) throw new Error("Duplicate change.");
     seen.add(key);
+    if (change.creditLimitMembership && (store !== "accounts" || !row))
+      throw new Error("Invalid membership change.");
     if (store === "jobRuns") continue; // Legacy request identity is retained, with no job effects.
     if (store === "settings" && (id !== "app" || row === null))
       throw new Error("Invalid settings change.");
@@ -160,6 +162,40 @@ function artworkReader(client: PoolClient, storage: Storage, owner: string) {
   };
 }
 
+function assertAccountMembershipChange(previous: Record<string, unknown> | undefined, change: Change) {
+  const { row, creditLimitMembership } = change;
+  if (!row) return;
+  const from = previous?.credit_limit_group_id ?? null;
+  const to = row.creditLimitGroupId ?? null;
+  const previousLimit = previous?.credit_limit_minor ?? null;
+  const nextLimit = row.creditLimitMinor ?? null;
+  if (from === to) {
+    if (!creditLimitMembership && (to === null || previousLimit === nextLimit)) return;
+  } else if (
+    !previous && to !== null && row.type === "creditCard" && row.deletedAt === undefined &&
+    creditLimitMembership?.fromGroupId === null &&
+    creditLimitMembership.independentLimitMinor === undefined
+  ) {
+    return;
+  } else if (
+    previous?.type === "creditCard" && previous.deleted_at_ms === null &&
+    row.type === "creditCard" && row.deletedAt === undefined &&
+    creditLimitMembership && creditLimitMembership.fromGroupId === from &&
+    (to === null
+      ? creditLimitMembership.independentLimitMinor === nextLimit
+      : creditLimitMembership.independentLimitMinor === undefined && previousLimit === nextLimit)
+  ) {
+    const unchanged = (record: Record<string, unknown>) => {
+      const fields = { ...record };
+      for (const key of ["updatedAt", "creditLimitGroupId", "creditLimitMinor", "logoImage", "cardArtwork"])
+        delete fields[key];
+      return sortedStringify(fields);
+    };
+    if (unchanged(decode(previous)) === unchanged(row)) return;
+  }
+  throw new HttpError(422, "Use a shared credit-limit command to change this card's membership or limit.");
+}
+
 async function applyChange(client: PoolClient, owner: string, revision: number, change: Change) {
   const { store, id, row } = change;
   if (store === "jobRuns") throw new Error("Device jobs cannot be synchronized.");
@@ -179,6 +215,8 @@ async function applyChange(client: PoolClient, owner: string, revision: number, 
     if ((previous?.deleted_at_ms != null && row.deletedAt === undefined) || tombstone.rowCount)
       throw new HttpError(422, "This record was deleted.");
   }
+
+  if (store === "accounts") assertAccountMembershipChange(previous, change);
 
   if (store === "transactions")
     await client.query(
@@ -265,86 +303,6 @@ async function loadAccountTypes(
     [owner],
   );
   return new Map(rows.map((row) => [row.id, row.type]));
-}
-
-/** CC2-B: validate shared credit-limit group changes within a sync command. */
-async function assertCreditLimitGroupChanges(
-  client: PoolClient,
-  owner: string,
-  changes: Change[],
-  accountTypes: Map<string, string>,
-  sameCommandAccounts: Map<string, string>,
-): Promise<void> {
-  const groupIds = new Set<string>();
-  for (const change of changes) {
-    if (change.store === "creditLimitGroups") {
-      if (change.row) {
-        const { creditLimitMinor } = change.row as { creditLimitMinor?: unknown };
-        if (
-          typeof creditLimitMinor !== "number" ||
-          !Number.isSafeInteger(creditLimitMinor) ||
-          creditLimitMinor < 0
-        ) {
-          throw new HttpError(422, "A credit-limit group limit must be a non-negative whole number.");
-        }
-        groupIds.add(change.id);
-      }
-    }
-    if (change.store === "accounts" && change.row) {
-      const gid = (change.row as { creditLimitGroupId?: string }).creditLimitGroupId;
-      if (gid !== undefined && gid !== null) {
-        groupIds.add(gid);
-        const type =
-          sameCommandAccounts.get(change.id) ?? accountTypes.get(change.id);
-        if (type !== "creditCard") {
-          throw new HttpError(
-            422,
-            "Only credit cards can belong to a shared credit-limit group.",
-          );
-        }
-      }
-    }
-  }
-
-  // Referenced groups must exist and belong to this owner (same-owner integrity).
-  if (groupIds.size > 0) {
-    const { rows } = await client.query<{ id: string }>(
-      "SELECT id FROM panam.credit_limit_groups WHERE owner_id=$1 AND id=ANY($2::text[]) AND deleted_at_ms IS NULL",
-      [owner, [...groupIds]],
-    );
-    const existing = new Set(rows.map((row) => row.id));
-    for (const gid of groupIds) {
-      if (!existing.has(gid)) {
-        throw new HttpError(422, "A credit-limit group reference is missing.");
-      }
-    }
-  }
-}
-
-/** CC2-B: remove groups that lost all members (no empty groups may persist). */
-async function removeEmptyCreditLimitGroups(
-  client: PoolClient,
-  owner: string,
-): Promise<void> {
-  const { rows: empty } = await client.query<{ id: string; revision: number }>(
-    `SELECT g.id, g.revision FROM panam.credit_limit_groups g
-     WHERE g.owner_id=$1 AND g.deleted_at_ms IS NULL
-       AND NOT EXISTS (
-         SELECT 1 FROM panam.accounts a
-         WHERE a.owner_id=$1 AND a.credit_limit_group_id=g.id AND a.deleted_at_ms IS NULL
-       )`,
-    [owner],
-  );
-  for (const group of empty) {
-    await client.query(
-      "DELETE FROM panam.credit_limit_groups WHERE owner_id=$1 AND id=$2",
-      [owner, group.id],
-    );
-    await client.query(
-      "INSERT INTO panam.sync_tombstones (owner_id,store,id,sequence) VALUES ($1,'creditLimitGroups',$2,$3) ON CONFLICT DO NOTHING",
-      [owner, group.id, group.revision],
-    );
-  }
 }
 
 function storedMappings(raw: unknown): { sourceKey: string; targetAccountId: string }[] {
@@ -442,26 +400,17 @@ export async function commitWorkspaceCommand(
       sameCommandAccounts,
     );
   }
-  // CC2-B: validate shared credit-limit group membership integrity before writes.
-  await assertCreditLimitGroupChanges(
-    client,
-    owner,
-    changes,
-    accountTypes,
-    sameCommandAccounts,
-  );
   const next = { ...current, revision: current.revision + 1 };
   for (const change of [...changes].sort(
     (a, b) => Number(a.store === "accounts") - Number(b.store === "accounts"),
   ))
     await applyChange(client, owner, next.revision, change);
-  // CC2-B: a group that lost all members is removed atomically (no empty groups).
-  await removeEmptyCreditLimitGroups(client, owner);
   await client.query("SET CONSTRAINTS ALL IMMEDIATE");
   if (checkPurchases) await assertPurchaseRelationships(client, owner);
   if (checkDisposals) await assertDisposalRelationships(client, owner);
   if (checkDistributions) await assertDistributionRelationships(client, owner);
-  return publishWorkspaceCommand(client, owner, next, commandId, hash, changes, bytes);
+  const postimages = changes.map(({ store, id, row }) => ({ store, id, row }));
+  return publishWorkspaceCommand(client, owner, next, commandId, hash, postimages, bytes);
 }
 
 /** Publish the receipt and ordered postimages inside the same SQL transaction as the command. */

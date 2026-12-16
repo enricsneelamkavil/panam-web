@@ -14,6 +14,11 @@ export const changeSchema = z.strictObject({
   store: z.enum([...syncStores, "jobRuns"]),
   id: z.string().min(1),
   row: z.record(z.string(), z.json()).nullable(),
+  /** Required for a membership transition on an existing card. Request metadata only. */
+  creditLimitMembership: z.strictObject({
+    fromGroupId: z.string().min(1).nullable(),
+    independentLimitMinor: z.number().int().nonnegative().nullable().optional(),
+  }).optional(),
 });
 export type Change = z.infer<typeof changeSchema>;
 export type SyncStore = Change["store"];
