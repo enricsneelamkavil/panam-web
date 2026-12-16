@@ -1,5 +1,5 @@
 /** Optional local Google identity profile; NOT trusted auth/session/sync. */
-import { restrictedPreview } from "@/lib/hosted-integrations";
+import { hostedIntegrationsDisabled } from "@/lib/hosted-integrations";
 import { secretsService } from "@/data/secrets/aes";
 import type { RepoContext } from "@/data/repositories/run";
 import { googleClientId, loadGoogleIdentityServices, type GoogleGlobal } from "./google";
@@ -54,7 +54,7 @@ export async function connectGoogleIdentity(
 }
 
 export async function getGoogleIdentity(ctx: RepoContext): Promise<GoogleIdentity | null> {
-  if (restrictedPreview) return null;
+  if (hostedIntegrationsDisabled) return null;
   const records = await secretsService(ctx).listByKind("oauth");
   const record = records.find((item) => item.refId === "google-identity");
   if (!record) return null;
@@ -78,7 +78,7 @@ export async function disconnectGoogleIdentity(ctx: RepoContext): Promise<void> 
   const google = records.find((item) => item.refId === "google-identity");
   if (!google) return;
   await secretsService(ctx).remove(google.id);
-  if (!restrictedPreview && typeof window !== "undefined") {
+  if (!hostedIntegrationsDisabled && typeof window !== "undefined") {
     const accounts = (window as unknown as { google?: GoogleGlobal }).google?.accounts;
     accounts?.id?.disableAutoSelect();
   }

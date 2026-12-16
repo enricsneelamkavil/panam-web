@@ -1,5 +1,5 @@
 /** Google Identity Services browser-token model; optional, no secret, no refresh token. */
-import { requireHostedIntegrations, restrictedPreview } from "@/lib/hosted-integrations";
+import { requireHostedIntegrations, hostedIntegrationsDisabled } from "@/lib/hosted-integrations";
 import { z } from "zod";
 import { secretsService } from "@/data/secrets/aes";
 import { runUnitOfWork } from "@/data/repositories/unit-of-work";
@@ -67,7 +67,7 @@ type GoogleGlobal = {
 };
 
 export function googleClientId(): string {
-  return restrictedPreview ? "" : (process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID?.trim() ?? "");
+  return hostedIntegrationsDisabled ? "" : (process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID?.trim() ?? "");
 }
 export function hasGoogleConfiguration(): boolean {
   return googleClientId().length > 0;
@@ -219,7 +219,7 @@ export async function disconnectGoogle(ctx: RepoContext): Promise<void> {
       }
     }
   }
-  if (!restrictedPreview && typeof window !== "undefined" && token) {
+  if (!hostedIntegrationsDisabled && typeof window !== "undefined" && token) {
     const google = (window as unknown as { google?: GoogleGlobal }).google;
     google?.accounts?.oauth2?.revoke(token);
   }

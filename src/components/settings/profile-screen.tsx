@@ -25,7 +25,7 @@ import { categoriesRepository } from "@/data/repositories/categories";
 import { transactionsRepository } from "@/data/repositories/transactions";
 import { addDays, toLocalDate } from "@/domain/dates";
 import type { Category, Transaction } from "@/domain/models/entities";
-import { restrictedPreview } from "@/lib/hosted-integrations";
+import { hostedIntegrationsDisabled } from "@/lib/hosted-integrations";
 import { cloudAuthEnabled } from "@/lib/cloud-session";
 import { useAppInit } from "@/state/app-init";
 import { useRepoContext } from "@/state/use-repo-context";
@@ -333,10 +333,14 @@ export function ProfileScreen() {
         <SectionHeading
           id="connections-heading"
           title="Connections and integrations"
-          hint={restrictedPreview ? "Hosted integrations are disabled in this preview." : "Existing permissions and services only. Google sign-in does not itself grant Gmail, Drive, or other access."}
+          hint={
+            hostedIntegrationsDisabled
+              ? "Hosted integrations are disabled in this build."
+              : "Existing permissions and services only. Google sign-in does not itself grant Gmail, Drive, or other access."
+          }
         />
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {!restrictedPreview && (
+          {!hostedIntegrationsDisabled && (
             <LinkCard
               title="Google account"
               hint="Profile identity and account connection; separate from service permissions."
@@ -353,24 +357,24 @@ export function ProfileScreen() {
             />
           )}
           <LinkCard
-            title={restrictedPreview ? "Financial Imports" : "Gmail / Financial Imports"}
+            title={hostedIntegrationsDisabled ? "Financial Imports" : "Gmail / Financial Imports"}
             hint={
-              restrictedPreview
+              hostedIntegrationsDisabled
                 ? "Review local financial imports."
                 : cloudAuthEnabled
-                ? "Review imports or connect Gmail separately; Gmail consent is not implied by sign-in."
-                : "Gmail and local imports; separate permissions are required."
+                  ? "Review imports or connect Gmail separately; Gmail consent is not implied by sign-in."
+                  : "Gmail and local imports; separate permissions are required."
             }
             href="/email/"
           />
-          {!restrictedPreview && !cloudAuthEnabled ? (
+          {!hostedIntegrationsDisabled && !cloudAuthEnabled ? (
             <LinkCard
               title="Google Drive backups"
               hint="Private backup discovery, export or restore where supported."
               href="/backup/#drive"
             />
           ) : null}
-          {!restrictedPreview && !cloudAuthEnabled ? (
+          {!hostedIntegrationsDisabled && !cloudAuthEnabled ? (
             <LinkCard
               title="Upstox"
               hint="Existing read-only holdings connection; no live fetch from this page."

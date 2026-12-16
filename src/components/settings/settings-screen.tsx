@@ -4,7 +4,7 @@ import { useState, useEffect } from "react";
 
 import { PageHeader } from "../ui/finance";
 import { ContentTabs } from "@/components/ui/content-tabs";
-import { restrictedPreview } from "@/lib/hosted-integrations";
+import { hostedIntegrationsDisabled } from "@/lib/hosted-integrations";
 import { cloudAuthEnabled } from "@/lib/cloud-session";
 import { GoogleIdentityPanel } from "@/components/google/google-identity-panel";
 import { appLockIdleMinutes, LocalAppLockSettings } from "@/components/layout/app-lock-readiness";
@@ -230,8 +230,8 @@ export function SettingsScreen() {
             <Link className="text-primary underline" href="/email/">
               Open Integrations →
             </Link>
-            {restrictedPreview ? (
-              <p className="text-xs">Hosted integrations are disabled in this preview.</p>
+            {hostedIntegrationsDisabled ? (
+              <p className="text-xs">Hosted integrations are disabled in this build.</p>
             ) : (
               <>
                 <Check
@@ -240,7 +240,8 @@ export function SettingsScreen() {
                   onChange={(v) => void save({ autoEmailFetchEnabled: v })}
                 />
                 <p className="text-xs">
-                  Scheduled check hour: {settings.autoEmailFetchHour}:00. Gmail permission is required.
+                  Scheduled check hour: {settings.autoEmailFetchHour}:00. Gmail permission is
+                  required.
                 </p>
                 <TextArea
                   label="Transaction senders (one per line)"

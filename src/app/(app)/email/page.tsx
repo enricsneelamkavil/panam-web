@@ -1,4 +1,4 @@
-import { restrictedPreview } from "@/lib/hosted-integrations";
+import { hostedIntegrationsDisabled } from "@/lib/hosted-integrations";
 import Link from "next/link";
 import type { Metadata } from "next";
 import { FinancialImports } from "@/components/email/financial-imports";
@@ -8,9 +8,9 @@ export default function Page() {
   return (
     <section className="space-y-5">
       <FinancialImports />
-      {restrictedPreview ? (
+      {hostedIntegrationsDisabled ? (
         <p className="text-sm text-muted-foreground">
-          Hosted integrations are disabled in this preview.
+          Hosted integrations are disabled in this build.
         </p>
       ) : (
         <>

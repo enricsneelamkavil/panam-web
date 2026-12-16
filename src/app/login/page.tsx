@@ -10,7 +10,7 @@ import { GoogleSignInButton } from "@/components/google/google-sign-in-button";
 import { useAppInit } from "@/state/app-init";
 
 import { CloudLogin } from "@/components/google/cloud-login";
-import { restrictedPreview } from "@/lib/hosted-integrations";
+import { hostedIntegrationsDisabled } from "@/lib/hosted-integrations";
 import { cloudAuthEnabled } from "@/lib/cloud-session";
 
 export default function LoginPage() {
@@ -93,7 +93,7 @@ function LocalLogin() {
           <h1 className="text-3xl font-semibold tracking-tight">Welcome to Panam</h1>
           <CardDescription>
             Manage your money on this device.
-            {!restrictedPreview && " Use a Google profile or continue without an account."}
+            {!hostedIntegrationsDisabled && " Use a Google profile or continue without an account."}
           </CardDescription>
         </CardHeader>
         <CardContent>

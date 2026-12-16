@@ -1,5 +1,5 @@
 "use client";
-import { restrictedPreview } from "@/lib/hosted-integrations";
+import { hostedIntegrationsDisabled } from "@/lib/hosted-integrations";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -15,7 +15,7 @@ import { useAppInit } from "@/state/app-init";
 import { useRepoContext } from "@/state/use-repo-context";
 import { GoogleSignInButton } from "./google-sign-in-button";
 export function GoogleIdentityPanel() {
-  return restrictedPreview ? null : <LocalGoogleIdentityPanel />;
+  return hostedIntegrationsDisabled ? null : <LocalGoogleIdentityPanel />;
 }
 
 function LocalGoogleIdentityPanel() {

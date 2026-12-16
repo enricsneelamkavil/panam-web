@@ -1,8 +1,8 @@
 import { z } from "zod";
-import { hostedFetch, restrictedPreview } from "./hosted-integrations";
+import { hostedFetch, hostedIntegrationsDisabled } from "./hosted-integrations";
 
 export const cloudAuthEnabled =
-  !restrictedPreview && process.env.NEXT_PUBLIC_PANAM_CLOUD_AUTH === "true";
+  !hostedIntegrationsDisabled && process.env.NEXT_PUBLIC_PANAM_CLOUD_AUTH === "true";
 
 const sessionSchema = z.object({
   ownerId: z.uuid(),
