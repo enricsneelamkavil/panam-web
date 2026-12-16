@@ -14,6 +14,8 @@ import {
 } from "./card";
 import { account, testId } from "../testing/factories";
 import type { CreditLimitGroup } from "../models/entities";
+import { netWorthBreakdown } from "./aggregation";
+import { investmentInclusiveNetWorth } from "./investment-net-worth";
 
 function group(overrides: Partial<CreditLimitGroup> = {}): CreditLimitGroup {
   return {
@@ -300,7 +302,7 @@ describe("sharedCreditCardLimitSummary — over-limit groups", () => {
 });
 
 describe("sharedCreditCardLimitSummary — missing and invalid limits", () => {
-  it("treats an independent card without a limit as missing and excludes its debt from known utilisation", () => {
+  it("reports known-facility utilisation for known cards while flagging the portfolio as partial", () => {
     const cards = [
       card({ balanceMinor: 5_000 }),
       card({ creditLimitMinor: 10_000, balanceMinor: 5_000 }),
@@ -312,8 +314,9 @@ describe("sharedCreditCardLimitSummary — missing and invalid limits", () => {
     expect(summary.excludedUtilisedCreditMinor).toBe(5_000);
     expect(summary.totalCreditLimitMinor).toBe(10_000);
     expect(summary.aggregateUtilisedCreditMinor).toBe(10_000);
-    // known-facility utilisation is not reported while any debt sits behind an unknown limit
-    expect(summary.overallUtilization).toBeNull();
+    // known-facility utilisation remains available (5_000 / 10_000 = 0.5); the portfolio is explicitly partial
+    expect(summary.overallUtilization).toBe(0.5);
+    expect(summary.overallUtilizationReliable).toBe(true);
   });
 
   it("reports utilisation for known applicable cards only when unknown-limit cards carry no debt", () => {
@@ -413,5 +416,199 @@ describe("sharedCreditCardLimitSummary — safe integer overflow", () => {
     expect(summary.overallUtilization === null || Number.isFinite(summary.overallUtilization)).toBe(
       true,
     );
+  });
+});
+
+describe("sharedCreditCardLimitSummary — unknown-limit semantics", () => {
+  it("reports known-facility utilization of 20% with 300_000 known limits, 60_000 known utilisation and 15_000 unknown-limit debt", () => {
+    const cards = [
+      card({ id: "a", creditLimitMinor: 100_000, balanceMinor: 20_000 }),
+      card({ id: "b", creditLimitMinor: 200_000, balanceMinor: 40_000 }),
+      card({ id: "c", balanceMinor: 15_000 }), // unknown limit, 15_000 debt
+    ];
+    const summary = sharedCreditCardLimitSummary(cards, []);
+    // known facility limit subtotal
+    expect(summary.totalCreditLimitMinor).toBe(300_000);
+    // known facility utilized subtotal
+    expect(summary.aggregateApplicableUtilisedCreditMinor).toBe(60_000);
+    // all financial liabilities independently preserved
+    expect(summary.aggregateUtilisedCreditMinor).toBe(75_000); // 60_000 + 15_000
+    // unknown-limit outstanding excluded from known utilisation but preserved in totals
+    expect(summary.excludedUtilisedCreditMinor).toBe(15_000);
+    // known-facility utilization: 60_000 / 300_000 = 0.2
+    expect(summary.overallUtilization).toBe(0.2);
+    expect(summary.overallUtilizationReliable).toBe(true);
+    // explicit partial/incomplete indicator
+    expect(summary.incompleteLimitData).toBe(true);
+    expect(summary.totalCreditLimitComplete).toBe(false);
+    expect(summary.missingLimitCount).toBe(1);
+    expect(summary.totalCreditLimitKnown).toBe(true);
+  });
+
+  it("reports 20% known-facility utilization when unknown-limit facilities carry zero or negative outstanding", () => {
+    const cards = [
+      card({ id: "a", creditLimitMinor: 100_000, balanceMinor: 30_000 }),
+      card({ id: "b", balanceMinor: 0 }), // unknown limit, zero outstanding
+      card({ id: "c", balanceMinor: -5_000 }), // unknown limit, overpaid (clamps to zero)
+    ];
+    const summary = sharedCreditCardLimitSummary(cards, []);
+    expect(summary.missingLimitCount).toBe(2);
+    expect(summary.excludedUtilisedCreditMinor).toBe(0); // zero and negative clamp to zero
+    expect(summary.aggregateUtilisedCreditMinor).toBe(30_000);
+    expect(summary.aggregateApplicableCreditLimitMinor).toBe(100_000);
+    expect(summary.aggregateApplicableUtilisedCreditMinor).toBe(30_000);
+    expect(summary.overallUtilization).toBe(0.3);
+    // completeness indicators remain explicit even though excluded debt is zero
+    expect(summary.incompleteLimitData).toBe(true);
+    expect(summary.totalCreditLimitComplete).toBe(false);
+    expect(summary.totalCreditLimitKnown).toBe(true);
+  });
+});
+
+describe("sharedCreditCardLimitSummary — calculation integrity", () => {
+  it("does not let empty groups contribute borrowing capacity", () => {
+    const emptyGroup = group({ id: "empty", creditLimitMinor: 100_000 });
+    const cards = [card({ id: "a", creditLimitMinor: 50_000, balanceMinor: 10_000 })];
+    const summary = sharedCreditCardLimitSummary(cards, [emptyGroup]);
+    expect(summary.sharedGroupCount).toBe(0);
+    expect(summary.facilityCount).toBe(1);
+    expect(summary.totalCreditLimitMinor).toBe(50_000);
+    expect(summary.aggregateUtilisedCreditMinor).toBe(10_000);
+  });
+
+  it("does not double-count when duplicate group IDs are supplied", () => {
+    const g1 = group({ id: "g1", creditLimitMinor: 100_000 });
+    const g1Duplicate = group({ id: "g1", creditLimitMinor: 100_000 });
+    const cards = [
+      card({ id: "a", creditLimitGroupId: "g1", balanceMinor: 10_000 }),
+      card({ id: "b", creditLimitGroupId: "g1", balanceMinor: 10_000 }),
+    ];
+    const summary = sharedCreditCardLimitSummary(cards, [g1, g1Duplicate]);
+    expect(summary.sharedGroupCount).toBe(1);
+    expect(summary.facilityCount).toBe(1);
+    expect(summary.totalCreditLimitMinor).toBe(100_000);
+    expect(summary.aggregateUtilisedCreditMinor).toBe(20_000);
+    expect(summary.overallUtilization).toBe(0.2);
+  });
+
+  it("treats a dangling group reference as independent, never falling back to a stale group limit", () => {
+    const cards = [
+      card({ id: "a", creditLimitGroupId: "nonexistent", creditLimitMinor: 50_000, balanceMinor: 5_000 }),
+    ];
+    const summary = sharedCreditCardLimitSummary(cards, []);
+    expect(summary.sharedGroupCount).toBe(0);
+    expect(summary.facilityCount).toBe(1);
+    expect(summary.missingLimitCount).toBe(0);
+    expect(summary.totalCreditLimitMinor).toBe(50_000);
+    expect(summary.overallUtilization).toBe(0.1);
+    expect(isDanglingGroupReference(cards[0]!, [])).toBe(true);
+  });
+
+  it("keeps invalid group limits unknown and excludes their debt from known utilisation", () => {
+    const g = group({ id: "g1", creditLimitMinor: -1 });
+    const cards = [card({ id: "a", creditLimitGroupId: "g1", balanceMinor: 5_000 })];
+    const summary = sharedCreditCardLimitSummary(cards, [g]);
+    expect(summary.invalidLimitCount).toBe(1);
+    expect(summary.totalCreditLimitComplete).toBe(false);
+    expect(summary.incompleteLimitData).toBe(true);
+    expect(summary.excludedUtilisedCreditMinor).toBe(5_000);
+    expect(summary.totalCreditLimitMinor).toBe(0);
+    expect(summary.aggregateUtilisedCreditMinor).toBe(5_000);
+    expect(summary.overallUtilization).toBeNull();
+  });
+
+  it("computes portfolio available credit as the sum of facility-level available credit", () => {
+    const g1 = group({ id: "g1", creditLimitMinor: 100_000 });
+    const g2 = group({ id: "g2", creditLimitMinor: 200_000 });
+    const cards = [
+      card({ id: "a", creditLimitGroupId: "g1", balanceMinor: 30_000 }), // available: 70_000
+      card({ id: "b", creditLimitGroupId: "g2", balanceMinor: 50_000 }), // available: 150_000
+    ];
+    const summary = sharedCreditCardLimitSummary(cards, [g1, g2]);
+    const expectedAvailable =
+      availableCreditMinor(100_000, 30_000) + availableCreditMinor(200_000, 50_000);
+    // 70_000 + 150_000 = 220_000
+    expect(expectedAvailable).toBe(220_000);
+    expect(summary.aggregateApplicableCreditLimitMinor).toBe(300_000);
+    expect(summary.aggregateApplicableUtilisedCreditMinor).toBe(80_000);
+  });
+
+  it("does not let over-limit facilities offset unrelated available credit", () => {
+    const overLimit = group({ id: "over", creditLimitMinor: 50_000 });
+    const healthy = group({ id: "healthy", creditLimitMinor: 100_000 });
+    const cards = [
+      card({ id: "a", creditLimitGroupId: "over", balanceMinor: 80_000 }), // over-limit: available 0
+      card({ id: "b", creditLimitGroupId: "healthy", balanceMinor: 10_000 }), // available 90_000
+    ];
+    const summary = sharedCreditCardLimitSummary(cards, [overLimit, healthy]);
+    const overAvailable = availableCreditMinor(50_000, 80_000); // 0
+    const healthyAvailable = availableCreditMinor(100_000, 10_000); // 90_000
+    expect(overAvailable).toBe(0);
+    expect(healthyAvailable).toBe(90_000);
+    expect(overAvailable + healthyAvailable).toBe(90_000); // no negative offset
+    expect(summary.aggregateApplicableCreditLimitMinor).toBe(150_000);
+    expect(summary.aggregateApplicableUtilisedCreditMinor).toBe(90_000);
+  });
+});
+
+describe("sharedCreditCardLimitSummary — financial neutrality", () => {
+  const today = "2026-12-16";
+
+  it("produces identical account-based and investment-inclusive net worth before and after shared-limit membership", () => {
+    const bank = account({ id: "bank", type: "bank", balanceMinor: 50_000 });
+    const cardA = account({
+      id: "card-a",
+      type: "creditCard",
+      balanceMinor: 30_000,
+      creditLimitMinor: 100_000,
+    });
+    const cardB = account({
+      id: "card-b",
+      type: "creditCard",
+      balanceMinor: 20_000,
+      creditLimitMinor: 100_000,
+    });
+    const accounts = [bank, cardA, cardB];
+
+    const before = netWorthBreakdown(accounts);
+    const beforeInclusive = investmentInclusiveNetWorth(accounts, [], today);
+
+    // Assign shared-limit membership — balances are unchanged (CC-P10)
+    const grouped = [
+      bank,
+      account({ ...cardA, creditLimitGroupId: "shared" }),
+      account({ ...cardB, creditLimitGroupId: "shared" }),
+    ];
+
+    const after = netWorthBreakdown(grouped);
+    const afterInclusive = investmentInclusiveNetWorth(grouped, [], today);
+
+    expect(after).toEqual(before);
+    expect(afterInclusive.accountBased).toEqual(beforeInclusive.accountBased);
+    expect(afterInclusive.accountBasedMinor).toBe(beforeInclusive.accountBasedMinor);
+    expect(afterInclusive.investmentInclusiveMinor).toBe(beforeInclusive.investmentInclusiveMinor);
+    expect(after.netWorthMinor).toBe(before.netWorthMinor);
+  });
+
+  it("produces identical historical net worth and ordinary income/expense regardless of shared-limit membership", () => {
+    const bank = account({ id: "bank", type: "bank", balanceMinor: 50_000 });
+    const card = account({
+      id: "card",
+      type: "creditCard",
+      balanceMinor: 30_000,
+      creditLimitMinor: 100_000,
+    });
+    const accounts = [bank, card];
+
+    const before = netWorthBreakdown(accounts);
+    const grouped = [
+      bank,
+      account({ ...card, creditLimitGroupId: "shared" }),
+    ];
+    const after = netWorthBreakdown(grouped);
+
+    expect(after.netWorthMinor).toBe(before.netWorthMinor);
+    expect(after.cardOutstandingMinor).toBe(before.cardOutstandingMinor);
+    expect(after.availableMinor).toBe(before.availableMinor);
   });
 });

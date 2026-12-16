@@ -133,31 +133,31 @@ export function creditCardLimitSummary(cards: readonly Account[]): CreditCardLim
   for (const card of creditCards) {
     const limit = card.creditLimitMinor;
     const balanceOwedMinor = positiveBalanceMinor(card.balanceMinor);
-    aggregateUtilisedCreditMinor += balanceOwedMinor;
+    aggregateUtilisedCreditMinor = sumPaise([aggregateUtilisedCreditMinor, balanceOwedMinor]);
 
     if (limit === undefined) {
       missingLimitCount += 1;
-      excludedUtilisedCreditMinor += balanceOwedMinor;
+      excludedUtilisedCreditMinor = sumPaise([excludedUtilisedCreditMinor, balanceOwedMinor]);
       continue;
     }
     if (!validCreditLimit(limit)) {
       invalidLimitCount += 1;
-      excludedUtilisedCreditMinor += balanceOwedMinor;
+      excludedUtilisedCreditMinor = sumPaise([excludedUtilisedCreditMinor, balanceOwedMinor]);
       continue;
     }
 
-    totalCreditLimitMinor += limit;
+    totalCreditLimitMinor = sumPaise([totalCreditLimitMinor, limit]);
     if (limit === 0) {
       zeroLimitCount += 1;
-      if (balanceOwedMinor > 0) excludedUtilisedCreditMinor += balanceOwedMinor;
+      if (balanceOwedMinor > 0) excludedUtilisedCreditMinor = sumPaise([excludedUtilisedCreditMinor, balanceOwedMinor]);
       continue;
     }
 
-    aggregateApplicableCreditLimitMinor += limit;
-    aggregateApplicableUtilisedCreditMinor += balanceOwedMinor;
+    aggregateApplicableCreditLimitMinor = sumPaise([aggregateApplicableCreditLimitMinor, limit]);
+    aggregateApplicableUtilisedCreditMinor = sumPaise([aggregateApplicableUtilisedCreditMinor, balanceOwedMinor]);
   }
 
-  const canCalculate = aggregateApplicableCreditLimitMinor > 0 && excludedUtilisedCreditMinor === 0;
+  const canCalculate = aggregateApplicableCreditLimitMinor > 0;
   const overallUtilization = canCalculate
     ? aggregateApplicableUtilisedCreditMinor / aggregateApplicableCreditLimitMinor
     : null;
@@ -312,25 +312,25 @@ export function sharedCreditCardLimitSummary(
   let independentCount = 0;
 
   function processFacility(limit: Paise | undefined, utilized: Paise): void {
-    aggregateUtilisedCreditMinor += utilized;
+    aggregateUtilisedCreditMinor = sumPaise([aggregateUtilisedCreditMinor, utilized]);
     if (limit === undefined) {
       missingLimitCount += 1;
-      excludedUtilisedCreditMinor += utilized;
+      excludedUtilisedCreditMinor = sumPaise([excludedUtilisedCreditMinor, utilized]);
       return;
     }
     if (!validCreditLimit(limit)) {
       invalidLimitCount += 1;
-      excludedUtilisedCreditMinor += utilized;
+      excludedUtilisedCreditMinor = sumPaise([excludedUtilisedCreditMinor, utilized]);
       return;
     }
-    totalCreditLimitMinor += limit;
+    totalCreditLimitMinor = sumPaise([totalCreditLimitMinor, limit]);
     if (limit === 0) {
       zeroLimitCount += 1;
-      if (utilized > 0) excludedUtilisedCreditMinor += utilized;
+      if (utilized > 0) excludedUtilisedCreditMinor = sumPaise([excludedUtilisedCreditMinor, utilized]);
       return;
     }
-    aggregateApplicableCreditLimitMinor += limit;
-    aggregateApplicableUtilisedCreditMinor += utilized;
+    aggregateApplicableCreditLimitMinor = sumPaise([aggregateApplicableCreditLimitMinor, limit]);
+    aggregateApplicableUtilisedCreditMinor = sumPaise([aggregateApplicableUtilisedCreditMinor, utilized]);
   }
 
   // Shared groups: each group referenced by at least one credit card is one facility.
@@ -351,8 +351,7 @@ export function sharedCreditCardLimitSummary(
   }
 
   const facilityCount = sharedGroupCount + independentCount;
-  const canCalculate =
-    aggregateApplicableCreditLimitMinor > 0 && excludedUtilisedCreditMinor === 0;
+  const canCalculate = aggregateApplicableCreditLimitMinor > 0;
   const overallUtilization = canCalculate
     ? aggregateApplicableUtilisedCreditMinor / aggregateApplicableCreditLimitMinor
     : null;

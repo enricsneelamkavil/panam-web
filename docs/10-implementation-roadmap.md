@@ -1562,3 +1562,20 @@ No behavior is implemented by this checkpoint.
 6. Approve any addition of shared-limit fields to the v2 backup codec and v1 export refusal.
 
 Existing FI2 and investment-engine decisions are preserved. No behavior change results from this documentation-only checkpoint.
+
+### 32.7 Proposed CC2 persistence design (reconciles CC1 representation, subject to approval)
+
+The CC1 domain implementation represents shared credit-limit membership as a single optional
+`creditLimitGroupId` reference on `Account`, with a dedicated `CreditLimitGroup` entity carrying the
+authoritative group limit. There is no separate membership table and no duplicate membership list;
+`Account.creditLimitGroupId` is the single source of truth for membership (CC-P01, CC-P14).
+
+This differs from the CC0-P section 32.4 Option B recommendation (separate group and membership tables).
+The CC1 representation is simpler (CC-P14) and is reconciled here as the proposed CC2 design:
+
+- **Dedicated CreditLimitGroup entity** — owner-scoped, carries exactly one authoritative `creditLimitMinor` (CC-P03).
+- **Single optional `creditLimitGroupId` on Account** — flat ID reference, undefined = independent (CC-P01). No separate membership table or duplicate membership list.
+- **Owner-scoped referential integrity** — group rows are owner-scoped with RLS, consistent with `panam.accounts`; membership references resolve through `Account.creditLimitGroupId`.
+- **Atomic membership and group lifecycle operations** — group creation, member assignment, removal, and dissolution commit atomically via `UnitOfWork`/repository pattern; cascade semantics per `docs/03-data-models.md` §4.
+
+This design is **proposed for CC2 and subject to explicit product approval**. No persistence, schema, migration, backup codec, or application code is implemented by this checkpoint.
