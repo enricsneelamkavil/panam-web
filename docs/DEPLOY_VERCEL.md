@@ -57,3 +57,58 @@ after revocation. Clear that browser's preview site data if the test copy must b
 
 See [known issues](14-known-issues.md) for the hosted security and persistence gates.
 Gmail remains locked.
+
+---
+
+# DEP4 production frontend
+
+DEP4 extends the AL1 deployment hold to permit an explicitly authorized Vercel production
+frontend while keeping production blocked by default. Production authorization is separate from
+`PANAM_RESTRICTED_PREVIEW`; preview authorization never authorizes production. Production builds
+remain blocked unless `PANAM_PRODUCTION_FRONTEND=1` is explicitly set in the Production
+environment only.
+
+## Production authorization requirements
+
+- `PANAM_PRODUCTION_FRONTEND=1`, Production scope only — explicitly authorizes the production
+  frontend. Absent, empty, malformed, or non-`"1"` values refuse the build.
+- `NEXT_PUBLIC_PANAM_CLOUD_AUTH` unset or exactly `false` in Production.
+- `NEXT_PUBLIC_GOOGLE_CLIENT_ID` unset in Production (remains set in Preview if needed there).
+- No hosted backend containment removed; cloud authentication, Gmail, Drive, Upstox, and hosted
+  financial APIs remain disabled in the production artifact.
+- The production artifact applies the same hosted-integration restrictions as the restricted
+  preview (`hostedFetch`, workspace sync, Google identity, Gmail on-open, Upstox, token
+  revocation all blocked in production).
+
+## Production build command
+
+The checked-in `vercel.json` build command (`PANAM_HOSTED_BUILD=1 npm run build`) is used with
+no dashboard override. `PANAM_HOSTED_BUILD` does not affect production authorization — production
+classification is evaluated independently and requires `PANAM_PRODUCTION_FRONTEND=1`.
+
+## Production deployment procedure
+
+1. Add `PANAM_PRODUCTION_FRONTEND=1` to the Production Vercel project environment variables.
+2. Confirm `NEXT_PUBLIC_PANAM_CLOUD_AUTH` is unset or exactly `false` in Production.
+3. Confirm `NEXT_PUBLIC_GOOGLE_CLIENT_ID` is unset in Production.
+4. Deploy from the accepted feature checkpoint with `vercel deploy --prod`.
+5. Verify `panam-build=production` appears in the served HTML metadata.
+6. Verify unauthenticated access is denied (SSO / Vercel Authentication protection remains on).
+7. Remove `PANAM_PRODUCTION_FRONTEND` from Production so future builds remain blocked by default.
+8. Do not remove the deployed frontend.
+
+## Production rollback
+
+Use Vercel instant rollback to restore the previous production deployment. Removing
+`PANAM_PRODUCTION_FRONTEND` alone blocks future builds but does not roll back a deployed release.
+
+## Outstanding limitations (DEP4)
+
+- An automation bypass secret (`scope: automation-bypass`) was added to the production project
+  during DEP4-FIN verification via `vercel curl` and has not been revoked. SSO authentication
+  (`all_except_custom_domains`) remains enabled, so unauthenticated access is denied. Revoke the
+  bypass secret through the Vercel project settings dashboard.
+- Gate 2 (existing authenticated workspace compatibility across the frontend upgrade) was not
+  exercised; only local-workspace E2E acceptance ran. Authenticated workspace accessibility after
+  the production frontend upgrade is unverified.
+- Hosted interactive acceptance against the deployed production URL was not performed.

@@ -309,11 +309,11 @@ no new migration, no new dependency, no hosted OCR, no real issuer documents acc
 
 ### Fixture inventory (all synthetic; no real issuer documents in the repository)
 
-| Fixture | Provenance | Content | Password | Evidence level |
-|---|---|---|---|---|
-| `e2e/fixtures/panam-b31-q7k4m2.pdf` | Synthetic placeholder | Single-page title only ("Panam B3.1 Synthetic Statement") | none | Backend regression only; no statement content |
-| `e2e/fixtures/synthetic-multi-page-statement.pdf` | Labeled synthetic HDFC Bank layout | 2 pages; 2 dated INR debit rows (₹100.00, ₹200.00); repeated page header | none | Actual backend text extraction verified |
-| Encrypted PDFs | Generated at runtime in tests only | Not committed; synthetic non-secret passwords | synthetic (test only) | Not committed; no plaintext in repo |
+| Fixture                                           | Provenance                         | Content                                                                  | Password              | Evidence level                                |
+| ------------------------------------------------- | ---------------------------------- | ------------------------------------------------------------------------ | --------------------- | --------------------------------------------- |
+| `e2e/fixtures/panam-b31-q7k4m2.pdf`               | Synthetic placeholder              | Single-page title only ("Panam B3.1 Synthetic Statement")                | none                  | Backend regression only; no statement content |
+| `e2e/fixtures/synthetic-multi-page-statement.pdf` | Labeled synthetic HDFC Bank layout | 2 pages; 2 dated INR debit rows (₹100.00, ₹200.00); repeated page header | none                  | Actual backend text extraction verified       |
+| Encrypted PDFs                                    | Generated at runtime in tests only | Not committed; synthetic non-secret passwords                            | synthetic (test only) | Not committed; no plaintext in repo           |
 
 No actual HDFC / ICICI / SBI / Axis / IDFC FIRST / HSBC / Amex / CDSL / NSDL / CAMS / KFintech issuer
 document is present in the repository, and none was accessed or downloaded. Every issuer below is
@@ -322,16 +322,16 @@ authorized issuer document".
 
 ### Issuer compatibility matrix (actual evidence)
 
-| Issuer / format | Extraction mode | Password | Parsed fields verified | Expected vs actual txn | Balance reconciliation | Status |
-|---|---|---|---|---|---|---|
-| HDFC Bank (synthetic layout) | Backend native text (`pdf-text.ts`) | none | Institution, date, INR amount, DR direction, repeated header | 2 vs 2 | Not attested (no opening/closing balance in fixture) | Verified with synthetic layout only |
-| ICICI Bank | — | — | — | — | — | Not tested |
-| State Bank of India | — | — | — | — | — | Not tested |
-| Axis Bank | — | — | — | — | — | Not tested |
-| IDFC FIRST Bank | — | — | — | — | — | Not tested |
-| HSBC India | — | — | — | — | — | Not tested |
-| Credit cards (HDFC/ICICI/SBI Card/Axis/HSBC/Amex) | — | — | — | — | — | Not tested (dues/limit/minimum-due not exercised) |
-| CDSL / NSDL CAS, CAMS/KFintech, broker demat | — | — | — | — | — | Not tested (FI2.16 restrictions apply) |
+| Issuer / format                                   | Extraction mode                     | Password | Parsed fields verified                                       | Expected vs actual txn | Balance reconciliation                               | Status                                            |
+| ------------------------------------------------- | ----------------------------------- | -------- | ------------------------------------------------------------ | ---------------------- | ---------------------------------------------------- | ------------------------------------------------- |
+| HDFC Bank (synthetic layout)                      | Backend native text (`pdf-text.ts`) | none     | Institution, date, INR amount, DR direction, repeated header | 2 vs 2                 | Not attested (no opening/closing balance in fixture) | Verified with synthetic layout only               |
+| ICICI Bank                                        | —                                   | —        | —                                                            | —                      | —                                                    | Not tested                                        |
+| State Bank of India                               | —                                   | —        | —                                                            | —                      | —                                                    | Not tested                                        |
+| Axis Bank                                         | —                                   | —        | —                                                            | —                      | —                                                    | Not tested                                        |
+| IDFC FIRST Bank                                   | —                                   | —        | —                                                            | —                      | —                                                    | Not tested                                        |
+| HSBC India                                        | —                                   | —        | —                                                            | —                      | —                                                    | Not tested                                        |
+| Credit cards (HDFC/ICICI/SBI Card/Axis/HSBC/Amex) | —                                   | —        | —                                                            | —                      | —                                                    | Not tested (dues/limit/minimum-due not exercised) |
+| CDSL / NSDL CAS, CAMS/KFintech, broker demat      | —                                   | —        | —                                                            | —                      | —                                                    | Not tested (FI2.16 restrictions apply)            |
 
 ### Account identification regression (FI2.17-FIN)
 
@@ -357,6 +357,7 @@ at the FI2.11/FI2.13 financial boundary).
 
 Chromium 159.0.8154.6 (playwright chromium v1255) is installed via `npx playwright install chromium`.
 OCR runtime assets are present and wired:
+
 - `public/pdf.worker.min.mjs`, `public/ocr/worker.min.js`, WASM cores in `public/ocr/`
 
 **Root cause of prior blocker:** `createWorker("eng", 1, ...)` in `src/data/pdf.ts` was called without `langPath`.
@@ -365,6 +366,7 @@ Tesseract.js 7.0.0 worker then attempts external CDN retrieval of `eng.trainedda
 causing `extractPdfWithOcr` to throw and the UI to report "Password required".
 
 **Resolution applied:**
+
 1. Downloaded official English traineddata from the Tesseract.js language-data distribution referenced by
    the installed worker:
    - URL: `https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng/4.0.0/eng.traineddata.gz`
@@ -388,6 +390,7 @@ logic only — **mocked OCR**, not real OCR compatibility evidence. The browser 
 language model.
 
 **Synthetic scanned fixtures** generated via Playwright+Chromium HTML→PNG→image-only PDF:
+
 - `e2e/fixtures/scanned-single-page-statement.pdf` (HDFC Bank layout, dated INR rows, genuine repeat)
 - `e2e/fixtures/scanned-multi-page-statement.pdf` (ICICI Bank, 2 pages)
 - `e2e/fixtures/low-quality-scanned-statement.pdf` (HSBC India)
@@ -400,6 +403,7 @@ fictional; no real issuer documents used.
 
 **OCR fidelity — controlled stage comparison (same fictional content, same Tesseract 7 engine, local
 `eng.traineddata.gz`):**
+
 - Clean screenshot (Stage A): conf **94**, all fields exact ("CAFE MOCHA", "SALARY CREDIT", ₹150 DR ×2,
   ₹25,000 CR, ₹849 DR, ₹2,000 DR).
 - pdf.js rendered canvas of embedded PDF image (Stage C): conf **~31**, garbled text.
@@ -424,13 +428,13 @@ posts automatically.
 
 ### Real issuer documents required for acceptance (prioritized)
 
-| Priority | Document type | Layouts / fields that must remain visible | Safe sanitization | Expected financial assertion |
-|---|---|---|---|---|
-| 1 | HDFC Bank statement | Opening/closing balance, debit & credit columns, UPI/NEFT/IMPS/card descriptions, wrapped descriptions, repeated headers/footers, genuine repeated rows | Redact account numbers beyond last-four, customer name/address; keep amounts/dates/dates legible | Exact paise per row; DR/CR direction; opening + credits − debits = closing |
-| 2 | ICICI / SBI / Axis bank statement | Same as above; running balance | Same as above | Balance reconciliation vs historical ledger (FI2.12) |
-| 3 | HDFC / ICICI / SBI Card credit card statement | Purchases, refunds, fees, interest, actual taxes (GST), previous/closing outstanding, minimum due, credit limit, available credit | Redact card number beyond last-four | Positive-debt convention preserved; limit/available/minimum-due not confused with outstanding |
-| 4 | IDFC FIRST / HSBC bank statement | Same as priority 1 | Same as priority 1 | Exact paise and valid civil dates |
-| 5 | CDSL / NSDL CAS; CAMS/KFintech consolidated | Security names/ISIN, demat account id, acquisition dates, decimal quantities, prices/amounts, purchases/sales, dividends, charges, dated valuations | Redact PAN, client id beyond last-four | Holdings snapshot vs movements distinguished; FI2.16 restrictions preserved |
+| Priority | Document type                                 | Layouts / fields that must remain visible                                                                                                               | Safe sanitization                                                                                | Expected financial assertion                                                                  |
+| -------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| 1        | HDFC Bank statement                           | Opening/closing balance, debit & credit columns, UPI/NEFT/IMPS/card descriptions, wrapped descriptions, repeated headers/footers, genuine repeated rows | Redact account numbers beyond last-four, customer name/address; keep amounts/dates/dates legible | Exact paise per row; DR/CR direction; opening + credits − debits = closing                    |
+| 2        | ICICI / SBI / Axis bank statement             | Same as above; running balance                                                                                                                          | Same as above                                                                                    | Balance reconciliation vs historical ledger (FI2.12)                                          |
+| 3        | HDFC / ICICI / SBI Card credit card statement | Purchases, refunds, fees, interest, actual taxes (GST), previous/closing outstanding, minimum due, credit limit, available credit                       | Redact card number beyond last-four                                                              | Positive-debt convention preserved; limit/available/minimum-due not confused with outstanding |
+| 4        | IDFC FIRST / HSBC bank statement              | Same as priority 1                                                                                                                                      | Same as priority 1                                                                               | Exact paise and valid civil dates                                                             |
+| 5        | CDSL / NSDL CAS; CAMS/KFintech consolidated   | Security names/ISIN, demat account id, acquisition dates, decimal quantities, prices/amounts, purchases/sales, dividends, charges, dated valuations     | Redact PAN, client id beyond last-four                                                           | Holdings snapshot vs movements distinguished; FI2.16 restrictions preserved                   |
 
 Synthetic layouts do not establish real issuer compatibility. Do not mark untested issuers as supported.
 
@@ -1035,8 +1039,7 @@ the Vercel-command export. Both started with a 100,000-paise balance, persisted 
 expense, and restored the same account and transaction rows with a 97,655-paise balance in a
 fresh browser profile. The restored data health check passed. The gate verified locked offline
 cold launch and replacement of a previous worker cache. Captured requests were loopback
-GET and HEAD requests for static assets and pages. Separate probes of the API routes returned
-404. No application request contacted a provider or backend.
+GET and HEAD requests for static assets and pages. Separate probes of the API routes returned 404. No application request contacted a provider or backend.
 
 **Existing persistence harness defect.** Built an isolated static export from main
 `9658126f16d787b3ebf149379e1bc9ff357295fe` with Node 24.15.0 and ran
@@ -1053,6 +1056,62 @@ exercises the application and its V2 restore on fresh native IndexedDB.
 [DEP3 prerequisites and rollback](DEPLOY_VERCEL.md) require independently verified
 Vercel access protection, an isolated origin and static routing. Hosted containment,
 credential/key retirement, production acceptance, and Gmail authorization remain open.
+
+### DEP4 — Production frontend deployment
+
+DEP4 extended the AL1 deployment hold to permit an explicitly authorized Vercel production
+frontend while keeping production blocked by default. Production authorization is separate from
+`PANAM_RESTRICTED_PREVIEW`; preview authorization never authorizes production.
+
+**Deployed source checkpoint:** `d8606f6` (branch `dep4-production-frontend`, worktree
+`/private/tmp/panam-web-dep2-restricted-vercel-preview`), built from accepted DEP2-FIN
+`5ffacee` plus DEP4 production authorization and Gate 1 hosted-integration restrictions.
+
+**Deployment ID:** `dpl_81ybfz8ueSDzpiHHEojjCUt4CciY`
+
+**Production URL:** `https://panam-fundesigns-projects.vercel.app` (aliased from
+`panam-ibev1u6z8-fundesigns-projects.vercel.app`; also `yourpanam.vercel.app`)
+
+**Rollback target:** `dpl_CPfeFQdMM1Gk8HHC4uzWbfPUjXyo` (previous READY production deployment,
+commit `328bdba`, 6 days old) — Vercel instant rollback restores it.
+
+**Production environment configuration (names only, no values):**
+
+- `PANAM_PRODUCTION_FRONTEND` — temporarily added for deployment, then removed so future
+  production builds remain blocked by default. Absent at closeout.
+- `NEXT_PUBLIC_GOOGLE_CLIENT_ID` — removed from Production; remains set in Preview.
+- `NEXT_PUBLIC_PANAM_CLOUD_AUTH` — not set in Production.
+- Node 24.x, Framework Other, `npm ci`, checked-in build command (`PANAM_HOSTED_BUILD=1 npm run
+build`), output `out`.
+
+**Verified:**
+
+- `panam-build=production` metadata present in served HTML.
+- Unauthenticated access denied (302 redirect) on both production alias and deployment URL — SSO
+  authentication (`all_except_custom_domains`) remains enabled.
+- `/api/session` returns redirect (hosted API inactive in static export).
+- Build combinations tested locally: canonical local export, authorized restricted-preview export,
+  authorized production export all build; unauthorized production, generic hosted, malformed
+  `PANAM_PRODUCTION_FRONTEND`, cloud-auth-on, and Google-client-ID-on all refused.
+- verify:fast passed; full vitest suite 1141 passed / 114 files; canonical/preview/production
+  exports each pass secret scan (2549 files); git diff --check clean.
+- E2E Chromium and WebKit app-lock + offline-durability passed against the production export
+  (3 passed each, 4 skipped).
+
+**Not performed / outstanding:**
+
+- Automation bypass secret (`scope: automation-bypass`) added during DEP4-FIN verification via
+  `vercel curl` has NOT been revoked. SSO authentication remains enabled so unauthenticated
+  access is denied, but the bypass secret must be revoked through the Vercel project settings
+  dashboard.
+- Gate 2 (existing authenticated workspace compatibility across the frontend upgrade) was not
+  exercised; only local-workspace E2E acceptance ran. Authenticated workspace accessibility after
+  the production frontend upgrade is unverified.
+- Hosted interactive acceptance against the deployed production URL was not performed.
+- No production database access, real financial-data access, hosted backend activation, Gmail
+  activation, key rotation, or unrelated changes.
+
+[DEP4 production procedure and rollback](DEPLOY_VERCEL.md#dep4-production-frontend).
 
 ## CL10.2 preferences and backup boundaries
 
@@ -1330,9 +1389,10 @@ mutation (transaction count, account balances, income, expenses, investment valu
 BLOCKED hosted: manual + staged-email + overlapping-statement reconciliation, explicit linking, ambiguous matches,
 stale decisions, balance discrepancies, no-silent-overwrite/no-balance-adjustment — needs synthetic Google-linked
 owner + seeded staged emails + approved overlapping statements; local `backend/statement-reconciliation.test.ts`
-+ `backend/reconciliation.test.ts` + `transaction-email-review` not hosted. `approveLine` duplicate check +
-`transaction_id` idempotency; `statement_passwords` separate. Regression: zero-difference missing-transactions
-(tested locally + real isolated PG). Not marked passed. Baseline exact-balance convergence proven hosted (B2 sync).
+
+- `backend/reconciliation.test.ts` + `transaction-email-review` not hosted. `approveLine` duplicate check +
+  `transaction_id` idempotency; `statement_passwords` separate. Regression: zero-difference missing-transactions
+  (tested locally + real isolated PG). Not marked passed. Baseline exact-balance convergence proven hosted (B2 sync).
 
 ### Section 5 — retention acceptance: PASSED (hosted, synthetic) + partial
 
