@@ -8,18 +8,19 @@ import { listClass, RecordLine } from "../ui/workspace";
 import { Button } from "@/components/ui/button";
 import { EditButton, DeleteButton } from "@/components/ui/icon-action-button";
 import type { LendingEntry, Person } from "@/domain/models/entities";
-import { formatPaise } from "@/domain/money";
 import { outstandingMinor, personNetBalanceMinor } from "@/domain/services/lending";
 import { peopleRepository } from "@/data/repositories/people";
 import { lendingEntriesRepository } from "@/data/repositories/lending";
 import { runUnitOfWork } from "@/data/repositories/unit-of-work";
 import { useRepoContext } from "@/state/use-repo-context";
+import { useDisplayAmount } from "@/components/ui/use-display-amount";
 import { toAppError } from "@/lib/result";
 
 const inputClass = "w-full rounded-md border bg-background px-3 py-2 text-sm";
 
 export function PeopleScreen() {
   const ctx = useRepoContext();
+  const displayAmount = useDisplayAmount();
   const [people, setPeople] = useState<Person[]>([]);
   const [entries, setEntries] = useState<LendingEntry[]>([]);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
@@ -172,7 +173,7 @@ export function PeopleScreen() {
                 href={`/lending/detail/?id=${p.id}`}
                 title={p.name}
                 description={`${count} ${count === 1 ? "entry" : "entries"}`}
-                amount={formatPaise(outstanding)}
+                amount={displayAmount(outstanding)}
                 caption={balance > 0 ? "Owes you" : balance < 0 ? "You owe" : "Settled"}
                 actions={
                   <PersonActions person={p} ctx={ctx} onDone={() => setReloadKey((k) => k + 1)} />

@@ -14,6 +14,9 @@ let mocks: { context: RepoContext | null; searchParams: URLSearchParams };
 vi.mock("@/state/use-repo-context", () => ({
   useRepoContext: () => mocks.context,
 }));
+vi.mock("@/state/app-init", () => ({
+  useAppInit: () => ({ settings: { amountsHidden: false } }),
+}));
 vi.mock("../ui/context-panel", () => ({
   ContextPanel: ({ children }: { children: ReactNode }) => <dialog open>{children}</dialog>,
 }));

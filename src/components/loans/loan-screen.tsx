@@ -6,13 +6,14 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { Loan, LoanInstallment } from "@/domain/models/entities";
-import { formatPaise } from "@/domain/money";
 import { loansRepository, loanInstallmentsRepository } from "@/data/repositories/loans";
 import { loanPaidCount, loanRemainingAmountMinor } from "@/domain/services/loan";
 import { useRepoContext } from "@/state/use-repo-context";
+import { useDisplayAmount } from "@/components/ui/use-display-amount";
 
 export function LoanScreen() {
   const ctx = useRepoContext();
+  const displayAmount = useDisplayAmount();
   const [loans, setLoans] = useState<Loan[]>([]);
   const [inst, setInst] = useState<LoanInstallment[]>([]);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
@@ -61,8 +62,8 @@ export function LoanScreen() {
                 <RecordLine
                   href={`/loans/detail/?id=${item.id}`}
                   title={item.name}
-                  description={`${formatPaise(item.emiAmountMinor)} monthly · ${loanPaidCount(schedule)} of ${item.tenureMonths} paid · ${item.isActive ? "Active" : "Inactive"}`}
-                  amount={formatPaise(loanRemainingAmountMinor(item, schedule))}
+                  description={`${displayAmount(item.emiAmountMinor)} monthly · ${loanPaidCount(schedule)} of ${item.tenureMonths} paid · ${item.isActive ? "Active" : "Inactive"}`}
+                  amount={displayAmount(loanRemainingAmountMinor(item, schedule))}
                   caption="Remaining"
                 />
               </li>

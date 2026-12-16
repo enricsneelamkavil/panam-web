@@ -6,7 +6,7 @@ import { Suspense, useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import type { Account, Person } from "@/domain/models/entities";
-import { formatPaise, parseRupees } from "@/domain/money";
+import { parseRupees } from "@/domain/money";
 import { startOfLocalDayInstant, toLocalDate } from "@/domain/dates";
 import { personNetBalanceMinor, outstandingMinor } from "@/domain/services/lending";
 import { accountsRepository } from "@/data/repositories/accounts";
@@ -15,6 +15,7 @@ import { lendingEntriesRepository } from "@/data/repositories/lending";
 import { settleUpAtomic } from "@/data/repositories/lending-commands";
 import { parseRouteReference } from "@/lib/route-reference";
 import { useRepoContext } from "@/state/use-repo-context";
+import { useDisplayAmount } from "@/components/ui/use-display-amount";
 
 const FIELDS = [{ key: "id", kind: "uuid", label: "person ID" }] as const;
 const inputClass = "w-full rounded-md border bg-background px-3 py-2 text-sm";
@@ -35,6 +36,7 @@ function Inner({ onSaved, onCancel }: Partial<import("../ui/workspace").PanelAct
   const id = reference.status === "ok" ? reference.values.id : null;
   const [person, setPerson] = useState<Person | null>(null);
   const [net, setNet] = useState(0);
+  const displayAmount = useDisplayAmount();
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [amount, setAmount] = useState("");
   const [accountId, setAccountId] = useState("");
@@ -111,7 +113,7 @@ function Inner({ onSaved, onCancel }: Partial<import("../ui/workspace").PanelAct
       <h1 className="text-2xl font-semibold">Settle up — {person.name}</h1>
       <p className="text-sm text-muted-foreground">
         {net > 0 ? `${person.name} owes you` : net < 0 ? `You owe ${person.name}` : "Settled"}:{" "}
-        {formatPaise(Math.abs(net))}. Enter the full balance or a partial repayment.
+        {displayAmount(Math.abs(net))}. Enter the full balance or a partial repayment.
       </p>
       <Field label="Amount">
         <input

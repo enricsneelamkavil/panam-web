@@ -5,7 +5,6 @@ import { BalanceBand, FormPanel, listClass } from "../ui/workspace";
 import { InvestmentForm } from "./investment-form";
 import { instrumentLabel } from "./instrument-label";
 import type { Investment, InvestmentOccurrence } from "@/domain/models/entities";
-import { formatPaise } from "@/domain/money";
 import { toLocalDate } from "@/domain/dates";
 import {
   investmentsRepository,
@@ -19,10 +18,12 @@ import {
 } from "@/domain/services/investment";
 import Link from "next/link";
 import { useRepoContext } from "@/state/use-repo-context";
+import { useDisplayAmount } from "@/components/ui/use-display-amount";
 import { categoryColor } from "../master-data/category-icon";
 
 export function InvestmentScreen() {
   const ctx = useRepoContext();
+  const displayAmount = useDisplayAmount();
   const [investments, setInvestments] = useState<Investment[]>([]);
   const [occ, setOcc] = useState<InvestmentOccurrence[]>([]);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
@@ -123,7 +124,7 @@ export function InvestmentScreen() {
       ) : (
         <>
           <BalanceBand>
-            <FinancialMetric large label="Total invested" value={formatPaise(totalInvested)} />
+            <FinancialMetric large label="Total invested" value={displayAmount(totalInvested)} />
             <FinancialMetric
               label={
                 missingAfterMovement
@@ -135,7 +136,7 @@ export function InvestmentScreen() {
               value={
                 investments.length > 0 && missingAfterMovement === investments.length
                   ? "Unavailable"
-                  : formatPaise(totalCurrent)
+                  : displayAmount(totalCurrent)
               }
             />
             <div className="min-w-[12rem] grow basis-full space-y-2 pt-1">
@@ -202,7 +203,7 @@ export function InvestmentScreen() {
                   const current = values.get(i.id);
                   const returns = investmentReturns(i, schedule, today);
                   const returnsText = returns
-                    ? `${formatPaise(returns.absoluteReturnMinor)}${returns.percent === null ? "" : ` (${returns.percent.toFixed(2)}%)`}`
+                    ? `${displayAmount(returns.absoluteReturnMinor)}${returns.percent === null ? "" : ` (${returns.percent.toFixed(2)}%)`}`
                     : "—";
                   return (
                     <li key={i.id}>
@@ -222,7 +223,7 @@ export function InvestmentScreen() {
                           <div className="min-w-0 text-right">
                             <dt className="text-xs font-medium text-muted-foreground">Invested</dt>
                             <dd className="mt-1 text-sm font-semibold break-words tabular-nums">
-                              {formatPaise(invested)}
+                              {displayAmount(invested)}
                             </dd>
                           </div>
                           <div className="min-w-0 text-right">
@@ -230,7 +231,7 @@ export function InvestmentScreen() {
                               Current value
                             </dt>
                             <dd className="mt-1 text-sm font-semibold break-words tabular-nums">
-                              {current === undefined ? "Unavailable" : formatPaise(current)}
+                              {current === undefined ? "Unavailable" : displayAmount(current)}
                             </dd>
                           </div>
                           <div className="min-w-0 text-right">

@@ -8,7 +8,7 @@ import { Suspense, useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { EditButton, DeleteButton } from "@/components/ui/icon-action-button";
 import type { RecurringOccurrence, RecurringPayment } from "@/domain/models/entities";
-import { formatPaise, parseRupees } from "@/domain/money";
+import { parseRupees } from "@/domain/money";
 import { startOfLocalDayInstant, toLocalDate } from "@/domain/dates";
 import { isReminderEligible } from "@/domain/models/enums";
 import {
@@ -29,6 +29,7 @@ import {
 import { runUnitOfWork } from "@/data/repositories/unit-of-work";
 import { parseRouteReference } from "@/lib/route-reference";
 import { useRepoContext } from "@/state/use-repo-context";
+import { useDisplayAmount } from "@/components/ui/use-display-amount";
 
 const FIELDS = [{ key: "id", kind: "uuid", label: "recurring ID" }] as const;
 const inputClass = "w-full rounded-md border bg-background px-3 py-2 text-sm";
@@ -44,6 +45,7 @@ export function RecurringDetail() {
 function Inner() {
   const [deleting, setDeleting] = useState(false);
   const ctx = useRepoContext();
+  const displayAmount = useDisplayAmount();
   const router = useRouter();
   const search = useSearchParams().toString();
   const reference = useMemo(() => parseRouteReference(search, FIELDS), [search]);
@@ -149,7 +151,7 @@ function Inner() {
         <div>
           <h1 className="text-2xl font-semibold">{payment.name}</h1>
           <p className="text-sm text-muted-foreground">
-            {formatPaise(payment.expectedAmountMinor)} · {payment.cadence} ·{" "}
+            {displayAmount(payment.expectedAmountMinor)} · {payment.cadence} ·{" "}
             {payment.isIncome ? "income" : "expense"} · start {payment.startDate}
           </p>
         </div>
@@ -237,9 +239,9 @@ function Inner() {
         {sorted.map((o) => (
           <li key={o.id} className="p-4 text-sm">
             <p className="font-medium">
-              {o.dueDate} · {formatPaise(o.expectedAmountMinor)} ·{" "}
+              {o.dueDate} · {displayAmount(o.expectedAmountMinor)} ·{" "}
               {o.isPaid
-                ? `paid ${o.paidDate ?? ""}${o.actualAmountMinor !== undefined ? ` ${formatPaise(o.actualAmountMinor)}` : ""}`
+                ? `paid ${o.paidDate ?? ""}${o.actualAmountMinor !== undefined ? ` ${displayAmount(o.actualAmountMinor)}` : ""}`
                 : o.isBounced
                   ? `bounced ${o.bouncedDate ?? ""}`
                   : o.dueDate < today

@@ -7,7 +7,7 @@ import { BalanceBand, RecordLine } from "../ui/workspace";
 import { FinancialMetric as Metric, PageHeader, DataState, controlClass } from "../ui/finance";
 import { Button } from "@/components/ui/button";
 import { monthKey, toLocalDate } from "@/domain/dates";
-import { formatPaise } from "@/domain/money";
+import { useDisplayAmount } from "@/components/ui/use-display-amount";
 import {
   outlook12Months,
   totalDueMinor,
@@ -28,6 +28,7 @@ const LABELS: Record<DueSource, string> = {
 
 export function FutureScreen({ embedded = false }: { embedded?: boolean }) {
   const ctx = useRepoContext();
+  const displayAmount = useDisplayAmount();
   const [input, setInput] = useState<DuesInput | null>(null);
   const [today, setToday] = useState("");
   const [sourceFilter, setSourceFilter] = useState<DueSource | "all">("all");
@@ -136,12 +137,12 @@ export function FutureScreen({ embedded = false }: { embedded?: boolean }) {
         <Metric
           large
           label="Expected incoming · selection"
-          value={formatPaise(totalDueMinor(filtered.filter(incoming)))}
+          value={displayAmount(totalDueMinor(filtered.filter(incoming)))}
         />
         <Metric
           large
           label="Scheduled outgoing · selection"
-          value={formatPaise(totalDueMinor(filtered.filter((d) => !incoming(d))))}
+          value={displayAmount(totalDueMinor(filtered.filter((d) => !incoming(d))))}
         />
         <Metric label="Months in view" value={String(byMonth.length)} />
       </BalanceBand>
@@ -159,8 +160,8 @@ export function FutureScreen({ embedded = false }: { embedded?: boolean }) {
           <summary>
             {monthLabel(month)}{" "}
             <span className="text-xs font-normal text-muted-foreground">
-              · {formatPaise(totalDueMinor(items.filter(incoming)))} incoming ·{" "}
-              {formatPaise(totalDueMinor(items.filter((d) => !incoming(d))))} outgoing
+              · {displayAmount(totalDueMinor(items.filter(incoming)))} incoming ·{" "}
+              {displayAmount(totalDueMinor(items.filter((d) => !incoming(d))))} outgoing
             </span>
           </summary>
           <ul className="mt-3 divide-y">
@@ -170,7 +171,7 @@ export function FutureScreen({ embedded = false }: { embedded?: boolean }) {
                   href={hrefFor(d)}
                   title={d.name}
                   description={`${d.dueDate < today ? "Overdue · " : ""}${d.dueDate} · ${LABELS[d.source]}`}
-                  amount={formatPaise(d.amountMinor)}
+                  amount={displayAmount(d.amountMinor)}
                   caption={incoming(d) ? "Incoming" : "Outgoing"}
                 />
               </li>

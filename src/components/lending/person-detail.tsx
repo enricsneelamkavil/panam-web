@@ -13,7 +13,6 @@ import { ContextPanel } from "@/components/ui/context-panel";
 import { EditButton, DeleteButton, IconActionButton } from "@/components/ui/icon-action-button";
 import { TransactionPreview } from "@/components/transactions/transaction-preview";
 import type { LendingEntry, Person } from "@/domain/models/entities";
-import { formatPaise } from "@/domain/money";
 import { outstandingMinor, personNetBalanceMinor } from "@/domain/services/lending";
 import { peopleRepository } from "@/data/repositories/people";
 import { lendingEntriesRepository } from "@/data/repositories/lending";
@@ -21,6 +20,7 @@ import { removeLendingEntry } from "@/data/repositories/lending-commands";
 import { runUnitOfWork } from "@/data/repositories/unit-of-work";
 import { parseRouteReference } from "@/lib/route-reference";
 import { useRepoContext } from "@/state/use-repo-context";
+import { useDisplayAmount } from "@/components/ui/use-display-amount";
 
 const FIELDS = [{ key: "id", kind: "uuid", label: "person ID" }] as const;
 
@@ -50,6 +50,7 @@ function Inner() {
     kind: "linked" | "source";
     eventName: string;
   } | null>(null);
+  const displayAmount = useDisplayAmount();
 
   useEffect(() => {
     if (!ctx || !id) return;
@@ -120,7 +121,7 @@ function Inner() {
           label={
             net > 0 ? `${person.name} owes you` : net < 0 ? `You owe ${person.name}` : "Settled"
           }
-          value={formatPaise(outstanding)}
+          value={displayAmount(outstanding)}
         />
       </BalanceBand>
       <h2 className="font-semibold">History together</h2>
@@ -192,7 +193,7 @@ function Inner() {
                   {e.localDate}
                 </span>
                 <span className="money shrink-0 text-right text-sm font-semibold break-words tabular-nums">
-                  {formatPaise(e.amountMinor)}
+                  {displayAmount(e.amountMinor)}
                 </span>
                 <span className="flex flex-wrap items-center gap-2 sm:justify-end">
                   <EditButton

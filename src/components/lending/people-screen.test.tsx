@@ -5,6 +5,9 @@ const runUnitOfWork = vi.hoisted(() => vi.fn());
 
 vi.mock("@/data/repositories/unit-of-work", () => ({ runUnitOfWork }));
 vi.mock("@/state/use-repo-context", () => ({ useRepoContext: () => ({}) }));
+vi.mock("@/state/app-init", () => ({
+  useAppInit: () => ({ settings: { amountsHidden: false } }),
+}));
 vi.mock("@/components/ui/context-panel", () => ({
   ContextPanel({
     title,
