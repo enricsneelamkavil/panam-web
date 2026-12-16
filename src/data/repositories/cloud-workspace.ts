@@ -193,7 +193,7 @@ export function captureWorkspace({ db }: RepoContext) {
 export async function captureLegacyWorkspaceText({ db }: RepoContext) {
   try {
     return await db.transaction("r", [...ALL_STORES], async () =>
-      sortedStringify(await snapshot(db, true)),
+      workspaceText(await snapshot(db, true), true),
     );
   } catch {
     return null;

@@ -21,6 +21,7 @@ const EXPORTED_AT = Date.parse("2026-03-10T12:00:00Z");
 const EXPECTED_COUNTS: Record<string, number> = {
   accounts: 2,
   categories: 2,
+  creditLimitGroups: 0,
   transactions: 7,
   people: 1,
   lendingEntries: 1,

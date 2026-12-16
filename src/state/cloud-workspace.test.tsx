@@ -713,6 +713,7 @@ describe("workspace coexistence gate", () => {
     version: 1,
     backup: {
       accounts: [],
+      creditLimitGroups: [],
       categories: [],
       transactions: [],
       investments: [],

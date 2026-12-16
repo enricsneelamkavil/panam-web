@@ -243,7 +243,7 @@ async function load(client: PoolClient, storage: Storage, expected?: string) {
   if (expected !== undefined && digest(workspaceText(workspace)) !== expected) {
     const jobRuns = (await rows(client, "job_runs")).map((row) => decode(row));
     const legacy = validateWorkspace({ ...workspace, jobRuns });
-    if (digest(sortedStringify(legacy)) !== expected)
+    if (digest(workspaceText(legacy, true)) !== expected && digest(sortedStringify(legacy)) !== expected)
       throw new Error("Cloud workspace reconciliation failed.");
   }
   return ownerWorkspace(workspace);
@@ -272,7 +272,7 @@ export async function publishWorkspace(
   const fingerprint = digest(workspaceText(workspace));
   const committed = await receipt(client);
   if (committed) {
-    if (committed.digest !== fingerprint)
+    if (committed.digest !== fingerprint && committed.digest !== digest(sortedStringify(workspace)))
       throw new HttpError(409, "This account already has a different cloud workspace.");
     return { ...committed, reconciled: true };
   }

@@ -1,6 +1,7 @@
 import type { BackupEntities } from "../backup/v2";
 
 export const workspaceTables = {
+  creditLimitGroups: "credit_limit_groups",
   accounts: "accounts",
   categories: "categories",
   people: "people",

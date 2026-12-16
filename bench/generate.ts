@@ -420,6 +420,7 @@ export function generateDataset(size: number, seed = 0xc0ffee): GeneratedDataset
 
   const entities: BackupEntities = {
     accounts,
+    creditLimitGroups: [],
     categories,
     transactions,
     people,

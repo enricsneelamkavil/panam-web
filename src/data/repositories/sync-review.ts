@@ -15,7 +15,7 @@ import { newId } from "@/lib/ids";
 import { payloadSchema } from "../backup/v2";
 import { mergeOwnerSettings, portableSettings } from "../settings-boundary";
 import { captureWorkspace } from "./cloud-workspace";
-import { rebuildEvents } from "./events";
+import { isEventProjectionSource, rebuildEvents } from "./events";
 import type { RepoContext } from "./run";
 import { putOwnerSettings } from "./settings";
 import {
@@ -187,6 +187,11 @@ function merge(change: Change, before: Change | undefined, cloud: Change["row"],
   return { row, needsReview: true };
 }
 
+function involvesSharedLimit(change: Change) {
+  return change.store === "creditLimitGroups" || change.creditLimitMembership !== undefined ||
+    (change.store === "accounts" && change.row?.creditLimitGroupId !== undefined);
+}
+
 function analyzeGroup(
   items: QueueItem[],
   baseline: Rows,
@@ -196,12 +201,20 @@ function analyzeGroup(
   const working = new Map(baseline);
   const rebased: QueuedCommand[] = [];
   let reason = "";
+  const sharedLimit = items.some(({ command }) =>
+    [...command.changes, ...(command.before ?? [])].some(involvesSharedLimit),
+  );
   let needsReview = items.some((item) => item.parked);
   for (const { command } of items) {
     const changes: Change[] = [];
     const before: Change[] = [];
     for (const change of command.changes) {
       if (change.store === "jobRuns") continue;
+      const target = change.store === "accounts" ? change.row?.creditLimitGroupId : undefined;
+      if (typeof target === "string" && tombstones.has(keyOf({ store: "creditLimitGroups", id: target }))) {
+        reason = "The shared credit-limit group was deleted.";
+        break;
+      }
       const beforeRow = command.before?.find((entry) => keyOf(entry) === keyOf(change));
       const cloud = working.get(keyOf(change))?.row ?? null;
       const result = merge(change, beforeRow, cloud, tombstones.has(keyOf(change)));
@@ -211,11 +224,19 @@ function analyzeGroup(
       }
       needsReview ||= result.needsReview;
       if (same(result.row, cloud)) continue;
-      before.push({ ...change, row: cloud });
+      before.push({ store: change.store, id: change.id, row: cloud });
       changes.push({ ...change, row: result.row });
     }
     if (reason) break;
     for (const change of changes) setRow(working, change);
+    if (sharedLimit) {
+      try {
+        validateRows(working);
+      } catch {
+        reason = "The combined changes would leave invalid financial records or references.";
+        break;
+      }
+    }
     if (changes.length) rebased.push({ version: 1, id: command.id, changes, before });
   }
   const written = new Set(items.flatMap(({ command }) => command.changes.map(({ id }) => id)));
@@ -257,7 +278,7 @@ function analyzeGroup(
   return {
     id: items[0]!.command.id,
     items,
-    rebased,
+    rebased: sharedLimit && reason ? [] : rebased,
     requiresChoice: needsReview || Boolean(reason),
     staleDependency,
     reason,
@@ -395,7 +416,9 @@ export async function applyWorkspaceReview(
       ...group.items
         .filter(
           ({ key, command }) =>
-            key && command.changes.some(({ store }) => store === "settings" || store === "jobRuns"),
+            key && [...command.changes, ...(command.before ?? [])].some((change) =>
+              change.store === "settings" || change.store === "jobRuns" || involvesSharedLimit(change),
+            ),
         )
         .map(({ command }) => command),
     );
@@ -413,16 +436,19 @@ export async function applyWorkspaceReview(
     if (!same(await readState(ctx), review.state))
       throw new Error("Pending changes changed. Review the latest values before continuing.");
     const local = asRows(await captureWorkspace(ctx));
+    let rebuild = false;
     for (const key of new Set([...local.keys(), ...rows.keys()])) {
       const before = local.get(key);
       const after = rows.get(key);
       if (same(before, after)) continue;
+      const store = (after ?? before)!.store;
+      rebuild ||= isEventProjectionSource(store);
       if (after?.store === "settings" && after.row)
         await putOwnerSettings(ctx, payloadSchema.shape.settings.parse(after.row));
       else if (after?.row) await db.table(after.store).put(after.row);
       else if (before) await db.table(before.store).delete(before.id);
     }
-    await rebuildEvents(ctx);
+    if (rebuild) await rebuildEvents(ctx);
     await db.meta.bulkDelete(review.state.queue.map(({ key }) => key));
     await db.meta.delete(conflictKey);
     await db.meta.put({ key: checkpointKey, value: review.checkpoint });

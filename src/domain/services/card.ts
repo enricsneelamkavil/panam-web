@@ -20,11 +20,12 @@ import {
   startOfMonth,
   type LocalDate,
 } from "../dates";
-import { assertPaise, type Paise } from "../money";
+import { assertPaise, sumPaise, type Paise } from "../money";
 import type {
   Account,
   CardPayment,
   CardPaymentType,
+  CreditLimitGroup,
   Draft,
   Instant,
   Transaction,
@@ -79,11 +80,11 @@ export function isOutstandingOverdue(card: Account, today: LocalDate): boolean {
 
 /** Utilization ratio, or null when no usable limit is configured. */
 export function cardUtilization(card: Account): number | null {
-  if (card.creditLimitMinor === undefined || card.creditLimitMinor <= 0) return null;
-  if (!Number.isSafeInteger(card.creditLimitMinor) || !Number.isFinite(card.balanceMinor)) {
+  if (card.type !== "creditCard" || card.deletedAt !== undefined ||
+    card.creditLimitGroupId !== undefined || card.creditLimitMinor === undefined ||
+    !Number.isSafeInteger(card.balanceMinor))
     return null;
-  }
-  return Math.max(card.balanceMinor / card.creditLimitMinor, 0);
+  return facilityUtilization(Math.max(card.balanceMinor, 0), card.creditLimitMinor);
 }
 
 export type CreditCardLimitSummary = {
@@ -104,22 +105,158 @@ export type CreditCardLimitSummary = {
   readonly zeroLimitCount: number;
 };
 
-function validCreditLimit(value: number | undefined): value is number {
+export function validCreditLimit(value: number | undefined): value is number {
   return value !== undefined && Number.isSafeInteger(value) && value >= 0;
 }
 
 function positiveBalanceMinor(value: number): number {
-  return Number.isFinite(value) ? Math.max(value, 0) : 0;
+  return Number.isSafeInteger(value) ? Math.max(value, 0) : 0;
+}
+
+/** The same facility calculation is used even when group details are unavailable. */
+export function creditCardLimitSummary(cards: readonly Account[]): CreditCardLimitSummary {
+  return sharedCreditCardLimitSummary(cards, []);
 }
 
 /**
- * Portfolio-wide credit-limit and utilisation summary for credit cards only.
- * Positive card balances are amounts owed. Overpayments clamp to zero per card;
- * over-limit balances remain above 100%. Known zero limits are not missing.
- * Shared-limit relationships are not present in the account model.
+ * Shared credit-limit domain (CC1).
+ *
+ * A `CreditLimitGroup` is the single authoritative credit facility for a set of
+ * member cards. Membership is expressed by `Account.creditLimitGroupId` — the
+ * single source of truth; there is no separate membership table (CC-P01, CC-P14).
+ * Each group carries exactly one authoritative limit; member cards do not
+ * contribute duplicate limits to portfolio aggregation (CC-P03, CC-P05).
+ *
+ * Utilized credit for a shared group is the sum of each member's nonnegative
+ * outstanding balance. One member's overpayment never offsets another's debt
+ * (CC-P07). Balances themselves are never mutated — grouping affects
+ * credit-capacity calculations only (CC-P10).
  */
-export function creditCardLimitSummary(cards: readonly Account[]): CreditCardLimitSummary {
-  const creditCards = cards.filter((card) => card.type === "creditCard");
+
+/** Resolves the group a card belongs to, or `null` when independent or dangling. */
+export function creditLimitGroup(
+  card: Account,
+  groups: readonly CreditLimitGroup[],
+): CreditLimitGroup | null {
+  if (card.creditLimitGroupId === undefined) return null;
+  return resolveGroup(groups.filter(({ id }) => id === card.creditLimitGroupId));
+}
+
+function resolveGroup(matches: readonly CreditLimitGroup[]): CreditLimitGroup | null {
+  const first = matches[0];
+  return first && matches.every((group) =>
+    group.deletedAt === undefined && Object.is(group.creditLimitMinor, first.creditLimitMinor)
+  ) ? first : null;
+}
+
+/** True when a card references a group id that does not exist. */
+export function isDanglingGroupReference(
+  card: Account,
+  groups: readonly CreditLimitGroup[],
+): boolean {
+  return card.creditLimitGroupId !== undefined && creditLimitGroup(card, groups) === null;
+}
+
+/** The credit-card members of a group. Non-credit-card accounts are never members. */
+export function creditLimitGroupMembers(
+  group: CreditLimitGroup,
+  cards: readonly Account[],
+): readonly Account[] {
+  return cards.filter(
+    (card) => card.type === "creditCard" && card.deletedAt === undefined && card.creditLimitGroupId === group.id,
+  );
+}
+
+/** Validates that only credit cards may carry a group reference. */
+export function validateCreditLimitGroupCard(card: Account): Result<void> {
+  if (card.creditLimitGroupId !== undefined && card.type !== "creditCard") {
+    return err(
+      validationError(
+        "creditLimitGroup.notCreditCard",
+        "Only credit cards can belong to a shared credit-limit group.",
+        "creditLimitGroupId",
+      ),
+    );
+  }
+  return ok(undefined);
+}
+
+function uniqueCards(cards: readonly Account[]) {
+  const seen = new Map<UUID, Account>();
+  for (const card of cards) {
+    if (card.type !== "creditCard" || card.deletedAt !== undefined) continue;
+    const previous = seen.get(card.id);
+    if (previous && (
+      previous.creditLimitGroupId !== card.creditLimitGroupId ||
+      !Object.is(previous.balanceMinor, card.balanceMinor) ||
+      !Object.is(previous.creditLimitMinor, card.creditLimitMinor)
+    )) {
+      throw new Error("Conflicting credit card records share the same ID.");
+    }
+    seen.set(card.id, card);
+  }
+  return [...seen.values()];
+}
+
+/** Sum of each member's nonnegative outstanding balance. Overpayments clamp to
+ * zero and never offset another member's debt. */
+export function groupUtilizedMinor(
+  _group: CreditLimitGroup,
+  members: readonly Account[],
+): Paise {
+  return sumPaise(uniqueCards(members).map((member) => positiveBalanceMinor(member.balanceMinor)));
+}
+
+/** Estimated available credit: `max(0, limit - utilized)`. */
+export function availableCreditMinor(limit: Paise, utilized: Paise): Paise {
+  return sumPaise([Math.max(limit - utilized, 0)]);
+}
+
+/** Over-limit amount: `max(0, utilized - limit)`. */
+export function overLimitAmount(limit: Paise, utilized: Paise): Paise {
+  return sumPaise([Math.max(utilized - limit, 0)]);
+}
+
+/** Utilization ratio `utilized / limit`, or `null` when no usable limit. */
+export function facilityUtilization(utilized: Paise, limit: Paise): number | null {
+  if (!validCreditLimit(limit) || limit <= 0) return null;
+  if (!Number.isSafeInteger(utilized)) return null;
+  return utilized / limit;
+}
+
+/** Portfolio-wide credit-limit summary covering independent cards and shared groups. */
+export interface SharedCreditLimitSummary extends CreditCardLimitSummary {
+  readonly facilityCount: number;
+  readonly sharedGroupCount: number;
+  readonly estimatedAvailableCreditMinor: Paise;
+  readonly overLimitMinor: Paise;
+}
+
+/**
+ * Group-aware portfolio summary. Each shared group is one facility (its limit
+ * counted once); independent cards are their own facilities. Unknown or invalid
+ * limits keep their debt in `aggregateUtilisedCreditMinor` but exclude it from
+ * known-facility utilization (CC-P09). Balances are never mutated (CC-P10).
+ */
+export function sharedCreditCardLimitSummary(
+  cards: readonly Account[],
+  groups: readonly CreditLimitGroup[],
+): SharedCreditLimitSummary {
+  const creditCards = uniqueCards(cards);
+  const balancesKnown = creditCards.every(({ balanceMinor }) => Number.isSafeInteger(balanceMinor));
+  const groupsById = new Map<UUID, CreditLimitGroup[]>();
+  for (const group of groups) {
+    const entries = groupsById.get(group.id) ?? [];
+    entries.push(group);
+    groupsById.set(group.id, entries);
+  }
+  const membersByGroup = new Map<UUID, Account[]>();
+  for (const card of creditCards) {
+    if (card.creditLimitGroupId === undefined) continue;
+    const entries = membersByGroup.get(card.creditLimitGroupId) ?? [];
+    entries.push(card);
+    membersByGroup.set(card.creditLimitGroupId, entries);
+  }
   let totalCreditLimitMinor = 0;
   let aggregateUtilisedCreditMinor = 0;
   let aggregateApplicableCreditLimitMinor = 0;
@@ -128,57 +265,77 @@ export function creditCardLimitSummary(cards: readonly Account[]): CreditCardLim
   let missingLimitCount = 0;
   let invalidLimitCount = 0;
   let zeroLimitCount = 0;
+  let sharedGroupCount = 0;
+  let facilityCount = 0;
+  let estimatedAvailableCreditMinor = 0;
+  let overLimitMinor = 0;
 
-  for (const card of creditCards) {
-    const limit = card.creditLimitMinor;
-    const balanceOwedMinor = positiveBalanceMinor(card.balanceMinor);
-    aggregateUtilisedCreditMinor += balanceOwedMinor;
-
+  function processFacility(limit: Paise | undefined, utilized: Paise): void {
+    facilityCount += 1;
+    aggregateUtilisedCreditMinor = sumPaise([aggregateUtilisedCreditMinor, utilized]);
     if (limit === undefined) {
       missingLimitCount += 1;
-      excludedUtilisedCreditMinor += balanceOwedMinor;
-      continue;
+      excludedUtilisedCreditMinor = sumPaise([excludedUtilisedCreditMinor, utilized]);
+      return;
     }
     if (!validCreditLimit(limit)) {
       invalidLimitCount += 1;
-      excludedUtilisedCreditMinor += balanceOwedMinor;
-      continue;
+      excludedUtilisedCreditMinor = sumPaise([excludedUtilisedCreditMinor, utilized]);
+      return;
     }
-
-    totalCreditLimitMinor += limit;
+    totalCreditLimitMinor = sumPaise([totalCreditLimitMinor, limit]);
+    estimatedAvailableCreditMinor = sumPaise([estimatedAvailableCreditMinor, availableCreditMinor(limit, utilized)]);
+    overLimitMinor = sumPaise([overLimitMinor, overLimitAmount(limit, utilized)]);
     if (limit === 0) {
       zeroLimitCount += 1;
-      if (balanceOwedMinor > 0) excludedUtilisedCreditMinor += balanceOwedMinor;
-      continue;
+      if (utilized > 0) excludedUtilisedCreditMinor = sumPaise([excludedUtilisedCreditMinor, utilized]);
+      return;
     }
-
-    aggregateApplicableCreditLimitMinor += limit;
-    aggregateApplicableUtilisedCreditMinor += balanceOwedMinor;
+    aggregateApplicableCreditLimitMinor = sumPaise([aggregateApplicableCreditLimitMinor, limit]);
+    aggregateApplicableUtilisedCreditMinor = sumPaise([aggregateApplicableUtilisedCreditMinor, utilized]);
   }
 
-  const canCalculate = aggregateApplicableCreditLimitMinor > 0 && excludedUtilisedCreditMinor === 0;
-  const overallUtilization = canCalculate
-    ? aggregateApplicableUtilisedCreditMinor / aggregateApplicableCreditLimitMinor
-    : null;
+  for (const card of creditCards) {
+    if (card.creditLimitGroupId === undefined)
+      processFacility(card.creditLimitMinor, positiveBalanceMinor(card.balanceMinor));
+  }
+  for (const [id, members] of membersByGroup) {
+    const matches = groupsById.get(id) ?? [];
+    const group = resolveGroup(matches);
+    if (group) {
+      sharedGroupCount += 1;
+      processFacility(group.creditLimitMinor, groupUtilizedMinor(group, members));
+    } else {
+      // Preserve each card's debt even when the relationship is missing or ambiguous.
+      for (const member of members)
+        processFacility(undefined, positiveBalanceMinor(member.balanceMinor));
+    }
+  }
+
+  const overallUtilization = facilityUtilization(
+    aggregateApplicableUtilisedCreditMinor, aggregateApplicableCreditLimitMinor,
+  );
   const incompleteLimitData =
-    missingLimitCount > 0 || invalidLimitCount > 0 || excludedUtilisedCreditMinor > 0;
+    !balancesKnown || missingLimitCount > 0 || invalidLimitCount > 0 || excludedUtilisedCreditMinor > 0;
 
   return {
     totalCreditLimitMinor,
     totalCreditLimitComplete: missingLimitCount === 0 && invalidLimitCount === 0,
-    totalCreditLimitKnown:
-      totalCreditLimitMinor > 0 ||
-      creditCards.some((card) => validCreditLimit(card.creditLimitMinor)),
+    totalCreditLimitKnown: totalCreditLimitMinor > 0 || zeroLimitCount > 0,
     aggregateUtilisedCreditMinor,
     aggregateApplicableCreditLimitMinor,
     aggregateApplicableUtilisedCreditMinor,
     excludedUtilisedCreditMinor,
     overallUtilization,
-    overallUtilizationReliable: overallUtilization !== null,
+    overallUtilizationReliable: balancesKnown && overallUtilization !== null,
     incompleteLimitData,
     missingLimitCount,
     invalidLimitCount,
     zeroLimitCount,
+    facilityCount,
+    sharedGroupCount,
+    estimatedAvailableCreditMinor,
+    overLimitMinor,
   };
 }
 

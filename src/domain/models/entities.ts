@@ -98,6 +98,18 @@ export interface Account extends BaseEntity {
   cardArtwork?: string;
   lastFourDigits?: string;
   statementFetchDay?: number;
+  /** Optional shared credit-limit group this card belongs to. A card is a
+   * member of at most one group; the group id on the card is the single
+   * source of truth for membership (CC-P01, CC-P14). Undefined = independent. */
+  creditLimitGroupId?: UUID;
+}
+
+export interface CreditLimitGroup extends BaseEntity {
+  /** Human-readable group name chosen by the user. */
+  name: string;
+  /** Authoritative credit limit for the whole facility, in paise. Exactly one
+   * limit per group; member cards do not contribute duplicate limits. */
+  creditLimitMinor: Paise;
 }
 
 export interface Category extends BaseEntity {

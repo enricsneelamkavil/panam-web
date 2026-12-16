@@ -7,7 +7,7 @@ import { sortedStringify } from "../backup/json";
 import { sha256 } from "../cloud/migration";
 import { workspaceText } from "../cloud/workspace";
 import { captureLegacyWorkspaceText, captureWorkspace } from "./cloud-workspace";
-import { rebuildEvents } from "./events";
+import { isEventProjectionSource, rebuildEvents } from "./events";
 import type { RepoContext } from "./run";
 import { putOwnerSettings } from "./settings";
 import { tryRebaseOwnerSettings } from "./sync-review";
@@ -220,8 +220,7 @@ export async function syncWorkspace(
           const table = db.table(store);
           if (row) await table.put(row);
           else await table.delete(id);
-          if (store !== "importBatches" && store !== "importCandidates" && store !== "syncLog")
-            rebuild = true;
+          rebuild ||= isEventProjectionSource(store);
         }
       }
       if (rebuild) await rebuildEvents(ctx);

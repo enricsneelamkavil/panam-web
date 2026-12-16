@@ -77,7 +77,7 @@ export async function recordCloudWrite<T>(
       const ids = [...touched.keys()];
       const rows = await db.table<Record<string, unknown>, string>(store).bulkGet(ids);
       for (const [index, id] of ids.entries()) {
-        const project = (value: Record<string, unknown> | undefined) =>
+        const project = (value: Record<string, unknown> | undefined): Record<string, unknown> | undefined =>
           store === "settings" && value ? portableSettings(value as unknown as Settings) : value;
         const before = project(touched.get(id));
         const row = project(rows[index]);
@@ -89,9 +89,20 @@ export async function recordCloudWrite<T>(
             row: before ? JSON.parse(JSON.stringify(before)) : null,
           }),
         );
-        changes.push(
-          changeSchema.parse({ store, id, row: row ? JSON.parse(JSON.stringify(row)) : null }),
-        );
+        const membership =
+          store === "accounts" && row &&
+          before?.creditLimitGroupId !== row.creditLimitGroupId
+            ? {
+                fromGroupId: before?.creditLimitGroupId ?? null,
+                ...(row.creditLimitGroupId === undefined && {
+                  independentLimitMinor: row.creditLimitMinor ?? null,
+                }),
+              }
+            : undefined;
+        changes.push(changeSchema.parse({
+          store, id, row: row ? JSON.parse(JSON.stringify(row)) : null,
+          ...(membership && { creditLimitMembership: membership }),
+        }));
       }
     }
     if (changes.length) {

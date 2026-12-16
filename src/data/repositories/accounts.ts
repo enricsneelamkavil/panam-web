@@ -33,6 +33,26 @@ export type AccountsRepository = {
   remove(id: UUID): Promise<boolean>;
 };
 
+/** The account removal and membership commands share final-member cleanup. */
+export async function removeEmptyCreditLimitGroup(ctx: RepoContext, groupId: UUID) {
+  if (!(await ctx.db.accounts.where("creditLimitGroupId").equals(groupId).count()))
+    await ctx.db.creditLimitGroups.delete(groupId);
+}
+
+function assertMembershipPreserved(before: Account | undefined, next: Account) {
+  if (
+    before?.creditLimitGroupId !== next.creditLimitGroupId ||
+    (next.creditLimitGroupId !== undefined &&
+      (next.type !== "creditCard" || next.deletedAt !== undefined ||
+        before?.creditLimitMinor !== next.creditLimitMinor))
+  ) {
+    throw validationError(
+      "creditLimitGroup.lifecycle-required",
+      "Use a shared credit-limit command to change this card's membership or limit.",
+    );
+  }
+}
+
 export function accountsRepository(ctx: RepoContext): AccountsRepository {
   const { db } = ctx;
 
@@ -75,6 +95,7 @@ export function accountsRepository(ctx: RepoContext): AccountsRepository {
     async create(draft) {
       const account = withIdentity<Account>(ctx, draft);
       await write(ctx, async () => {
+        assertMembershipPreserved(undefined, account);
         await assertSingleCash(db, account.type, account.id);
         await db.accounts.put(account);
       });
@@ -84,6 +105,7 @@ export function accountsRepository(ctx: RepoContext): AccountsRepository {
     async put(entity) {
       await write(ctx, async () => {
         const before = await db.accounts.get(entity.id);
+        assertMembershipPreserved(before, entity);
         if (before) await assertDisposalAccountPreserved(before, entity);
         await assertSingleCash(db, entity.type, entity.id);
         await db.accounts.put(entity);
@@ -95,6 +117,7 @@ export function accountsRepository(ctx: RepoContext): AccountsRepository {
         const existing = await db.accounts.get(id);
         if (!existing) return null;
         const next = touched(ctx, { ...existing, ...patch, id });
+        assertMembershipPreserved(existing, next);
         await assertDisposalAccountPreserved(existing, next);
         await assertSingleCash(db, next.type, id);
         await db.accounts.put(next);
@@ -188,6 +211,8 @@ export function accountsRepository(ctx: RepoContext): AccountsRepository {
           });
 
         await db.accounts.delete(id);
+        if (account.creditLimitGroupId !== undefined)
+          await removeEmptyCreditLimitGroup(ctx, account.creditLimitGroupId);
         return true;
       });
     },

@@ -44,6 +44,8 @@ function validateChanges(changes: Change[]) {
     const key = JSON.stringify([store, id]);
     if (seen.has(key)) throw new Error("Duplicate change.");
     seen.add(key);
+    if (change.creditLimitMembership && (store !== "accounts" || !row))
+      throw new Error("Invalid membership change.");
     if (store === "jobRuns") continue; // Legacy request identity is retained, with no job effects.
     if (store === "settings" && (id !== "app" || row === null))
       throw new Error("Invalid settings change.");
@@ -160,6 +162,40 @@ function artworkReader(client: PoolClient, storage: Storage, owner: string) {
   };
 }
 
+function assertAccountMembershipChange(previous: Record<string, unknown> | undefined, change: Change) {
+  const { row, creditLimitMembership } = change;
+  if (!row) return;
+  const from = previous?.credit_limit_group_id ?? null;
+  const to = row.creditLimitGroupId ?? null;
+  const previousLimit = previous?.credit_limit_minor ?? null;
+  const nextLimit = row.creditLimitMinor ?? null;
+  if (from === to) {
+    if (!creditLimitMembership && (to === null || previousLimit === nextLimit)) return;
+  } else if (
+    !previous && to !== null && row.type === "creditCard" && row.deletedAt === undefined &&
+    creditLimitMembership?.fromGroupId === null &&
+    creditLimitMembership.independentLimitMinor === undefined
+  ) {
+    return;
+  } else if (
+    previous?.type === "creditCard" && previous.deleted_at_ms === null &&
+    row.type === "creditCard" && row.deletedAt === undefined &&
+    creditLimitMembership && creditLimitMembership.fromGroupId === from &&
+    (to === null
+      ? creditLimitMembership.independentLimitMinor === nextLimit
+      : creditLimitMembership.independentLimitMinor === undefined && previousLimit === nextLimit)
+  ) {
+    const unchanged = (record: Record<string, unknown>) => {
+      const fields = { ...record };
+      for (const key of ["updatedAt", "creditLimitGroupId", "creditLimitMinor", "logoImage", "cardArtwork"])
+        delete fields[key];
+      return sortedStringify(fields);
+    };
+    if (unchanged(decode(previous)) === unchanged(row)) return;
+  }
+  throw new HttpError(422, "Use a shared credit-limit command to change this card's membership or limit.");
+}
+
 async function applyChange(client: PoolClient, owner: string, revision: number, change: Change) {
   const { store, id, row } = change;
   if (store === "jobRuns") throw new Error("Device jobs cannot be synchronized.");
@@ -179,6 +215,8 @@ async function applyChange(client: PoolClient, owner: string, revision: number, 
     if ((previous?.deleted_at_ms != null && row.deletedAt === undefined) || tombstone.rowCount)
       throw new HttpError(422, "This record was deleted.");
   }
+
+  if (store === "accounts") assertAccountMembershipChange(previous, change);
 
   if (store === "transactions")
     await client.query(
@@ -371,7 +409,8 @@ export async function commitWorkspaceCommand(
   if (checkPurchases) await assertPurchaseRelationships(client, owner);
   if (checkDisposals) await assertDisposalRelationships(client, owner);
   if (checkDistributions) await assertDistributionRelationships(client, owner);
-  return publishWorkspaceCommand(client, owner, next, commandId, hash, changes, bytes);
+  const postimages = changes.map(({ store, id, row }) => ({ store, id, row }));
+  return publishWorkspaceCommand(client, owner, next, commandId, hash, postimages, bytes);
 }
 
 /** Publish the receipt and ordered postimages inside the same SQL transaction as the command. */
