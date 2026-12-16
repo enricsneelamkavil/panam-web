@@ -22,6 +22,7 @@ import {
   MAX_DOCUMENT_SIZE_BYTES,
   MAX_PAGES,
   MAX_OCR_PAGES,
+  isPasswordError,
 } from "./pdf";
 
 const page = (text: string) => ({
@@ -185,5 +186,24 @@ describe("PDF chunks", () => {
     const chunks = chunkText("a".repeat(5000), 2500, 250);
     expect(chunks[0]).toHaveLength(2500);
     expect(chunks.length).toBeGreaterThan(1);
+  });
+});
+
+describe("isPasswordError", () => {
+  it("classifies pdf.js PasswordException as a password condition", () => {
+    const passwordErr = new Error("need password") as Error & { code?: number };
+    passwordErr.name = "PasswordException";
+    passwordErr.code = 1;
+    expect(isPasswordError(passwordErr)).toBe(true);
+  });
+
+  it("does not classify OCR or extraction failures as password conditions", () => {
+    expect(isPasswordError(new Error("ocr engine died"))).toBe(false);
+    expect(isPasswordError(new Error("page dimensions exceed render bound"))).toBe(false);
+    expect(isPasswordError(new Error("no canvas context"))).toBe(false);
+    expect(isPasswordError(new Error("DataCloneError"))).toBe(false);
+    expect(isPasswordError(null)).toBe(false);
+    expect(isPasswordError(undefined)).toBe(false);
+    expect(isPasswordError("string error")).toBe(false);
   });
 });

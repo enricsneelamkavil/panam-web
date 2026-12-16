@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { EditButton } from "@/components/ui/icon-action-button";
-import { extractPdfWithOcr, type PdfTextResult } from "@/data/pdf";
+import { extractPdfWithOcr, isPasswordError, type PdfTextResult } from "@/data/pdf";
 import { secretsService } from "@/data/secrets/aes";
 import { importCandidatesRepository } from "@/data/repositories/import-candidates";
 import {
@@ -166,12 +166,24 @@ export function StatementImportScreen({
     const bytes = new Uint8Array(await session.file.arrayBuffer());
     const passwords = userPassword !== undefined ? [userPassword] : await documentPasswords(session.file);
     let extracted: PdfTextResult | null = null;
+    // Track whether any attempt failed for an actual password reason. Extraction
+    // or OCR failures (e.g. a scan whose OCR cannot initialize) must not be
+    // reported as "password required".
     for (const password of passwords) {
       try {
         extracted = await extractPdfWithOcr(bytes, password);
         break;
-      } catch {
-        // Try the next credential; a protected PDF with no matching password throws.
+      } catch (err) {
+        if (isPasswordError(err)) {
+          // Wrong / missing password: try the next credential.
+          continue;
+        }
+        setSession(session.id, {
+          status: "failed",
+          error: err instanceof Error ? err.message : String(err),
+          passwordTried: true,
+        });
+        return;
       }
     }
     if (!extracted) {

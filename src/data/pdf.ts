@@ -29,6 +29,13 @@ function isIncompleteNativePage(text: string): boolean {
   return text.length > 0 && !TRANSACTION_CONTENT.test(text);
 }
 
+/** pdf.js reports encrypted-document and wrong-password failures as
+ *  `PasswordException`; its `name`/`code` survive the worker boundary. Any other
+ *  extraction or OCR failure must not be treated as a password condition. */
+export function isPasswordError(err: unknown): boolean {
+  return err instanceof Error && err.name === "PasswordException";
+}
+
 export class PdfBoundsError extends Error {
   constructor(message: string) {
     super(message);
@@ -141,7 +148,9 @@ export async function extractPdfWithOcr(
   password?: string,
   signal?: AbortSignal,
 ): Promise<PdfTextResult> {
-  const first = await extractPdfText(data, password);
+  // pdf.js transfers `data.buffer` to its worker (detaching it). Work on a copy
+  // so the caller's buffer is still intact for the document reload below.
+  const first = await extractPdfText(data.slice(), password);
   // Native text first: if every page has native text and none are suspected mixed
   // content, there is nothing to OCR.
   if (

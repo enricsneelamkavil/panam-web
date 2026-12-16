@@ -16,7 +16,13 @@ const listByKind = vi.hoisted(() => ({ current: vi.fn() }));
 const getSecret = vi.hoisted(() => ({ current: vi.fn() }));
 
 vi.mock("@/state/use-repo-context", () => ({ useRepoContext: () => repoContext.current }));
-vi.mock("@/data/pdf", () => ({ extractPdfWithOcr: (...args: unknown[]) => extractPdf.current(...args) }));
+vi.mock("@/data/pdf", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/data/pdf")>();
+  return {
+    ...actual,
+    extractPdfWithOcr: (...args: unknown[]) => extractPdf.current(...args),
+  };
+});
 vi.mock("@/data/secrets/aes", () => ({
   secretsService: () => ({ listByKind: listByKind.current, get: getSecret.current }),
 }));
@@ -210,9 +216,13 @@ describe("FI2.9 multiple-PDF batch import", () => {
   it("keeps one locked document from blocking ready siblings", async () => {
     const test = await setupRepo();
     try {
-      // Files processed in selection order: [locked, open]. Locked fails, open succeeds.
+      // Files processed in selection order: [locked, open]. Locked is
+      // password-protected (real PasswordException), open succeeds.
+      const passwordErr = new Error("need password") as Error & { code?: number };
+      passwordErr.name = "PasswordException";
+      passwordErr.code = 1;
       extractPdf.current
-        .mockRejectedValueOnce(new Error("password required"))
+        .mockRejectedValueOnce(passwordErr)
         .mockResolvedValueOnce(pdfResult);
       parseStatementDoc.current.mockReturnValue(parsedDocument([section()]));
       listByKind.current.mockResolvedValue([]);
