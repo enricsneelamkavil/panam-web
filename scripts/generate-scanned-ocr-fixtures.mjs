@@ -85,7 +85,7 @@ function buildPdf(pages) {
   // obj 1: catalog
   addObjHeader(Buffer.from("1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj"));
   // obj 2: pages
-  const kids = pages.map((_, i) => `${i * 4 + 1} 0 R`).join(" ");
+  const kids = pages.map((_, i) => `${3 + i * 3} 0 R`).join(" ");
   addObjHeader(
     Buffer.from(
       `2 0 obj << /Type /Pages /Kids [${kids}] /Count ${pages.length} >> endobj`,
@@ -94,34 +94,41 @@ function buildPdf(pages) {
 
   for (let i = 0; i < pages.length; i++) {
     const { width, height, gray } = pages[i];
-    const pageRef = i * 4 + 1;
+    // Fixed objects 1 (catalog) and 2 (pages) are already taken; page objects
+    // start at 3 and each page consumes three object numbers (page, image,
+    // content) so no object identifier is ever reused.
+    const pageRef = 3 + i * 3;
     const imgObjNum = pageRef + 1;
     const contentObjNum = pageRef + 2;
 
-    // page object
+    // page object. MediaBox is a standard letter page; the image is scaled via
+    // the content stream cm so it fills the page for OCR rendering.
     addObjHeader(
       Buffer.from(
         `${pageRef} 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Img${pageRef} ${imgObjNum} 0 R >> >> /Contents ${contentObjNum} 0 R >> endobj`,
       ),
     );
 
-    // image object header + stream + endstream
+    // image object header + stream + endstream. EOLs surround the stream data
+    // so pdf.js can locate the stream boundaries reliably.
     const deflate = DEFLATE(Buffer.from(gray));
     addObjHeader(
       Buffer.from(
-        `${imgObjNum} 0 obj << /Type /XObject /Subtype /Image /Name /Img${pageRef} /Width ${width} /Height ${height} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length ${deflate.length} >> stream`,
+        `${imgObjNum} 0 obj << /Type /XObject /Subtype /Image /Name /Img${pageRef} /Width ${width} /Height ${height} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length ${deflate.length} >> stream\r\n`,
       ),
     );
     addRaw(Buffer.from(deflate));
-    addRaw(Buffer.from("endstream\nendobj"));
+    addRaw(Buffer.from("endstream\r\nendobj"));
 
-    // content stream
-    const contentStream = Buffer.from(`q ${width} 0 0 ${height} 0 0 cm /Img${pageRef} Do Q`);
+    // content stream: pdf.js normalises each image to one user unit, so the cm
+    // scales it up to fill the page for OCR rendering (matching the working
+    // combination used in B3: MediaBox letter + cm equal to image dimensions).
+    const contentStream = Buffer.from(`q ${width} 0 0 ${height} 0 0 cm /Img${pageRef} Do Q\r\n`);
     addObjHeader(
-      Buffer.from(`${contentObjNum} 0 obj << /Length ${contentStream.length} >> stream`),
+      Buffer.from(`${contentObjNum} 0 obj << /Length ${contentStream.length} >> stream\r\n`),
     );
     addRaw(contentStream);
-    addRaw(Buffer.from("endstream\nendobj"));
+    addRaw(Buffer.from("endstream\r\nendobj"));
   }
 
   const xrefStart = offset;
@@ -176,24 +183,26 @@ async function main() {
   const fixtures = [
     {
       name: "scanned-single-page-statement",
-      html: statementHtml(
-        "HDFC Bank - Account Statement",
-        [
-          "Account Number: **** 1234",
-          "Statement Period: 01 Jan 2026 - 31 Jan 2026",
-          "Opening Balance: ₹ 10,000.00",
-          "05 Jan 2026   UPI PAY CAFE MOCHA     INR 150.00   DR",
-          "05 Jan 2026   UPI PAY CAFE MOCHA     INR 150.00   DR",
-          "10 Jan 2026   NEFT SALARY CREDIT     INR 25,000.00 CR",
-          "15 Jan 2026   CARD PAY AMAZON.IN     INR 849.00   DR",
-          "20 Jan 2026   ATM WITHDRAWAL         INR 2,000.00 DR",
-          "Closing Balance: ₹ 31,001.00",
-        ],
-      ),
+      pages: [
+        statementHtml(
+          "HDFC Bank - Account Statement",
+          [
+            "Account Number: **** 1234",
+            "Statement Period: 01 Jan 2026 - 31 Jan 2026",
+            "Opening Balance: ₹ 10,000.00",
+            "05 Jan 2026   UPI PAY CAFE MOCHA     INR 150.00   DR",
+            "05 Jan 2026   UPI PAY CAFE MOCHA     INR 150.00   DR",
+            "10 Jan 2026   NEFT SALARY CREDIT     INR 25,000.00 CR",
+            "15 Jan 2026   CARD PAY AMAZON.IN     INR 849.00   DR",
+            "20 Jan 2026   ATM WITHDRAWAL         INR 2,000.00 DR",
+            "Closing Balance: ₹ 31,001.00",
+          ],
+        ),
+      ],
     },
     {
       name: "scanned-multi-page-statement",
-      html:
+      pages: [
         statementHtml(
           "ICICI Bank - Statement Page 1 of 2",
           [
@@ -202,37 +211,44 @@ async function main() {
             "Opening Balance: ₹ 5,000.00",
             "03 Feb 2026   UPI PAY GROCERY STORE  INR 320.00   DR",
             "07 Feb 2026   IMPS FRIEND TRANSFER   INR 1,000.00 CR",
+            "Closing Balance (carried): ₹ 5,680.00",
           ],
-          "Closing Balance (carried): ₹ 5,680.00",
-        ) +
-        `<div style="page-break-after: always;"></div><h1>ICICI Bank - Statement Page 2 of 2</h1>` +
-        statementHtml("", [
+        ),
+        statementHtml("ICICI Bank - Statement Page 2 of 2", [
           "12 Feb 2026   CARD PAY ONLINE SUB     INR 799.00   DR",
           "18 Feb 2026   UPI PAY FOOD COURT     INR 240.00   DR",
           "25 Feb 2026   SALARY CREDIT          INR 30,000.00 CR",
         ]),
+      ],
     },
     {
       name: "low-quality-scanned-statement",
-      html: statementHtml(
-        "HSBC India - Statement (Low Quality)",
-        [
-          "Account Number: **** 7890",
-          "Statement Period: 01 May 2026 - 31 May 2026",
-          "03 May 2026   FUZZY MERCHANT       INR 55.50   DR",
-        ],
-      ),
+      pages: [
+        statementHtml(
+          "HSBC India - Statement (Low Quality)",
+          [
+            "Account Number: **** 7890",
+            "Statement Period: 01 May 2026 - 31 May 2026",
+            "03 May 2026   FUZZY MERCHANT       INR 55.50   DR",
+          ],
+        ),
+      ],
     },
   ];
 
   for (const fixture of fixtures) {
-    await page.setContent(fixture.html, { waitUntil: "load" });
-    const buffer = await page.screenshot({ type: "png", fullPage: true });
-    const { width, height, gray } = parsePngToGray(buffer);
-    const pdf = await buildPdf([{ width, height, gray }]);
+    const pageImages = [];
+    for (const html of fixture.pages) {
+      await page.setContent(html, { waitUntil: "load" });
+      const buffer = await page.screenshot({ type: "png", fullPage: true });
+      pageImages.push(parsePngToGray(buffer));
+    }
+    const pdf = await buildPdf(pageImages);
     const outPath = join(FIXTURE_DIR, `${fixture.name}.pdf`);
     await writeFile(outPath, pdf);
-    console.log(`Wrote ${outPath} (${pdf.length} bytes, ${width}x${height})`);
+    console.log(
+      `Wrote ${outPath} (${pdf.length} bytes, ${pageImages.length} page(s))`,
+    );
   }
 
   await browser.close();
