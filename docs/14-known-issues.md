@@ -333,41 +333,43 @@ authorized issuer document".
 | Credit cards (HDFC/ICICI/SBI Card/Axis/HSBC/Amex) | — | — | — | — | — | Not tested (dues/limit/minimum-due not exercised) |
 | CDSL / NSDL CAS, CAMS/KFintech, broker demat | — | — | — | — | — | Not tested (FI2.16 restrictions apply) |
 
-### Actual OCR execution
+### Account identification regression (FI2.17-FIN)
 
-Browser binaries are not installed in this environment and Playwright browsers are absent, so
-**actual OCR execution (canvas + Tesseract) could not be exercised**. This is a hard blocker for OCR
-acceptance, not a parser limitation:
-- OCR runtime assets are present (`public/ocr/*`, `public/pdf.worker.min.mjs`) and wired in
-  `src/data/pdf.ts` (`extractPdfWithOcr`).
-- All OCR unit tests in `src/data/pdf.test.ts` mock `tesseract.js` and `pdfjs-dist`; they verify
-  bounded logic (page cap, render-pixel ceiling, per-page failure isolation, abort/cleanup) but are
-  **mocked OCR**, not real OCR compatibility evidence.
-- The browser receipt-OCR E2E (`e2e/fp13.spec.ts`) exists but cannot run without Playwright browsers.
-- No server-side OCR exists; backend `backend/pdf-text.ts` performs native text extraction only.
-
-OCR acceptance remains blocked until browsers are installed and actual OCR is run against scanned,
-mixed-content, native-header-with-scanned-body, multi-page scanned, low-quality and password-protected
-scanned fixtures — without raising `MAX_OCR_PAGES`, `MAX_OCR_RENDER_PIXELS` or `MAX_PAGES`.
-
-### Demonstrated defect and correction
-
-**Defect (FI2.17):** `src/domain/import/statementParser.ts` captured the first bare 4-digit number on
-any transaction line as `lastFourDigits`. A year inside a transaction date (e.g. `2026` in
-`2026-01-15`) was therefore stored as the account last-four, corrupting account attribution and
-reconciliation matching. Verified against the real synthetic HDFC fixture: before the fix both rows
-carried `lastFourDigits: "2026"`.
+**Defect:** `statementParser.ts` captured the first bare 4-digit number on any transaction line as
+`lastFourDigits`. A year inside a transaction date (e.g. `2026` in `2026-01-15`) was stored as the
+account last-four, corrupting account attribution and reconciliation matching.
 
 **Correction:** last-four capture now requires account context
 (`account|a/c|acct|card|ending|savings|current` preceding the 4 digits); bare years are no longer
-captured. `statementDocument.ts` already used account-context detection and is unchanged. The year is
-no longer captured on the HDFC fixture; exact paise (`10000`, `20000`), valid civil dates and DR
-direction are preserved; genuine repeated identical rows remain preserved for review.
+captured. Legitimate masked bank/card identifiers in account context (e.g. `Account **** 1234`,
+`Card ending in 2025`) are still captured. Statement-period years and reference numbers are not.
+Per-line `lastFourDigits` is taken from the transaction line itself; account section attribution at
+review/gating is handled by `statementDocument.ts` (unchanged, already account-context based).
 
-**Regression:** `src/domain/import/statementParser.test.ts` — a date-year row yields
-`lastFourDigits: undefined` while an `Account 1234` row still yields `1234`. Added backend assertion
-in `backend/pdf-text.test.ts` that the real multi-page synthetic statement extracts both dated INR
-rows.
+**Regressions added (8 tests, all pass):** ISO date year; D/M/YYYY and D Month YYYY years; account
+context ending in 2025/2026; masked bank and card identifiers; statement-period years and reference
+numbers; missing account identifier; per-section last-four attribution; shared last-four across rows.
+`statementDocument.ts`, `statementReconciler.ts` and callers are unchanged; incorrect or missing
+account evidence cannot establish a remembered mapping or authorize posting (approval stays explicit
+at the FI2.11/FI2.13 financial boundary).
+
+### Actual OCR execution — BLOCKED
+
+Browser binaries are not installed and Playwright browsers are absent, so **actual OCR execution
+(canvas + Tesseract) could not be exercised**. This is a hard blocker for OCR acceptance, not a
+parser limitation:
+- OCR runtime assets are present (`public/ocr/*`, `public/pdf.worker.min.mjs`) and wired in
+  `src/data/pdf.ts` (`extractPdfWithOcr`).
+- All OCR unit tests in `src/data/pdf.test.ts` mock `tesseract.js` and `pdfjs-dist`; they verify
+  bounded logic only — **mocked OCR**, not real OCR compatibility evidence.
+- The browser receipt-OCR E2E (`e2e/fp13.spec.ts`) cannot run without Playwright browsers.
+- No server-side OCR exists; backend `backend/pdf-text.ts` performs native text extraction only.
+
+**Exact proposed resolution:** install Chromium via `npx playwright install chromium` (and `webkit`
+for the mobile-safari project), then run `npm run test:e2e:playwright` against synthetic scanned,
+mixed-content, native-header-with-scanned-body, multi-page scanned, low-quality and password-protected
+scanned fixtures — without raising `MAX_OCR_PAGES`, `MAX_OCR_RENDER_PIXELS` or `MAX_PAGES`. Browser
+installation requires network/download permission and was not performed here.
 
 ### Password / multi-document / financial safety
 
@@ -377,13 +379,32 @@ reconciliation and FI2.16 investment restrictions (funded import, linked sale pr
 postings unsupported through import) are preserved. Extraction remains distinct from approval; nothing
 posts automatically.
 
-### Real issuer documents required for acceptance
+### Real issuer documents required for acceptance (prioritized)
 
-Actual authorized issuer documents (or sanitized issuer-layout fixtures) are required for every format
-in the matrix above before any issuer can be marked supported: HDFC, ICICI, SBI, Axis, IDFC FIRST,
-HSBC bank statements; HDFC, ICICI, SBI Card, Axis, HSBC, Amex credit card statements; CDSL/NSDL CAS
-and CAMS/KFintech investment statements. Synthetic layouts do not establish real issuer compatibility.
+| Priority | Document type | Layouts / fields that must remain visible | Safe sanitization | Expected financial assertion |
+|---|---|---|---|---|
+| 1 | HDFC Bank statement | Opening/closing balance, debit & credit columns, UPI/NEFT/IMPS/card descriptions, wrapped descriptions, repeated headers/footers, genuine repeated rows | Redact account numbers beyond last-four, customer name/address; keep amounts/dates/dates legible | Exact paise per row; DR/CR direction; opening + credits − debits = closing |
+| 2 | ICICI / SBI / Axis bank statement | Same as above; running balance | Same as above | Balance reconciliation vs historical ledger (FI2.12) |
+| 3 | HDFC / ICICI / SBI Card credit card statement | Purchases, refunds, fees, interest, actual taxes (GST), previous/closing outstanding, minimum due, credit limit, available credit | Redact card number beyond last-four | Positive-debt convention preserved; limit/available/minimum-due not confused with outstanding |
+| 4 | IDFC FIRST / HSBC bank statement | Same as priority 1 | Same as priority 1 | Exact paise and valid civil dates |
+| 5 | CDSL / NSDL CAS; CAMS/KFintech consolidated | Security names/ISIN, demat account id, acquisition dates, decimal quantities, prices/amounts, purchases/sales, dividends, charges, dated valuations | Redact PAN, client id beyond last-four | Holdings snapshot vs movements distinguished; FI2.16 restrictions preserved |
 
+Synthetic layouts do not establish real issuer compatibility. Do not mark untested issuers as supported.
+
+### Verification (this session)
+
+- `verify:fast`: typecheck, lint (0 errors), docs:check, secrets:tracked — passed.
+- `test:coverage`: 1,095 frontend tests / 113 files, 0 failed; coverage Statements 92.72 / Branches 86.89 / Functions 96.81 / Lines 95.53 (floors 85/80/85/85 met).
+- Backend (disposable loopback PostgreSQL, scoped roles, forced RLS): 240 passed, 0 failed, 7 skipped (7 are environment-gated hosted suites; local logic fully verified).
+- `secrets:staged`: passed; `git diff --check`: clean.
+- Canonical Turbopack static export (unchanged source, already verified): 64 routes, 61 prerendered `index.html`, 144 precache entries, `offline.html`, `sw.js`, `sw-precache.json`, `manifest.webmanifest`, `public/ocr/*` and `public/pdf.worker.min.mjs` present; export secret scan against `out/` clean.
+- `PANAM_HOSTED_BUILD=1 npm run build`: intentional AL1 refusal ("AL1 deployment is on hold...").
+- Migrations unchanged: 001–027 + 029 present; 028 and 030 unused; no new migration.
+- 424 functional checklist entries preserved.
+
+### Recommendation
+
+Accept the **parser correction + regressions** separately (verified: exact paise, valid dates, DR direction, no year-as-account-id, account context preserved). **Block full FI2.17 acceptance** until actual OCR execution (browsers installed) and real authorized issuer documents are provided. Do not declare full issuer or OCR compatibility.
 
 - Cross-source linking requires the cloud review. Byte-identical PDFs share one owner-scoped document identity within
   each review type. The preview offers up to ten ledger candidates per row. Legacy accepted candidates without FIR2
