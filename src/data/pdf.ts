@@ -164,7 +164,7 @@ export async function extractPdfWithOcr(
   try {
     loadingTask = getDocument({ data, ...(password ? { password } : {}), useSystemFonts: true });
     document = await loadingTask.promise;
-    worker = await createWorker("eng", 1, { workerPath: "/ocr/worker.min.js", corePath: "/ocr" });
+    worker = await createWorker("eng", 1, { workerPath: "/ocr/worker.min.js", corePath: "/ocr", langPath: "/ocr", gzip: true });
     for (const pageNumber of targets) {
       if (signal?.aborted) break;
       try {

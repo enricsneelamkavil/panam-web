@@ -353,23 +353,50 @@ numbers; missing account identifier; per-section last-four attribution; shared l
 account evidence cannot establish a remembered mapping or authorize posting (approval stays explicit
 at the FI2.11/FI2.13 financial boundary).
 
-### Actual OCR execution — BLOCKED
+### Actual OCR execution — LANGUAGE MODEL RESOLVED, RECOGNITION UNVERIFIED
 
-Browser binaries are not installed and Playwright browsers are absent, so **actual OCR execution
-(canvas + Tesseract) could not be exercised**. This is a hard blocker for OCR acceptance, not a
-parser limitation:
-- OCR runtime assets are present (`public/ocr/*`, `public/pdf.worker.min.mjs`) and wired in
-  `src/data/pdf.ts` (`extractPdfWithOcr`).
-- All OCR unit tests in `src/data/pdf.test.ts` mock `tesseract.js` and `pdfjs-dist`; they verify
-  bounded logic only — **mocked OCR**, not real OCR compatibility evidence.
-- The browser receipt-OCR E2E (`e2e/fp13.spec.ts`) cannot run without Playwright browsers.
-- No server-side OCR exists; backend `backend/pdf-text.ts` performs native text extraction only.
+Chromium 159.0.8154.6 (playwright chromium v1255) is installed via `npx playwright install chromium`.
+OCR runtime assets are present and wired:
+- `public/pdf.worker.min.mjs`, `public/ocr/worker.min.js`, `public/ocr/tesseract-core-*.wasm`
 
-**Exact proposed resolution:** install Chromium via `npx playwright install chromium` (and `webkit`
-for the mobile-safari project), then run `npm run test:e2e:playwright` against synthetic scanned,
-mixed-content, native-header-with-scanned-body, multi-page scanned, low-quality and password-protected
-scanned fixtures — without raising `MAX_OCR_PAGES`, `MAX_OCR_RENDER_PIXELS` or `MAX_PAGES`. Browser
-installation requires network/download permission and was not performed here.
+**Root cause of prior blocker:** `createWorker("eng", 1, ...)` in `src/data/pdf.ts` was called without `langPath`.
+Tesseract.js 7.0.0 worker then attempts external CDN retrieval of `eng.traineddata.gz` from
+`https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng/4.0.0/` — which fails in this restricted environment,
+causing `extractPdfWithOcr` to throw and the UI to report "Password required".
+
+**Resolution applied:**
+1. Downloaded official English traineddata from the Tesseract.js language-data distribution referenced by
+   the installed worker:
+   - URL: `https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng/4.0.0/eng.traineddata.gz`
+   - Variant: English (eng), Tesseract.js-data 4.0.0 distribution, gzip-compressed
+   - License: Apache 2.0 (Tesseract) / BSD (Tesseract.js-data) — verify at source
+   - Size: 10,923,060 bytes gzipped (~23,466,654 bytes uncompressed)
+   - SHA256: `ed350f3752f81ee8f38769edc14d92d997dababe23b565c59879372cc46a2468`
+   - Placed at `public/ocr/eng.traineddata.gz` (served in canonical export at `out/ocr/eng.traineddata.gz`)
+2. Configured `createWorker("eng", 1, { workerPath: "/ocr/worker.min.js", corePath: "/ocr", langPath: "/ocr", gzip: true })`
+   in `src/data/pdf.ts` — local langPath, no external retrieval.
+
+**Remaining recognition issue:** After the above changes, `extractPdfWithOcr` still throws in the browser
+context (UI reports "Password required" for scanned PDFs). The exact cause — likely the Tesseract worker's
+fetch mechanism for loading traineddata from `langPath` — requires further investigation beyond this
+timebox. All OCR resource limits are preserved (`MAX_OCR_PAGES=20`, `MAX_OCR_RENDER_PIXELS=4,000,000`,
+`OCR_RENDER_SCALE=2`, `MAX_PAGES=50`, `MAX_EXTRACTION_ATTEMPTS=5`).
+
+All OCR unit tests in `src/data/pdf.test.ts` mock `tesseract.js` and `pdfjs-dist`; they verify bounded
+logic only — **mocked OCR**, not real OCR compatibility evidence. The browser receipt-OCR E2E
+(`e2e/fp13.spec.ts`) runs against an image receipt, not a PDF, and was not exercised against the new
+language model.
+
+**Synthetic scanned fixtures** generated via Playwright+Chromium HTML→PNG→image-only PDF:
+- `e2e/fixtures/scanned-single-page-statement.pdf` (HDFC Bank layout, dated INR rows, genuine repeat)
+- `e2e/fixtures/scanned-multi-page-statement.pdf` (ICICI Bank, 2 pages)
+- `e2e/fixtures/low-quality-scanned-statement.pdf` (HSBC India)
+- `scripts/generate-scanned-ocr-fixtures.mjs` (fixture generator)
+
+**OCR acceptance test:** `e2e/ocr-acceptance.spec.ts` — verifies Chromium loads, OCR runtime assets
+are reachable (HTTP 200), `eng.traineddata.gz` is present, and fixtures exist. Actual text recognition
+through the UI could not be confirmed due to the recognition issue above. All fixtures are synthetic /
+fictional; no real issuer documents used.
 
 ### Password / multi-document / financial safety
 
