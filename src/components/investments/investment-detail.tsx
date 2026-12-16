@@ -17,7 +17,7 @@ import { Suspense, useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { EditButton, DeleteButton } from "@/components/ui/icon-action-button";
 import type { Investment, InvestmentOccurrence, UUID } from "@/domain/models/entities";
-import { formatPaise, parseRupees } from "@/domain/money";
+import { parseRupees } from "@/domain/money";
 import { startOfLocalDayInstant, toLocalDate } from "@/domain/dates";
 import {
   investmentsRepository,
@@ -44,6 +44,7 @@ import {
 } from "@/data/repositories/investment-commands";
 import { parseRouteReference } from "@/lib/route-reference";
 import { useRepoContext } from "@/state/use-repo-context";
+import { useDisplayAmount } from "@/components/ui/use-display-amount";
 
 const FIELDS = [{ key: "id", kind: "uuid", label: "investment ID" }] as const;
 
@@ -57,6 +58,7 @@ export function InvestmentDetail() {
 
 function Inner() {
   const ctx = useRepoContext();
+  const displayAmount = useDisplayAmount();
   const router = useRouter();
   const search = useSearchParams().toString();
   const reference = useMemo(() => parseRouteReference(search, FIELDS), [search]);
@@ -224,20 +226,20 @@ function Inner() {
         </FormPanel>
       </PageHeader>
       <BalanceBand>
-        <FinancialMetric large label="Invested" value={formatPaise(invested)} />
+        <FinancialMetric large label="Invested" value={displayAmount(invested)} />
         <FinancialMetric
           label={
             currentValue !== undefined && snapshot.lastValuationDate
               ? `${hasDisposals && !hasTransfers ? "Recorded valuation" : "Valuation"} · ${snapshot.lastValuationDate}`
               : "Recorded valuation"
           }
-          value={currentValue === undefined ? "Unavailable" : formatPaise(currentValue)}
+          value={currentValue === undefined ? "Unavailable" : displayAmount(currentValue)}
         />
         <FinancialMetric
           label={afterMovement ? "Unrealized return" : "Valuation return"}
           value={
             ret
-              ? `${formatPaise(ret.absoluteReturnMinor)}${ret.percent === null ? "" : ` (${ret.percent.toFixed(2)}%)`}`
+              ? `${displayAmount(ret.absoluteReturnMinor)}${ret.percent === null ? "" : ` (${ret.percent.toFixed(2)}%)`}`
               : "—"
           }
         />
@@ -247,12 +249,12 @@ function Inner() {
           <p className="text-sm font-medium">
             Valuation conflict on {conflictState.valuationDate}: multiple
             confirmed values ({conflictState.conflictingAmounts
-              .map((a) => formatPaise(a))
+              .map((a) => displayAmount(a))
               .join(", ")}).
           </p>
           <p className="text-sm text-muted-foreground">
             Displaying the previously accepted value{" "}
-            {snapshot.currentValueMinor === undefined ? "—" : formatPaise(snapshot.currentValueMinor)}.
+            {snapshot.currentValueMinor === undefined ? "—" : displayAmount(snapshot.currentValueMinor)}.
           </p>
           <div className="space-y-2">
             <label className="text-xs font-medium">Resolve to</label>
@@ -269,7 +271,7 @@ function Inner() {
                   }
                   onClick={() => setResolution({ kind: "evidence", valuationId: entry.id })}
                 >
-                  {formatPaise(entry.marketValueMinor)}
+                  {displayAmount(entry.marketValueMinor)}
                 </Button>
               ))}
               <div className="flex items-end gap-2">
@@ -333,7 +335,7 @@ function Inner() {
           return (
             <li key={lot.id} className="p-4 text-sm">
               <p>{lot.acquiredOn} · {lot.quantity} units · {cost.ok && cost.value !== undefined
-                ? formatPaise(cost.value) : "Acquisition cost unknown"}</p>
+                ? displayAmount(cost.value) : "Acquisition cost unknown"}</p>
               {paymentId ? (
                 <Link className="text-xs underline" href={`/flow/detail/?id=${encodeURIComponent(paymentId)}`}>
                   {lot.purchase?.kind === "funded" ? "Funding debit" : "Recorded payment"}
@@ -364,7 +366,7 @@ function Inner() {
               value={
                 position.value.remainingCostMinor === undefined
                   ? "Unknown"
-                  : formatPaise(position.value.remainingCostMinor)
+                  : displayAmount(position.value.remainingCostMinor)
               }
             />
             {position.value.disposalCount > 0 && (
@@ -373,7 +375,7 @@ function Inner() {
                 value={
                   position.value.unknownRealizedCount === position.value.disposalCount
                     ? "Unknown"
-                    : `${formatPaise(position.value.knownRealizedGainMinor)}${position.value.unknownRealizedCount ? " (partial)" : ""}`
+                    : `${displayAmount(position.value.knownRealizedGainMinor)}${position.value.unknownRealizedCount ? " (partial)" : ""}`
                 }
               />
             )}
@@ -431,14 +433,14 @@ function Inner() {
             {inv.disposals?.map((sale) => (
               <li className="p-4 text-sm" key={sale.id}>
                 <p>
-                  {sale.disposedOn} · {sale.quantity} units · {formatPaise(sale.netProceedsMinor)}{" "}
+                  {sale.disposedOn} · {sale.quantity} units · {displayAmount(sale.netProceedsMinor)}{" "}
                   net
                 </p>
                 <p>
                   Realized{" "}
                   {sale.realizedGainMinor === undefined
                     ? "return unknown"
-                    : formatPaise(sale.realizedGainMinor)}
+                    : displayAmount(sale.realizedGainMinor)}
                 </p>
                 {sale.proceeds.kind !== "historical" && (
                   <Link
@@ -484,20 +486,20 @@ function Inner() {
       {inv.distributions?.length ? (
         <section className="space-y-3">
           <div className="flex flex-wrap gap-x-6 gap-y-2">
-            <FinancialMetric label="Dividends" value={formatPaise(distributionSummary(inv)?.dividendsMinor ?? 0)} />
-            <FinancialMetric label="Fees" value={formatPaise(distributionSummary(inv)?.feesMinor ?? 0)} />
-            <FinancialMetric label="Taxes" value={formatPaise(distributionSummary(inv)?.taxesMinor ?? 0)} />
+            <FinancialMetric label="Dividends" value={displayAmount(distributionSummary(inv)?.dividendsMinor ?? 0)} />
+            <FinancialMetric label="Fees" value={displayAmount(distributionSummary(inv)?.feesMinor ?? 0)} />
+            <FinancialMetric label="Taxes" value={displayAmount(distributionSummary(inv)?.taxesMinor ?? 0)} />
           </div>
           <ul className={listClass}>
             {inv.distributions.map((d) => (
               <li key={d.id} className="p-4 text-sm">
                 <p>
                   {d.kind === "cashDividend" ? "Cash dividend" : d.kind === "fee" ? "Fee" : "Tax"} ·{" "}
-                  {d.occurredOn} · {formatPaise(d.netAmountMinor)} net
+                  {d.occurredOn} · {displayAmount(d.netAmountMinor)} net
                 </p>
                 {d.kind === "cashDividend" && d.withheldAmountMinor !== undefined && (
                   <p className="text-xs">
-                    Gross {formatPaise(d.grossAmountMinor)} · withheld {formatPaise(d.withheldAmountMinor)}
+                    Gross {displayAmount(d.grossAmountMinor)} · withheld {displayAmount(d.withheldAmountMinor)}
                   </p>
                 )}
                 {d.proceeds.kind !== "historical" && d.proceeds.transactionId && (
@@ -557,16 +559,16 @@ function Inner() {
       )}
       <h2 className="font-semibold">Contribution history & schedule</h2>
       <p className="text-xs text-muted-foreground">
-        {contributed.length} recorded · {formatPaise(totalContributedMinor(occ))} contributed on
+        {contributed.length} recorded · {displayAmount(totalContributedMinor(occ))} contributed on
         schedule · {pending.length} scheduled
       </p>
       <ul className={listClass}>
         {occ.map((o) => (
           <li key={o.id} className="p-4 text-sm">
             <p className="font-medium">
-              {o.dueDate} · {formatPaise(o.expectedAmountMinor)} ·{" "}
+              {o.dueDate} · {displayAmount(o.expectedAmountMinor)} ·{" "}
               {o.isContributed
-                ? `contributed ${o.contributedDate ?? ""} ${o.actualAmountMinor !== undefined ? formatPaise(o.actualAmountMinor) : ""}`
+                ? `contributed ${o.contributedDate ?? ""} ${o.actualAmountMinor !== undefined ? displayAmount(o.actualAmountMinor) : ""}`
                 : o.isBounced
                   ? `bounced ${o.bouncedDate ?? ""}`
                   : o.isPaused

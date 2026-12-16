@@ -17,9 +17,13 @@ import { loadSchedules } from "../commitments/load-schedules";
 import { accountsRepository } from "@/data/repositories/accounts";
 import { outstandingDueDate, isOutstandingOverdue } from "@/domain/services/card";
 import { useRepoContext } from "@/state/use-repo-context";
+import { useAppInit } from "@/state/app-init";
 
 export function DuesScreen() {
   const ctx = useRepoContext();
+  const appInit = useAppInit();
+  const settings = appInit.settings;
+  const hidden = settings?.amountsHidden ?? false;
   const [dues, setDues] = useState<DueItem[]>([]);
   const [cardDues, setCardDues] = useState<DueItem[]>([]);
   const [monthEnd, setMonthEnd] = useState(0);
@@ -84,14 +88,14 @@ export function DuesScreen() {
       </p>
       {status === "loading" ? <p>Loading…</p> : null}
       {status === "error" ? <p role="alert">Dues could not be loaded.</p> : null}
-      <p className="text-sm">Month-end commitments {formatPaise(monthEnd)}.</p>
-      <List title="Upcoming" items={dues} />
-      <List title="Credit-card bills" items={cardDues} />
-      <List title="12-month outlook" items={outlook} />
+      <p className="text-sm">Month-end commitments {hidden ? "••••" : formatPaise(monthEnd)}.</p>
+      <List title="Upcoming" items={dues} hidden={hidden} />
+      <List title="Credit-card bills" items={cardDues} hidden={hidden} />
+      <List title="12-month outlook" items={outlook} hidden={hidden} />
     </section>
   );
 }
-function List({ title, items }: { title: string; items: DueItem[] }) {
+function List({ title, items, hidden }: { title: string; items: DueItem[]; hidden: boolean }) {
   const groups = new Map<string, DueItem[]>();
   for (const item of items) {
     const dueItems = groups.get(item.dueDate) ?? [];
@@ -124,7 +128,7 @@ function List({ title, items }: { title: string; items: DueItem[] }) {
                       icon={CalendarClock}
                       title={d.name}
                       context={d.source}
-                      amount={formatPaise(d.amountMinor)}
+                      amount={hidden ? "••••" : formatPaise(d.amountMinor)}
                     />
                   </li>
                 ))}

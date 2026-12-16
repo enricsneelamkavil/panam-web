@@ -8,10 +8,11 @@ import { loadSchedules } from "../commitments/load-schedules";
 import { Button } from "../ui/button";
 import { useRepoContext } from "@/state/use-repo-context";
 import { upcomingDueItems, type DuesInput } from "@/domain/services/dues";
-import { formatPaise } from "@/domain/money";
 import { toLocalDate } from "@/domain/dates";
+import { useDisplayAmount } from "@/components/ui/use-display-amount";
 export function RecurringScreen() {
   const ctx = useRepoContext();
+  const displayAmount = useDisplayAmount();
   const [data, setData] = useState<DuesInput | null>(null);
   const [error, setError] = useState(false);
   const [today, setToday] = useState("");
@@ -95,7 +96,7 @@ export function RecurringScreen() {
                         href={`/${d.source === "loan" ? "loans" : "recurring"}/detail/?id=${d.parentId}`}
                         title={d.name}
                         description={`${d.dueDate < today ? "Overdue" : "Due"} · ${d.dueDate}`}
-                        amount={formatPaise(d.amountMinor)}
+                        amount={displayAmount(d.amountMinor)}
                         caption={income ? "Incoming" : "Outgoing"}
                       />
                     </li>
@@ -159,7 +160,7 @@ export function RecurringScreen() {
                           ? `Next ${next}`
                           : "No upcoming date",
                   ].join(" · ")}
-                  amount={formatPaise(p.expectedAmountMinor)}
+                  amount={displayAmount(p.expectedAmountMinor)}
                   caption={p.isIncome ? "Incoming" : "Outgoing"}
                 />
               </li>

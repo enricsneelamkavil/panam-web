@@ -9,7 +9,6 @@ import { Suspense, useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { EditButton, DeleteButton } from "@/components/ui/icon-action-button";
 import type { CreditCardEMI, EMIInstallment } from "@/domain/models/entities";
-import { formatPaise } from "@/domain/money";
 import { startOfLocalDayInstant, toLocalDate } from "@/domain/dates";
 import { creditCardEmisRepository, emiInstallmentsRepository } from "@/data/repositories/loans";
 import { categoriesRepository } from "@/data/repositories/categories";
@@ -20,6 +19,7 @@ import {
 import { runUnitOfWork } from "@/data/repositories/unit-of-work";
 import { parseRouteReference } from "@/lib/route-reference";
 import { useRepoContext } from "@/state/use-repo-context";
+import { useDisplayAmount } from "@/components/ui/use-display-amount";
 import { emiPaidCount, emiRemainingAmountMinor } from "@/domain/services/emi";
 
 const FIELDS = [{ key: "id", kind: "uuid", label: "EMI ID" }] as const;
@@ -46,6 +46,7 @@ function Inner() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmPaid, setConfirmPaid] = useState<string | null>(null);
   const [today, setToday] = useState("");
+  const displayAmount = useDisplayAmount();
   const [message, setMessage] = useState<string | null>(null);
 
   useEffect(() => {
@@ -123,8 +124,8 @@ function Inner() {
         <div>
           <h1 className="text-2xl font-semibold">{emi.name}</h1>
           <p className="text-sm text-muted-foreground">
-            principal {formatPaise(emi.principalAmountMinor)} · monthly{" "}
-            {formatPaise(emi.monthlyAmountMinor)} · tenure {emi.tenureMonths} ·{" "}
+            principal {displayAmount(emi.principalAmountMinor)} · monthly{" "}
+            {displayAmount(emi.monthlyAmountMinor)} · tenure {emi.tenureMonths} ·{" "}
             {emi.isActive ? "active" : "inactive"}
           </p>
         </div>
@@ -134,7 +135,7 @@ function Inner() {
         <FinancialMetric
           large
           label="Remaining installments · amount"
-          value={formatPaise(emiRemainingAmountMinor(emi, installments))}
+          value={displayAmount(emiRemainingAmountMinor(emi, installments))}
         />
         <FinancialMetric label="Installments paid" value={`${paid} of ${emi.tenureMonths}`} />
       </BalanceBand>
@@ -148,7 +149,7 @@ function Inner() {
         {installments.map((i) => (
           <li key={i.id} className="px-4 py-3 text-sm">
             <p className="font-medium">
-              #{i.installmentNumber} · {i.dueDate} · {formatPaise(i.amountMinor)} ·{" "}
+              #{i.installmentNumber} · {i.dueDate} · {displayAmount(i.amountMinor)} ·{" "}
               {i.isPaid ? `paid ${i.paidDate ?? ""}` : "scheduled"}
             </p>
             {i.linkedTransactionId ? (

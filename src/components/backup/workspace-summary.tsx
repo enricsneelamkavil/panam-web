@@ -1,16 +1,18 @@
+"use client";
 import type { workspaceReport } from "@/data/cloud/workspace";
-import { formatPaise } from "@/domain/money";
+import { useDisplayAmount } from "@/components/ui/use-display-amount";
 
 export function WorkspaceSummary({ report }: { report: ReturnType<typeof workspaceReport> }) {
+  const displayAmount = useDisplayAmount();
   return (
     <dl className="grid gap-x-4 text-sm sm:grid-cols-2">
       <div className="flex justify-between gap-2">
         <dt>Net worth</dt>
-        <dd>{formatPaise(report.netWorth.netWorthMinor)}</dd>
+        <dd>{displayAmount(report.netWorth.netWorthMinor)}</dd>
       </div>
       <div className="flex justify-between gap-2">
         <dt>Credit card due</dt>
-        <dd>{formatPaise(report.cardDue)}</dd>
+        <dd>{displayAmount(report.cardDue)}</dd>
       </div>
       {Object.entries(report.counts)
         .filter(([, count]) => count > 0)

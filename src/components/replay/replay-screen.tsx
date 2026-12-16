@@ -15,8 +15,9 @@ import type {
   Transaction,
 } from "@/domain/models/entities";
 import type { MoneyEvent } from "@/domain/models/entities";
-import { formatPaise } from "@/domain/money";
 import { toLocalDate } from "@/domain/dates";
+import { useRepoContext } from "@/state/use-repo-context";
+import { useDisplayAmount } from "@/components/ui/use-display-amount";
 import {
   buildMonthlyReplay,
   lastCompletedMonthStart,
@@ -31,10 +32,10 @@ import { categoriesRepository } from "@/data/repositories/categories";
 import { eventsRepository } from "@/data/repositories/events-read";
 import { recurringPaymentsRepository } from "@/data/repositories/recurring";
 import { transactionsRepository } from "@/data/repositories/transactions";
-import { useRepoContext } from "@/state/use-repo-context";
 
 export function ReplayScreen() {
   const ctx = useRepoContext();
+  const displayAmount = useDisplayAmount();
   const [events, setEvents] = useState<MoneyEvent[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
@@ -166,11 +167,11 @@ export function ReplayScreen() {
       ) : null}
       <section id="summary" className="space-y-2">
         <BalanceBand>
-          <Metric large label="Approximate savings" value={formatPaise(replay.savingsMinor)} />
-          <Metric label="Income" value={formatPaise(replay.incomeMinor)} />
-          <Metric label="Purchases" value={formatPaise(replay.purchasesMinor)} />
-          <Metric label="Bills" value={formatPaise(replay.billsMinor)} />
-          <Metric label="Invested" value={formatPaise(replay.investedMinor)} />
+          <Metric large label="Approximate savings" value={displayAmount(replay.savingsMinor)} />
+          <Metric label="Income" value={displayAmount(replay.incomeMinor)} />
+          <Metric label="Purchases" value={displayAmount(replay.purchasesMinor)} />
+          <Metric label="Bills" value={displayAmount(replay.billsMinor)} />
+          <Metric label="Invested" value={displayAmount(replay.investedMinor)} />
         </BalanceBand>
         <p className="text-xs text-muted-foreground">
           Income left after purchases, bills and investments.
@@ -217,9 +218,9 @@ export function ReplayScreen() {
       />
       <h2 className="font-semibold">Where the month ended</h2>
       <BalanceBand>
-        <Metric label="Net-worth start" value={formatPaise(replay.netWorthStartMinor)} />
-        <Metric label="Net-worth end" value={formatPaise(replay.netWorthEndMinor)} />
-        <Metric label="Net-worth change" value={formatPaise(replay.netWorthChangeMinor)} />
+        <Metric label="Net-worth start" value={displayAmount(replay.netWorthStartMinor)} />
+        <Metric label="Net-worth end" value={displayAmount(replay.netWorthEndMinor)} />
+        <Metric label="Net-worth change" value={displayAmount(replay.netWorthChangeMinor)} />
       </BalanceBand>
       <section id="insights" className="border-t py-4 text-sm">
         <h2 className="mb-2 font-semibold">What stood out</h2>
@@ -249,6 +250,7 @@ function AmountSection({
   period: { start: string; endExclusive: string };
   empty?: string;
 }) {
+  const displayAmount = useDisplayAmount();
   return (
     <section id={id} className="border-t py-4 text-sm">
       <h2 className="mb-2 font-semibold">{title}</h2>
@@ -261,7 +263,7 @@ function AmountSection({
               <li key={`${r.name}-${i}`} className="flex justify-between gap-3 py-2">
                 <span className="truncate">{r.name}</span>
                 <span className="money shrink-0 text-right break-words">
-                  {formatPaise(r.amountMinor)}
+                  {displayAmount(r.amountMinor)}
                 </span>
               </li>
             ))}

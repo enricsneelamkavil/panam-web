@@ -8,7 +8,6 @@ import { BackButton } from "@/components/ui/back-button";
 import { Button } from "@/components/ui/button";
 import { EditButton, DeleteButton } from "@/components/ui/icon-action-button";
 import type { Loan, LoanInstallment } from "@/domain/models/entities";
-import { formatPaise } from "@/domain/money";
 import { startOfLocalDayInstant, toLocalDate } from "@/domain/dates";
 import { loansRepository, loanInstallmentsRepository } from "@/data/repositories/loans";
 import { categoriesRepository } from "@/data/repositories/categories";
@@ -19,6 +18,7 @@ import {
 import { deleteLoan } from "@/data/repositories/loan-commands";
 import { parseRouteReference } from "@/lib/route-reference";
 import { useRepoContext } from "@/state/use-repo-context";
+import { useDisplayAmount } from "@/components/ui/use-display-amount";
 import { loanPaidCount, loanRemainingAmountMinor } from "@/domain/services/loan";
 
 const FIELDS = [{ key: "id", kind: "uuid", label: "loan ID" }] as const;
@@ -42,6 +42,7 @@ function Inner() {
   const [status, setStatus] = useState<"loading" | "ready" | "not-found" | "error">("loading");
   const [reloadKey, setReloadKey] = useState(0);
   const [today, setToday] = useState("");
+  const displayAmount = useDisplayAmount();
   const [confirmPaid, setConfirmPaid] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -119,8 +120,8 @@ function Inner() {
         <div>
           <h1 className="text-2xl font-semibold">{loan.name}</h1>
           <p className="text-sm text-muted-foreground">
-            principal {formatPaise(loan.principalAmountMinor)} · EMI{" "}
-            {formatPaise(loan.emiAmountMinor)} · tenure {loan.tenureMonths} · start {loan.startDate}{" "}
+            principal {displayAmount(loan.principalAmountMinor)} · EMI{" "}
+            {displayAmount(loan.emiAmountMinor)} · tenure {loan.tenureMonths} · start {loan.startDate}{" "}
             · {loan.isActive ? "active" : "completed"}
           </p>
         </div>
@@ -130,7 +131,7 @@ function Inner() {
         <FinancialMetric
           large
           label="Remaining installments · amount"
-          value={formatPaise(loanRemainingAmountMinor(loan, installments))}
+          value={displayAmount(loanRemainingAmountMinor(loan, installments))}
         />
         <FinancialMetric label="Installments paid" value={`${paid} of ${loan.tenureMonths}`} />
       </BalanceBand>
@@ -162,7 +163,7 @@ function Inner() {
         {installments.map((i) => (
           <li key={i.id} className="px-4 py-3 text-sm">
             <p className="font-medium">
-              #{i.installmentNumber} · {i.dueDate} · {formatPaise(i.amountMinor)} ·{" "}
+              #{i.installmentNumber} · {i.dueDate} · {displayAmount(i.amountMinor)} ·{" "}
               {i.isPaid ? `paid ${i.paidDate ?? ""}` : i.dueDate < today ? "overdue" : "scheduled"}
             </p>
             {i.linkedTransactionId ? (

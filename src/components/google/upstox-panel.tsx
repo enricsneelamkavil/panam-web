@@ -12,8 +12,12 @@ import { secretsService } from "@/data/secrets/aes";
 import { investmentsRepository } from "@/data/repositories/investments";
 import { useRepoContext } from "@/state/use-repo-context";
 import { formatPaise } from "@/domain/money";
+import { useAppInit } from "@/state/app-init";
 export function UpstoxPanel() {
   const ctx = useRepoContext();
+  const appInit = useAppInit();
+  const settings = appInit.settings;
+  const hidden = settings?.amountsHidden ?? false;
   const [saved, setSaved] = useState<boolean | null>(null);
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
@@ -113,7 +117,7 @@ export function UpstoxPanel() {
               {rows.map((r, i) => (
                 <li className="flex justify-between gap-2 py-2" key={`${r.name}-${i}`}>
                   {r.name}
-                  <span className="money">{formatPaise(r.currentValueMinor)}</span>
+                  <span className="money">{hidden ? "••••" : formatPaise(r.currentValueMinor)}</span>
                 </li>
               ))}
             </ul>

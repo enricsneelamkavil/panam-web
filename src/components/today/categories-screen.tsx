@@ -2,15 +2,16 @@
 import { PageHeader } from "../ui/finance";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { formatPaise } from "@/domain/money";
 import { monthPeriod, toLocalDate } from "@/domain/dates";
 import { categoryTotals, flowTotals, uncategorizedTotal } from "@/domain/services/aggregation";
 import { transactionsRepository } from "@/data/repositories/transactions";
 import { categoriesRepository } from "@/data/repositories/categories";
 import { useRepoContext } from "@/state/use-repo-context";
+import { useDisplayAmount } from "@/components/ui/use-display-amount";
 
 export function CategoriesScreen() {
   const ctx = useRepoContext();
+  const displayAmount = useDisplayAmount();
   const [rows, setRows] = useState<{ id: string | null; name: string; totalMinor: number }[]>([]);
   const [net, setNet] = useState(0);
   const [uncat, setUncat] = useState(0);
@@ -54,7 +55,7 @@ export function CategoriesScreen() {
     <section className="w-full space-y-4">
       <PageHeader title="Category breakdown" context="Overview" />
       <p className="text-sm text-muted-foreground">
-        Net expense {formatPaise(net)} · uncategorized {formatPaise(uncat)}.
+        Net expense {displayAmount(net)} · uncategorized {displayAmount(uncat)}.
       </p>
       {status === "loading" ? <p>Loading…</p> : null}
       {status === "error" ? <p role="alert">Categories could not be loaded.</p> : null}
@@ -69,7 +70,7 @@ export function CategoriesScreen() {
               href={`/flow/?categoryId=${encodeURIComponent(r.id ?? "uncategorized")}`}
             >
               {r.name}
-              <span className="money">{formatPaise(r.totalMinor)}</span>
+              <span className="money">{displayAmount(r.totalMinor)}</span>
             </Link>
           </li>
         ))}

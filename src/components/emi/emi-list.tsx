@@ -6,13 +6,14 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { CreditCardEMI, EMIInstallment } from "@/domain/models/entities";
-import { formatPaise } from "@/domain/money";
 import { creditCardEmisRepository, emiInstallmentsRepository } from "@/data/repositories/loans";
 import { useRepoContext } from "@/state/use-repo-context";
+import { useDisplayAmount } from "@/components/ui/use-display-amount";
 import { emiPaidCount, emiRemainingAmountMinor } from "@/domain/services/emi";
 
 export function EmiList() {
   const ctx = useRepoContext();
+  const displayAmount = useDisplayAmount();
   const [emis, setEmis] = useState<CreditCardEMI[]>([]);
   const [installments, setInstallments] = useState<EMIInstallment[]>([]);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
@@ -60,8 +61,8 @@ export function EmiList() {
                 <RecordLine
                   href={`/emi/detail/?id=${item.id}`}
                   title={item.name}
-                  description={`${formatPaise(item.monthlyAmountMinor)} monthly · ${emiPaidCount(schedule)} of ${item.tenureMonths} paid · ${item.isActive ? "Active" : "Inactive"}`}
-                  amount={formatPaise(emiRemainingAmountMinor(item, schedule))}
+                  description={`${displayAmount(item.monthlyAmountMinor)} monthly · ${emiPaidCount(schedule)} of ${item.tenureMonths} paid · ${item.isActive ? "Active" : "Inactive"}`}
+                  amount={displayAmount(emiRemainingAmountMinor(item, schedule))}
                   caption="Remaining"
                 />
               </li>
