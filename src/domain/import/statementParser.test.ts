@@ -63,6 +63,16 @@ describe("conservative statement parser", () => {
       ["1234", false, 12346],
     ]);
   });
+
+  it("FI2.17: does not mistake a transaction-date year for an account last-four", () => {
+    const result = parseStatementText(
+      "CAFE 2026-01-15 INR 100.00 DR\nCAFE 2026-01-16 INR 200.00 DR",
+      [],
+      [],
+    );
+    expect(result.lines.map((line) => line.lastFourDigits)).toEqual([undefined, undefined]);
+    expect(result.lines.map((line) => line.amountMinor)).toEqual([10_000, 20_000]);
+  });
   it("classifies credit/refund and does not treat CREDIT CARD as credit", () => {
     const result = parseStatementText(
       "CREDIT CARD 2026-01-15 50.00 DR\nREFUND 2026-01-16 50.00 CR",

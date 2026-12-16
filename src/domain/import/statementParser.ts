@@ -17,6 +17,11 @@ const NOISE =
 // transaction description fragment. Repetition alone is NOT grounds to discard a line.
 const HEADER_FOOTER =
   /\bpage\s+\d+\b|end\s+of\s+statement|statement\s+of\s+account/i;
+// Account last-four must appear in an account context (e.g. "Account 1234", "ending 1234").
+// A bare 4-digit number on a row -- most commonly the year inside a transaction date -- is
+// never an account identifier and must not be captured as one.
+const LAST_FOUR_ACCOUNT =
+  /(?:account|a\/c|acct|card|credit\s*card|debit\s*card|ending|savings|current)\b[^\d]{0,16}?\b(\d{4})\b/i;
 // Institution running headers at the top of a statement page.
 const INSTITUTION_HEADER =
   /^(?:HDFC\s+Bank|ICICI\s+Bank|State\s+Bank\s+of\s+India|SBI\s+Card)\b/i;
@@ -74,7 +79,7 @@ export function parseStatementText(
   for (const [lineIndex, raw] of rawLines.entries()) {
     const line = raw.trim();
     if (!line) continue;
-    const last = line.match(/\b(\d{4})\b/);
+    const last = line.match(LAST_FOUR_ACCOUNT);
     if (last?.[1]) lastFourDigits = last[1];
 
     // Known noise lines are never transactions and break any wrapped-description run.

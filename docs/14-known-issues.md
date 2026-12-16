@@ -300,7 +300,90 @@ canonical Turbopack static export passes with 61 prerendered `index.html` files 
 exercised in jsdom unit tests (no canvas 2D context / pdfjs worker), so the OCR path is covered by
 bounded-logic unit tests plus the existing browser receipt-OCR E2E; this limitation is tracked here.
 
-## FIR10 local acceptance and open gates
+## FI2.17 — issuer statement compatibility and OCR acceptance (fi2-issuer-ocr-compatibility)
+
+Compatibility and acceptance milestone, not a new accounting engine. Real issuer statement
+compatibility was validated against the existing FI2 import infrastructure (`src/data/pdf.ts`,
+`src/data/backend/pdf-text.ts`, `src/domain/import/*`, FI2.12 reconciliation). No new parser,
+no new migration, no new dependency, no hosted OCR, no real issuer documents accessed.
+
+### Fixture inventory (all synthetic; no real issuer documents in the repository)
+
+| Fixture | Provenance | Content | Password | Evidence level |
+|---|---|---|---|---|
+| `e2e/fixtures/panam-b31-q7k4m2.pdf` | Synthetic placeholder | Single-page title only ("Panam B3.1 Synthetic Statement") | none | Backend regression only; no statement content |
+| `e2e/fixtures/synthetic-multi-page-statement.pdf` | Labeled synthetic HDFC Bank layout | 2 pages; 2 dated INR debit rows (₹100.00, ₹200.00); repeated page header | none | Actual backend text extraction verified |
+| Encrypted PDFs | Generated at runtime in tests only | Not committed; synthetic non-secret passwords | synthetic (test only) | Not committed; no plaintext in repo |
+
+No actual HDFC / ICICI / SBI / Axis / IDFC FIRST / HSBC / Amex / CDSL / NSDL / CAMS / KFintech issuer
+document is present in the repository, and none was accessed or downloaded. Every issuer below is
+therefore **verified with synthetic layout PDF only** or **not tested** — none is "verified with actual
+authorized issuer document".
+
+### Issuer compatibility matrix (actual evidence)
+
+| Issuer / format | Extraction mode | Password | Parsed fields verified | Expected vs actual txn | Balance reconciliation | Status |
+|---|---|---|---|---|---|---|
+| HDFC Bank (synthetic layout) | Backend native text (`pdf-text.ts`) | none | Institution, date, INR amount, DR direction, repeated header | 2 vs 2 | Not attested (no opening/closing balance in fixture) | Verified with synthetic layout only |
+| ICICI Bank | — | — | — | — | — | Not tested |
+| State Bank of India | — | — | — | — | — | Not tested |
+| Axis Bank | — | — | — | — | — | Not tested |
+| IDFC FIRST Bank | — | — | — | — | — | Not tested |
+| HSBC India | — | — | — | — | — | Not tested |
+| Credit cards (HDFC/ICICI/SBI Card/Axis/HSBC/Amex) | — | — | — | — | — | Not tested (dues/limit/minimum-due not exercised) |
+| CDSL / NSDL CAS, CAMS/KFintech, broker demat | — | — | — | — | — | Not tested (FI2.16 restrictions apply) |
+
+### Actual OCR execution
+
+Browser binaries are not installed in this environment and Playwright browsers are absent, so
+**actual OCR execution (canvas + Tesseract) could not be exercised**. This is a hard blocker for OCR
+acceptance, not a parser limitation:
+- OCR runtime assets are present (`public/ocr/*`, `public/pdf.worker.min.mjs`) and wired in
+  `src/data/pdf.ts` (`extractPdfWithOcr`).
+- All OCR unit tests in `src/data/pdf.test.ts` mock `tesseract.js` and `pdfjs-dist`; they verify
+  bounded logic (page cap, render-pixel ceiling, per-page failure isolation, abort/cleanup) but are
+  **mocked OCR**, not real OCR compatibility evidence.
+- The browser receipt-OCR E2E (`e2e/fp13.spec.ts`) exists but cannot run without Playwright browsers.
+- No server-side OCR exists; backend `backend/pdf-text.ts` performs native text extraction only.
+
+OCR acceptance remains blocked until browsers are installed and actual OCR is run against scanned,
+mixed-content, native-header-with-scanned-body, multi-page scanned, low-quality and password-protected
+scanned fixtures — without raising `MAX_OCR_PAGES`, `MAX_OCR_RENDER_PIXELS` or `MAX_PAGES`.
+
+### Demonstrated defect and correction
+
+**Defect (FI2.17):** `src/domain/import/statementParser.ts` captured the first bare 4-digit number on
+any transaction line as `lastFourDigits`. A year inside a transaction date (e.g. `2026` in
+`2026-01-15`) was therefore stored as the account last-four, corrupting account attribution and
+reconciliation matching. Verified against the real synthetic HDFC fixture: before the fix both rows
+carried `lastFourDigits: "2026"`.
+
+**Correction:** last-four capture now requires account context
+(`account|a/c|acct|card|ending|savings|current` preceding the 4 digits); bare years are no longer
+captured. `statementDocument.ts` already used account-context detection and is unchanged. The year is
+no longer captured on the HDFC fixture; exact paise (`10000`, `20000`), valid civil dates and DR
+direction are preserved; genuine repeated identical rows remain preserved for review.
+
+**Regression:** `src/domain/import/statementParser.test.ts` — a date-year row yields
+`lastFourDigits: undefined` while an `Account 1234` row still yields `1234`. Added backend assertion
+in `backend/pdf-text.test.ts` that the real multi-page synthetic statement extracts both dated INR
+rows.
+
+### Password / multi-document / financial safety
+
+No changes. FI2.5/FI2.9 password lifecycle (saved/source-scoped, bounded attempts, explicit unlock,
+AES-GCM vault, no plaintext), FI2.8 section boundaries, FI2.11 duplicate prevention, FI2.12 ledger
+reconciliation and FI2.16 investment restrictions (funded import, linked sale proceeds and new cash
+postings unsupported through import) are preserved. Extraction remains distinct from approval; nothing
+posts automatically.
+
+### Real issuer documents required for acceptance
+
+Actual authorized issuer documents (or sanitized issuer-layout fixtures) are required for every format
+in the matrix above before any issuer can be marked supported: HDFC, ICICI, SBI, Axis, IDFC FIRST,
+HSBC bank statements; HDFC, ICICI, SBI Card, Axis, HSBC, Amex credit card statements; CDSL/NSDL CAS
+and CAMS/KFintech investment statements. Synthetic layouts do not establish real issuer compatibility.
+
 
 - Cross-source linking requires the cloud review. Byte-identical PDFs share one owner-scoped document identity within
   each review type. The preview offers up to ten ledger candidates per row. Legacy accepted candidates without FIR2

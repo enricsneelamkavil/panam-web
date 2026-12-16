@@ -1443,9 +1443,33 @@ preserves exact overlap detection across distinct PDFs after source deletion. Se
 [known issues](14-known-issues.md#fi216--advanced-demat-posting-financial-acceptance) for the
 boundaries of matching and portable restore.
 
-Verification used Node 24.15.0 and npm 11.12.1. The frontend suite passed 1,086 tests across 113
+## 31. FI2.17 — issuer statement compatibility and OCR acceptance
+
+Compatibility and acceptance milestone on branch `fi2-issuer-ocr-compatibility` (baseline
+`f861928`). Validated real-world statement extraction against the existing FI2 import
+infrastructure (`src/data/pdf.ts`, `backend/pdf-text.ts`, `src/domain/import/*`, FI2.12
+reconciliation). No new parser, no new migration, no new dependency, no hosted OCR, no real issuer
+documents accessed.
+
+- **Actual evidence:** backend native text extraction verified on a real synthetic multi-page
+  HDFC Bank statement (`e2e/fixtures/synthetic-multi-page-statement.pdf`): 2 pages, 2 dated INR
+  debit rows extracted with exact paise and valid dates; repeated page header treated as structural.
+- **Defect corrected:** a transaction-date year was captured as `lastFourDigits`, corrupting account
+  attribution; last-four capture now requires account context. Regression added in
+  `src/domain/import/statementParser.test.ts`; backend document-level assertion added in
+  `backend/pdf-text.test.ts`.
+- **OCR acceptance BLOCKED:** no browser/Playwright binaries in the environment, so actual OCR
+  (canvas + Tesseract) could not be executed. OCR runtime assets are present and wired, but all OCR
+  unit tests mock the engine. Actual OCR must be run against scanned, mixed-content, multi-page and
+  password-protected scanned fixtures before OCR acceptance. No limits were raised.
+- **No issuer is marked supported:** all formats (HDFC, ICICI, SBI, Axis, IDFC FIRST, HSBC; cards;
+  CDSL/NSDL CAS, CAMS/KFintech) are synthetic-layout-only or not tested. Real authorized issuer
+  documents are required for acceptance. See [known issues](14-known-issues.md#fi217---issuer-statement-compatibility-and-ocr-acceptance).
+
+Verification used Node 24.15.0 and npm 11.12.1. The frontend suite passed 1,087 tests across 113
 files. Disposable PostgreSQL 17 with scoped roles and forced RLS passed 239 tests, with zero
-failures and seven established hosted skips. The tests exercise source and operation retries,
+failures and seven established hosted skips.
+ The tests exercise source and operation retries,
 competing payment links and disposals, rollback, chronological and conflicting valuations,
 authenticated pull, fresh V2 restore and the V1 loss safeguard. Coverage was 92.71% statements, 86.86% branches, 96.81% functions and 95.53% lines.
 `verify:fast` passed with six pre-existing lint warnings. The canonical Turbopack build failed
