@@ -145,6 +145,26 @@ describe("yearReview — incomplete periods and future dates", () => {
     expect(summary.period.endExclusive).toBe("2027-01-01"); // boundary unchanged
     expect(summary.effectiveCutoff).toBe(today2026);
   });
+
+  it("entirely future period is empty, incomplete, and discloses future-dated records", () => {
+    // today (2025-07-15) is before the calendar-2026 period.
+    const transactions = [
+      tx({ localDate: "2026-03-01", type: "expense", amountMinor: 1_000 }),
+      tx({ localDate: "2026-06-01", type: "income", amountMinor: 2_000 }),
+    ];
+    const summary = yearReview(transactions, yearPeriod("calendar", 2026), "2025-07-15");
+    expect(summary.isPeriodComplete).toBe(false);
+    expect(summary.futureDatedTransactionCount).toBe(2);
+    expect(summary.flow.incomeMinor).toBe(0);
+    expect(summary.flow.grossExpenseMinor).toBe(0);
+    expect(summary.netCashFlowMinor).toBe(0);
+    expect(summary.surplusRate).toBeNull();
+    expect(summary.highestSpendingMonth).toBeNull();
+    expect(summary.topSpendingCategory).toBeNull();
+    expect(summary.topMerchants).toEqual([]);
+    expect(summary.monthly).toHaveLength(12);
+    expect(summary.monthly.every((m) => m.incomeMinor === 0 && m.expenseMinor === 0)).toBe(true);
+  });
 });
 
 describe("yearReview — empty and zero cases", () => {
@@ -202,6 +222,20 @@ describe("yearReview — net cash flow and surplus rate", () => {
     const summary = yearReview(transactions, period, today2026);
     expect(summary.netCashFlowMinor).toBe(-30_000);
     expect(summary.surplusRate).toBeCloseTo(-30_000 / 10_000);
+  });
+
+  it("refund-heavy year yields negative net expense without clamping", () => {
+    const transactions = [
+      tx({ localDate: "2026-02-01", type: "income", amountMinor: 10_000 }),
+      tx({ localDate: "2026-03-01", type: "expense", amountMinor: 4_000 }),
+      tx({ localDate: "2026-04-01", type: "refund", amountMinor: 9_000 }),
+    ];
+    const summary = yearReview(transactions, period, today2026);
+    expect(summary.flow.grossExpenseMinor).toBe(4_000);
+    expect(summary.flow.refundMinor).toBe(9_000);
+    expect(summary.flow.netExpenseMinor).toBe(-5_000); // 4000 - 9000, negative, not clamped
+    expect(summary.netCashFlowMinor).toBe(15_000); // 10000 - (-5000)
+    expect(summary.surplusRate).toBeCloseTo(15_000 / 10_000);
   });
 });
 
@@ -414,5 +448,44 @@ describe("yearReview — merchant breakdown", () => {
     ];
     const summary = yearReview(transactions, period, today2026);
     expect(summary.topMerchants).toEqual([{ name: "Merch Y", transactionCount: 1, spendMinor: 4_000, incomeMinor: 0, netMinor: -4_000 }]);
+  });
+
+  it("merchant refund nets against that merchant's spend and is not income", () => {
+    const transactions = [
+      tx({ localDate: "2026-01-10", type: "expense", amountMinor: 5_000, merchantName: "Merch A" }),
+      tx({ localDate: "2026-01-11", type: "refund", amountMinor: 2_000, merchantName: "Merch A" }),
+    ];
+    const summary = yearReview(transactions, period, today2026);
+    const m = summary.topMerchants.find((x) => x.name === "Merch A");
+    expect(m).toBeDefined();
+    expect(m!.spendMinor).toBe(3_000); // 5000 - 2000
+    expect(m!.incomeMinor).toBe(0); // refund is not merchant income
+    expect(m!.transactionCount).toBe(2);
+    expect(m!.netMinor).toBe(-3_000);
+  });
+});
+
+describe("yearReview — deterministic ties", () => {
+  const period = yearPeriod("calendar", 2026);
+
+  it("tied highest spending month resolves to the earliest month", () => {
+    const transactions = [
+      tx({ localDate: "2026-02-10", type: "expense", amountMinor: 4_000 }),
+      tx({ localDate: "2026-01-10", type: "expense", amountMinor: 4_000 }),
+    ];
+    const summary = yearReview(transactions, period, today2026);
+    expect(summary.highestSpendingMonth).toEqual({
+      month: "2026-01-01",
+      amountMinor: 4_000,
+    });
+  });
+
+  it("tied top spending category resolves deterministically", () => {
+    const transactions = [
+      tx({ localDate: "2026-01-10", type: "expense", amountMinor: 3_000, categoryId: "cat-a" }),
+      tx({ localDate: "2026-01-11", type: "expense", amountMinor: 3_000, categoryId: "cat-b" }),
+    ];
+    const summary = yearReview(transactions, period, today2026);
+    expect(summary.topSpendingCategory).toEqual({ categoryId: "cat-a", totalMinor: 3_000 });
   });
 });
