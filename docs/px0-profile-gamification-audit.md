@@ -7,7 +7,7 @@
 
 ## 1. Scope, method, and baseline
 
-Verified `main` HEAD is `9658126` (matches expected baseline) before branching. No push, no remote access, no changes to concurrent worktrees (CC2-B's `DEP3-COMPLETION-REPORT.md`, `FI2.8-COMPLETION-REPORT.md`, `cl11-m02-integration-worktree/`, `src/data/backup/debug-dist.test.ts` left untouched).
+Verified `main` HEAD is `9658126` (matches expected baseline) before branching. No push, no remote access, and no changes to concurrent worktrees; the untracked completion reports and debug backup artifact left in the primary working tree were not touched.
 
 Read: `AGENTS.md`, `docs/10-implementation-roadmap.md`, `docs/13-functional-feature-checklist.md`, `docs/14-known-issues.md`, `docs/08-decisions.md` (D-04/D-05/D-12/D-18/D-22/D-29/D-34), `docs/09-web-architecture.md`, `docs/03-data-models.md`, `docs/05-business-logic.md`, `docs/11-web-product-acceptance-checklist.md`, `docs/archive/01-feature-inventory.md`, `docs/archive/02-screen-navigation.md`, `docs/archive/04-local-storage-audit.md`, `docs/archive/05-business-logic.md`.
 
