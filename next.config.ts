@@ -2,13 +2,16 @@ import type { NextConfig } from "next";
 
 import { classifyBuildEnvironment, isBuildAuthorized } from "@/lib/build-authorization";
 
-const restrictedPreview = classifyBuildEnvironment().kind === "vercel-preview";
+const environment = classifyBuildEnvironment();
+const restrictedPreview = environment.kind === "vercel-preview";
+const production = environment.kind === "vercel-production";
 
 if (!isBuildAuthorized()) {
   throw new Error(
     "AL1 deployment hold: this build is not authorized. A restricted Vercel preview requires " +
-      "PANAM_RESTRICTED_PREVIEW=1, disabled cloud authentication and no Google OAuth client ID. " +
-      "Production and generic hosted builds are blocked.",
+      "PANAM_RESTRICTED_PREVIEW=1; a production frontend requires PANAM_PRODUCTION_FRONTEND=1. " +
+      "Both require disabled cloud authentication and no Google OAuth client ID. " +
+      "Preview authorization never authorizes production; generic hosted builds are blocked.",
   );
 }
 
@@ -20,7 +23,13 @@ if (!isBuildAuthorized()) {
  * See `docs/09-web-architecture.md` §4 and §18.
  */
 const nextConfig: NextConfig = {
-  env: { PANAM_BUILD_MODE: restrictedPreview ? "restricted-preview" : "local" },
+  env: {
+    PANAM_BUILD_MODE: restrictedPreview
+      ? "restricted-preview"
+      : production
+        ? "production"
+        : "local",
+  },
   output: "export",
   trailingSlash: true,
   reactStrictMode: true,
