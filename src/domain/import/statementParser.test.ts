@@ -210,4 +210,67 @@ describe("conservative statement parser", () => {
     // wrapped description fragments.
     expect(result.rejected.length).toBeGreaterThanOrEqual(2);
   });
+
+  it("FI2.17-FIN: ISO transaction date year never becomes an account identifier", () => {
+    const result = parseStatementText("CAFE 2026-01-15 INR 100.00 DR", [], []);
+    expect(result.lines[0]?.lastFourDigits).toBeUndefined();
+  });
+
+  it("FI2.17-FIN: other supported date formats never surrender their year as an account id", () => {
+    const dmy = parseStatementText("CAFE 15/01/2026 INR 100.00 DR", [], []);
+    expect(dmy.lines[0]?.lastFourDigits).toBeUndefined();
+    const month = parseStatementText("CAFE 15 Jan 2026 INR 100.00 DR", [], []);
+    expect(month.lines[0]?.lastFourDigits).toBeUndefined();
+  });
+
+  it("FI2.17-FIN: account context ending in a year-like value is still captured", () => {
+    const byAccount = parseStatementText("Account 2026 CAFE 2026-01-15 INR 100.00 DR", [], []);
+    expect(byAccount.lines[0]?.lastFourDigits).toBe("2026");
+    const ending = parseStatementText("Card ending in 2025 CAFE 2026-01-15 INR 100.00 DR", [], []);
+    expect(ending.lines[0]?.lastFourDigits).toBe("2025");
+    const acct = parseStatementText("A/C 9988 CAFE 2026-01-15 INR 100.00 DR", [], []);
+    expect(acct.lines[0]?.lastFourDigits).toBe("9988");
+  });
+
+  it("FI2.17-FIN: masked bank and card identifiers are captured in account context", () => {
+    const maskedBank = parseStatementText("Account **** 1234 CAFE 2026-01-15 INR 100.00 DR", [], []);
+    expect(maskedBank.lines[0]?.lastFourDigits).toBe("1234");
+    const maskedCard = parseStatementText("Credit Card **** 5678 CAFE 2026-01-15 INR 100.00 DR", [], []);
+    expect(maskedCard.lines[0]?.lastFourDigits).toBe("5678");
+  });
+
+  it("FI2.17-FIN: statement period years and reference numbers do not become account ids", () => {
+    const period = parseStatementText(
+      "Statement Period 01/12/2025 to 31/12/2026\nCAFE 2026-01-15 INR 100.00 DR",
+      [],
+      [],
+    );
+    expect(period.lines[0]?.lastFourDigits).toBeUndefined();
+    const ref = parseStatementText("Ref 20260115 CAFE 2026-01-15 INR 100.00 DR", [], []);
+    expect(ref.lines[0]?.lastFourDigits).toBeUndefined();
+  });
+
+  it("FI2.17-FIN: missing account identifier leaves lastFourDigits undefined", () => {
+    const result = parseStatementText("CAFE 2026-01-15 INR 100.00 DR\nCAFE 2026-01-16 INR 200.00 DR", [], []);
+    expect(result.lines.map((l) => l.lastFourDigits)).toEqual([undefined, undefined]);
+  });
+
+  it("FI2.17-FIN: account context on each transaction line attributes its own last four", () => {
+    const text = [
+      "Account 1111 CAFE 2026-01-15 INR 100.00 DR",
+      "Account 2222 CAFE 2026-01-16 INR 200.00 DR",
+    ].join("\n");
+    const result = parseStatementText(text, [], []);
+    expect(result.lines.map((l) => l.lastFourDigits)).toEqual(["1111", "2222"]);
+  });
+
+  it("FI2.17-FIN: different accounts sharing the same last four keep distinct rows", () => {
+    const text = [
+      "Account 1234 CAFE 2026-01-15 INR 100.00 DR",
+      "Account 1234 CAFE 2026-01-16 INR 100.00 DR",
+    ].join("\n");
+    const result = parseStatementText(text, [], []);
+    expect(result.lines.map((l) => l.lastFourDigits)).toEqual(["1234", "1234"]);
+    expect(result.lines.map((l) => l.amountMinor)).toEqual([10_000, 10_000]);
+  });
 });
