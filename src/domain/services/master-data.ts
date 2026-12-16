@@ -24,8 +24,14 @@ export function derivedMerchants(transactions: readonly Transaction[]): Merchant
     const entry = map.get(name) ?? { count: 0, spend: 0, income: 0 };
     entry.count += 1;
     const amount = effectiveAmount(tx);
-    if (isExpenseLike(tx.type)) entry.spend += amount;
-    else if (isIncomeLike(tx.type)) entry.income += amount;
+    if (isExpenseLike(tx.type)) {
+      entry.spend += amount;
+    } else if (tx.type === "refund") {
+      // A refund reduces that merchant's spend; it is never merchant income.
+      entry.spend -= amount;
+    } else if (isIncomeLike(tx.type)) {
+      entry.income += amount;
+    }
     map.set(name, entry);
   }
   return [...map.entries()]
