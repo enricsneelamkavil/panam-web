@@ -3,6 +3,7 @@ import { defineConfig } from "vite";
 
 export default defineConfig({
   define: {
+    "process.env.PANAM_BUILD_MODE": JSON.stringify("local"),
     "process.env.NEXT_PUBLIC_PANAM_CLOUD_AUTH": JSON.stringify("false"),
   },
   resolve: { alias: { "@": fileURLToPath(new URL("../src", import.meta.url)) } },

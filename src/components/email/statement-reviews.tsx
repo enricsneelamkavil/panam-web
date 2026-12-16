@@ -1,5 +1,6 @@
 "use client";
 
+import { hostedFetch } from "@/lib/hosted-integrations";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { z } from "zod";
@@ -2426,7 +2427,7 @@ function StatementAdder({
     try {
       const form = new FormData();
       form.append("file", file, file.name);
-      const response = await fetch(`${RAW_STATEMENT_ENDPOINT}/source`, {
+      const response = await hostedFetch(`${RAW_STATEMENT_ENDPOINT}/source`, {
         method: "POST",
         headers: { "X-Panam-Workspace-Owner": ownerId },
         body: form,

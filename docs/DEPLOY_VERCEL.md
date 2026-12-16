@@ -1,35 +1,59 @@
-# Deploy Panam Web on Vercel
+# DEP3 restricted Vercel preview
 
-For the isolated B1 cloud-auth preview, follow [B1 backend setup](backend-b1-setup.md). The production static deployment keeps the configuration below until a cloud cutover is approved.
+DEP3 requires separate owner authorization. The AL1 deployment hold still blocks production
+and generic hosted builds. The preview is a static export for synthetic records. It keeps
+IndexedDB, local onboarding, local app lock, manual V2/V1 backup and restore, and local PDF
+processing. Cloud authentication, workspace sync, hosted financial imports, provider credentials
+and recovery, Google OAuth, Drive, Gmail, and Upstox are disabled in the preview artifact.
 
-Panam Web currently deploys as a **statically exported local-first app**: no Vercel backend, Supabase, synchronization, or additional modules have been introduced. Existing IndexedDB data stays in each browser. Optional Google is not required for build or app startup. Continue using the **existing Vercel deployment URL**; **no custom domain**, no product renaming/rebranding. The approved Neon direction is documented in [the backend plan](backend-implementation-plan.md).
+## Prerequisites
 
-## Exact Vercel project configuration
+1. Use an isolated Preview origin on Vercel with no production domain or production alias. Enable
+   [Vercel Deployment Protection](https://vercel.com/docs/deployment-protection) on every preview
+   URL and alias before exposing the preview. Check for public exceptions, shareable links, and
+   automation bypasses. Once deployed under protection, verify from a signed-out browser that
+   the page and a static asset are denied on each URL, then verify access from an approved account.
+2. Inspect the Preview environment and routing. Exclude production credentials, provider
+   credentials, OAuth configuration, database connections, and API rewrites. Use the static
+   [repository configuration](../vercel.json), with no functions or external rewrites. Do not
+   use the historical [cloud preview workflow](backend-b1-setup.md) or run the
+   [backend routing generator](../backend/vercel-config.mjs) for DEP3.
+3. Select Node **24.x** in Vercel and use the repository root, **Other** framework preset,
+   `npm ci` install command, `out` output directory, and the existing `vercel.json` build command.
+   A dashboard build-command override is unnecessary.
+4. Enable Vercel system variables so the build sees `VERCEL=1` and `VERCEL_ENV=preview`.
+   `VERCEL_TARGET_ENV`, when provided, must also be `preview`. Set
+   `PANAM_RESTRICTED_PREVIEW=1` only in Preview for the approved branch. Leave
+   `NEXT_PUBLIC_PANAM_CLOUD_AUTH` unset or exactly `false`, and leave
+   `NEXT_PUBLIC_GOOGLE_CLIENT_ID` unset. The checked-in command sets `PANAM_HOSTED_BUILD=1`.
+   [Vercel system variables](https://vercel.com/docs/environment-variables/system-environment-variables)
 
-- **Framework Preset:** **`Other`** (`framework: null` in `vercel.json`; do not change to `Next.js`).
-- **Root Directory:** repository root (the app is not a monorepo subdirectory)
-- **Node.js Version:** **`24.x`** in **Vercel project settings** (project pins `24.15.0` in `.nvmrc`; package also supports `^22.22.2 || ^24.15.0 || >=26.0.0`, but Vercel should use 24.x). **Do not select Node 25.** `packageManager` is `npm@11.18.0`. **Do not reintroduce `nodeVersion` into `vercel.json`.**
-- **Install Command:** `npm ci`
-- **Build Command:** `npm run build`
-- **Output Directory:** `out`
-- **`vercel.json`** in repository root supplies framework/build/output/header values; Node selection remains in Vercel project settings, not `nodeVersion`. No `next start` on Vercel for this `output: "export"` app; Vercel serves `out` static assets.
-- **Environment variables:** **none required**. Optional public `NEXT_PUBLIC_GOOGLE_CLIENT_ID=...` only if using existing Google features. Set for **Production / Preview / Development** as appropriate. It is a **public OAuth client ID**, not a secret. **No `NEXT_PUBLIC_*SECRET*`, `NEXT_PUBLIC_*TOKEN*`, `NEXT_PUBLIC_*KEY*`, `NEXT_PUBLIC_*PASSWORD*`, `NEXT_PUBLIC_*PASS*`, `GOOGLE_CLIENT_SECRET`, `UPSTOX_API_SECRET`, `UPSTOX_ACCESS_TOKEN`, `api_key`, `api_secret`, or `refresh_token` in Vercel env, browser bundle, Git, backups, or chat.** `.env`, `.env.local`, `.env.*.local` are gitignored; only `.env.example` is kept. `NEXT_PUBLIC_GOOGLE_CLIENT_ID` changes are inlined at **build time**; redeploy after changing it.
-- Build must preserve runtime/hydration fix `97dc2ee`, optional-integration/PWA readiness fix `b1bc1ea`, `output:"export"`, `trailingSlash`, `unoptimized` images, and `npm run build` post-build `node scripts/generate-sw-precache.mjs`. No `sw-precache` skipping.
+## Exact local reproduction
 
-## What is deployed
+With Node 24.15.0 and integrations unset, run the checked-in build command with Vercel's preview
+variables and DEP3's authorization supplied.
 
-`out/` includes **all existing Next routes**, static app shell, `manifest.webmanifest`, icons, `sw.js`, generated `sw-precache.json`, `offline.html`, `public/` assets, **PDF.js `pdf.worker.min.mjs`**, and **Tesseract `/ocr/` worker + WASM/core + existing language fetching** as currently implemented. OCR/PDF are lazy and excluded from app-shell precache. Production service worker runs on HTTPS (`window.isSecureContext`); development service worker is production-only. `Cache-Control` no-cache for `sw.js` / `sw-precache.json`; `Service-Worker-Allowed: /`. No `next dev` service worker in production. No cached financial data, OAuth tokens, secrets, or API responses. **Offline after first successful load**, local IndexedDB CRUD/reports/backups remain available; network-only optional Google/PDF-asset features are not promised offline; no background sync/push. **IndexedDB is not cleared** on deploy/reload. Local backup V1/V2 compatibility unchanged.
+```sh
+VERCEL=1 VERCEL_ENV=preview PANAM_RESTRICTED_PREVIEW=1 PANAM_HOSTED_BUILD=1 npm run build
+npm run secrets:export -- out
+PANAM_RESTRICTED_PREVIEW=1 npm run test:e2e:playwright -- e2e/restricted-preview.spec.ts
+```
 
-## Domain
+Confirm the served HTML contains the `panam-build=restricted-preview` metadata and
+`/api/session`, `/api/workspace`, `/api/financial-imports` and recovery paths have no
+handler or rewrite. Keep the app at the origin root so `/_next`, `/sw.js`,
+the generated precache manifest, `/ocr`, and the PDF worker resolve. The worker precaches the
+static shell and excludes API traffic. Credential and payment artifacts must never be
+used as preview fixtures.
 
-Continue using the **existing Vercel deployment URL**; **do not add a custom domain** or rename the product. Keep the public site origin exactly as deployed (HTTPS, no trailing path); use that exact origin for any existing Google OAuth values. Panam has no `next.config.ts` `assetPrefix`; serve app from **root `/`**, not a subpath. Static `/sw.js`, `/_next`, `/ocr`, `/pdf.worker.min.mjs`, `manifest.webmanifest`, `/icons`, `/offline.html` must resolve at origin root.
+## Rollback and access revocation
 
-## Google OAuth authorized origins (existing optional integrations; no new auth)
+Remove `PANAM_RESTRICTED_PREVIEW` from the Preview configuration to block future builds.
+Revoke access to the existing preview and its aliases, including any shared links and bypasses,
+or remove the deployment explicitly. Check every previously reachable URL from a signed-out
+browser. The build flag controls future builds. Vercel Deployment Protection controls access to
+existing deployments. An authorized browser may retain a copy of the shell or synthetic data
+after revocation. Clear that browser's preview site data if the test copy must be removed.
 
-In **Google Cloud Console → APIs & Services → Credentials → Web OAuth client**:
-
-- **Authorized JavaScript origins:** add exact origins: the existing `https://<project>.vercel.app` deployment URL, any Vercel preview origin you intend to use, and local `http://localhost:3000`. No custom domain. No `/*`, no trailing slash/path. **Preview URLs are not automatically authorized**; add the exact preview origin or avoid Google on previews.
-- **Authorized redirect URIs:** Panam's existing browser GIS token model does not require a Panam backend redirect; add only actual redirect URIs used by current Google integrations, never invent one. No client secret in Vercel/browser. Restricted Gmail scopes may require Google verification/owner approval as documented in `docs/GOOGLE_INTEGRATION_SETUP.md`.
-- `NEXT_PUBLIC_GOOGLE_CLIENT_ID` is optional; missing configuration shows graceful disconnected state and does not block local Panam. `autoEmailFetchEnabled` without authorization records no silent success. No Upstox secret in browser.
-
-See `docs/GOOGLE_INTEGRATION_SETUP.md`, preserve `docs/14-known-issues.md`, `docs/11-web-product-acceptance-checklist.md`, D-07/D-18/D-22/D-23/D-27/D-30/D-34. FP-15 remains the revised Phase-1 final verification/production-hardening stage; it does not imply completion. No original iOS.
+See [known issues](14-known-issues.md) for the hosted security and persistence gates.
+Gmail remains locked.

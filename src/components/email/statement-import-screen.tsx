@@ -1,4 +1,5 @@
 "use client";
+import { hostedFetch } from "@/lib/hosted-integrations";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
@@ -346,7 +347,7 @@ export function StatementImportScreen({
     try {
       const form = new FormData();
       form.append("file", docSession.file, docSession.file.name);
-      const response = await fetch("/api/financial-imports/statements/source", {
+      const response = await hostedFetch("/api/financial-imports/statements/source", {
         method: "POST",
         headers: { "X-Panam-Workspace-Owner": cloudSession!.ownerId },
         body: form,

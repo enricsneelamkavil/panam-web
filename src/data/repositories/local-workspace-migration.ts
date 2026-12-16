@@ -1,3 +1,4 @@
+import { hostedFetch } from "@/lib/hosted-integrations";
 import { z } from "zod";
 
 import {
@@ -31,7 +32,7 @@ const chunkSchema = z.object({ received: z.number().int().nonnegative() });
 
 async function request(path: string, access: WorkspaceAccess, init?: RequestInit) {
   access.check();
-  const response = await fetch(path, {
+  const response = await hostedFetch(path, {
     cache: "no-store",
     credentials: "same-origin",
     redirect: "error",

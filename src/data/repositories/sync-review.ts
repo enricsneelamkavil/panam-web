@@ -1,3 +1,4 @@
+import { requireHostedIntegrations } from "@/lib/hosted-integrations";
 import { z } from "zod";
 
 import { sortedStringify } from "../backup/json";
@@ -293,6 +294,7 @@ export async function reviewWorkspaceChanges(
   transport: typeof fetch = fetch,
   signal?: AbortSignal,
 ) {
+  requireHostedIntegrations();
   if (ctx.db.name !== cloudDatabaseName(ownerId)) throw new Error("The workspace changed.");
   const state = await readState(ctx);
   if (!state.marker && state.queue.some(({ parked }) => !parked))

@@ -1,5 +1,6 @@
 "use client";
 
+import { restrictedPreview } from "@/lib/hosted-integrations";
 import { useEffect, useRef, useState } from "react";
 
 import type { GoogleIdentity } from "@/integrations/google-identity";
@@ -85,6 +86,8 @@ export function GoogleSignInButton({
       element.replaceChildren();
     };
   }, [ctx, configured]);
+
+  if (restrictedPreview) return null;
 
   if (!configured) {
     return (

@@ -22,6 +22,7 @@ import {
   projectUnsubmittedCommand,
   type QueuedCommand,
 } from "./sync-outbox";
+import { restrictedPreview } from "@/lib/hosted-integrations";
 import { newId } from "@/lib/ids";
 
 export type SyncResult = "synced" | "pending" | "conflict" | "session" | "blocked";
@@ -44,6 +45,7 @@ export async function syncWorkspace(
   signal: AbortSignal,
   transport: Transport = fetch,
 ): Promise<SyncResult> {
+  if (restrictedPreview) return "blocked";
   const { db } = ctx;
   if (db.name !== cloudDatabaseName(ownerId)) return "session";
   async function request(path: string, method = "GET", body?: object) {

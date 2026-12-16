@@ -4,6 +4,7 @@
  * executes the REAL production persistence modules against native IndexedDB.
  * No duplicated persistence/restoration logic. No new dependencies.
  */
+import { secretsService } from "../../src/data/secrets/aes";
 import { openDatabase, deleteDatabase } from "../../src/data/db/open";
 import { createRepoContext } from "../../src/data/repositories/run";
 import { transactionsRepository } from "../../src/data/repositories/transactions";
@@ -48,6 +49,7 @@ async function openDb(name: string): Promise<PanamDatabase> {
 }
 
 export const api = {
+  secretsService,
   unitOfWorkFor,
   captureWorkspace,
   hydrateWorkspace,

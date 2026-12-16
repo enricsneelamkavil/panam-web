@@ -1,6 +1,8 @@
 import { z } from "zod";
+import { hostedFetch, restrictedPreview } from "./hosted-integrations";
 
-export const cloudAuthEnabled = process.env.NEXT_PUBLIC_PANAM_CLOUD_AUTH === "true";
+export const cloudAuthEnabled =
+  !restrictedPreview && process.env.NEXT_PUBLIC_PANAM_CLOUD_AUTH === "true";
 
 const sessionSchema = z.object({
   ownerId: z.uuid(),
@@ -148,7 +150,7 @@ export function rememberCloudSession(session: CloudSession | null) {
 export type CloudSession = z.infer<typeof sessionSchema>;
 
 async function fetchCloudSession(path: string, signal?: AbortSignal) {
-  const response = await fetch(path, {
+  const response = await hostedFetch(path, {
     cache: "no-store",
     credentials: "same-origin",
     ...(signal ? { signal } : {}),
@@ -225,7 +227,7 @@ export async function cloudAction(
   body?: object,
   options?: { ownerId?: string; signal?: AbortSignal },
 ) {
-  const response = await fetch(path, {
+  const response = await hostedFetch(path, {
     method: "POST",
     cache: "no-store",
     credentials: "same-origin",

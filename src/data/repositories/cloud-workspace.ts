@@ -1,3 +1,4 @@
+import { hostedFetch } from "@/lib/hosted-integrations";
 import Dexie from "dexie";
 import { z } from "zod";
 
@@ -65,7 +66,7 @@ const downloadSchema = z.object({
 const missingWorkspace = z.object({ error: z.literal("No cloud workspace has been migrated.") });
 
 function workspaceRequest(signal: AbortSignal, init?: RequestInit) {
-  return fetch("/api/workspace", {
+  return hostedFetch("/api/workspace", {
     cache: "no-store",
     credentials: "same-origin",
     redirect: "error",

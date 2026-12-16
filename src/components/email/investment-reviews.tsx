@@ -1,5 +1,6 @@
 "use client";
 
+import { hostedFetch } from "@/lib/hosted-integrations";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { z } from "zod";
 
@@ -186,7 +187,7 @@ export function InvestmentReviews({ client, ownerId }: { client: Client; ownerId
   // reuse existing saved-password management (B4.2); authoritative server list
   const loadPasswords = useCallback(async () => {
     try {
-      const r = await fetch(PASSWORDS_ENDPOINT, {
+      const r = await hostedFetch(PASSWORDS_ENDPOINT, {
         headers: { "X-Panam-Workspace-Owner": ownerId },
         cache: "no-store",
       });
@@ -239,7 +240,7 @@ export function InvestmentReviews({ client, ownerId }: { client: Client; ownerId
     try {
       const form = new FormData();
       form.append("file", file, file.name);
-      const response = await fetch(`${RAW}/source`, {
+      const response = await hostedFetch(`${RAW}/source`, {
         method: "POST",
         headers: { "X-Panam-Workspace-Owner": ownerId },
         body: form,
@@ -359,7 +360,7 @@ export function InvestmentReviews({ client, ownerId }: { client: Client; ownerId
                   label="Delete saved password"
                   disabled={busy}
                   onClick={async () => {
-                    await fetch(PASSWORDS_ENDPOINT, {
+                    await hostedFetch(PASSWORDS_ENDPOINT, {
                       method: "POST",
                       headers: {
                         "X-Panam-Workspace-Owner": ownerId,
@@ -515,7 +516,7 @@ function InvestmentCard({
     if (!unlockToken || !lastUsedPassword) return;
     setRememberNote("");
     try {
-      const r = await fetch(PASSWORDS_ENDPOINT, {
+      const r = await hostedFetch(PASSWORDS_ENDPOINT, {
         method: "POST",
         headers: { "X-Panam-Workspace-Owner": ownerId, "content-type": "application/json" },
         body: JSON.stringify({

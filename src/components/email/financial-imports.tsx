@@ -1,5 +1,6 @@
 "use client";
 
+import { hostedFetch } from "@/lib/hosted-integrations";
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";import { z } from "zod";
 
@@ -61,7 +62,7 @@ const stagedReviews = [
 function importsClient(ownerId: string, signal: AbortSignal) {
   async function request(path = "", body?: object) {
     const multipart = body instanceof FormData;
-    const response = await fetch(endpoint + path, {
+    const response = await hostedFetch(endpoint + path, {
       signal,
       cache: "no-store",
       headers: {

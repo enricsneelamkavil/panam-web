@@ -1,4 +1,5 @@
 /** Supported Upstox read-only holdings; no confidential browser secret/no backend. */
+import { requireHostedIntegrations } from "@/lib/hosted-integrations";
 import { secretsService } from "@/data/secrets/aes";
 import { runUnitOfWork } from "@/data/repositories/unit-of-work";
 import type { RepoContext } from "@/data/repositories/run";
@@ -17,6 +18,7 @@ export type UpstoxHoldingDraft = {
   confirmed: false;
 };
 export async function saveUpstoxAccessToken(ctx: RepoContext, accessToken: string): Promise<void> {
+  requireHostedIntegrations();
   if (!accessToken.trim())
     throw new Error("Access token required; no `api_secret` in browser; no novel auth.");
   const saved = await secretsService(ctx).set({
@@ -35,6 +37,7 @@ export async function getUpstoxHoldings(
   ctx: RepoContext,
   investments: readonly Investment[] = [],
 ): Promise<UpstoxHoldingDraft[]> {
+  requireHostedIntegrations();
   const records = await secretsService(ctx).listByKind("oauth");
   const record = records.find((r) => r.refId === "upstox");
   if (!record)

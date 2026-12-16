@@ -945,9 +945,8 @@ In the Milestone 3 Chromium smoke check on an isolated profile, saving a new pas
   proof. The legacy preference, including its default, supplies no evidence of enrollment or
   disablement. [Migration precautions and limits](19-al12c-app-lock-recovery.md#al14b-migration-and-release)
 - **Candidate activation and release hold.** The ordinary builds always enforce strict readiness.
-  Next.js rejects Vercel builds and the checked-in Vercel build command passes an independent
-  hold signal. AL1.4c integrated verification and separate approval are required before integration
-  or deployment.
+  The original AL1 guard rejected every hosted build. DEP2-FIN adds the restricted Preview
+  path described below. Deployment still requires separate owner approval.
 - **Verification scope.** The browser offline cold-launch case serves the static shell locally
   while session and sync requests fail. It exercises cached-owner authorization and IndexedDB
   unlocking independently of the open FP-1.2 service-worker issues.
@@ -1020,6 +1019,40 @@ Vercel preview configuration scoped to synthetic data on an isolated environment
 same-origin API routing and failure behavior while keeping production and unrestricted builds
 blocked. Hosted containment and credential/key retirement remain [separate security blockers](#s12--reversible-backend-containment--unresolved-key-retirement).
 Gmail stays locked.
+
+### DEP2-FIN — restricted preview acceptance
+
+The checkpoint rejected the checked-in build because its hosted marker was evaluated before
+its Vercel Preview context. The guard now accepts explicit Preview authorization with that
+marker and rejects production, generic hosting, malformed or conflicting deployment context,
+cloud authentication and Google OAuth configuration. The build marks the resulting HTML and
+compiles in runtime guards for same-origin hosted APIs, Google and Upstox. Stored OAuth entries,
+Google image profiles and restored Gmail schedules cannot activate those paths. Local vault,
+manual PDF processing, local app lock, and file backup and restore remain available.
+
+The [preview browser gate](../e2e/restricted-preview.spec.ts) passed Chromium and WebKit on
+the Vercel-command export. Both started with a 100,000-paise balance, persisted one 2,345-paise
+expense, and restored the same account and transaction rows with a 97,655-paise balance in a
+fresh browser profile. The restored data health check passed. The gate verified locked offline
+cold launch and replacement of a previous worker cache. Captured requests were loopback
+GET and HEAD requests for static assets and pages. Separate probes of the API routes returned
+404. No application request contacted a provider or backend.
+
+**Existing persistence harness defect.** Built an isolated static export from main
+`9658126f16d787b3ebf149379e1bc9ff357295fe` with Node 24.15.0 and ran
+`npm run test:e2e:playwright -- e2e/persistence.spec.ts --workers=2 --retries=0`.
+It returned 4 passes and 8 failures. On WebKit the concurrency and page-termination
+cases reproduced `TypeError: undefined is not an object (evaluating 'B.open')`.
+Chromium timed out waiting for the harness on secondary pages. The harness injects
+once into a document that can reload when a service worker takes control. The restricted
+export reproduced the failure class, with the same 4 passes and 8 failures. A diagnostic
+rerun on main with service workers blocked passed all 12 cases. The page-termination case
+still did not establish pre-commit termination. The separate preview acceptance
+exercises the application and its V2 restore on fresh native IndexedDB.
+
+[DEP3 prerequisites and rollback](DEPLOY_VERCEL.md) require independently verified
+Vercel access protection, an isolated origin and static routing. Hosted containment,
+credential/key retirement, production acceptance, and Gmail authorization remain open.
 
 ## CL10.2 preferences and backup boundaries
 

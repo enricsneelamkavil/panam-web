@@ -1,4 +1,5 @@
 /** Google Identity Services browser-token model; optional, no secret, no refresh token. */
+import { requireHostedIntegrations, restrictedPreview } from "@/lib/hosted-integrations";
 import { z } from "zod";
 import { secretsService } from "@/data/secrets/aes";
 import { runUnitOfWork } from "@/data/repositories/unit-of-work";
@@ -66,13 +67,14 @@ type GoogleGlobal = {
 };
 
 export function googleClientId(): string {
-  return process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID?.trim() ?? "";
+  return restrictedPreview ? "" : (process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID?.trim() ?? "");
 }
 export function hasGoogleConfiguration(): boolean {
   return googleClientId().length > 0;
 }
 let gisScriptPromise: Promise<void> | null = null;
 export async function loadGoogleIdentityServices(): Promise<void> {
+  requireHostedIntegrations();
   if (typeof window === "undefined")
     throw new GoogleConnectionError("not-connected", "Google requires a browser.");
   const google = (window as unknown as { google?: GoogleGlobal }).google;
@@ -171,6 +173,7 @@ export async function getValidGoogleToken(
   ctx: RepoContext,
   now = Date.now(),
 ): Promise<GoogleToken> {
+  requireHostedIntegrations();
   const records = await secretsService(ctx).listByKind("oauth");
   const google = records.find((r) => r.refId === "google");
   if (!google) throw new GoogleConnectionError("not-connected", "Google is not connected.");
@@ -216,7 +219,7 @@ export async function disconnectGoogle(ctx: RepoContext): Promise<void> {
       }
     }
   }
-  if (typeof window !== "undefined" && token) {
+  if (!restrictedPreview && typeof window !== "undefined" && token) {
     const google = (window as unknown as { google?: GoogleGlobal }).google;
     google?.accounts?.oauth2?.revoke(token);
   }

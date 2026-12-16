@@ -1,3 +1,4 @@
+import { hostedFetch } from "@/lib/hosted-integrations";
 import { z } from "zod";
 
 import { sha256 } from "@/data/cloud/migration";
@@ -51,7 +52,7 @@ export async function appLockRecoveryRequest(
       JSON.stringify([attempt.nonce, attempt.ownerId, attempt.databaseName, attempt.snapshot]),
     ),
   );
-  const response = await fetch(`/api/app-lock/recovery/${action}`, {
+  const response = await hostedFetch(`/api/app-lock/recovery/${action}`, {
     method: "POST",
     credentials: "same-origin",
     cache: "no-store",

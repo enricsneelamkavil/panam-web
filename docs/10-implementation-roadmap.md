@@ -32,7 +32,9 @@ The **Yours** application and broader personal management platform are deferred 
 ### Deployment
 
 - Continue using the **existing Vercel deployment URL**; **no custom domain**; no product renaming/rebranding.
-- Preserve working static-export deployment configuration: current Vercel preset **`Other`** (`framework: null`), install `npm ci`, build `npm run build`, output `out`, `trailingSlash`, no `nodeVersion` in `vercel.json`, Node **24.x** in Vercel project settings.
+- Preserve the static-export configuration with the **Other** preset, `npm ci`,
+  `PANAM_HOSTED_BUILD=1 npm run build`, `out`, `trailingSlash`, and Node **24.x** in Vercel
+  project settings. [DEP3 restricted Preview prerequisites](DEPLOY_VERCEL.md).
 - The optional cloud authentication/database/synchronization path is implemented under `backend/` and enabled only by the documented cloud build/configuration. It has synthetic acceptance evidence, but **no verified authoritative production cutover is claimed**. This documentation update introduces no infrastructure, migration, deployment, or remote change.
 
 ---

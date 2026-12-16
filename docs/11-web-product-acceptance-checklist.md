@@ -239,6 +239,12 @@ D-09 approved; no `parityMode`; no strict-original parity mode in v1.
 
 ---
 
+### Restricted Preview
+
+DEP3 requires separate approval and verified Vercel access protection for an isolated synthetic-only
+origin. Full persistence and hosted security sign-off remain open.
+[DEP3 requirements](DEPLOY_VERCEL.md) and [DEP2-FIN evidence](14-known-issues.md#dep2-fin--restricted-preview-acceptance).
+
 ### Financial Imports B4.1
 
 Staged transaction extraction, review and ledger posting have synthetic verification coverage. Hosted and live B4 acceptance remains open, including the deferred B3 Gmail and attachment checks. [Verification runbook](backend-b1-setup.md#b41-transaction-email-review-verification)

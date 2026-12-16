@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 
 import { PageHeader } from "../ui/finance";
 import { ContentTabs } from "@/components/ui/content-tabs";
+import { restrictedPreview } from "@/lib/hosted-integrations";
 import { cloudAuthEnabled } from "@/lib/cloud-session";
 import { GoogleIdentityPanel } from "@/components/google/google-identity-panel";
 import { appLockIdleMinutes, LocalAppLockSettings } from "@/components/layout/app-lock-readiness";
@@ -229,29 +230,35 @@ export function SettingsScreen() {
             <Link className="text-primary underline" href="/email/">
               Open Integrations →
             </Link>
-            <Check
-              label="Check email when Panam opens"
-              checked={settings.autoEmailFetchEnabled}
-              onChange={(v) => void save({ autoEmailFetchEnabled: v })}
-            />
-            <p className="text-xs">
-              Scheduled check hour: {settings.autoEmailFetchHour}:00. Gmail permission is required.
-            </p>
-            <TextArea
-              label="Transaction senders (one per line)"
-              value={settings.gmailSenderTerms}
-              onSave={(v) => void save({ gmailSenderTerms: v })}
-            />
-            <TextArea
-              label="Statement senders"
-              value={settings.gmailStatementSenderTerms}
-              onSave={(v) => void save({ gmailStatementSenderTerms: v })}
-            />
-            <TextArea
-              label="Demat senders"
-              value={settings.gmailDematSenderTerms}
-              onSave={(v) => void save({ gmailDematSenderTerms: v })}
-            />
+            {restrictedPreview ? (
+              <p className="text-xs">Hosted integrations are disabled in this preview.</p>
+            ) : (
+              <>
+                <Check
+                  label="Check email when Panam opens"
+                  checked={settings.autoEmailFetchEnabled}
+                  onChange={(v) => void save({ autoEmailFetchEnabled: v })}
+                />
+                <p className="text-xs">
+                  Scheduled check hour: {settings.autoEmailFetchHour}:00. Gmail permission is required.
+                </p>
+                <TextArea
+                  label="Transaction senders (one per line)"
+                  value={settings.gmailSenderTerms}
+                  onSave={(v) => void save({ gmailSenderTerms: v })}
+                />
+                <TextArea
+                  label="Statement senders"
+                  value={settings.gmailStatementSenderTerms}
+                  onSave={(v) => void save({ gmailStatementSenderTerms: v })}
+                />
+                <TextArea
+                  label="Demat senders"
+                  value={settings.gmailDematSenderTerms}
+                  onSave={(v) => void save({ gmailDematSenderTerms: v })}
+                />
+              </>
+            )}
             <p className="text-sm">
               Known UPI apps:{" "}
               <Link className="underline" href="/settings/upi-apps">

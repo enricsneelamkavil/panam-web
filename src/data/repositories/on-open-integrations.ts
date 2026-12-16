@@ -1,4 +1,5 @@
 /** Existing settings + jobRuns, on-open only; no closed-tab/background. */
+import { restrictedPreview } from "@/lib/hosted-integrations";
 import { toLocalDate } from "@/domain/dates";
 import { jobRunsRepository } from "./job-runs";
 import { settingsRepository } from "./settings";
@@ -22,6 +23,7 @@ export async function processOnOpenIntegrations(
 ): Promise<{
   autoEmail: "skipped" | "ok" | "error" | "user-action";
 }> {
+  if (restrictedPreview) return { autoEmail: "skipped" };
   const settings = await settingsRepository(ctx).get();
   const today = toLocalDate(now);
   const jobs = jobRunsRepository(ctx);

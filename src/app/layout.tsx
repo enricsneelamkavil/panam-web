@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
+import { restrictedPreview } from "@/lib/hosted-integrations";
+
 import { LocalAppProvider } from "@/state/cloud-workspace";
 import { ServiceWorkerProvider } from "@/state/service-worker";
 
@@ -21,6 +23,7 @@ export const metadata: Metadata = {
   },
   description: "Local-first personal finance tracker.",
   applicationName: "Panam",
+  ...(restrictedPreview && { other: { "panam-build": "restricted-preview" } }),
   manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,
