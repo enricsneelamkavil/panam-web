@@ -544,7 +544,7 @@ approval before CL10.2. CL10.1 was documentation-only and kept all 424 functiona
 
 ### AL1 — local app-lock security prerequisites
 
-AL1 is integrated on the CL10.2 branch. Hosted acceptance and the deployment hold remain open.
+Main contains AL1 through AL1.4c and the CL10.2 integration. Hosted acceptance and the deployment hold remain open.
 
 - **AL1.1 — Local key initialization, complete.** Select and commit the authoritative key in an
   IndexedDB transaction before encrypting secrets. Preserve existing keys and ciphertext. An
@@ -585,6 +585,10 @@ AL1 is integrated on the CL10.2 branch. Hosted acceptance and the deployment hol
   configuration and Next.js build guard hold the branch until AL1.4c passes and integration is
   separately approved. CL10.2 uses the integrated strict AL1 baseline.
   [Known issues](14-known-issues.md#al1--local-secret-initialization-and-app-lock-migration)
+- **DEP1 — Local browser acceptance.** The loopback HTTP fixture resolves the historical
+  WebKit interception failure and verifies controlled cloud startup, offline app lock and
+  owner isolation on Chromium and Playwright WebKit. A restricted hosted build remains a
+  separate approval. [DEP1 evidence](14-known-issues.md#dep1--webkit-service-worker-app-lock-acceptance)
 
 ### CL10.2 — owner preferences and device boundaries
 

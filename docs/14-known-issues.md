@@ -994,6 +994,33 @@ In the Milestone 3 Chromium smoke check on an isolated profile, saving a new pas
   hosted financial imports. See the manual acceptance checklist in this section.
 - CL10.2 uses the integrated strict AL1 baseline. The deployment hold and manual acceptance remain active.
 
+### DEP1 — WebKit service-worker app-lock acceptance
+
+DEP1 started from main `fd7ce351`, which already contains `fc55092`, the AL1.4c checkpoint
+`fcae8bc`, and the CL10 backup branch tip `3e0542c`. On that baseline the old test reproduced
+the WebKit failure during online initialization. Before the page was controlled, Playwright
+fulfilled `GET /api/session` with valid JSON and HTTP 200. Once controlled, the app's fetch
+went to the loopback static server, bypassing Playwright route fulfillment in WebKit. The
+static server had no API endpoint and sent `404 text/plain`. The session gate displayed its
+verification error as expected. Chromium continued to see the intercepted response.
+
+The [loopback AL1 fixture](../e2e-pw/al1-server.ts) serves the canonical static export and
+synthetic session and workspace HTTP responses. The [browser gate](../e2e/app-lock-sw-controlled.spec.ts)
+verifies an activated controller at document startup and a real JSON session response with
+fetch destination `empty`. It checks fail-closed authorization, locked cold starts with the
+server unreachable, owner switching, reconnect and retry, and API exclusion from Cache
+Storage. Both engines retained the complete synthetic account, transaction, event, sync
+checkpoint and pending-command snapshots. The one pending 2,345-paise expense left a
+121,111-paise balance and retried with an identical payload after reconnect. The fixture
+deliberately withheld acknowledgement.
+
+The deployment hold and separate approval still apply. Physical iOS Safari, installed PWA
+launch and physical authenticator checks remain open. DEP2 needs an approved, access-protected
+Vercel preview configuration scoped to synthetic data on an isolated environment. Confirm
+same-origin API routing and failure behavior while keeping production and unrestricted builds
+blocked. Hosted containment and credential/key retirement remain [separate security blockers](#s12--reversible-backend-containment--unresolved-key-retirement).
+Gmail stays locked.
+
 ## CL10.2 preferences and backup boundaries
 
 - Legacy cloud-cache job rows cannot establish which device ran the job. They stay on disk until

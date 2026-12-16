@@ -37,7 +37,7 @@ async function closeServer(server: Server) {
 export async function serveCr3Export(exportDir: string, options?: { google?: boolean }) {
   let root = resolve(exportDir);
   let offline = false;
-  let api: ReturnType<typeof createApi> | undefined;
+  let api: Pick<ReturnType<typeof createApi>, "fetch" | "close"> | undefined;
   const pushes: { body: string; status: number }[] = [];
   let pushMode: "normal" | "hold" | "lose-once" = "normal";
   let heldPushes: { started: number; disconnected: number } | undefined;
@@ -149,7 +149,7 @@ export async function serveCr3Export(exportDir: string, options?: { google?: boo
       offline = value;
       if (value) server.closeAllConnections();
     },
-    installApi(value: ReturnType<typeof createApi>) {
+    installApi(value: NonNullable<typeof api>) {
       api = value;
     },
     setPushMode(value: typeof pushMode) {
