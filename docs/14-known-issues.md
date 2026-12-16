@@ -357,7 +357,7 @@ at the FI2.11/FI2.13 financial boundary).
 
 Chromium 159.0.8154.6 (playwright chromium v1255) is installed via `npx playwright install chromium`.
 OCR runtime assets are present and wired:
-- `public/pdf.worker.min.mjs`, `public/ocr/worker.min.js`, `public/ocr/tesseract-core-*.wasm`
+- `public/pdf.worker.min.mjs`, `public/ocr/worker.min.js`, WASM cores in `public/ocr/`
 
 **Root cause of prior blocker:** `createWorker("eng", 1, ...)` in `src/data/pdf.ts` was called without `langPath`.
 Tesseract.js 7.0.0 worker then attempts external CDN retrieval of `eng.traineddata.gz` from
