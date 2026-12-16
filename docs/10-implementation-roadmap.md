@@ -1482,3 +1482,83 @@ processed 64 prerender jobs, listed 63 static routes and emitted 61 index HTML f
 precache, matching shell version, 19 OCR runtime files and export secret scan were verified.
 The hosted-build check reached the intentional AL1 refusal. Migrations 001–027 and 029 and the
 424 functional checklist entries are unchanged. Numbers 028 and 030 are unused.
+
+## 32. CC1–CC5 — Shared credit-limit policy and credit-card engine
+
+Documentation-only checkpoint. No application code, schema, migration, dependency, deployment, or configuration changed. No feature is marked Verified based on these records. All 424 functional checklist entries are unchanged; FI2.17 remains partially integrated/incomplete, FI2.18 blocked, FI2.19 pending, and the AL1 deployment hold remains active.
+
+### 32.1 Approved accounting policies (CC-P01 … CC-P14)
+
+- **CC-P01 Explicit membership:** shared credit-limit membership is explicitly assigned by the user; never automatic.
+- **CC-P02 No issuer inference:** cards from the same issuer do not automatically share a limit; issuer names are not sufficient evidence.
+- **CC-P03 Authoritative limit:** each shared-limit group has exactly one authoritative credit limit; member cards do not contribute duplicate limits to portfolio calculations.
+- **CC-P04 Independent liabilities:** every card retains its own account identity, balance, transactions, statements, due dates, EMI records and payment history. Shared limits do not merge financial liabilities.
+- **CC-P05 Portfolio aggregation:** each independent card limit and each shared group limit is counted exactly once.
+- **CC-P06 Utilization:** independent card utilization = max(cardBalanceMinor, 0) / cardLimitMinor; shared group utilization = sum(max(memberBalanceMinor, 0)) / groupLimitMinor. Portfolio utilization uses unique known credit facilities and their corresponding numerators. Existing 30%/70% bands preserved; utilization is not capped at 100%.
+- **CC-P07 Conservative overpayment:** a negative card balance does not increase another card's borrowing capacity; each member's balance contribution is clamped at zero for utilization. Actual signed balances are preserved for debt, accounting and net worth.
+- **CC-P08 Available credit and over-limit:** estimated available credit per facility = max(0, limitMinor - utilizedMinor); over-limit = max(0, utilizedMinor - limitMinor). Portfolio available credit is the sum of each facility's independently calculated available credit. Calculated availability is distinguished from issuer-reported availability.
+- **CC-P09 Unknown limits:** missing or invalid limits remain unknown; no zero substitution or fabricated limit. Incomplete portfolio coverage labels known-limit subtotals and utilization as partial; debt from unknown-limit facilities is excluded from the known-limit utilization numerator but preserved in all financial totals.
+- **CC-P10 Financial neutrality:** creating, editing, grouping, ungrouping or removing a shared-limit configuration never modifies card balances, transaction history, statements, payment history, income/expenses, or account-based or investment-inclusive net worth. Group changes affect credit-capacity calculations only.
+- **CC-P11 Statement-reported limits:** imported statement credit limits and available credit are evidence, not automatic configuration changes; explicit confirmation is required before modifying authoritative limits. Conflicting reported limits remain reviewable.
+- **CC-P12 Backup compatibility:** V2 preserves shared-limit relationships losslessly; V1 export refuses when active shared-limit relationships cannot be represented without information loss. Legacy backups without shared-limit information restore independent cards without fabricated membership.
+- **CC-P13 Integrity:** owner isolation, atomic writes, safe integer paise, referential integrity, synchronization conflict handling and existing financial invariants are preserved.
+- **CC-P14 Simplicity:** existing models, repositories, settings, UI components and synchronization infrastructure are reused; no configurable accounting engines or parallel credit-card subsystems.
+
+### 32.2 Milestones CC1–CC5
+
+**CC1 — Shared-limit domain.** Scope: explicit shared-limit representation, pure domain validation, independent and shared utilization, unique portfolio credit limits, available-credit and over-limit calculations, unknown-limit handling, legacy independent-card compatibility. Depends on: none. Acceptance: exact integer paise; no duplicate limit aggregation; no automatic issuer grouping; no financial balance mutations; focused domain tests covering independent, shared, mixed, overpaid, over-limit and unknown-limit cases. No persistence or UI implementation.
+
+**CC2 — Persistence and integrity.** Depends on CC1. Scope: local persistence; owner-scoped PostgreSQL persistence; atomic group and membership operations; account removal and stale-reference handling; authenticated workspace synchronization; conflict handling; V2 lossless backup/restore; V1 evidence-loss guard. Acceptance: local reload preserves configuration; PostgreSQL owner isolation and command validation; atomic failure rollback; safe concurrent membership changes; no dangling or cross-owner membership; fresh V2 restore preserves relationships and calculated summaries; existing financial balances and net worth unchanged.
+
+**CC3 — Credit-card experience.** Depends on CC1 and CC2. Scope: existing account creation/editing; explicit independent/shared limit selection; shared group creation and management; card detail and portfolio summaries; group membership changes; shared utilization and estimated available credit; unknown and over-limit states. Acceptance: existing card screens reused; clear distinction between individual debt and shared borrowing capacity; no duplicated limits; responsive desktop/mobile; privacy mode respected; accessible controls; no automatic financial changes.
+
+**CC4 — Statement reconciliation.** Depends on CC1–CC3. Scope: individual card statement balances; total and minimum amounts due; reported credit limit and available credit; shared-limit discrepancies; explicit confirmation of limit changes; existing FI2 import/reconciliation integration. Acceptance: statement-reported values distinguishable from authoritative configuration; no silent limit updates; conflicting evidence reviewable; card statements and payment obligations remain independent; FI2.11 duplicate prevention and FI2.13 approval authority preserved; no invented statement values or automatic balancing transactions.
+
+**CC5 — Payment integrity and combined acceptance.** Depends on CC1–CC4. Scope: existing card-payment provenance; FP-CC-017 reversal contract gap; FP-CC-018 cardTransactionId gap; EMI and installment regressions; refund and adjustment behavior; combined credit-card financial acceptance. Coordinates with existing linked-payment infrastructure and future TX work; no parallel provenance or reversal mechanisms. Acceptance: exact payment and reversal effects; no duplicate settlements; no fabricated transaction links; atomic failure rollback; correct ordinary income/expense exclusions; correct account-based and investment-inclusive net worth; V2 lossless restore; actual PostgreSQL acceptance where relevant; combined local and authenticated regression coverage.
+
+### 32.3 Checklist mapping (FP-CC-001 … FP-CC-033)
+
+Module 4 (`docs/13-functional-feature-checklist.md` §4, lines 258–296) retains all 33 entries unchanged at "Partially functional". Mapping:
+- CC1 domain: FP-CC-002 (card outstanding), FP-CC-003 (utilization), FP-CC-016 (settlement excluded), FP-CC-021 (Credit Card Bill category).
+- CC2 persistence: FP-CC-001 (card detail), FP-CC-004 (statement period), FP-CC-005 (upcoming dates), FP-CC-024 (empty state).
+- CC3 experience: FP-CC-006–FP-CC-009, FP-CC-010–FP-CC-015 (card payments), FP-CC-022, FP-CC-023.
+- CC4 statement reconciliation: FP-CC-004, FP-CC-005, FP-CC-006.
+- CC5 payment integrity: FP-CC-010–FP-CC-017, FP-CC-018, FP-CC-019, FP-CC-020, FP-CC-025–FP-CC-033 (EMI).
+No existing status is changed; no feature is marked Verified.
+
+### 32.4 Recommended persistence architecture — Option B (dedicated shared-limit entity)
+
+Compared against Option A (shared-limit configuration within an existing owner settings group):
+
+- **Single authoritative membership representation:** Option B stores one group row with an explicit limit and separate membership rows linking cards to the group. Option A risks scattered group IDs inside settings.
+- **Referential integrity:** Option B uses owner-scoped FKs from membership to cards and group, matching existing `card_payments`/`credit_card_emis` conventions (`backend/migrations/001_ledger.sql`). Option A has no natural FK target for membership.
+- **Atomic updates:** Option B group + membership changes commit in one transaction via existing `UnitOfWork`/repository pattern. Option A settings-blob updates are harder to make atomic and conflict-safe.
+- **Account deletion / group dissolution:** Option B cascades or guards membership deletion explicitly; Option A requires parsing and rewriting settings.
+- **Concurrent edits:** Option B supports row-level locking and revision convergence on the group entity; Option A settings-blob last-write-wins risks lost membership updates.
+- **Owner isolation:** Option B group rows are owner-scoped with RLS, consistent with `panam.accounts`. Option A owner-scoped settings is possible but less granular.
+- **V2 backup:** Option B additive group/membership tables map cleanly to v2 codec; v1 export guard (CC-P12) is explicit. Option A extends an existing settings payload with unclear v1 loss boundaries.
+- **Synchronization complexity:** Option B reuses existing ordered-revision sync for a new owner-scoped entity. Option A couples credit-limit config to general settings sync.
+
+**Recommendation:** Option B — a dedicated owner-scoped shared-limit entity with explicit card membership, implemented additively (new tables, no changes to existing account schema), backed by `src/data/db/schema.ts` (Dexie) and `backend/migrations/` (PostgreSQL). Supporting paths: `src/domain/services/card.ts` (utilization), `src/domain/models/entities.ts` (Account), `src/data/repositories/`, `src/data/backup/v2.ts`/`v1-codec.ts`, `backend/migrations/001_ledger.sql`. Architecture selection remains subject to approval before CC1 implementation.
+
+### 32.5 Recommended group lifecycle rules (not implemented)
+
+- Creating a group from cards with different existing limits: user selects the authoritative group limit; existing per-card limits are retained as independent evidence but excluded from portfolio aggregation while grouped (CC-P03/CC-P05). No limit is fabricated or redistributed.
+- Removing one card from a group: card reverts to its own independent limit (if known) or unknown; group limit and other members unchanged.
+- Moving a card between groups: leave previous group, join new; no balance or limit mutation.
+- Dissolving a group: all members revert to independent status; group deleted; no capacity redistribution.
+- Closing the last member card: group dissolved; no replacement limit fabricated.
+- Restoring legacy independent limits: cards restore independent; no shared membership fabricated (CC-P12).
+- Concurrent membership changes: revision-converged; last writer wins at group level with membership merge; conflicts surfaced for review.
+No behavior is implemented by this checkpoint.
+
+### 32.6 Outstanding product decisions (approval required before CC1)
+
+1. Confirm CC1–CC5 identifiers, titles, scope, dependencies and acceptance criteria as recorded above.
+2. Approve Option B persistence architecture and its exact source paths.
+3. Approve shared-limit group limit selection when grouped cards carry differing pre-existing limits.
+4. Approve V1 export refusal behavior and message for active shared-limit relationships (CC-P12).
+5. Approve concurrent membership conflict resolution UI/reporting.
+6. Approve any addition of shared-limit fields to the v2 backup codec and v1 export refusal.
+
+Existing FI2 and investment-engine decisions are preserved. No behavior change results from this documentation-only checkpoint.
