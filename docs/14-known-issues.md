@@ -395,8 +395,24 @@ language model.
 
 **OCR acceptance test:** `e2e/ocr-acceptance.spec.ts` — verifies Chromium loads, OCR runtime assets
 are reachable (HTTP 200), `eng.traineddata.gz` is present, and fixtures exist. Actual text recognition
-through the UI could not be confirmed due to the recognition issue above. All fixtures are synthetic /
+through the UI could not be confirmed due to the recognition issue below. All fixtures are synthetic /
 fictional; no real issuer documents used.
+
+**OCR fidelity — controlled stage comparison (same fictional content, same Tesseract 7 engine, local
+`eng.traineddata.gz`):**
+- Clean screenshot (Stage A): conf **94**, all fields exact ("CAFE MOCHA", "SALARY CREDIT", ₹150 DR ×2,
+  ₹25,000 CR, ₹849 DR, ₹2,000 DR).
+- pdf.js rendered canvas of embedded PDF image (Stage C): conf **~31**, garbled text.
+- Scale-1 / smoothing-off / aspect-preserving variants: conf **0–36**, all garbled or blank.
+- **Degradation occurs at pdf.js rendering → canvas → Tesseract, not at the source image, Tesseract,
+  or the language model.** Nine render configurations did not recover usable OCR. Root cause remains
+  unresolved; this is reported as a limitation, not established as an inherent PDF.js defect.
+
+**Fixture ground-truth discrepancy (pre-existing, not introduced here):**
+`scanned-single-page-statement.pdf` lists: opening ₹10,000; CAFE MOCHA ₹150 DR ×2; SALARY CREDIT
+₹25,000 CR; AMAZON.IN ₹849 DR; ATM ₹2,000 DR. Listed rows sum to **₹31,851**, but the stated closing
+balance is **₹31,001** (difference **₹850**). Arithmetic does not reconcile. Documented here as-is;
+no transaction value or expected assertion was changed to force reconciliation.
 
 ### Password / multi-document / financial safety
 
