@@ -30,6 +30,7 @@ import type {
   CardPayment,
   Category,
   CreditCardEMI,
+  CreditLimitGroup,
   EMIInstallment,
   Investment,
   InvestmentOccurrence,
@@ -362,6 +363,7 @@ export type V1ParseReport = {
 export type ParsedV1Backup = {
   entities: {
     accounts: Account[];
+    creditLimitGroups: CreditLimitGroup[];
     categories: Category[];
     people: Person[];
     recurringPayments: RecurringPayment[];
@@ -1373,6 +1375,7 @@ export function parseV1Backup(json: unknown): Result<ParsedV1Backup> {
 
   const entities: ParsedV1Backup["entities"] = {
     accounts: run("accounts", convertAccounts),
+    creditLimitGroups: [],
     categories: run("categories", (rows, ctx) => convertCategories(rows, ctx, fallback)),
     people: run("people", convertPeople),
     transactions: run("transactions", (rows, ctx) => convertTransactions(rows, ctx, fallback)),

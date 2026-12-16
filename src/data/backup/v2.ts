@@ -142,6 +142,13 @@ const accountSchema = z.strictObject({
   cardArtwork: imageSchema.optional(),
   lastFourDigits: z.string().optional(),
   statementFetchDay: z.number().int().optional(),
+  creditLimitGroupId: id.optional(),
+});
+
+const creditLimitGroupSchema = z.strictObject({
+  ...base,
+  name: z.string(),
+  creditLimitMinor: paiseNonNeg,
 });
 
 const categorySchema = z.strictObject({
@@ -544,6 +551,7 @@ export const payloadSchema = z.strictObject({
   exportedAt: instant,
   deviceId: z.string(),
   accounts: z.array(accountSchema),
+  creditLimitGroups: z.array(creditLimitGroupSchema),
   categories: z.array(categorySchema),
   transactions: z.array(transactionSchema),
   people: z.array(personSchema),
@@ -568,8 +576,9 @@ export const payloadSchema = z.strictObject({
 type EntityKey = keyof BackupEntities;
 
 const FK_FIELDS: Record<EntityKey, ReadonlyArray<{ field: string; target: EntityKey }>> = {
-  accounts: [],
+  accounts: [{ field: "creditLimitGroupId", target: "creditLimitGroups" }],
   categories: [],
+  creditLimitGroups: [],
   people: [],
   transactions: [
     { field: "accountId", target: "accounts" },
@@ -721,6 +730,7 @@ export function parseV2Backup(json: unknown): Result<ParsedV2Backup> {
   const entities = JSON.parse(
     JSON.stringify({
       accounts: payload.accounts,
+      creditLimitGroups: payload.creditLimitGroups,
       categories: payload.categories,
       transactions: payload.transactions,
       people: payload.people,
@@ -799,6 +809,7 @@ export async function exportV2Backup(
     cardPayments,
     loans,
     loanInstallments,
+    creditLimitGroups,
     settings,
   ] = await Promise.all([
     db.accounts.toArray(),
@@ -816,6 +827,7 @@ export async function exportV2Backup(
     db.cardPayments.toArray(),
     db.loans.toArray(),
     db.loanInstallments.toArray(),
+    db.creditLimitGroups.toArray(),
     db.settings.get("app"),
   ]);
 
@@ -824,6 +836,7 @@ export async function exportV2Backup(
     exportedAt,
     deviceId,
     accounts,
+    creditLimitGroups,
     categories,
     transactions,
     people,

@@ -95,8 +95,8 @@ describe("migration harness", () => {
     expect(again.ok).toBe(true);
     if (!again.ok) return;
     expect(again.value).toEqual({
-      previousVersion: 3,
-      currentVersion: 3,
+      previousVersion: 4,
+      currentVersion: 4,
       changed: false,
     });
     expect(await readMigrationLog(test.db)).toHaveLength(1);
@@ -150,7 +150,7 @@ describe("Dexie v1→v2 investment security identity migration", () => {
     const reopened = await openDatabase({ name: older.name, versions: SCHEMA_VERSIONS, now: () => NOW });
     if (!reopened.ok) throw new Error(reopened.error.message);
     const { db: db2, migration } = reopened.value;
-    expect(migration.currentVersion).toBe(3);
+    expect(migration.currentVersion).toBe(4);
 
     const legacy = await db2.investments.get("inv-legacy");
     expect(legacy?.isin).toBeUndefined();
@@ -176,5 +176,40 @@ describe("Dexie v1→v2 investment security identity migration", () => {
 
     db2.close();
     await deleteDatabase(older.name);
+  });
+
+  describe("CC2-A: creditLimitGroups migration", () => {
+    it("adds the creditLimitGroups store on upgrade from an older schema", async () => {
+      const older = await createTestDatabase({ versions: OLD_VERSIONS, now: () => NOW });
+      older.close();
+
+      const upgraded = await openDatabase({
+        name: older.name,
+        versions: SCHEMA_VERSIONS,
+        now: () => NOW,
+      });
+      if (!upgraded.ok) throw new Error(upgraded.error.message);
+      const { db, migration } = upgraded.value;
+
+      expect(migration.currentVersion).toBe(4);
+      expect(await db.creditLimitGroups.count()).toBe(0);
+
+      // Write a group through the new store.
+      await db.creditLimitGroups.put({
+        id: "grp-1",
+        name: "Shared Card Group",
+        creditLimitMinor: 100_000,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deviceId: "test",
+      });
+
+      const group = await db.creditLimitGroups.get("grp-1");
+      expect(group?.name).toBe("Shared Card Group");
+      expect(group?.creditLimitMinor).toBe(100_000);
+
+      db.close();
+      await deleteDatabase(older.name);
+    });
   });
 });

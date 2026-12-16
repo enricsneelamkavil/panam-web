@@ -148,6 +148,16 @@ export async function exportV1Backup(
     );
   }
 
+  // V1 cannot represent shared credit-limit groups (`Account.creditLimitGroupId`).
+  // Exporting such accounts to V1 would lose the group membership, silently
+  // converting shared facilities into independent limits and corrupting
+  // portfolio utilisation. Refuse V1 export and direct the user to V2.
+  if (accounts.some((account) => account.creditLimitGroupId !== undefined)) {
+    throw new Error(
+      "V1 export is not available for shared credit-limit groups. Use V2 export instead.",
+    );
+  }
+
   const payload = {
     version: 1,
     exportedAt: v1Instant(exportedAt),

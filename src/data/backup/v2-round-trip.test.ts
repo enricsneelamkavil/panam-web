@@ -1019,4 +1019,214 @@ describe("v2 strictness — corrupted backups rejected before any write", () => 
       expect((await db.accounts.get("keep-1"))?.name).toBe("Untouched");
     });
   });
+
+  describe("CC2-A: shared credit-limit groups round-trip", () => {
+    it("exports and re-imports groups, group IDs on accounts, and authoritative limits", async () => {
+      const a = await createTestDatabase();
+      const b = await createTestDatabase();
+      try {
+        const NOW_ = 1_772_000_000_000;
+
+        // Seed DB a with two groups and members
+        await a.db.creditLimitGroups.add({
+          id: "grp-family",
+          name: "Family Cards",
+          creditLimitMinor: 150_000,
+          createdAt: NOW_,
+          updatedAt: NOW_,
+          deviceId: "test",
+        });
+        await a.db.creditLimitGroups.add({
+          id: "grp-business",
+          name: "Business Cards",
+          creditLimitMinor: 300_000,
+          createdAt: NOW_,
+          updatedAt: NOW_,
+          deviceId: "test",
+        });
+        await a.db.accounts.add({
+          id: "card-1",
+          type: "creditCard",
+          name: "Card 1",
+          balanceMinor: 30_000,
+          creditLimitGroupId: "grp-family",
+          createdAt: NOW_,
+          updatedAt: NOW_,
+          deviceId: "test",
+        });
+        await a.db.accounts.add({
+          id: "card-2",
+          type: "creditCard",
+          name: "Card 2",
+          balanceMinor: 20_000,
+          creditLimitGroupId: "grp-family",
+          createdAt: NOW_,
+          updatedAt: NOW_,
+          deviceId: "test",
+        });
+        await a.db.accounts.add({
+          id: "card-3",
+          type: "creditCard",
+          name: "Card 3",
+          balanceMinor: 50_000,
+          creditLimitGroupId: "grp-business",
+          createdAt: NOW_,
+          updatedAt: NOW_,
+          deviceId: "test",
+        });
+        await a.db.settings.put({
+          id: "app",
+          salaryDay: 1,
+          salaryDayMode: "first",
+          autoLockMinutes: 5,
+          biometricLockEnabled: false,
+          autoBackupEnabled: false,
+          autoBackupHour: 0,
+          autopayHour: 0,
+          autoEmailFetchEnabled: false,
+          autoEmailFetchHour: 0,
+          dailyReminderEnabled: false,
+          dailyReminderHour: 0,
+          dailyReminderMinute: 0,
+          gmailSenderTerms: "",
+          gmailStatementSenderTerms: "",
+          gmailDematSenderTerms: "",
+          knownUPIApps: "",
+          dashboardSectionOrder: [],
+          dashboardHiddenSections: [],
+          hideAutoRecurringTransactions: false,
+          amountsHidden: false,
+          categoryColorPaletteOrder: [],
+          timezone: "Asia/Kolkata",
+          currency: "INR",
+          aiProvider: "none",
+          onboardingCompleted: false,
+          accountMappings: [],
+          paymentMappings: [],
+          updatedAt: NOW_,
+        });
+
+        const json = await exportV2Backup(a.db, { now: EXPORTED_AT, deviceId: "roundtrip" });
+        const payload = JSON.parse(json) as Record<string, unknown>;
+        expect(payload.schemaVersion).toBe(2);
+        expect(Array.isArray(payload.creditLimitGroups)).toBe(true);
+        expect((payload.creditLimitGroups as unknown[]).length).toBe(2);
+
+        const family = (payload.creditLimitGroups as Array<Record<string, unknown>>).find(
+          (g) => g.id === "grp-family",
+        );
+        expect(family?.name).toBe("Family Cards");
+        expect(family?.creditLimitMinor).toBe(150_000);
+
+        const card1 = (payload.accounts as Array<Record<string, unknown>>).find(
+          (a) => a.id === "card-1",
+        );
+        expect(card1?.creditLimitGroupId).toBe("grp-family");
+        expect(card1?.creditLimitMinor).toBeUndefined();
+
+        const result = await importV2Backup(b.db, JSON.parse(json) as Record<string, unknown>, {
+          now: () => NOW_,
+          deviceId: "roundtrip",
+        });
+        expect(result.ok).toBe(true);
+        if (!result.ok) return;
+
+        // Groups round-trip exactly
+        const groupsB = await b.db.creditLimitGroups.toArray();
+        expect(
+          groupsB
+            .map((g) => ({ id: g.id, name: g.name, creditLimitMinor: g.creditLimitMinor }))
+            .sort((a, b) => a.id.localeCompare(b.id)),
+        ).toEqual([
+          { id: "grp-business", name: "Business Cards", creditLimitMinor: 300_000 },
+          { id: "grp-family", name: "Family Cards", creditLimitMinor: 150_000 },
+        ]);
+
+        // Group IDs on accounts round-trip
+        const card1B = await b.db.accounts.get("card-1");
+        expect(card1B?.creditLimitGroupId).toBe("grp-family");
+        const card2B = await b.db.accounts.get("card-2");
+        expect(card2B?.creditLimitGroupId).toBe("grp-family");
+        const card3B = await b.db.accounts.get("card-3");
+        expect(card3B?.creditLimitGroupId).toBe("grp-business");
+
+        // Balances preserved (financial neutrality)
+        expect(card1B?.balanceMinor).toBe(30_000);
+        expect(card2B?.balanceMinor).toBe(20_000);
+        expect(card3B?.balanceMinor).toBe(50_000);
+      } finally {
+        await a.destroy();
+        await b.destroy();
+      }
+    });
+
+    it("legacy V2 backup without creditLimitGroups restores as independent cards", async () => {
+      const a = await createTestDatabase();
+      const b = await createTestDatabase();
+      try {
+        const NOW_ = 1_772_000_000_000;
+        await a.db.accounts.add({
+          id: "card-indep",
+          type: "creditCard",
+          name: "Independent Card",
+          balanceMinor: 30_000,
+          creditLimitMinor: 100_000,
+          createdAt: NOW_,
+          updatedAt: NOW_,
+          deviceId: "test",
+        });
+        await a.db.settings.put({
+          id: "app",
+          salaryDay: 1,
+          salaryDayMode: "first",
+          autoLockMinutes: 5,
+          biometricLockEnabled: false,
+          autoBackupEnabled: false,
+          autoBackupHour: 0,
+          autopayHour: 0,
+          autoEmailFetchEnabled: false,
+          autoEmailFetchHour: 0,
+          dailyReminderEnabled: false,
+          dailyReminderHour: 0,
+          dailyReminderMinute: 0,
+          gmailSenderTerms: "",
+          gmailStatementSenderTerms: "",
+          gmailDematSenderTerms: "",
+          knownUPIApps: "",
+          dashboardSectionOrder: [],
+          dashboardHiddenSections: [],
+          hideAutoRecurringTransactions: false,
+          amountsHidden: false,
+          categoryColorPaletteOrder: [],
+          timezone: "Asia/Kolkata",
+          currency: "INR",
+          aiProvider: "none",
+          onboardingCompleted: false,
+          accountMappings: [],
+          paymentMappings: [],
+          updatedAt: NOW_,
+        });
+
+        const json = await exportV2Backup(a.db, { now: EXPORTED_AT, deviceId: "roundtrip" });
+        const payload = JSON.parse(json) as Record<string, unknown>;
+        // Legacy V2 payload has creditLimitGroups as an empty array (no groups)
+        expect(payload.creditLimitGroups).toEqual([]);
+
+        const result = await importV2Backup(b.db, JSON.parse(json) as Record<string, unknown>, {
+          now: () => NOW_,
+          deviceId: "roundtrip",
+        });
+        expect(result.ok).toBe(true);
+        if (!result.ok) return;
+
+        const cardB = await b.db.accounts.get("card-indep");
+        expect(cardB?.creditLimitGroupId).toBeUndefined();
+        expect(cardB?.balanceMinor).toBe(30_000);
+        expect(cardB?.creditLimitMinor).toBe(100_000);
+      } finally {
+        await a.destroy();
+        await b.destroy();
+      }
+    });
+  });
 });

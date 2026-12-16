@@ -25,6 +25,7 @@ import {
   type MappingRepository,
 } from "./account-mappings";
 import { accountsRepository, type AccountsRepository } from "./accounts";
+import { creditLimitGroupsRepository, type CreditLimitGroupsRepository } from "./creditLimitGroups";
 import { categoriesRepository, type CategoriesRepository } from "./categories";
 import { transactionsRepository, type TransactionsRepository } from "./transactions";
 import { peopleRepository, type PeopleRepository } from "./people";
@@ -64,6 +65,7 @@ import type { PanamDatabase } from "../db/schema";
 export type UnitOfWork = {
   ctx: RepoContext;
   accounts: AccountsRepository;
+  creditLimitGroups: CreditLimitGroupsRepository;
   categories: CategoriesRepository;
   transactions: TransactionsRepository;
   people: PeopleRepository;
@@ -90,6 +92,7 @@ export function createUnitOfWork(ctx: RepoContext): UnitOfWork {
   return {
     ctx,
     accounts: accountsRepository(ctx),
+    creditLimitGroups: creditLimitGroupsRepository(ctx),
     categories: categoriesRepository(ctx),
     transactions: transactionsRepository(ctx),
     people: peopleRepository(ctx),
