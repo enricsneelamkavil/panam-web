@@ -33,6 +33,14 @@ and recovery, Google OAuth, Drive, Gmail, and Upstox are disabled in the preview
 With Node 24.15.0 and integrations unset, run the checked-in build command with Vercel's preview
 variables and DEP3's authorization supplied.
 
+## Deployment workflow (manual only)
+
+- **Automatic Git deployments are disabled:** `vercel.json` sets `"git": { "deploymentEnabled": false }`. Pushing to the connected GitHub repository **does not** trigger a production or preview deployment. GitHub remains connected; no remote Vercel settings are changed; no environment variables are modified. See the [Vercel git configuration reference](https://vercel.com/docs/project-configuration/git-configuration).
+- **Deployments are manual only:** trigger a deployment explicitly from the Vercel dashboard (Deployments → Deploy) or with the Vercel CLI (`vercel --prod` for production, `vercel` for preview). A successful local `npm run build` is required but **does not by itself authorize** a hosted deployment; explicit production/preview authorization is still required (e.g. `PANAM_PRODUCTION_FRONTEND=1` in Production per DEP4, restricted-preview authorization per DEP3).
+- **Build command retained:** `PANAM_HOSTED_BUILD=1 npm run build` via `vercel.json` `buildCommand`; explicit build authorization is preserved.
+- **Security restrictions preserved:** `headers` (no-cache for `sw.js`/`sw-precache.json`, `Service-Worker-Allowed: /`, manifest content type), `trailingSlash`, `outputDirectory: "out"`, `framework: null` (`Other`), no `nodeVersion` in `vercel.json`, no secrets in Vercel env, no custom domain, no product renaming/rebranding.
+- **Pre-deploy verification:** run `npm run docs:check`, `npm run secrets:tracked`, and `git diff --check` on the integration branch before triggering a manual deployment.
+
 ```sh
 VERCEL=1 VERCEL_ENV=preview PANAM_RESTRICTED_PREVIEW=1 PANAM_HOSTED_BUILD=1 npm run build
 npm run secrets:export -- out
