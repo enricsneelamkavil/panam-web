@@ -1984,3 +1984,15 @@ Webpack production export succeeded on Node 24.15.0 and generated the expected *
 - **Export gate.** Turbopack's PostCSS worker failed to bind its port in standard and elevated
   runs. The Webpack diagnostic export and intentional AL1 refusal passed. Canonical Turbopack
   export acceptance remains open.
+
+## INT10 — PX profile/gamification audit: WebKit browser acceptance (unresolved personal-beta limitation)
+
+PX-A (`px0-profile-gamification-audit`, `4a3a766`) completed FP-AS-012 privacy masking across financial
+display surfaces. E2E corrections on branch `int10-dep4-cc2-px-yr` (`3ce5c40`) corrected the PX browser
+acceptance test harness (`e2e/px-profile-settings.spec.ts`).
+
+- **Chromium:** 3/3 pass.
+- **WebKit (mobile-safari):** 0/3 pass — click interactions time out in the current sandbox run.
+  This is an **unresolved personal-beta limitation**. No full browser acceptance is claimed, and no
+  environmental causation is asserted. The WebKit timeout remains open for owner review outside this
+  sandbox (personal device / physical iOS Safari) before PX browser acceptance can be considered complete.
